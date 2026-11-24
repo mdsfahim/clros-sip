@@ -1,23 +1,107 @@
 package com.example
 
 import android.app.Application
+import android.provider.Settings
 import androidx.lifecycle.DefaultLifecycleObserver
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.ProcessLifecycleOwner
+import com.example.data.DialerRepository
+import com.example.data.SecureSessionStore
+import com.example.data.local.CallDirection
+import com.example.sip.CallOverlayController
 import com.example.sip.SipManager
+import com.example.telecom.SimCallBridge
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 
 /**
- * Application entry point wiring process-wide lifecycle observation so CLros Sip
- * registration refreshes cleanly whenever the app resumes from background or device Doze.
+ * Application entry point wiring process-wide lifecycle observation and Room persistence for
+ * completed SIP call logs and SIM/SIP call recordings — ensuring calls handled exclusively via
+ * [CallActivity] or background services are always logged and saved cleanly.
  */
 class CLrosSipApplication : Application() {
 
+    private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
     override fun onCreate() {
         super.onCreate()
+        val sessionStore = SecureSessionStore(applicationContext)
+        val repository = DialerRepository(applicationContext)
+        val sipManager = SipManager.getInstance(applicationContext)
+
+        val autoRecord = sessionStore.isAutoRecordEnabled()
+        sipManager.setAutoRecordEnabled(autoRecord)
+        SimCallBridge.init(applicationContext)
+        SimCallBridge.setAutoRecordEnabled(autoRecord)
+
+        val overlayEnabled = sessionStore.isFloatingOverlayEnabled() && Settings.canDrawOverlays(applicationContext)
+        CallOverlayController.setRuntimeOptIn(overlayEnabled)
+
+        // Persist completed SIP calls even if MainActivity / DialerViewModel was never opened
+        appScope.launch {
+            sipManager.completedCalls.collect { event ->
+                val direction = when {
+                    event.isIncoming && !event.wasConnected -> CallDirection.MISSED
+                    event.isIncoming -> CallDirection.INCOMING
+                    else -> CallDirection.OUTGOING
+                }
+                val formattedDur = "%02d:%02d".format(event.durationSeconds / 60, event.durationSeconds % 60)
+                val statusLabel = when {
+                    direction == CallDirection.MISSED -> event.endReason.ifBlank { "Missed" }
+                    direction == CallDirection.INCOMING -> "Incoming ($formattedDur)"
+                    event.wasConnected -> "Outgoing ($formattedDur)"
+                    else -> "Outgoing (${event.endReason})"
+                }
+                repository.logCall(
+                    number = event.number,
+                    displayName = event.displayName,
+                    direction = direction,
+                    durationSeconds = event.durationSeconds,
+                    statusLabel = statusLabel,
+                    accountSlot = event.accountSlot
+                )
+            }
+        }
+
+        // Persist completed SIP & SIM recordings even if only CallActivity was opened
+        appScope.launch {
+            sipManager.completedRecordings.collect { rec ->
+                val direction = if (rec.isIncoming) CallDirection.INCOMING else CallDirection.OUTGOING
+                repository.saveRecording(
+                    filePath = rec.filePath,
+                    callerNumber = rec.callerNumber,
+                    callerName = rec.callerName,
+                    accountSlot = rec.accountSlot,
+                    accountLabel = rec.accountLabel,
+                    direction = direction,
+                    durationSeconds = rec.durationSeconds,
+                    fileSizeBytes = rec.fileSizeBytes
+                )
+            }
+        }
+
+        appScope.launch {
+            SimCallBridge.completedRecordings.collect { rec ->
+                val direction = if (rec.isIncoming) CallDirection.INCOMING else CallDirection.OUTGOING
+                repository.saveRecording(
+                    filePath = rec.filePath,
+                    callerNumber = rec.callerNumber,
+                    callerName = rec.callerName,
+                    accountSlot = rec.accountSlot,
+                    accountLabel = rec.accountLabel,
+                    direction = direction,
+                    durationSeconds = rec.durationSeconds,
+                    fileSizeBytes = rec.fileSizeBytes
+                )
+            }
+        }
+
         ProcessLifecycleOwner.get().lifecycle.addObserver(
             object : DefaultLifecycleObserver {
                 override fun onStart(owner: LifecycleOwner) {
-                    SipManager.getInstance(applicationContext).refreshRegistrationIfLoggedIn()
+                    sipManager.refreshRegistrationIfLoggedIn()
                 }
             }
         )

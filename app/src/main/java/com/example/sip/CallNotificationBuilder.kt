@@ -12,6 +12,7 @@ import android.media.RingtoneManager
 import android.os.PowerManager
 import androidx.core.app.NotificationCompat
 import androidx.core.app.Person
+import com.example.CallActivity
 import com.example.MainActivity
 import com.example.R
 
@@ -119,16 +120,31 @@ object CallNotificationBuilder {
         requestCode: Int,
         openCallUi: Boolean
     ): PendingIntent {
-        val intent = Intent(context, MainActivity::class.java).apply {
-            flags = Intent.FLAG_ACTIVITY_NEW_TASK or
-                Intent.FLAG_ACTIVITY_SINGLE_TOP or
-                Intent.FLAG_ACTIVITY_CLEAR_TOP
-            putExtra(SipForegroundService.EXTRA_OPEN_CALL_UI, openCallUi)
+        val intent = if (openCallUi) {
+            CallActivity.createIntent(context)
+        } else {
+            Intent(context, MainActivity::class.java).apply {
+                flags = Intent.FLAG_ACTIVITY_NEW_TASK or
+                    Intent.FLAG_ACTIVITY_SINGLE_TOP or
+                    Intent.FLAG_ACTIVITY_CLEAR_TOP
+            }
         }
         return PendingIntent.getActivity(
             context,
             requestCode,
             intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+    }
+
+    fun createOpenCallActivityPendingIntent(
+        context: Context,
+        requestCode: Int
+    ): PendingIntent {
+        return PendingIntent.getActivity(
+            context,
+            requestCode,
+            CallActivity.createIntent(context),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
     }
@@ -147,10 +163,9 @@ object CallNotificationBuilder {
             call.isSimCall -> CHANNEL_SIM_INCOMING_BANNER_ID
             else -> CHANNEL_INCOMING_BANNER_ID
         }
-        val openCallIntent = createOpenActivityPendingIntent(
+        val openCallIntent = createOpenCallActivityPendingIntent(
             context = context,
-            requestCode = openCallRequestCode,
-            openCallUi = true
+            requestCode = openCallRequestCode
         )
         val callerPerson = Person.Builder()
             .setName(call.title)
@@ -204,10 +219,9 @@ object CallNotificationBuilder {
         openCallRequestCode: Int,
         hangupIntent: PendingIntent
     ): Notification {
-        val openCallIntent = createOpenActivityPendingIntent(
+        val openCallIntent = createOpenCallActivityPendingIntent(
             context = context,
-            requestCode = openCallRequestCode,
-            openCallUi = true
+            requestCode = openCallRequestCode
         )
         val callerPerson = Person.Builder()
             .setName(call.title)

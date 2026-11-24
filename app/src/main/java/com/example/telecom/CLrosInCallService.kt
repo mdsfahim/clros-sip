@@ -5,11 +5,12 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.os.Build
+import android.provider.Settings
 import android.telecom.Call
 import android.telecom.CallAudioState
 import android.telecom.InCallService
 import android.telecom.VideoProfile
-import com.example.MainActivity
+import com.example.CallActivity
 import com.example.data.SecureSessionStore
 import com.example.sip.CallNetworkQuality
 import com.example.sip.CallNotificationBuilder
@@ -19,7 +20,6 @@ import com.example.sip.CallUiState
 import com.example.sip.CompletedRecordingEvent
 import com.example.sip.DtmfTonePlayer
 import com.example.sip.NetworkQualityTier
-import com.example.sip.SipForegroundService
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -81,7 +81,7 @@ class CLrosInCallService : InCallService() {
                 CallOverlayController.resetPopupDismissed()
                 SimCallBridge.setMinimized(false)
                 overlayController.dismiss()
-                launchMainActivity(openCallUi = true)
+                CallActivity.launch(this)
             },
             onSwipeUpDismiss = {
                 // Popup hidden; ongoing/incoming system notification remains active in the shade
@@ -115,7 +115,7 @@ class CLrosInCallService : InCallService() {
         SimCallBridge.onCallAdded(call, startMinimized = startMinimized)
 
         if (!startMinimized) {
-            launchMainActivity(openCallUi = true)
+            CallActivity.launch(this)
         }
     }
 
@@ -164,7 +164,8 @@ class CLrosInCallService : InCallService() {
         }
 
         val lockedOrOff = CallNotificationBuilder.isDeviceLockedOrScreenOff(this)
-        val showOverlay = overlayOptIn && !popupDismissed && call.isMinimized && !lockedOrOff
+        val systemOverlayGranted = Settings.canDrawOverlays(this)
+        val showOverlay = systemOverlayGranted && overlayOptIn && !popupDismissed && call.isMinimized && !lockedOrOff
         val overlayActive = if (showOverlay) {
             overlayController.showOrUpdate(call, userOptedIn = true)
         } else {
@@ -237,16 +238,6 @@ class CLrosInCallService : InCallService() {
             intent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
-    }
-
-    private fun launchMainActivity(openCallUi: Boolean) {
-        val launchIntent = Intent(this, MainActivity::class.java).apply {
-            flags = Intent.FLAG_ACTIVITY_NEW_TASK or
-                Intent.FLAG_ACTIVITY_SINGLE_TOP or
-                Intent.FLAG_ACTIVITY_CLEAR_TOP
-            putExtra(SipForegroundService.EXTRA_OPEN_CALL_UI, openCallUi)
-        }
-        runCatching { startActivity(launchIntent) }
     }
 
     private fun cancelSimCallNotification() {

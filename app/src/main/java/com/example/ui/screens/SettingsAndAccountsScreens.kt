@@ -5,6 +5,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -79,6 +80,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
@@ -284,11 +286,14 @@ fun SettingsScreen(
 
                 // 3. Floating Call Overlay (Explicit Opt-In Draw Over Other Apps)
                 val overlayActive = hasOverlayPermission && isFloatingOverlayEnabled
+                val overlayStatusSubtitle = when {
+                    !hasOverlayPermission -> "System permission off • Using system call notifications"
+                    overlayActive -> "Enabled • Top black call popup active (swipe up to hide)"
+                    else -> "Disabled • Using system call notifications"
+                }
                 Surface(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(22.dp))
-                        .clickable { onToggleFloatingOverlay(!overlayActive) }
                         .testTag("settings_overlay_row"),
                     shape = RoundedCornerShape(22.dp),
                     color = SurfaceWhite,
@@ -296,13 +301,17 @@ fun SettingsScreen(
                     border = BorderStroke(1.dp, SurfaceDivider.copy(alpha = 0.85f))
                 ) {
                     Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 14.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                        modifier = Modifier.fillMaxWidth()
                     ) {
                         Row(
-                            modifier = Modifier.fillMaxWidth(),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .toggleable(
+                                    value = overlayActive,
+                                    role = Role.Switch,
+                                    onValueChange = { desired -> onToggleFloatingOverlay(desired) }
+                                )
+                                .padding(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 10.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Box(
@@ -331,9 +340,9 @@ fun SettingsScreen(
                                 )
                                 Spacer(modifier = Modifier.height(2.dp))
                                 Text(
-                                    text = stringResource(R.string.settings_overlay_desc),
+                                    text = overlayStatusSubtitle,
                                     style = MaterialTheme.typography.bodySmall,
-                                    color = InkSecondary,
+                                    color = if (!hasOverlayPermission) InkTertiary else InkSecondary,
                                     maxLines = 2,
                                     overflow = TextOverflow.Ellipsis
                                 )
@@ -341,7 +350,7 @@ fun SettingsScreen(
                             Spacer(modifier = Modifier.width(8.dp))
                             Switch(
                                 checked = overlayActive,
-                                onCheckedChange = { checked -> onToggleFloatingOverlay(checked) },
+                                onCheckedChange = null,
                                 modifier = Modifier.testTag("settings_overlay_switch"),
                                 colors = SwitchDefaults.colors(
                                     checkedThumbColor = Color.White,
@@ -353,7 +362,9 @@ fun SettingsScreen(
                         }
 
                         Row(
-                            modifier = Modifier.fillMaxWidth(),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(start = 16.dp, end = 16.dp, bottom = 12.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.SpaceBetween
                         ) {
@@ -363,19 +374,17 @@ fun SettingsScreen(
                                 color = InkTertiary,
                                 modifier = Modifier.weight(1f)
                             )
-                            if (hasOverlayPermission) {
-                                Text(
-                                    text = "System settings",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = BrandMintOnSoft,
-                                    modifier = Modifier
-                                        .clip(CircleShape)
-                                        .clickable(onClick = onOpenOverlaySettings)
-                                        .padding(horizontal = 8.dp, vertical = 4.dp)
-                                        .testTag("settings_overlay_system_link")
-                                )
-                            }
+                            Text(
+                                text = if (hasOverlayPermission) "System settings" else "Grant in Settings",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = BrandMintOnSoft,
+                                modifier = Modifier
+                                    .clip(CircleShape)
+                                    .clickable(onClick = onOpenOverlaySettings)
+                                    .padding(horizontal = 8.dp, vertical = 4.dp)
+                                    .testTag("settings_overlay_system_link")
+                            )
                         }
                     }
                 }

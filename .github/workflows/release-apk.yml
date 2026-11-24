@@ -2,6 +2,8 @@ name: Release Android APK
 
 on:
   push:
+    branches:
+      - main
     tags:
       - "v*"
   workflow_dispatch:
@@ -35,10 +37,11 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
-      - name: Checkout repository with full history
+      - name: Checkout repository with full history and tags
         uses: actions/checkout@v4
         with:
           fetch-depth: 0
+          fetch-tags: true
 
       - name: Resolve release version and tag
         id: version
@@ -81,10 +84,41 @@ jobs:
         with:
           gradle-version: "9.3.1"
 
-      - name: Accept Android SDK licenses
+      - name: Provision Android SDK 36.1 & accept licenses
         run: |
-          if [ -n "${ANDROID_HOME:-}" ] && [ -x "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" ]; then
-            yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null 2>&1 || true
+          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          echo "ANDROID_HOME=${SDK_ROOT}" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=${SDK_ROOT}" >> "$GITHUB_ENV"
+
+          SDKMANAGER=""
+          for candidate in \
+            "${SDK_ROOT}/cmdline-tools/latest/bin/sdkmanager" \
+            "${SDK_ROOT}/cmdline-tools/bin/sdkmanager" \
+            $(ls -1 "${SDK_ROOT}"/cmdline-tools/*/bin/sdkmanager 2>/dev/null || true)
+          do
+            if [ -x "$candidate" ]; then
+              SDKMANAGER="$candidate"
+              break
+            fi
+          done
+
+          if [ -n "$SDKMANAGER" ]; then
+            echo "Using sdkmanager at: $SDKMANAGER"
+            set +o pipefail
+            yes | "$SDKMANAGER" --sdk_root="$SDK_ROOT" --licenses > /dev/null 2>&1 || true
+            set -o pipefail
+
+            "$SDKMANAGER" --sdk_root="$SDK_ROOT" "platform-tools" "build-tools;36.0.0" || true
+            "$SDKMANAGER" --sdk_root="$SDK_ROOT" "platforms;android-36.1" || \
+              "$SDKMANAGER" --sdk_root="$SDK_ROOT" "platforms;android-36" || true
+          else
+            echo "::warning::sdkmanager not found under ${SDK_ROOT}; relying on pre-installed Android SDK and Gradle auto-download."
+          fi
+
+      - name: Ensure secrets defaults file exists
+        run: |
+          if [ ! -f ".env.example" ]; then
+            touch .env.example
           fi
 
       - name: Prepare release signing keystore
@@ -124,7 +158,7 @@ jobs:
           fi
 
       - name: Build Release APK
-        run: gradle :app:assembleRelease --stacktrace
+        run: gradle :app:assembleRelease --no-daemon --no-configuration-cache --stacktrace
 
       - name: Package versioned APK and SHA-256 checksum
         id: package
@@ -132,6 +166,9 @@ jobs:
           APP_VERSION: ${{ steps.version.outputs.app_version }}
         run: |
           mkdir -p release-assets
+          echo "Listing app/build/outputs/apk/release:"
+          ls -la app/build/outputs/apk/release || true
+
           APK_SOURCE="$(find app/build/outputs/apk/release -maxdepth 2 -type f -name '*.apk' ! -name '*-unsigned.apk' | head -n 1)"
           if [ -z "$APK_SOURCE" ]; then
             APK_SOURCE="$(find app/build/outputs/apk/release -maxdepth 2 -type f -name '*.apk' | head -n 1)"
@@ -152,6 +189,7 @@ jobs:
           APK_SHA256="$(awk '{print $1}' "release-assets/${APK_NAME}.sha256")"
           APK_SIZE_MB="$(awk -v bytes="$(stat -c%s "release-assets/${APK_NAME}")" 'BEGIN { printf "%.2f MB", bytes / 1048576 }')"
 
+          echo "Packaged ${APK_NAME} (${APK_SIZE_MB}) SHA-256: ${APK_SHA256}"
           echo "apk_name=${APK_NAME}" >> "$GITHUB_OUTPUT"
           echo "apk_path=release-assets/${APK_NAME}" >> "$GITHUB_OUTPUT"
           echo "sha_path=release-assets/${APK_NAME}.sha256" >> "$GITHUB_OUTPUT"
@@ -248,6 +286,7 @@ jobs:
       - name: Publish or Update GitHub Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO_SLUG: ${{ github.repository }}
           RELEASE_TAG: ${{ steps.version.outputs.release_tag }}
           APP_VERSION: ${{ steps.version.outputs.app_version }}
           APK_PATH: ${{ steps.package.outputs.apk_path }}
@@ -258,12 +297,15 @@ jobs:
           RELEASE_TITLE="CLros Sip v${APP_VERSION}"
           NOTES_FILE="release-assets/RELEASE_NOTES.md"
 
-          if gh release view "$RELEASE_TAG" > /dev/null 2>&1; then
+          if gh release view "$RELEASE_TAG" --repo "$REPO_SLUG" > /dev/null 2>&1; then
             echo "Release ${RELEASE_TAG} already exists — updating release notes and APK assets."
             gh release edit "$RELEASE_TAG" \
+              --repo "$REPO_SLUG" \
               --title "$RELEASE_TITLE" \
               --notes-file "$NOTES_FILE"
-            gh release upload "$RELEASE_TAG" "$APK_PATH" "$SHA_PATH" --clobber
+            gh release upload "$RELEASE_TAG" "$APK_PATH" "$SHA_PATH" \
+              --repo "$REPO_SLUG" \
+              --clobber
           else
             EXTRA_ARGS=()
             if [ "$IS_PRERELEASE" = "true" ]; then
@@ -272,6 +314,7 @@ jobs:
             gh release create "$RELEASE_TAG" \
               "$APK_PATH" \
               "$SHA_PATH" \
+              --repo "$REPO_SLUG" \
               --target "$TARGET_SHA" \
               --title "$RELEASE_TITLE" \
               --notes-file "$NOTES_FILE" \

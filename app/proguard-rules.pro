@@ -1,10 +1,12 @@
-# Keep line numbers and source file names for readable crash stack traces
+# Keep transparent class/method/source names while still shrinking unused code & resources
+# (prevents trojan/packer false-positive heuristics on sideloaded dialer APKs)
+-dontobfuscate
 -keepattributes SourceFile,LineNumberTable
--renamesourcefileattribute SourceFile
 
 # Android app entry points and system-bound services
 -keep class com.example.CLrosSipApplication { *; }
 -keep class com.example.MainActivity { *; }
+-keep class com.example.CallActivity { *; }
 -keep class com.example.telecom.CLrosInCallService { *; }
 -keep class com.example.telecom.SimCallActionReceiver { *; }
 -keep class com.example.sip.SipForegroundService { *; }

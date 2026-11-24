@@ -10,6 +10,7 @@ import android.os.Handler
 import android.os.Looper
 import android.os.PowerManager
 import android.util.Log
+import com.example.CallActivity
 import com.example.data.SecureSessionStore
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -197,6 +198,9 @@ class SipManager private constructor(context: Context) {
                         networkQuality = initialNetworkQuality()
                     )
                     SipForegroundService.start(appContext)
+                    if (openFullScreenImmediately) {
+                        CallActivity.launch(appContext)
+                    }
                 }
 
                 Call.State.OutgoingInit, Call.State.OutgoingProgress -> {
@@ -765,6 +769,7 @@ class SipManager private constructor(context: Context) {
                 networkQuality = initialNetworkQuality()
             )
             SipForegroundService.start(appContext)
+            CallActivity.launch(appContext)
         }
     }
 

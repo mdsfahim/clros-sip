@@ -13,11 +13,12 @@ import android.media.RingtoneManager
 import android.os.Build
 import android.os.IBinder
 import android.os.PowerManager
+import android.provider.Settings
 import android.util.Log
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
-import com.example.MainActivity
+import com.example.CallActivity
 import com.example.R
 import com.example.data.SecureSessionStore
 import kotlinx.coroutines.CoroutineScope
@@ -73,7 +74,7 @@ class SipForegroundService : Service() {
                 CallOverlayController.resetPopupDismissed()
                 sipManager.setMinimized(false)
                 overlayController.dismiss()
-                launchMainActivity(openCallUi = true)
+                CallActivity.launch(this)
             },
             onSwipeUpDismiss = {
                 // Popup hidden; call remains active in the system notification shade
@@ -162,8 +163,9 @@ class SipForegroundService : Service() {
     ) {
         val lockedOrOff = CallNotificationBuilder.isDeviceLockedOrScreenOff(this)
 
-        // 1. Fixed top black floating call popup ONLY when user opted in, not swiped up, and call is active & minimized
-        val showOverlay = overlayOptIn && !popupDismissed && call.isActive && call.isMinimized && !lockedOrOff
+        // 1. Fixed top black floating call popup ONLY when system permission granted, user opted in, not swiped up, and call is active & minimized
+        val systemOverlayGranted = Settings.canDrawOverlays(this)
+        val showOverlay = systemOverlayGranted && overlayOptIn && !popupDismissed && call.isActive && call.isMinimized && !lockedOrOff
         val overlayActive = if (showOverlay) {
             overlayController.showOrUpdate(call, userOptedIn = true)
         } else {
@@ -339,16 +341,6 @@ class SipForegroundService : Service() {
             intent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
-    }
-
-    private fun launchMainActivity(openCallUi: Boolean) {
-        val intent = Intent(this, MainActivity::class.java).apply {
-            flags = Intent.FLAG_ACTIVITY_NEW_TASK or
-                Intent.FLAG_ACTIVITY_SINGLE_TOP or
-                Intent.FLAG_ACTIVITY_CLEAR_TOP
-            putExtra(EXTRA_OPEN_CALL_UI, openCallUi)
-        }
-        runCatching { startActivity(intent) }
     }
 
     private fun acquireWakeLock(timeoutMs: Long) {

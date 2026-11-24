@@ -1,0 +1,260 @@
+package com.example
+
+import android.Manifest
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.media.AudioManager
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
+import com.example.sip.CallOverlayController
+import com.example.sip.CallPhase
+import com.example.sip.CallUiState
+import com.example.sip.SipManager
+import com.example.telecom.SimCallBridge
+import com.example.ui.screens.ActiveCallScreen
+import com.example.ui.screens.IncomingCallScreen
+import com.example.ui.theme.CLrosSipTheme
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.merge
+
+private enum class PendingCallScreenMicAction {
+    ANSWER_SIP,
+    TOGGLE_RECORDING
+}
+
+/**
+ * Isolated full-screen call activity (`exported="false"`, `taskAffinity=""`, `singleInstance`,
+ * `excludeFromRecents="true"`).
+ *
+ * Launching this activity from a call notification, floating call popup, or lock-screen full-screen
+ * intent opens ONLY the Incoming/Active Call UI without pulling [MainActivity] to the foreground.
+ * Pressing Back or tapping Minimize sets the call minimized (showing the ongoing call notification
+ * or floating popup) and calls [finish], returning the user straight to their previous app or Home screen.
+ */
+class CallActivity : ComponentActivity() {
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        setShowWhenLocked(true)
+        setTurnScreenOn(true)
+        enableEdgeToEdge(
+            statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
+            navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
+        )
+
+        expandActiveCallState()
+
+        val sipManager = SipManager.getInstance(applicationContext)
+        setContent {
+            CLrosSipTheme {
+                StandaloneCallScreenHost(
+                    sipManager = sipManager,
+                    onMinimizeAndFinish = { isSimCall ->
+                        if (isSimCall) {
+                            SimCallBridge.setMinimized(true)
+                        } else {
+                            sipManager.setMinimized(true)
+                        }
+                        finish()
+                    },
+                    onCallEnded = {
+                        finishAndRemoveTask()
+                    },
+                    onUpdateAudioStream = { isActive ->
+                        volumeControlStream = if (isActive) {
+                            AudioManager.STREAM_VOICE_CALL
+                        } else {
+                            AudioManager.USE_DEFAULT_STREAM_TYPE
+                        }
+                    }
+                )
+            }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        expandActiveCallState()
+    }
+
+    private fun expandActiveCallState() {
+        CallOverlayController.resetPopupDismissed()
+        SipManager.getInstance(applicationContext).setMinimized(false)
+        SimCallBridge.setMinimized(false)
+    }
+
+    companion object {
+        fun createIntent(context: Context): Intent {
+            return Intent(context, CallActivity::class.java).apply {
+                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP
+            }
+        }
+
+        fun launch(context: Context) {
+            runCatching { context.startActivity(createIntent(context)) }
+        }
+    }
+}
+
+@Composable
+private fun StandaloneCallScreenHost(
+    sipManager: SipManager,
+    onMinimizeAndFinish: (isSimCall: Boolean) -> Unit,
+    onCallEnded: () -> Unit,
+    onUpdateAudioStream: (Boolean) -> Unit
+) {
+    val context = LocalContext.current
+    val snackbarHostState = remember { SnackbarHostState() }
+    var pendingMicAction by remember { mutableStateOf<PendingCallScreenMicAction?>(null) }
+
+    val initialCall = remember {
+        val sim = SimCallBridge.callState.value
+        if (sim.isActive) sim else sipManager.callState.value
+    }
+    val combinedCallFlow = remember(sipManager) {
+        combine(sipManager.callState, SimCallBridge.callState) { sipCall, simCall ->
+            if (simCall.isActive) simCall else sipCall
+        }
+    }
+    val callState by combinedCallFlow.collectAsState(initial = initialCall)
+
+    LaunchedEffect(callState.isActive) {
+        onUpdateAudioStream(callState.isActive)
+        if (!callState.isActive) {
+            onCallEnded()
+        }
+    }
+
+    LaunchedEffect(sipManager) {
+        merge(sipManager.feedbackMessages, SimCallBridge.feedbackMessages).collect { msg ->
+            snackbarHostState.showSnackbar(msg)
+        }
+    }
+
+    val micPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        val action = pendingMicAction
+        pendingMicAction = null
+        if (!granted) {
+            return@rememberLauncherForActivityResult
+        }
+        when (action) {
+            PendingCallScreenMicAction.ANSWER_SIP -> sipManager.answerCall()
+            PendingCallScreenMicAction.TOGGLE_RECORDING -> {
+                if (callState.isSimCall) SimCallBridge.toggleRecording() else sipManager.toggleRecording()
+            }
+            null -> Unit
+        }
+    }
+
+    fun runWithMicPermission(action: PendingCallScreenMicAction) {
+        val granted = ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.RECORD_AUDIO
+        ) == PackageManager.PERMISSION_GRANTED
+        if (granted) {
+            when (action) {
+                PendingCallScreenMicAction.ANSWER_SIP -> sipManager.answerCall()
+                PendingCallScreenMicAction.TOGGLE_RECORDING -> {
+                    if (callState.isSimCall) SimCallBridge.toggleRecording() else sipManager.toggleRecording()
+                }
+            }
+        } else {
+            pendingMicAction = action
+            micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+        }
+    }
+
+    // Pressing Back ALWAYS minimizes the call and returns straight to the previous app / Home screen
+    BackHandler(enabled = callState.isActive) {
+        onMinimizeAndFinish(callState.isSimCall)
+    }
+
+    if (!callState.isActive) return
+
+    Box(modifier = Modifier.fillMaxSize()) {
+        if (callState.phase == CallPhase.INCOMING_RINGING) {
+            IncomingCallScreen(
+                state = callState,
+                onSwipeReceive = {
+                    if (callState.isSimCall) {
+                        SimCallBridge.answer()
+                    } else {
+                        runWithMicPermission(PendingCallScreenMicAction.ANSWER_SIP)
+                    }
+                },
+                onSwipeDecline = {
+                    if (callState.isSimCall) SimCallBridge.hangup() else sipManager.hangup()
+                }
+            )
+        } else {
+            ActiveCallScreen(
+                state = callState,
+                onToggleMute = {
+                    if (callState.isSimCall) SimCallBridge.toggleMute() else sipManager.toggleMute()
+                },
+                onToggleHold = {
+                    if (callState.isSimCall) SimCallBridge.toggleHold() else sipManager.toggleHold()
+                },
+                onToggleSpeaker = {
+                    if (callState.isSimCall) SimCallBridge.toggleSpeaker() else sipManager.toggleSpeaker()
+                },
+                onToggleKeypad = {
+                    if (callState.isSimCall) SimCallBridge.toggleKeypad() else sipManager.toggleInCallKeypad()
+                },
+                onToggleRecording = {
+                    runWithMicPermission(PendingCallScreenMicAction.TOGGLE_RECORDING)
+                },
+                onSendDtmf = { digit ->
+                    if (callState.isSimCall) SimCallBridge.sendDtmf(digit) else sipManager.sendDtmf(digit)
+                },
+                onMinimize = { onMinimizeAndFinish(callState.isSimCall) },
+                onAnswer = {
+                    if (callState.isSimCall) {
+                        SimCallBridge.answer()
+                    } else {
+                        runWithMicPermission(PendingCallScreenMicAction.ANSWER_SIP)
+                    }
+                },
+                onHangup = {
+                    if (callState.isSimCall) SimCallBridge.hangup() else sipManager.hangup()
+                }
+            )
+        }
+
+        SnackbarHost(
+            hostState = snackbarHostState,
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .navigationBarsPadding()
+                .padding(bottom = 12.dp)
+        )
+    }
+}

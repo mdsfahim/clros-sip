@@ -151,15 +151,16 @@ class SecureSessionStore(context: Context) {
     }
 
     /**
-     * Explicit opt-in preference for the floating call pill overlay.
-     * Defaults to false on fresh installs (when system overlay permission is not granted)
-     * and preserves true for existing users who already opted in via Android Settings.
+     * Explicit opt-in preference for the floating call popup overlay.
+     * Strictly requires [Settings.canDrawOverlays] to be granted right now — can NEVER return
+     * `true` when Android system permission is off or revoked.
      */
     fun isFloatingOverlayEnabled(): Boolean {
+        if (!Settings.canDrawOverlays(appContext)) return false
         return if (prefs.contains(KEY_FLOATING_OVERLAY_ENABLED)) {
             prefs.getBoolean(KEY_FLOATING_OVERLAY_ENABLED, false)
         } else {
-            Settings.canDrawOverlays(appContext)
+            true
         }
     }
 

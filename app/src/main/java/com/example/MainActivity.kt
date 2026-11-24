@@ -1,14 +1,15 @@
 package com.example
 
 import android.Manifest
-import android.app.Activity
+import android.app.AppOpsManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
-import android.media.AudioManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.provider.Settings
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
@@ -21,9 +22,7 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
-import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutHorizontally
-import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.navigationBarsPadding
@@ -36,6 +35,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -50,17 +50,13 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.data.DialerRepository
 import com.example.sip.AppCallingMode
-import com.example.sip.CallOverlayController
-import com.example.sip.CallPhase
 import com.example.sip.SipForegroundService
 import com.example.sip.SipManager
-import com.example.telecom.SimCallBridge
 import com.example.telecom.TelecomHelper
 import com.example.telecom.TelecomSimInfo
 import com.example.ui.DialerTab
 import com.example.ui.DialerViewModel
 import com.example.ui.screens.AccountPickerBottomSheet
-import com.example.ui.screens.ActiveCallScreen
 import com.example.ui.screens.AddContactDialog
 import com.example.ui.screens.CallDetailsScreen
 import com.example.ui.screens.CallRecordingScreen
@@ -70,14 +66,16 @@ import com.example.ui.screens.ContactDetailsScreen
 import com.example.ui.screens.DeleteContactConfirmDialog
 import com.example.ui.screens.DialerMainScreen
 import com.example.ui.screens.EditContactDialog
-import com.example.ui.screens.IncomingCallScreen
 import com.example.ui.screens.LoginScreen
 import com.example.ui.screens.OverlayPermissionDialog
 import com.example.ui.screens.SettingsScreen
 import com.example.ui.screens.SipAccountDialDialog
 import com.example.ui.theme.CLrosSipTheme
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
 
@@ -120,9 +118,8 @@ class MainActivity : ComponentActivity() {
     private fun handleLaunchIntent(intent: Intent?) {
         if (intent == null) return
         if (intent.getBooleanExtra(SipForegroundService.EXTRA_OPEN_CALL_UI, false)) {
-            CallOverlayController.resetPopupDismissed()
-            SipManager.getInstance(applicationContext).setMinimized(false)
-            SimCallBridge.setMinimized(false)
+            CallActivity.launch(this)
+            return
         }
         val action = intent.action
         if (action == Intent.ACTION_DIAL || action == Intent.ACTION_VIEW) {
@@ -156,8 +153,6 @@ private sealed interface PendingCallAction {
     data class DialpadSimCall(val simInfo: TelecomSimInfo?) : PendingCallAction
     data class PickerSipConfirm(val accountIndex: Int) : PendingCallAction
     data class PickerSimConfirm(val simInfo: TelecomSimInfo) : PendingCallAction
-    data object AnswerIncoming : PendingCallAction
-    data object ToggleCallRecording : PendingCallAction
 }
 
 @Composable
@@ -167,8 +162,8 @@ private fun CLrosSipApp(
     viewModel: DialerViewModel = viewModel()
 ) {
     val context = LocalContext.current
-    val activity = context as? Activity
     val lifecycleOwner = LocalLifecycleOwner.current
+    val coroutineScope = rememberCoroutineScope()
 
     val loginState by viewModel.loginState.collectAsStateWithLifecycle()
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
@@ -176,7 +171,6 @@ private fun CLrosSipApp(
     val configuredAccounts by viewModel.configuredAccounts.collectAsStateWithLifecycle()
     val accountStates by viewModel.accountStates.collectAsStateWithLifecycle()
     val activeSims by viewModel.activeSims.collectAsStateWithLifecycle()
-    val callState by viewModel.callState.collectAsStateWithLifecycle()
     val callLogs by viewModel.callLogs.collectAsStateWithLifecycle()
     val contacts by viewModel.contacts.collectAsStateWithLifecycle()
     val recordings by viewModel.recordings.collectAsStateWithLifecycle()
@@ -185,7 +179,48 @@ private fun CLrosSipApp(
     val snackbarHostState = remember { SnackbarHostState() }
     var pendingCallAction by remember { mutableStateOf<PendingCallAction?>(null) }
     var openDialpadAfterRolePrompt by remember { mutableStateOf(true) }
-    var hasOverlayPermission by remember { mutableStateOf(Settings.canDrawOverlays(context)) }
+    var overlayPollJob by remember { mutableStateOf<Job?>(null) }
+
+    // Bounded multi-step re-check covering Android 10-15 / OPPO ColorOS AppOps propagation delay
+    fun scheduleOverlayPermissionSync(finalizePendingAfterWindow: Boolean) {
+        overlayPollJob?.cancel()
+        overlayPollJob = coroutineScope.launch {
+            viewModel.syncOverlayPermission(clearPendingIfDenied = false)
+            if (Settings.canDrawOverlays(context)) return@launch
+
+            delay(250L)
+            viewModel.syncOverlayPermission(clearPendingIfDenied = false)
+            if (Settings.canDrawOverlays(context)) return@launch
+
+            delay(400L)
+            viewModel.syncOverlayPermission(clearPendingIfDenied = false)
+            if (Settings.canDrawOverlays(context)) return@launch
+
+            delay(700L)
+            viewModel.syncOverlayPermission(clearPendingIfDenied = finalizePendingAfterWindow)
+        }
+    }
+
+    // Dedicated ActivityResult launcher for Draw Over Other Apps system Settings
+    val overlaySettingsLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult()
+    ) {
+        scheduleOverlayPermissionSync(finalizePendingAfterWindow = true)
+    }
+
+    fun launchOverlayPermissionSettings() {
+        val intent = Intent(
+            Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+            Uri.parse("package:${context.packageName}")
+        )
+        runCatching {
+            overlaySettingsLauncher.launch(intent)
+        }.onFailure {
+            runCatching {
+                context.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            }
+        }
+    }
 
     // Consume external ACTION_DIAL / tel: intents cleanly
     LaunchedEffect(pendingDialIntentNumber) {
@@ -195,31 +230,44 @@ private fun CLrosSipApp(
         }
     }
 
+    // Real-time AppOps listener for instant SYSTEM_ALERT_WINDOW grant/revoke detection on ColorOS & Android
+    DisposableEffect(context) {
+        val appOps = context.getSystemService(Context.APP_OPS_SERVICE) as? AppOpsManager
+        val mainHandler = Handler(Looper.getMainLooper())
+        val opListener = AppOpsManager.OnOpChangedListener { op, packageName ->
+            if (op == AppOpsManager.OPSTR_SYSTEM_ALERT_WINDOW &&
+                (packageName == null || packageName == context.packageName)
+            ) {
+                mainHandler.post {
+                    viewModel.syncOverlayPermission(clearPendingIfDenied = false)
+                }
+            }
+        }
+        runCatching {
+            appOps?.startWatchingMode(
+                AppOpsManager.OPSTR_SYSTEM_ALERT_WINDOW,
+                context.packageName,
+                opListener
+            )
+        }
+        onDispose {
+            runCatching { appOps?.stopWatchingMode(opListener) }
+        }
+    }
+
     // Refresh overlay permission, default dialer role, active SIMs, call logs, and contacts on resume
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
-                val granted = Settings.canDrawOverlays(context)
-                hasOverlayPermission = granted
-                viewModel.onOverlayPermissionRefreshed(granted)
+                scheduleOverlayPermissionSync(finalizePendingAfterWindow = true)
                 viewModel.refreshTelecomEnvironment()
                 viewModel.refreshDeviceContacts()
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
-        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
-    }
-
-    // Bind hardware volume keys to STREAM_VOICE_CALL when a call (SIM or SIP) is active
-    LaunchedEffect(callState.isActive) {
-        activity?.let { act ->
-            act.volumeControlStream = if (callState.isActive) {
-                AudioManager.STREAM_VOICE_CALL
-            } else {
-                AudioManager.USE_DEFAULT_STREAM_TYPE
-            }
-            act.setShowWhenLocked(callState.isActive)
-            act.setTurnScreenOn(callState.isActive)
+        onDispose {
+            overlayPollJob?.cancel()
+            lifecycleOwner.lifecycle.removeObserver(observer)
         }
     }
 
@@ -232,6 +280,9 @@ private fun CLrosSipApp(
 
         viewModel.refreshTelecomEnvironment()
         viewModel.refreshDeviceContacts()
+
+        // Show first-open Floating Call Overlay prompt cleanly AFTER runtime permission modals close
+        viewModel.showQueuedFirstOpenOverlayPromptIfReady()
 
         val micGranted = results[Manifest.permission.RECORD_AUDIO] == true ||
             ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) ==
@@ -265,20 +316,6 @@ private fun CLrosSipApp(
             is PendingCallAction.PickerSimConfirm -> {
                 viewModel.confirmSimPickerSelection(action.simInfo)
             }
-            PendingCallAction.AnswerIncoming -> {
-                if (callState.isSimCall || micGranted) {
-                    viewModel.answerActiveCall()
-                } else {
-                    viewModel.notifyMessage("Microphone permission is required for call audio")
-                }
-            }
-            PendingCallAction.ToggleCallRecording -> {
-                if (micGranted) {
-                    viewModel.toggleActiveCallRecording()
-                } else {
-                    viewModel.notifyMessage("Microphone permission is required for call recording")
-                }
-            }
             null -> Unit
         }
     }
@@ -301,6 +338,8 @@ private fun CLrosSipApp(
         }
         if (missing.isNotEmpty()) {
             runtimePermissionLauncher.launch(missing.toTypedArray())
+        } else {
+            viewModel.showQueuedFirstOpenOverlayPromptIfReady()
         }
     }
 
@@ -344,8 +383,6 @@ private fun CLrosSipApp(
                 is PendingCallAction.SmartCall -> viewModel.initiateSmartCall(action.number, action.displayName)
                 is PendingCallAction.DialpadSipCall -> viewModel.placeCallFromDialpad(action.accountIndex)
                 is PendingCallAction.PickerSipConfirm -> viewModel.confirmAccountPickerSelection(action.accountIndex)
-                PendingCallAction.AnswerIncoming -> viewModel.answerActiveCall()
-                PendingCallAction.ToggleCallRecording -> viewModel.toggleActiveCallRecording()
                 else -> Unit
             }
         } else {
@@ -388,7 +425,7 @@ private fun CLrosSipApp(
         }
     }
 
-    // Request VoIP permissions cleanly when user signs in under ONLY_SIP mode
+    // Request VoIP permissions cleanly when user enters ONLY_SIP mode
     LaunchedEffect(uiState.isLoggedIn, uiState.callingMode) {
         if (uiState.isLoggedIn && uiState.callingMode == AppCallingMode.ONLY_SIP) {
             requestTelecomAndVoipPermissions(includeTelecom = false)
@@ -414,13 +451,9 @@ private fun CLrosSipApp(
         }
     }
 
-    // Handle system Back gestures cleanly for ActiveCallScreen & Dialpad
-    BackHandler(enabled = callState.isActive && !callState.isMinimized) {
-        viewModel.setActiveCallMinimized(true)
-    }
+    // Handle system Back gestures cleanly for Dialpad
     BackHandler(
         enabled = uiState.isDialpadOpen &&
-            !callState.isActive &&
             !uiState.showSettingsScreen &&
             !uiState.showCallingAccountsScreen &&
             !uiState.showCallRecordingScreen &&
@@ -467,6 +500,7 @@ private fun CLrosSipApp(
                             }
                             AppCallingMode.ONLY_SIP -> {
                                 viewModel.activateOnlySipMode()
+                                requestTelecomAndVoipPermissions(includeTelecom = false)
                             }
                             AppCallingMode.UNSET -> Unit
                         }
@@ -613,7 +647,7 @@ private fun CLrosSipApp(
                         configuredAccountCount = configuredAccounts.size,
                         autoRecordEnabled = uiState.autoRecordCalls,
                         recordingsCount = recordings.size,
-                        hasOverlayPermission = hasOverlayPermission,
+                        hasOverlayPermission = uiState.hasOverlayPermission,
                         isFloatingOverlayEnabled = uiState.isFloatingOverlayEnabled,
                         onBack = viewModel::closeSettingsScreen,
                         onSelectCallingMode = { newMode ->
@@ -633,7 +667,12 @@ private fun CLrosSipApp(
                         onOpenCallingAccounts = { viewModel.openCallingAccountsScreen(fromSettings = true) },
                         onOpenCallRecording = viewModel::openCallRecordingScreen,
                         onToggleFloatingOverlay = viewModel::toggleFloatingOverlay,
-                        onOpenOverlaySettings = { openOverlayPermissionSettings(context) },
+                        onOpenOverlaySettings = {
+                            if (!uiState.hasOverlayPermission) {
+                                viewModel.markOverlayPromptVisited()
+                            }
+                            launchOverlayPermissionSettings()
+                        },
                         onSpamShieldClick = {
                             viewModel.notifyMessage("Spam & Caller ID Shield is coming soon")
                         }
@@ -678,50 +717,6 @@ private fun CLrosSipApp(
             }
         }
 
-        // Full-Screen Call Presentation (Unified for both SIM and SIP calls):
-        // - INCOMING_RINGING -> Light swipe-up IncomingCallScreen
-        // - OUTGOING / CONNECTED / ON_HOLD -> Plain Dark Slate ActiveCallScreen with subtle contact photo gradient
-        AnimatedVisibility(
-            visible = callState.isActive && !callState.isMinimized,
-            enter = slideInVertically(initialOffsetY = { it }) + fadeIn(),
-            exit = slideOutVertically(targetOffsetY = { it }) + fadeOut()
-        ) {
-            if (callState.phase == CallPhase.INCOMING_RINGING) {
-                IncomingCallScreen(
-                    state = callState,
-                    onSwipeReceive = {
-                        if (callState.isSimCall) {
-                            viewModel.answerActiveCall()
-                        } else {
-                            runWithSipMicPermission(PendingCallAction.AnswerIncoming)
-                        }
-                    },
-                    onSwipeDecline = viewModel::hangupActiveCall
-                )
-            } else {
-                ActiveCallScreen(
-                    state = callState,
-                    onToggleMute = viewModel::toggleActiveCallMute,
-                    onToggleHold = viewModel::toggleActiveCallHold,
-                    onToggleSpeaker = viewModel::toggleActiveCallSpeaker,
-                    onToggleKeypad = viewModel::toggleActiveCallKeypad,
-                    onToggleRecording = {
-                        runWithSipMicPermission(PendingCallAction.ToggleCallRecording)
-                    },
-                    onSendDtmf = viewModel::sendActiveCallDtmf,
-                    onMinimize = { viewModel.setActiveCallMinimized(true) },
-                    onAnswer = {
-                        if (callState.isSimCall) {
-                            viewModel.answerActiveCall()
-                        } else {
-                            runWithSipMicPermission(PendingCallAction.AnswerIncoming)
-                        }
-                    },
-                    onHangup = viewModel::hangupActiveCall
-                )
-            }
-        }
-
         // Account Picker: Centered 3-Account Dial Dialog (from dialpad SIP pill) or SIM+SIP Bottom Sheet
         uiState.pendingAccountPickerTarget?.let { target ->
             if (target.useCenteredDialog) {
@@ -751,12 +746,12 @@ private fun CLrosSipApp(
             }
         }
 
-        // Floating Call Overlay Permission Dialog (shown once after Calling Mode or when toggled ON in Settings)
-        if (uiState.showOverlayPermissionDialog && !hasOverlayPermission) {
+        // Floating Call Overlay Permission Dialog (single-shot after runtime permissions or from Settings toggle)
+        if (uiState.showOverlayPermissionDialog && !uiState.hasOverlayPermission) {
             OverlayPermissionDialog(
                 onEnableOverlay = {
                     viewModel.markOverlayPromptVisited()
-                    openOverlayPermissionSettings(context)
+                    launchOverlayPermissionSettings()
                 },
                 onDismiss = viewModel::dismissOverlayPermissionDialog
             )
@@ -797,14 +792,4 @@ private fun CLrosSipApp(
                 .padding(bottom = 12.dp)
         )
     }
-}
-
-private fun openOverlayPermissionSettings(context: Context) {
-    val intent = Intent(
-        Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
-        Uri.parse("package:${context.packageName}")
-    ).apply {
-        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-    }
-    runCatching { context.startActivity(intent) }
 }
