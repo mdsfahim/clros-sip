@@ -182,6 +182,7 @@ class SipManager private constructor(context: Context) {
                     val (slot, accLabel) = resolveIncomingAccountInfo(call)
                     val openFullScreenImmediately = isDeviceLockedOrScreenOff()
                     val photoUri = resolvedPhotoUriLookup?.invoke(remoteNum)
+                    CallOverlayController.resetPopupDismissed()
                     _callState.value = CallUiState(
                         phase = CallPhase.INCOMING_RINGING,
                         remoteNumber = remoteNum,
@@ -1086,6 +1087,9 @@ class SipManager private constructor(context: Context) {
     }
 
     fun setMinimized(minimized: Boolean) {
+        if (minimized) {
+            CallOverlayController.resetPopupDismissed()
+        }
         _callState.update {
             if (!it.isActive) it else it.copy(isMinimized = minimized)
         }

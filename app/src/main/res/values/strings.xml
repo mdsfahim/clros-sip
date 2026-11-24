@@ -105,7 +105,9 @@
     <string name="notification_channel_sip_name">CLros Sip Service</string>
     <string name="notification_channel_sip_desc">Keeps CLros Sip UDP registration active in the background.</string>
     <string name="notification_channel_incoming_name">Incoming Calls</string>
-    <string name="notification_channel_incoming_desc">High-priority ringtone alerts for incoming CLros Sip calls.</string>
+    <string name="notification_channel_incoming_desc">High-priority ringtone alerts and heads-up banners for incoming calls.</string>
+    <string name="notification_channel_incoming_shade_name">Incoming Calls (Popup Mode)</string>
+    <string name="notification_channel_incoming_shade_desc">Keeps incoming calls in the notification shade without duplicate banners when Floating Call Overlay is active.</string>
     <string name="notification_channel_ongoing_name">Active Calls</string>
-    <string name="notification_channel_ongoing_desc">Ongoing call timer and quick hang-up controls during active CLros Sip calls.</string>
+    <string name="notification_channel_ongoing_desc">Ongoing call timer and quick hang-up controls during active SIM and SIP calls.</string>
 </resources>

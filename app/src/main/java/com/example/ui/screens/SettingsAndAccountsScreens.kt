@@ -1664,7 +1664,7 @@ fun OverlayPermissionDialog(
         },
         text = {
             Text(
-                text = "When enabled, CLros Sip displays a compact call pill only while an active call is minimized. It stays below the status bar, ignores obscured touches, and can be switched off anytime in Settings.",
+                text = "Allow CLros Sip to display a fixed black call popup at the top when calls arrive or are minimized (swipe up to hide into the notification shade with no duplicate banner). If you keep it off, Android's standard call notification banner will be used instead.",
                 style = MaterialTheme.typography.bodyMedium,
                 color = InkSecondary
             )

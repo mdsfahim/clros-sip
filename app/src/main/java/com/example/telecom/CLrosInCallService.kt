@@ -1,5 +1,8 @@
 package com.example.telecom
 
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.content.Context
 import android.content.Intent
 import android.os.Build
 import android.telecom.Call
@@ -7,9 +10,13 @@ import android.telecom.CallAudioState
 import android.telecom.InCallService
 import android.telecom.VideoProfile
 import com.example.MainActivity
+import com.example.data.SecureSessionStore
 import com.example.sip.CallNetworkQuality
+import com.example.sip.CallNotificationBuilder
+import com.example.sip.CallOverlayController
 import com.example.sip.CallPhase
 import com.example.sip.CallUiState
+import com.example.sip.CompletedRecordingEvent
 import com.example.sip.DtmfTonePlayer
 import com.example.sip.NetworkQualityTier
 import com.example.sip.SipForegroundService
@@ -17,27 +24,77 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
 /**
- * Native Android [InCallService] required for CLros Sip to register and operate as the system
- * Default Phone Dialer (`RoleManager.ROLE_DIALER`). Bridges live SIM cellular calls into
- * [SimCallBridge] so CLros Sip renders them in the same Incoming and Active Call UI.
+ * Native Android [InCallService] required for CLros Sip to operate as the system Default Phone
+ * Dialer (`RoleManager.ROLE_DIALER`).
+ *
+ * Bridges live SIM cellular calls into [SimCallBridge] AND drives both system `CallStyle`
+ * notifications (high-priority banner when overlay is off, quiet shade when overlay is active,
+ * persistent ongoing call notification when active/minimized) and the fixed top floating popup
+ * via [CallOverlayController].
  */
 class CLrosInCallService : InCallService() {
 
+    private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private lateinit var notificationManager: NotificationManager
+    private lateinit var overlayController: CallOverlayController
+    private var lastNotificationKey: String? = null
+
     override fun onCreate() {
         super.onCreate()
+        SimCallBridge.init(applicationContext)
         SimCallBridge.attachService(this)
+
+        notificationManager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        CallNotificationBuilder.ensureChannels(this, notificationManager)
+
+        val sessionStore = SecureSessionStore(applicationContext)
+        SimCallBridge.setAutoRecordEnabled(sessionStore.isAutoRecordEnabled())
+        CallOverlayController.setRuntimeOptIn(sessionStore.isFloatingOverlayEnabled())
+
+        overlayController = CallOverlayController(
+            context = this,
+            onAnswer = {
+                // Keep minimized when answered from the floating popup so the user stays in their app
+                SimCallBridge.answer()
+            },
+            onDeclineOrHangup = {
+                SimCallBridge.hangup()
+            },
+            onToggleSpeaker = {
+                SimCallBridge.toggleSpeaker()
+            },
+            onExpandFullScreen = {
+                CallOverlayController.resetPopupDismissed()
+                SimCallBridge.setMinimized(false)
+                overlayController.dismiss()
+                launchMainActivity(openCallUi = true)
+            },
+            onSwipeUpDismiss = {
+                // Popup hidden; ongoing/incoming system notification remains active in the shade
+            }
+        )
+
+        observeSimCallPresentation()
     }
 
     override fun onDestroy() {
+        overlayController.dismiss()
+        cancelSimCallNotification()
+        serviceScope.cancel()
         SimCallBridge.detachService(this)
         super.onDestroy()
     }
@@ -45,14 +102,21 @@ class CLrosInCallService : InCallService() {
     override fun onCallAdded(call: Call) {
         super.onCallAdded(call)
         if (!TelecomHelper.isSimCallingEnabled(applicationContext)) return
-        SimCallBridge.onCallAdded(call)
-        val launchIntent = Intent(this, MainActivity::class.java).apply {
-            flags = Intent.FLAG_ACTIVITY_NEW_TASK or
-                Intent.FLAG_ACTIVITY_SINGLE_TOP or
-                Intent.FLAG_ACTIVITY_CLEAR_TOP
-            putExtra(SipForegroundService.EXTRA_OPEN_CALL_UI, true)
+
+        val initialState = readInitialCallState(call)
+        val isIncoming = initialState == Call.STATE_RINGING
+        val lockedOrOff = CallNotificationBuilder.isDeviceLockedOrScreenOff(applicationContext)
+
+        // Unlocked incoming calls stay minimized so either the fixed black popup (overlay ON)
+        // or Android's heads-up notification banner (overlay OFF) handles them without hijacking screen.
+        // Screen-off/locked incoming calls and outgoing calls open full screen immediately.
+        val startMinimized = isIncoming && !lockedOrOff
+        CallOverlayController.resetPopupDismissed()
+        SimCallBridge.onCallAdded(call, startMinimized = startMinimized)
+
+        if (!startMinimized) {
+            launchMainActivity(openCallUi = true)
         }
-        runCatching { startActivity(launchIntent) }
     }
 
     override fun onCallRemoved(call: Call) {
@@ -70,6 +134,142 @@ class CLrosInCallService : InCallService() {
             )
         }
     }
+
+    private fun observeSimCallPresentation() {
+        serviceScope.launch {
+            combine(
+                SimCallBridge.callState,
+                CallOverlayController.runtimeOptIn,
+                CallOverlayController.popupDismissed
+            ) { call, overlayOptIn, popupDismissed ->
+                Triple(call, overlayOptIn, popupDismissed)
+            }.collect { (call, overlayOptIn, popupDismissed) ->
+                updateOverlayAndNotification(call, overlayOptIn, popupDismissed)
+            }
+        }
+    }
+
+    private fun updateOverlayAndNotification(
+        call: CallUiState,
+        overlayOptIn: Boolean,
+        popupDismissed: Boolean
+    ) {
+        if (!call.isActive || !call.isSimCall) {
+            overlayController.dismiss()
+            if (lastNotificationKey != null) {
+                lastNotificationKey = null
+                cancelSimCallNotification()
+            }
+            return
+        }
+
+        val lockedOrOff = CallNotificationBuilder.isDeviceLockedOrScreenOff(this)
+        val showOverlay = overlayOptIn && !popupDismissed && call.isMinimized && !lockedOrOff
+        val overlayActive = if (showOverlay) {
+            overlayController.showOrUpdate(call, userOptedIn = true)
+        } else {
+            overlayController.dismiss()
+            false
+        }
+
+        when (call.phase) {
+            CallPhase.INCOMING_RINGING -> {
+                val useFullScreen = lockedOrOff && !call.isMinimized
+                // When the black popup is showing on an unlocked screen, post to the quiet shade
+                // channel so Android does NOT drop a duplicate heads-up banner over the popup.
+                val useBannerChannel = !overlayActive || lockedOrOff
+                val key = "SIM_IN|${call.remoteNumber}|${call.title}|$useBannerChannel|$useFullScreen"
+                if (key != lastNotificationKey) {
+                    lastNotificationKey = key
+                    val notification = CallNotificationBuilder.buildIncomingCallNotification(
+                        context = this,
+                        call = call,
+                        useBannerChannel = useBannerChannel,
+                        useFullScreenIntent = useFullScreen,
+                        openCallRequestCode = REQ_OPEN_SIM_INCOMING,
+                        answerIntent = createSimActionPendingIntent(
+                            REQ_SIM_ANSWER,
+                            SimCallActionReceiver.ACTION_SIM_ANSWER
+                        ),
+                        declineIntent = createSimActionPendingIntent(
+                            REQ_SIM_DECLINE,
+                            SimCallActionReceiver.ACTION_SIM_DECLINE
+                        )
+                    )
+                    runCatching { notificationManager.notify(SIM_CALL_NOTIFICATION_ID, notification) }
+                }
+            }
+
+            CallPhase.OUTGOING_CALLING, CallPhase.CONNECTED, CallPhase.ON_HOLD -> {
+                val key = "SIM_ON|${call.phase}|${call.remoteNumber}|${call.title}|${call.isMuted}|${call.isRecording}"
+                if (key != lastNotificationKey) {
+                    lastNotificationKey = key
+                    val notification = CallNotificationBuilder.buildOngoingCallNotification(
+                        context = this,
+                        call = call,
+                        openCallRequestCode = REQ_OPEN_SIM_ONGOING,
+                        hangupIntent = createSimActionPendingIntent(
+                            REQ_SIM_HANGUP,
+                            SimCallActionReceiver.ACTION_SIM_HANGUP
+                        )
+                    )
+                    runCatching { notificationManager.notify(SIM_CALL_NOTIFICATION_ID, notification) }
+                }
+            }
+
+            CallPhase.IDLE -> {
+                overlayController.dismiss()
+                if (lastNotificationKey != null) {
+                    lastNotificationKey = null
+                    cancelSimCallNotification()
+                }
+            }
+        }
+    }
+
+    private fun createSimActionPendingIntent(requestCode: Int, action: String): PendingIntent {
+        val intent = Intent(this, SimCallActionReceiver::class.java).apply {
+            this.action = action
+        }
+        return PendingIntent.getBroadcast(
+            this,
+            requestCode,
+            intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+    }
+
+    private fun launchMainActivity(openCallUi: Boolean) {
+        val launchIntent = Intent(this, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or
+                Intent.FLAG_ACTIVITY_SINGLE_TOP or
+                Intent.FLAG_ACTIVITY_CLEAR_TOP
+            putExtra(SipForegroundService.EXTRA_OPEN_CALL_UI, openCallUi)
+        }
+        runCatching { startActivity(launchIntent) }
+    }
+
+    private fun cancelSimCallNotification() {
+        runCatching { notificationManager.cancel(SIM_CALL_NOTIFICATION_ID) }
+    }
+
+    private fun readInitialCallState(call: Call): Int {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            call.details.state
+        } else {
+            @Suppress("DEPRECATION")
+            call.state
+        }
+    }
+
+    companion object {
+        private const val SIM_CALL_NOTIFICATION_ID = 4910
+        private const val REQ_OPEN_SIM_INCOMING = 301
+        private const val REQ_OPEN_SIM_ONGOING = 302
+        private const val REQ_SIM_ANSWER = 311
+        private const val REQ_SIM_DECLINE = 312
+        private const val REQ_SIM_HANGUP = 313
+    }
 }
 
 object SimCallBridge {
@@ -77,13 +277,23 @@ object SimCallBridge {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val dtmfPlayer = DtmfTonePlayer()
 
+    private var appContext: Context? = null
+    private var simRecorder: SimCallRecorder? = null
     private var serviceRef: CLrosInCallService? = null
     private var currentCall: Call? = null
     private var timerJob: Job? = null
     private var contactResolver: ((String) -> Pair<String?, String?>)? = null
+    private var autoRecordEnabled: Boolean = false
+    private var autoRecordTriggeredForCall: Boolean = false
 
     private val _callState = MutableStateFlow(CallUiState())
     val callState: StateFlow<CallUiState> = _callState.asStateFlow()
+
+    private val _completedRecordings = MutableSharedFlow<CompletedRecordingEvent>(extraBufferCapacity = 8)
+    val completedRecordings: SharedFlow<CompletedRecordingEvent> = _completedRecordings.asSharedFlow()
+
+    private val _feedbackMessages = MutableSharedFlow<String>(extraBufferCapacity = 8)
+    val feedbackMessages: SharedFlow<String> = _feedbackMessages.asSharedFlow()
 
     private val callCallback = object : Call.Callback() {
         override fun onStateChanged(call: Call, state: Int) {
@@ -95,12 +305,25 @@ object SimCallBridge {
         }
     }
 
+    fun init(context: Context) {
+        val ctx = context.applicationContext
+        appContext = ctx
+        if (simRecorder == null) {
+            simRecorder = SimCallRecorder(ctx)
+        }
+    }
+
+    fun setAutoRecordEnabled(enabled: Boolean) {
+        autoRecordEnabled = enabled
+    }
+
     fun setContactResolver(resolver: (String) -> Pair<String?, String?>) {
         contactResolver = resolver
     }
 
     fun attachService(service: CLrosInCallService) {
         serviceRef = service
+        init(service.applicationContext)
     }
 
     fun detachService(service: CLrosInCallService) {
@@ -109,26 +332,34 @@ object SimCallBridge {
         }
     }
 
-    fun onCallAdded(call: Call) {
+    fun onCallAdded(call: Call, startMinimized: Boolean = false) {
         currentCall?.unregisterCallback(callCallback)
         currentCall = call
+        autoRecordTriggeredForCall = false
         call.registerCallback(callCallback)
-        syncFromCall(call, readCallState(call))
+        syncFromCall(call, readCallState(call), initialMinimizedOverride = startMinimized)
     }
 
     fun onCallRemoved(call: Call) {
         if (currentCall === call) {
+            val snapshot = _callState.value
+            finalizeSimRecordingIfNeeded(snapshot, emitToast = false)
             call.unregisterCallback(callCallback)
             currentCall = null
+            autoRecordTriggeredForCall = false
             stopTimer()
+            CallOverlayController.resetPopupDismissed()
             _callState.value = CallUiState()
         }
     }
 
     fun clearForSipOnlyMode() {
+        finalizeSimRecordingIfNeeded(_callState.value, emitToast = false)
         currentCall?.unregisterCallback(callCallback)
         currentCall = null
+        autoRecordTriggeredForCall = false
         stopTimer()
+        CallOverlayController.resetPopupDismissed()
         _callState.value = CallUiState()
     }
 
@@ -179,6 +410,51 @@ object SimCallBridge {
         _callState.update { if (it.isActive) it.copy(isSpeakerOn = nextSpeaker) else it }
     }
 
+    fun toggleRecording() {
+        val current = _callState.value
+        if (!current.isActive || !current.isSimCall) return
+
+        // Before SIM call connects, allow arming/disarming recording standby
+        if (current.phase == CallPhase.OUTGOING_CALLING || current.phase == CallPhase.INCOMING_RINGING) {
+            val nextStandby = !current.recordingStandby
+            _callState.update { it.copy(recordingStandby = nextStandby) }
+            _feedbackMessages.tryEmit(
+                if (nextStandby) "Recording armed — will start on answer" else "Recording standby off"
+            )
+            return
+        }
+
+        val recorder = ensureRecorder()
+        if (recorder == null) {
+            _feedbackMessages.tryEmit("Call recorder unavailable")
+            return
+        }
+
+        if (!current.isRecording) {
+            if (!recorder.hasAudioPermission()) {
+                _feedbackMessages.tryEmit("Microphone permission is required for call recording")
+                return
+            }
+            val started = recorder.start(current.remoteNumber)
+            if (started) {
+                autoRecordTriggeredForCall = true
+                _callState.update {
+                    it.copy(
+                        isRecording = true,
+                        recordingStandby = false,
+                        recordingSeconds = 0
+                    )
+                }
+                _feedbackMessages.tryEmit("Call recording started")
+            } else {
+                _feedbackMessages.tryEmit("Unable to start SIM call recording on this device")
+            }
+        } else {
+            finalizeSimRecordingIfNeeded(current, emitToast = true)
+            _callState.update { it.copy(isRecording = false, recordingStandby = false) }
+        }
+    }
+
     fun sendDtmf(digit: Char) {
         dtmfPlayer.playDigit(digit)
         currentCall?.let { call ->
@@ -198,7 +474,46 @@ object SimCallBridge {
     }
 
     fun setMinimized(minimized: Boolean) {
+        if (minimized) {
+            CallOverlayController.resetPopupDismissed()
+        }
         _callState.update { if (it.isActive) it.copy(isMinimized = minimized) else it }
+    }
+
+    private fun ensureRecorder(): SimCallRecorder? {
+        if (simRecorder == null) {
+            appContext?.let { simRecorder = SimCallRecorder(it) }
+        }
+        return simRecorder
+    }
+
+    private fun finalizeSimRecordingIfNeeded(snapshot: CallUiState, emitToast: Boolean) {
+        val recorder = simRecorder ?: return
+        if (!recorder.isRecording) return
+
+        val savedFile = recorder.stop()
+        if (savedFile != null) {
+            val duration = snapshot.recordingSeconds.coerceAtLeast(
+                if (snapshot.durationSeconds > 0) snapshot.durationSeconds else 1
+            )
+            _completedRecordings.tryEmit(
+                CompletedRecordingEvent(
+                    filePath = savedFile.absolutePath,
+                    callerNumber = snapshot.remoteNumber,
+                    callerName = snapshot.displayName.takeIf { it.isNotBlank() },
+                    accountSlot = snapshot.accountSlot,
+                    accountLabel = snapshot.accountLabel.ifBlank { "SIM" },
+                    isIncoming = snapshot.isIncoming,
+                    durationSeconds = duration,
+                    fileSizeBytes = savedFile.length()
+                )
+            )
+            if (emitToast) {
+                _feedbackMessages.tryEmit("Call recording saved")
+            }
+        } else if (emitToast) {
+            _feedbackMessages.tryEmit("Recording too short — discarded")
+        }
     }
 
     private fun readCallState(call: Call): Int {
@@ -210,7 +525,11 @@ object SimCallBridge {
         }
     }
 
-    private fun syncFromCall(call: Call, telecomState: Int) {
+    private fun syncFromCall(
+        call: Call,
+        telecomState: Int,
+        initialMinimizedOverride: Boolean? = null
+    ) {
         val number = call.details?.handle?.schemeSpecificPart?.trim().orEmpty()
         val resolved = contactResolver?.invoke(number)
         val displayName = call.details?.callerDisplayName?.takeIf { it.isNotBlank() }
@@ -218,28 +537,45 @@ object SimCallBridge {
             ?: ""
         val photoUri = resolved?.second
 
+        val current = _callState.value
         val phase = when (telecomState) {
             Call.STATE_RINGING -> CallPhase.INCOMING_RINGING
             Call.STATE_DIALING, Call.STATE_CONNECTING, Call.STATE_SELECT_PHONE_ACCOUNT -> CallPhase.OUTGOING_CALLING
             Call.STATE_ACTIVE -> CallPhase.CONNECTED
             Call.STATE_HOLDING -> CallPhase.ON_HOLD
             Call.STATE_DISCONNECTED, Call.STATE_DISCONNECTING -> CallPhase.IDLE
-            else -> _callState.value.phase
+            else -> current.phase
         }
 
         if (phase == CallPhase.IDLE) {
+            finalizeSimRecordingIfNeeded(current, emitToast = false)
+            autoRecordTriggeredForCall = false
             stopTimer()
+            CallOverlayController.resetPopupDismissed()
             _callState.value = CallUiState()
             return
         }
 
+        val isFreshCall = !current.isActive
+        var recordingNow = current.isRecording
+        var recordingStandby = if (isFreshCall) autoRecordEnabled else current.recordingStandby
+        var recordingSecs = current.recordingSeconds
+
         if (phase == CallPhase.CONNECTED) {
             startTimer()
+            if (!recordingNow && !autoRecordTriggeredForCall && (autoRecordEnabled || recordingStandby)) {
+                autoRecordTriggeredForCall = true
+                val recorder = ensureRecorder()
+                if (recorder != null && recorder.hasAudioPermission() && recorder.start(number)) {
+                    recordingNow = true
+                    recordingStandby = false
+                    recordingSecs = 0
+                }
+            }
         } else if (phase == CallPhase.INCOMING_RINGING || phase == CallPhase.OUTGOING_CALLING) {
             stopTimer()
         }
 
-        val current = _callState.value
         val accountHandleLabel = runCatching {
             val svc = serviceRef ?: return@runCatching "SIM"
             val tm = svc.getSystemService(android.telecom.TelecomManager::class.java)
@@ -249,6 +585,12 @@ object SimCallBridge {
         val simQualityTier = when (phase) {
             CallPhase.CONNECTED, CallPhase.ON_HOLD -> NetworkQualityTier.EXCELLENT
             else -> NetworkQualityTier.MEASURING
+        }
+
+        val minimized = when {
+            initialMinimizedOverride != null -> initialMinimizedOverride
+            isFreshCall && phase == CallPhase.INCOMING_RINGING -> false
+            else -> current.isMinimized
         }
 
         _callState.value = current.copy(
@@ -261,7 +603,10 @@ object SimCallBridge {
             isIncoming = phase == CallPhase.INCOMING_RINGING || current.isIncoming,
             isSimCall = true,
             isOnHold = phase == CallPhase.ON_HOLD,
-            isMinimized = if (phase == CallPhase.INCOMING_RINGING && !current.isActive) false else current.isMinimized,
+            isRecording = recordingNow,
+            recordingStandby = recordingStandby,
+            recordingSeconds = recordingSecs,
+            isMinimized = minimized,
             statusDetail = when (phase) {
                 CallPhase.INCOMING_RINGING -> "Incoming SIM call"
                 CallPhase.OUTGOING_CALLING -> "Calling via $accountHandleLabel…"
@@ -285,7 +630,12 @@ object SimCallBridge {
                 delay(1000L)
                 _callState.update { s ->
                     if (s.phase == CallPhase.CONNECTED && !s.isOnHold) {
-                        s.copy(durationSeconds = s.durationSeconds + 1)
+                        s.copy(
+                            durationSeconds = s.durationSeconds + 1,
+                            recordingSeconds = if (s.isRecording) s.recordingSeconds + 1 else s.recordingSeconds
+                        )
+                    } else if (s.phase == CallPhase.ON_HOLD && s.isRecording) {
+                        s.copy(recordingSeconds = s.recordingSeconds + 1)
                     } else s
                 }
             }

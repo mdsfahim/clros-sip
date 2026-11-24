@@ -1,5 +1,7 @@
 package com.example.sip
 
+import android.animation.Animator
+import android.animation.AnimatorListenerAdapter
 import android.animation.ObjectAnimator
 import android.animation.PropertyValuesHolder
 import android.animation.ValueAnimator
@@ -28,21 +30,28 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlin.math.abs
 
 /**
- * Draws the ColorOS charcoal floating call pill (`#383838`) over other apps via Android's
- * `TYPE_APPLICATION_OVERLAY` window. Incoming calls appear without interrupting the active app,
- * answering stays docked on this floating pill so the user can keep multitasking, and tapping
- * the center caller banner opens the full-screen call screen.
+ * Draws the fixed charcoal floating call popup (`#383838`) at the top of the screen via Android's
+ * `TYPE_APPLICATION_OVERLAY` window.
+ *
+ * Security & UX guarantees:
+ * - Strictly anchored at the top below the status bar (NO `FLAG_LAYOUT_IN_SCREEN`, NO vertical drag).
+ * - Rejects obscured/spoofed touches (`filterTouchesWhenObscured = true`) on all interactive views.
+ * - Swiping UP smoothly animates the popup off-screen and hides it while keeping the call active
+ *   in the system notification shade.
+ * - Tapping the center caller info opens the full-screen call screen.
  */
 class CallOverlayController(
     private val context: Context,
     private val onAnswer: () -> Unit,
     private val onDeclineOrHangup: () -> Unit,
     private val onToggleSpeaker: () -> Unit,
-    private val onExpandFullScreen: () -> Unit
+    private val onExpandFullScreen: () -> Unit,
+    private val onSwipeUpDismiss: () -> Unit = {}
 ) {
     private val windowManager = context.getSystemService(Context.WINDOW_SERVICE) as WindowManager
     private var rootView: View? = null
-    private var layoutParams: WindowManager.LayoutParams? = null
+    private var pillContainer: View? = null
+    private var isAnimatingOut: Boolean = false
 
     private var titleText: TextView? = null
     private var slotBadgeText: TextView? = null
@@ -59,7 +68,7 @@ class CallOverlayController(
     fun canDrawOverlays(): Boolean = Settings.canDrawOverlays(context)
 
     fun showOrUpdate(call: CallUiState, userOptedIn: Boolean = runtimeOptIn.value): Boolean {
-        if (!userOptedIn || !call.isActive || !call.isMinimized || !canDrawOverlays()) {
+        if (!userOptedIn || !call.isActive || !call.isMinimized || !canDrawOverlays() || popupDismissed.value) {
             dismiss()
             return false
         }
@@ -72,12 +81,13 @@ class CallOverlayController(
     }
 
     fun dismiss() {
+        isAnimatingOut = false
         stopAnswerPulse()
         rootView?.let { view ->
             runCatching { windowManager.removeView(view) }
         }
         rootView = null
-        layoutParams = null
+        pillContainer = null
         titleText = null
         slotBadgeText = null
         subtitleText = null
@@ -93,7 +103,9 @@ class CallOverlayController(
 
         val outerContainer = FrameLayout(context).apply {
             filterTouchesWhenObscured = true
-            setPadding(dp(12), dp(8), dp(12), dp(8))
+            clipChildren = false
+            clipToPadding = false
+            setPadding(dp(12), dp(6), dp(12), dp(8))
         }
 
         val pillBackground = GradientDrawable().apply {
@@ -102,13 +114,23 @@ class CallOverlayController(
             setColor(Color.parseColor("#383838"))
         }
 
+        val pillCard = LinearLayout(context).apply {
+            filterTouchesWhenObscured = true
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_HORIZONTAL
+            background = pillBackground
+            elevation = dp(12).toFloat()
+            setPadding(dp(12), dp(10), dp(12), dp(6))
+        }
+
         val pillRow = LinearLayout(context).apply {
             filterTouchesWhenObscured = true
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            background = pillBackground
-            elevation = dp(12).toFloat()
-            setPadding(dp(12), dp(10), dp(12), dp(10))
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            )
         }
 
         // Left: Red Decline / Hangup Circular Button
@@ -123,7 +145,7 @@ class CallOverlayController(
             setOnClickListener { onDeclineOrHangup() }
         }
 
-        // Center: Tappable Caller Info + Slot Badge + Live Timer (also draggable vertically)
+        // Center: Tappable Caller Info + Line Badge + Live Timer (swipe up to hide popup)
         val centerCol = LinearLayout(context).apply {
             filterTouchesWhenObscured = true
             orientation = LinearLayout.VERTICAL
@@ -157,7 +179,7 @@ class CallOverlayController(
 
         val slotBadgeBg = GradientDrawable().apply {
             shape = GradientDrawable.RECTANGLE
-            cornerRadius = dp(3).toFloat()
+            cornerRadius = dp(4).toFloat()
             setStroke(dp(1), Color.parseColor("#9E9EA4"))
             setColor(Color.TRANSPARENT)
         }
@@ -168,7 +190,7 @@ class CallOverlayController(
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 9.5f)
             typeface = Typeface.DEFAULT_BOLD
             gravity = Gravity.CENTER
-            minWidth = dp(15)
+            minWidth = dp(16)
             setPadding(dp(4), dp(1), dp(4), dp(1))
         }
 
@@ -224,43 +246,35 @@ class CallOverlayController(
             setOnClickListener { onToggleSpeaker() }
         }
 
-        // Subtle 3-dot drag indicator on far right (matching ColorOS pill)
-        val dotsCol = LinearLayout(context).apply {
-            orientation = LinearLayout.VERTICAL
-            gravity = Gravity.CENTER
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply {
-                marginStart = dp(6)
+        // Subtle centered bottom swipe-up handle bar (notification-style affordance, no drag handle)
+        val swipeHandle = View(context).apply {
+            layoutParams = LinearLayout.LayoutParams(dp(34), dp(3)).apply {
+                topMargin = dp(6)
             }
-        }
-        repeat(3) { idx ->
-            dotsCol.addView(
-                View(context).apply {
-                    layoutParams = LinearLayout.LayoutParams(dp(4), dp(4)).apply {
-                        if (idx > 0) topMargin = dp(3)
-                    }
-                    background = circleDrawable(Color.parseColor("#66FFFFFF"))
-                }
-            )
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.RECTANGLE
+                cornerRadius = dp(2).toFloat()
+                setColor(Color.parseColor("#55FFFFFF"))
+            }
         }
 
         pillRow.addView(endBtn)
         pillRow.addView(centerCol)
         pillRow.addView(ansBtn)
         pillRow.addView(spkBtn)
-        pillRow.addView(dotsCol)
+
+        pillCard.addView(pillRow)
+        pillCard.addView(swipeHandle)
 
         outerContainer.addView(
-            pillRow,
+            pillCard,
             FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT,
                 FrameLayout.LayoutParams.WRAP_CONTENT
             )
         )
 
-        // Keep overlay strictly below system status bar (no FLAG_LAYOUT_IN_SCREEN)
+        // Fixed at the top below system status bar (no FLAG_LAYOUT_IN_SCREEN, never drags around)
         val params = WindowManager.LayoutParams(
             WindowManager.LayoutParams.MATCH_PARENT,
             WindowManager.LayoutParams.WRAP_CONTENT,
@@ -270,46 +284,80 @@ class CallOverlayController(
             PixelFormat.TRANSLUCENT
         ).apply {
             gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
-            y = dp(12)
+            y = dp(10)
         }
 
-        // Tap center area to open full call screen; drag vertically to reposition pill over any app
-        var initialY = 0
-        var initialTouchY = 0f
-        var moved = false
+        // Fixed top popup: tap center to expand full screen; swipe UP to dismiss into notification shade
         val touchSlop = dp(8)
-        centerCol.setOnTouchListener { _, event ->
-            when (event.actionMasked) {
-                MotionEvent.ACTION_DOWN -> {
-                    initialY = params.y
-                    initialTouchY = event.rawY
-                    moved = false
-                    true
-                }
-                MotionEvent.ACTION_MOVE -> {
-                    val dy = (event.rawY - initialTouchY).toInt()
-                    if (abs(dy) > touchSlop) moved = true
-                    if (moved) {
-                        val maxY = (context.resources.displayMetrics.heightPixels - dp(120)).coerceAtLeast(dp(40))
-                        params.y = (initialY + dy).coerceIn(dp(16), maxY)
-                        runCatching { windowManager.updateViewLayout(outerContainer, params) }
+        val dismissThresholdPx = dp(36).toFloat()
+        val maxTranslatePx = dp(110).toFloat()
+
+        fun attachSwipeUpListener(target: View, triggerExpandOnTap: Boolean) {
+            var initialTouchY = 0f
+            var swipingUp = false
+            var moved = false
+
+            target.setOnTouchListener { _, event ->
+                if (isAnimatingOut) return@setOnTouchListener true
+                when (event.actionMasked) {
+                    MotionEvent.ACTION_DOWN -> {
+                        initialTouchY = event.rawY
+                        swipingUp = false
+                        moved = false
+                        true
                     }
-                    true
-                }
-                MotionEvent.ACTION_UP -> {
-                    if (!moved) {
-                        onExpandFullScreen()
+                    MotionEvent.ACTION_MOVE -> {
+                        val dy = event.rawY - initialTouchY
+                        if (abs(dy) > touchSlop) moved = true
+                        if (dy < -touchSlop) {
+                            swipingUp = true
+                            val clamped = dy.coerceAtLeast(-maxTranslatePx)
+                            pillCard.translationY = clamped
+                            pillCard.alpha = (1f + clamped / maxTranslatePx).coerceIn(0.25f, 1f)
+                        } else if (swipingUp) {
+                            // Never allow dragging downward below top anchor
+                            pillCard.translationY = 0f
+                            pillCard.alpha = 1f
+                        }
+                        true
                     }
-                    true
+                    MotionEvent.ACTION_UP -> {
+                        val dy = event.rawY - initialTouchY
+                        if (swipingUp && dy <= -dismissThresholdPx) {
+                            animateUpAndDismiss(pillCard, maxTranslatePx)
+                        } else if (swipingUp) {
+                            pillCard.animate()
+                                .translationY(0f)
+                                .alpha(1f)
+                                .setDuration(140L)
+                                .start()
+                        } else if (!moved && triggerExpandOnTap) {
+                            onExpandFullScreen()
+                        }
+                        true
+                    }
+                    MotionEvent.ACTION_CANCEL -> {
+                        if (swipingUp) {
+                            pillCard.animate()
+                                .translationY(0f)
+                                .alpha(1f)
+                                .setDuration(140L)
+                                .start()
+                        }
+                        true
+                    }
+                    else -> false
                 }
-                else -> false
             }
         }
+
+        attachSwipeUpListener(centerCol, triggerExpandOnTap = true)
+        attachSwipeUpListener(pillCard, triggerExpandOnTap = false)
 
         runCatching {
             windowManager.addView(outerContainer, params)
             rootView = outerContainer
-            layoutParams = params
+            pillContainer = pillCard
             titleText = callerTv
             slotBadgeText = slotTv
             subtitleText = subTv
@@ -320,18 +368,44 @@ class CallOverlayController(
         }.onFailure { err ->
             Log.e(TAG, "Unable to attach floating call overlay window", err)
             rootView = null
+            pillContainer = null
         }
+    }
+
+    private fun animateUpAndDismiss(card: View, distancePx: Float) {
+        isAnimatingOut = true
+        card.animate()
+            .translationY(-distancePx)
+            .alpha(0f)
+            .setDuration(160L)
+            .setListener(object : AnimatorListenerAdapter() {
+                override fun onAnimationEnd(animation: Animator) {
+                    card.animate().setListener(null)
+                    markPopupDismissed()
+                    dismiss()
+                    onSwipeUpDismiss()
+                }
+            })
+            .start()
     }
 
     private fun bindState(call: CallUiState) {
         val isIncoming = call.phase == CallPhase.INCOMING_RINGING
         titleText?.text = call.title
-        slotBadgeText?.text = call.accountSlot.toString()
+        slotBadgeText?.text = if (call.isSimCall) {
+            call.accountLabel.ifBlank { "SIM" }.take(6)
+        } else {
+            call.accountSlot.toString()
+        }
         recDotView?.visibility = if (call.isRecording) View.VISIBLE else View.GONE
 
         subtitleText?.text = when (call.phase) {
             CallPhase.INCOMING_RINGING -> {
-                val accTag = call.accountLabel.ifBlank { "UDP" }
+                val accTag = if (call.isSimCall) {
+                    call.accountLabel.ifBlank { "SIM" }
+                } else {
+                    call.accountLabel.ifBlank { "UDP" }
+                }
                 "Incoming • $accTag"
             }
             CallPhase.OUTGOING_CALLING -> "Calling… • Tap to open"
@@ -394,8 +468,19 @@ class CallOverlayController(
         private val _runtimeOptIn = MutableStateFlow(false)
         val runtimeOptIn: StateFlow<Boolean> = _runtimeOptIn.asStateFlow()
 
+        private val _popupDismissed = MutableStateFlow(false)
+        val popupDismissed: StateFlow<Boolean> = _popupDismissed.asStateFlow()
+
         fun setRuntimeOptIn(enabled: Boolean) {
             _runtimeOptIn.value = enabled
+        }
+
+        fun markPopupDismissed() {
+            _popupDismissed.value = true
+        }
+
+        fun resetPopupDismissed() {
+            _popupDismissed.value = false
         }
     }
 }

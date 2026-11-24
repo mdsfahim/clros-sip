@@ -1,8 +1,6 @@
 package com.example.sip
 
-import android.app.KeyguardManager
 import android.app.Notification
-import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
@@ -10,13 +8,13 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.media.AudioAttributes
+import android.media.Ringtone
 import android.media.RingtoneManager
 import android.os.Build
 import android.os.IBinder
 import android.os.PowerManager
 import android.util.Log
 import androidx.core.app.NotificationCompat
-import androidx.core.app.Person
 import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
 import com.example.MainActivity
@@ -31,10 +29,13 @@ import kotlinx.coroutines.launch
 
 /**
  * Persistent `phoneCall` Foreground Service keeping CLros Sip multi-account UDP SIP registration
- * alive in the background. When an incoming or minimized active call occurs, renders the ColorOS
- * floating call pill drawn over other apps via [CallOverlayController] (with automatic heads-up
- * notification fallback when overlay permission is not granted) so the user can answer and keep
- * using other apps without interruption, tapping the pill only when they want the full call screen.
+ * alive in the background and presenting incoming/ongoing SIP calls identically to SIM calls:
+ *
+ * - Screen OFF / Locked: Full-screen incoming UI + high-priority CallStyle notification.
+ * - Screen ON & Overlay ENABLED: Fixed black floating call popup at the top (no drag, swipe up to
+ *   hide) + quiet CallStyle notification in the shade (NO duplicate heads-up banner).
+ * - Screen ON & Overlay DISABLED: High-priority CallStyle notification banner sliding down from
+ *   the status bar; minimized active calls remain accessible via the persistent ongoing call notification.
  */
 class SipForegroundService : Service() {
 
@@ -43,6 +44,7 @@ class SipForegroundService : Service() {
     private lateinit var notificationManager: NotificationManager
     private lateinit var overlayController: CallOverlayController
     private var callWakeLock: PowerManager.WakeLock? = null
+    private var popupRingtone: Ringtone? = null
     private var lastCallPhase: CallPhase = CallPhase.IDLE
     private var lastServiceKey: String? = null
     private var lastCallKey: String? = null
@@ -51,13 +53,14 @@ class SipForegroundService : Service() {
         super.onCreate()
         sipManager = SipManager.getInstance(applicationContext)
         notificationManager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        CallNotificationBuilder.ensureChannels(this, notificationManager)
+
         CallOverlayController.setRuntimeOptIn(
             SecureSessionStore(applicationContext).isFloatingOverlayEnabled()
         )
         overlayController = CallOverlayController(
             context = this,
             onAnswer = {
-                // Keep minimized so the answered call stays on the floating overlay pill
                 sipManager.answerCall()
             },
             onDeclineOrHangup = {
@@ -67,12 +70,15 @@ class SipForegroundService : Service() {
                 sipManager.toggleSpeaker()
             },
             onExpandFullScreen = {
+                CallOverlayController.resetPopupDismissed()
                 sipManager.setMinimized(false)
                 overlayController.dismiss()
                 launchMainActivity(openCallUi = true)
+            },
+            onSwipeUpDismiss = {
+                // Popup hidden; call remains active in the system notification shade
             }
         )
-        createNotificationChannels()
         promoteToForeground(
             notificationId = SERVICE_NOTIFICATION_ID,
             notification = buildServiceNotification(sipManager.accountStatus.value)
@@ -83,7 +89,6 @@ class SipForegroundService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
             ACTION_ANSWER -> {
-                // Stay in the notification / floating overlay pill without hijacking the user's app
                 sipManager.answerCall()
             }
 
@@ -92,6 +97,7 @@ class SipForegroundService : Service() {
             }
 
             ACTION_STOP -> {
+                stopPopupRingtone()
                 overlayController.dismiss()
                 clearIncomingOrActiveCallNotification()
                 releaseWakeLock()
@@ -110,6 +116,7 @@ class SipForegroundService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onDestroy() {
+        stopPopupRingtone()
         overlayController.dismiss()
         clearIncomingOrActiveCallNotification()
         releaseWakeLock()
@@ -132,11 +139,17 @@ class SipForegroundService : Service() {
             combine(
                 sipManager.accountStatus,
                 sipManager.callState,
-                CallOverlayController.runtimeOptIn
-            ) { account, call, overlayOptIn ->
-                Triple(account, call, overlayOptIn)
-            }.collect { (account, call, overlayOptIn) ->
-                updateOverlayAndNotifications(account, call, overlayOptIn)
+                CallOverlayController.runtimeOptIn,
+                CallOverlayController.popupDismissed
+            ) { account, call, overlayOptIn, popupDismissed ->
+                SipPresentationSnapshot(account, call, overlayOptIn, popupDismissed)
+            }.collect { snap ->
+                updateOverlayAndNotifications(
+                    account = snap.account,
+                    call = snap.call,
+                    overlayOptIn = snap.overlayOptIn,
+                    popupDismissed = snap.popupDismissed
+                )
             }
         }
     }
@@ -144,37 +157,58 @@ class SipForegroundService : Service() {
     private fun updateOverlayAndNotifications(
         account: SipAccountStatus,
         call: CallUiState,
-        overlayOptIn: Boolean
+        overlayOptIn: Boolean,
+        popupDismissed: Boolean
     ) {
-        // 1. Draw-over-other-apps floating pill ONLY when user opted in and call is active & minimized
-        val overlayActive = if (overlayOptIn && call.isActive && call.isMinimized) {
+        val lockedOrOff = CallNotificationBuilder.isDeviceLockedOrScreenOff(this)
+
+        // 1. Fixed top black floating call popup ONLY when user opted in, not swiped up, and call is active & minimized
+        val showOverlay = overlayOptIn && !popupDismissed && call.isActive && call.isMinimized && !lockedOrOff
+        val overlayActive = if (showOverlay) {
             overlayController.showOrUpdate(call, userOptedIn = true)
         } else {
             overlayController.dismiss()
             false
         }
 
-        // 2. Sync foreground & call notifications
+        // 2. Sync foreground & system CallStyle notifications
         val serviceKey = "${account.state}|${account.username}|${account.registeredCount}/${account.configuredCount}"
 
         when (call.phase) {
             CallPhase.INCOMING_RINGING -> {
-                val lockedOrOff = isDeviceLockedOrScreenOff()
                 val useFullScreen = lockedOrOff && !call.isMinimized
-                val callKey = "INCOMING|${call.remoteNumber}|${call.title}|${call.accountSlot}|$overlayActive|$useFullScreen"
+                // When the floating popup is visible on an unlocked screen, post to the quiet shade
+                // channel (no duplicate heads-up banner) and play audible ringtone directly.
+                val useBannerChannel = !overlayActive || lockedOrOff
+                if (!useBannerChannel) {
+                    startPopupRingtone()
+                } else {
+                    stopPopupRingtone()
+                }
+
+                val callKey = "INCOMING|${call.remoteNumber}|${call.title}|${call.accountSlot}|$useBannerChannel|$useFullScreen"
                 if (callKey != lastCallKey) {
                     lastCallKey = callKey
                     lastServiceKey = null
                     acquireWakeLock(timeoutMs = 90_000L)
                     promoteToForeground(
                         notificationId = CALL_NOTIFICATION_ID,
-                        notification = buildIncomingCallNotification(call, useFullScreenIntent = useFullScreen)
+                        notification = CallNotificationBuilder.buildIncomingCallNotification(
+                            context = this,
+                            call = call,
+                            useBannerChannel = useBannerChannel,
+                            useFullScreenIntent = useFullScreen,
+                            openCallRequestCode = REQ_OPEN_INCOMING_CALL,
+                            answerIntent = createServiceActionPendingIntent(REQ_ACTION_ANSWER, ACTION_ANSWER),
+                            declineIntent = createServiceActionPendingIntent(REQ_ACTION_DECLINE, ACTION_DECLINE)
+                        )
                     )
                     runCatching { notificationManager.cancel(SERVICE_NOTIFICATION_ID) }
                 }
             }
 
             CallPhase.OUTGOING_CALLING, CallPhase.CONNECTED, CallPhase.ON_HOLD -> {
+                stopPopupRingtone()
                 val callKey = "${call.phase}|${call.remoteNumber}|${call.title}|${call.isMuted}|${call.isRecording}"
                 if (callKey != lastCallKey) {
                     lastCallKey = callKey
@@ -182,13 +216,19 @@ class SipForegroundService : Service() {
                     acquireWakeLock(timeoutMs = 3_600_000L)
                     promoteToForeground(
                         notificationId = CALL_NOTIFICATION_ID,
-                        notification = buildOngoingCallNotification(call)
+                        notification = CallNotificationBuilder.buildOngoingCallNotification(
+                            context = this,
+                            call = call,
+                            openCallRequestCode = REQ_OPEN_ACTIVE_CALL,
+                            hangupIntent = createServiceActionPendingIntent(REQ_ACTION_HANGUP, ACTION_HANGUP)
+                        )
                     )
                     runCatching { notificationManager.cancel(SERVICE_NOTIFICATION_ID) }
                 }
             }
 
             CallPhase.IDLE -> {
+                stopPopupRingtone()
                 if (lastCallPhase != CallPhase.IDLE) {
                     lastCallKey = null
                     lastServiceKey = serviceKey
@@ -212,6 +252,28 @@ class SipForegroundService : Service() {
         lastCallPhase = call.phase
     }
 
+    private fun startPopupRingtone() {
+        if (popupRingtone?.isPlaying == true) return
+        runCatching {
+            val uri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE) ?: return
+            val ringtone = RingtoneManager.getRingtone(applicationContext, uri) ?: return
+            ringtone.audioAttributes = AudioAttributes.Builder()
+                .setUsage(AudioAttributes.USAGE_NOTIFICATION_RINGTONE)
+                .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                .build()
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                ringtone.isLooping = true
+            }
+            ringtone.play()
+            popupRingtone = ringtone
+        }
+    }
+
+    private fun stopPopupRingtone() {
+        runCatching { popupRingtone?.stop() }
+        popupRingtone = null
+    }
+
     private fun promoteToForeground(notificationId: Int, notification: Notification) {
         val serviceType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
             ServiceInfo.FOREGROUND_SERVICE_TYPE_PHONE_CALL
@@ -229,7 +291,8 @@ class SipForegroundService : Service() {
     }
 
     private fun buildServiceNotification(account: SipAccountStatus): Notification {
-        val openAppIntent = createOpenActivityPendingIntent(
+        val openAppIntent = CallNotificationBuilder.createOpenActivityPendingIntent(
+            context = this,
             requestCode = REQ_OPEN_APP,
             openCallUi = false
         )
@@ -246,7 +309,7 @@ class SipForegroundService : Service() {
             "$userLabel • ${account.domain} (UDP 5060)"
         }
 
-        return NotificationCompat.Builder(this, CHANNEL_SERVICE_ID)
+        return NotificationCompat.Builder(this, CallNotificationBuilder.CHANNEL_SERVICE_ID)
             .setSmallIcon(R.drawable.ic_launcher_foreground)
             .setContentTitle("${getString(R.string.provider_name)} • $badge")
             .setContentText(subtitle)
@@ -259,132 +322,8 @@ class SipForegroundService : Service() {
             .build()
     }
 
-    /**
-     * High-priority incoming call notification with inline Answer / Decline actions.
-     * Attaches `setFullScreenIntent` ONLY when the device is locked or screen-off so unlocked
-     * incoming calls stay on the floating overlay pill without interrupting other apps.
-     */
-    private fun buildIncomingCallNotification(
-        call: CallUiState,
-        useFullScreenIntent: Boolean
-    ): Notification {
-        val openCallIntent = createOpenActivityPendingIntent(
-            requestCode = REQ_OPEN_INCOMING_CALL,
-            openCallUi = true
-        )
-        val answerIntent = createServiceActionPendingIntent(REQ_ACTION_ANSWER, ACTION_ANSWER)
-        val declineIntent = createServiceActionPendingIntent(REQ_ACTION_DECLINE, ACTION_DECLINE)
-
-        val callerPerson = Person.Builder()
-            .setName(call.title)
-            .setImportant(true)
-            .build()
-
-        val lineInfo = call.accountLabel.ifBlank { "UDP 5060" }
-        val builder = NotificationCompat.Builder(this, CHANNEL_INCOMING_CALL_ID)
-            .setSmallIcon(R.drawable.ic_launcher_foreground)
-            .setContentTitle(call.title)
-            .setContentText("Incoming Line ${call.accountSlot} • $lineInfo")
-            .setOngoing(true)
-            .setAutoCancel(false)
-            .setCategory(NotificationCompat.CATEGORY_CALL)
-            .setPriority(NotificationCompat.PRIORITY_MAX)
-            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
-            .setContentIntent(openCallIntent)
-            .setStyle(
-                NotificationCompat.CallStyle.forIncomingCall(
-                    callerPerson,
-                    declineIntent,
-                    answerIntent
-                )
-            )
-
-        if (useFullScreenIntent) {
-            builder.setFullScreenIntent(openCallIntent, true)
-        }
-
-        val notification = builder.build()
-        notification.flags = notification.flags or Notification.FLAG_INSISTENT
-        return notification
-    }
-
-    private fun isDeviceLockedOrScreenOff(): Boolean {
-        val keyguard = getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager
-        val power = getSystemService(Context.POWER_SERVICE) as? PowerManager
-        return keyguard?.isKeyguardLocked == true || power?.isInteractive == false
-    }
-
-    private fun buildOngoingCallNotification(call: CallUiState): Notification {
-        val openCallIntent = createOpenActivityPendingIntent(
-            requestCode = REQ_OPEN_ACTIVE_CALL,
-            openCallUi = true
-        )
-        val hangupIntent = createServiceActionPendingIntent(REQ_ACTION_HANGUP, ACTION_HANGUP)
-
-        val callerPerson = Person.Builder()
-            .setName(call.title)
-            .setImportant(true)
-            .build()
-
-        val recTag = if (call.isRecording) " • REC" else ""
-        val subtitle = when (call.phase) {
-            CallPhase.OUTGOING_CALLING -> "Calling via Line ${call.accountSlot}…"
-            CallPhase.ON_HOLD -> "On Hold • Line ${call.accountSlot}$recTag"
-            CallPhase.CONNECTED -> if (call.isMuted) {
-                "Muted • Line ${call.accountSlot}$recTag • Tap to open"
-            } else {
-                "Connected • Line ${call.accountSlot}$recTag • Tap to open"
-            }
-            else -> getString(R.string.provider_name)
-        }
-
-        val builder = NotificationCompat.Builder(this, CHANNEL_ONGOING_CALL_ID)
-            .setSmallIcon(R.drawable.ic_launcher_foreground)
-            .setContentTitle(call.title)
-            .setContentText(subtitle)
-            .setOngoing(true)
-            .setSilent(true)
-            .setOnlyAlertOnce(true)
-            .setCategory(NotificationCompat.CATEGORY_CALL)
-            .setPriority(NotificationCompat.PRIORITY_DEFAULT)
-            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
-            .setContentIntent(openCallIntent)
-            .setStyle(
-                NotificationCompat.CallStyle.forOngoingCall(
-                    callerPerson,
-                    hangupIntent
-                )
-            )
-
-        if (call.phase == CallPhase.CONNECTED) {
-            builder
-                .setUsesChronometer(true)
-                .setWhen(System.currentTimeMillis() - (call.durationSeconds * 1000L))
-        }
-
-        return builder.build()
-    }
-
     private fun clearIncomingOrActiveCallNotification() {
         runCatching { notificationManager.cancel(CALL_NOTIFICATION_ID) }
-    }
-
-    private fun createOpenActivityPendingIntent(
-        requestCode: Int,
-        openCallUi: Boolean
-    ): PendingIntent {
-        val intent = Intent(this, MainActivity::class.java).apply {
-            flags = Intent.FLAG_ACTIVITY_NEW_TASK or
-                Intent.FLAG_ACTIVITY_SINGLE_TOP or
-                Intent.FLAG_ACTIVITY_CLEAR_TOP
-            putExtra(EXTRA_OPEN_CALL_UI, openCallUi)
-        }
-        return PendingIntent.getActivity(
-            this,
-            requestCode,
-            intent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        )
     }
 
     private fun createServiceActionPendingIntent(
@@ -412,52 +351,6 @@ class SipForegroundService : Service() {
         runCatching { startActivity(intent) }
     }
 
-    private fun createNotificationChannels() {
-        val serviceChannel = NotificationChannel(
-            CHANNEL_SERVICE_ID,
-            getString(R.string.notification_channel_sip_name),
-            NotificationManager.IMPORTANCE_LOW
-        ).apply {
-            description = getString(R.string.notification_channel_sip_desc)
-            setShowBadge(false)
-            setSound(null, null)
-        }
-
-        val ringtoneUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE)
-        val ringtoneAttributes = AudioAttributes.Builder()
-            .setUsage(AudioAttributes.USAGE_NOTIFICATION_RINGTONE)
-            .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
-            .build()
-
-        val incomingCallChannel = NotificationChannel(
-            CHANNEL_INCOMING_CALL_ID,
-            getString(R.string.notification_channel_incoming_name),
-            NotificationManager.IMPORTANCE_HIGH
-        ).apply {
-            description = getString(R.string.notification_channel_incoming_desc)
-            lockscreenVisibility = Notification.VISIBILITY_PUBLIC
-            enableVibration(true)
-            vibrationPattern = longArrayOf(0L, 600L, 400L, 600L)
-            setSound(ringtoneUri, ringtoneAttributes)
-        }
-
-        val ongoingCallChannel = NotificationChannel(
-            CHANNEL_ONGOING_CALL_ID,
-            getString(R.string.notification_channel_ongoing_name),
-            NotificationManager.IMPORTANCE_DEFAULT
-        ).apply {
-            description = getString(R.string.notification_channel_ongoing_desc)
-            lockscreenVisibility = Notification.VISIBILITY_PUBLIC
-            setShowBadge(false)
-            enableVibration(false)
-            setSound(null, null)
-        }
-
-        notificationManager.createNotificationChannel(serviceChannel)
-        notificationManager.createNotificationChannel(incomingCallChannel)
-        notificationManager.createNotificationChannel(ongoingCallChannel)
-    }
-
     private fun acquireWakeLock(timeoutMs: Long) {
         runCatching {
             val lock = callWakeLock ?: (getSystemService(Context.POWER_SERVICE) as PowerManager)
@@ -481,11 +374,15 @@ class SipForegroundService : Service() {
         }
     }
 
+    private data class SipPresentationSnapshot(
+        val account: SipAccountStatus,
+        val call: CallUiState,
+        val overlayOptIn: Boolean,
+        val popupDismissed: Boolean
+    )
+
     companion object {
         private const val TAG = "SipForegroundService"
-        private const val CHANNEL_SERVICE_ID = "clros_sip_service"
-        private const val CHANNEL_INCOMING_CALL_ID = "clros_sip_incoming_call"
-        private const val CHANNEL_ONGOING_CALL_ID = "clros_sip_ongoing_call"
         private const val SERVICE_NOTIFICATION_ID = 4901
         private const val CALL_NOTIFICATION_ID = 4902
 

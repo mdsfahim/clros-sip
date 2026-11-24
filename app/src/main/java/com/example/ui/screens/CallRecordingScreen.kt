@@ -191,7 +191,7 @@ fun CallRecordingScreen(
                                 color = InkPrimary
                             )
                             Text(
-                                text = "Automatically record both sides of every incoming & outgoing SIP call",
+                                text = "Automatically record incoming & outgoing SIM and SIP calls",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = InkSecondary
                             )

@@ -50,6 +50,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.data.DialerRepository
 import com.example.sip.AppCallingMode
+import com.example.sip.CallOverlayController
 import com.example.sip.CallPhase
 import com.example.sip.SipForegroundService
 import com.example.sip.SipManager
@@ -69,7 +70,6 @@ import com.example.ui.screens.ContactDetailsScreen
 import com.example.ui.screens.DeleteContactConfirmDialog
 import com.example.ui.screens.DialerMainScreen
 import com.example.ui.screens.EditContactDialog
-import com.example.ui.screens.FloatingCallPill
 import com.example.ui.screens.IncomingCallScreen
 import com.example.ui.screens.LoginScreen
 import com.example.ui.screens.OverlayPermissionDialog
@@ -120,6 +120,7 @@ class MainActivity : ComponentActivity() {
     private fun handleLaunchIntent(intent: Intent?) {
         if (intent == null) return
         if (intent.getBooleanExtra(SipForegroundService.EXTRA_OPEN_CALL_UI, false)) {
+            CallOverlayController.resetPopupDismissed()
             SipManager.getInstance(applicationContext).setMinimized(false)
             SimCallBridge.setMinimized(false)
         }
@@ -156,6 +157,7 @@ private sealed interface PendingCallAction {
     data class PickerSipConfirm(val accountIndex: Int) : PendingCallAction
     data class PickerSimConfirm(val simInfo: TelecomSimInfo) : PendingCallAction
     data object AnswerIncoming : PendingCallAction
+    data object ToggleCallRecording : PendingCallAction
 }
 
 @Composable
@@ -270,6 +272,13 @@ private fun CLrosSipApp(
                     viewModel.notifyMessage("Microphone permission is required for call audio")
                 }
             }
+            PendingCallAction.ToggleCallRecording -> {
+                if (micGranted) {
+                    viewModel.toggleActiveCallRecording()
+                } else {
+                    viewModel.notifyMessage("Microphone permission is required for call recording")
+                }
+            }
             null -> Unit
         }
     }
@@ -336,6 +345,7 @@ private fun CLrosSipApp(
                 is PendingCallAction.DialpadSipCall -> viewModel.placeCallFromDialpad(action.accountIndex)
                 is PendingCallAction.PickerSipConfirm -> viewModel.confirmAccountPickerSelection(action.accountIndex)
                 PendingCallAction.AnswerIncoming -> viewModel.answerActiveCall()
+                PendingCallAction.ToggleCallRecording -> viewModel.toggleActiveCallRecording()
                 else -> Unit
             }
         } else {
@@ -446,10 +456,6 @@ private fun CLrosSipApp(
         }
     }
 
-    // Show in-app Compose FloatingCallPill fallback whenever system overlay is turned off or ungranted
-    val isSystemOverlayActive = hasOverlayPermission && uiState.isFloatingOverlayEnabled
-    val showInAppFloatingPill = callState.isActive && callState.isMinimized && !isSystemOverlayActive
-
     Box(modifier = Modifier.fillMaxSize()) {
         when {
             uiState.callingMode == AppCallingMode.UNSET -> {
@@ -491,7 +497,6 @@ private fun CLrosSipApp(
                     activeSims = activeSims,
                     callLogs = callLogs,
                     contacts = contacts,
-                    hasTopFloatingPill = callState.isActive && callState.isMinimized,
                     onSelectTab = viewModel::selectTab,
                     onSelectCallHistoryFilter = viewModel::selectCallHistoryFilter,
                     onToggleEditMode = viewModel::toggleEditMode,
@@ -700,7 +705,9 @@ private fun CLrosSipApp(
                     onToggleHold = viewModel::toggleActiveCallHold,
                     onToggleSpeaker = viewModel::toggleActiveCallSpeaker,
                     onToggleKeypad = viewModel::toggleActiveCallKeypad,
-                    onToggleRecording = viewModel::toggleActiveCallRecording,
+                    onToggleRecording = {
+                        runWithSipMicPermission(PendingCallAction.ToggleCallRecording)
+                    },
                     onSendDtmf = viewModel::sendActiveCallDtmf,
                     onMinimize = { viewModel.setActiveCallMinimized(true) },
                     onAnswer = {
@@ -713,28 +720,6 @@ private fun CLrosSipApp(
                     onHangup = viewModel::hangupActiveCall
                 )
             }
-        }
-
-        // In-App Fallback Floating Call Pill (only when Draw Over Other Apps is NOT granted)
-        AnimatedVisibility(
-            visible = showInAppFloatingPill,
-            enter = slideInVertically(initialOffsetY = { -it }) + fadeIn(),
-            exit = slideOutVertically(targetOffsetY = { -it }) + fadeOut(),
-            modifier = Modifier.align(Alignment.TopCenter)
-        ) {
-            FloatingCallPill(
-                state = callState,
-                onExpand = { viewModel.setActiveCallMinimized(false) },
-                onAnswer = {
-                    if (callState.isSimCall) {
-                        viewModel.answerActiveCall()
-                    } else {
-                        runWithSipMicPermission(PendingCallAction.AnswerIncoming)
-                    }
-                },
-                onHangup = viewModel::hangupActiveCall,
-                onToggleSpeaker = viewModel::toggleActiveCallSpeaker
-            )
         }
 
         // Account Picker: Centered 3-Account Dial Dialog (from dialpad SIP pill) or SIM+SIP Bottom Sheet
@@ -766,10 +751,11 @@ private fun CLrosSipApp(
             }
         }
 
-        // User-Initiated Floating Call Overlay Opt-In Dialog (only shown when user toggles ON in Settings)
+        // Floating Call Overlay Permission Dialog (shown once after Calling Mode or when toggled ON in Settings)
         if (uiState.showOverlayPermissionDialog && !hasOverlayPermission) {
             OverlayPermissionDialog(
                 onEnableOverlay = {
+                    viewModel.markOverlayPromptVisited()
                     openOverlayPermissionSettings(context)
                 },
                 onDismiss = viewModel::dismissOverlayPermissionDialog

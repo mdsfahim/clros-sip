@@ -141,7 +141,6 @@ fun DialerMainScreen(
     activeSims: List<TelecomSimInfo>,
     callLogs: List<CallLogEntity>,
     contacts: List<ContactItem>,
-    hasTopFloatingPill: Boolean,
     onSelectTab: (DialerTab) -> Unit,
     onSelectCallHistoryFilter: (CallHistoryFilter) -> Unit,
     onToggleEditMode: () -> Unit,
@@ -236,9 +235,7 @@ fun DialerMainScreen(
                 .widthIn(max = 600.dp)
         ) {
             Column(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(top = if (hasTopFloatingPill) 78.dp else 0.dp)
+                modifier = Modifier.fillMaxSize()
             ) {
                 // Top Header Bar: Left Edit | Right Account Status Pill (3-option popup) + Settings Gear
                 Row(
