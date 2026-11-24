@@ -52,6 +52,7 @@ import com.example.data.DialerRepository
 import com.example.sip.AppCallingMode
 import com.example.sip.SipForegroundService
 import com.example.sip.SipManager
+import com.example.telecom.OemRecordingHelper
 import com.example.telecom.TelecomHelper
 import com.example.telecom.TelecomSimInfo
 import com.example.ui.DialerTab
@@ -153,6 +154,8 @@ private sealed interface PendingCallAction {
     data class DialpadSimCall(val simInfo: TelecomSimInfo?) : PendingCallAction
     data class PickerSipConfirm(val accountIndex: Int) : PendingCallAction
     data class PickerSimConfirm(val simInfo: TelecomSimInfo) : PendingCallAction
+    data class DirectSimCall(val number: String, val simInfo: TelecomSimInfo) : PendingCallAction
+    data class DirectSipCall(val number: String, val displayName: String?, val accountIndex: Int) : PendingCallAction
 }
 
 @Composable
@@ -261,6 +264,7 @@ private fun CLrosSipApp(
             if (event == Lifecycle.Event.ON_RESUME) {
                 scheduleOverlayPermissionSync(finalizePendingAfterWindow = true)
                 viewModel.refreshTelecomEnvironment()
+                viewModel.refreshOemRecordingReadiness()
                 viewModel.refreshDeviceContacts()
             }
         }
@@ -279,6 +283,7 @@ private fun CLrosSipApp(
         pendingCallAction = null
 
         viewModel.refreshTelecomEnvironment()
+        viewModel.refreshOemRecordingReadiness()
         viewModel.refreshDeviceContacts()
 
         // Show first-open Floating Call Overlay prompt cleanly AFTER runtime permission modals close
@@ -316,6 +321,16 @@ private fun CLrosSipApp(
             is PendingCallAction.PickerSimConfirm -> {
                 viewModel.confirmSimPickerSelection(action.simInfo)
             }
+            is PendingCallAction.DirectSimCall -> {
+                viewModel.placeSimCall(action.number, action.simInfo)
+            }
+            is PendingCallAction.DirectSipCall -> {
+                if (micGranted) {
+                    viewModel.placeCall(action.number, action.displayName, action.accountIndex)
+                } else {
+                    viewModel.notifyMessage("Microphone permission is required for SIP audio")
+                }
+            }
             null -> Unit
         }
     }
@@ -348,7 +363,23 @@ private fun CLrosSipApp(
         contract = ActivityResultContracts.StartActivityForResult()
     ) {
         viewModel.activateDefaultDialerMode(openDialpadWithHint = openDialpadAfterRolePrompt)
+        viewModel.refreshOemRecordingReadiness()
         requestTelecomAndVoipPermissions(includeTelecom = true)
+    }
+
+    // Zero-broad-permission SAF folder picker for importing built-in OEM recordings
+    val oemRecordingsFolderLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocumentTree()
+    ) { treeUri ->
+        if (treeUri != null) {
+            runCatching {
+                context.contentResolver.takePersistableUriPermission(
+                    treeUri,
+                    Intent.FLAG_GRANT_READ_URI_PERMISSION
+                )
+            }
+            viewModel.importOemRecordingsFromFolder(treeUri)
+        }
     }
 
     fun launchDefaultDialerSetup(openDialpadWithHint: Boolean) {
@@ -383,6 +414,7 @@ private fun CLrosSipApp(
                 is PendingCallAction.SmartCall -> viewModel.initiateSmartCall(action.number, action.displayName)
                 is PendingCallAction.DialpadSipCall -> viewModel.placeCallFromDialpad(action.accountIndex)
                 is PendingCallAction.PickerSipConfirm -> viewModel.confirmAccountPickerSelection(action.accountIndex)
+                is PendingCallAction.DirectSipCall -> viewModel.placeCall(action.number, action.displayName, action.accountIndex)
                 else -> Unit
             }
         } else {
@@ -404,6 +436,7 @@ private fun CLrosSipApp(
             when (action) {
                 is PendingCallAction.DialpadSimCall -> viewModel.placeSimCallFromDialpad(action.simInfo)
                 is PendingCallAction.PickerSimConfirm -> viewModel.confirmSimPickerSelection(action.simInfo)
+                is PendingCallAction.DirectSimCall -> viewModel.placeSimCall(action.number, action.simInfo)
                 else -> Unit
             }
         } else {
@@ -465,12 +498,18 @@ private fun CLrosSipApp(
 
     val callDetailLogs = remember(callLogs, uiState.callDetailNumber) {
         val target = uiState.callDetailNumber
-        if (target == null) emptyList() else callLogs.filter { it.number == target }
+        if (target == null) emptyList() else callLogs.filter { DialerRepository.numbersMatch(it.number, target) }
+    }
+    val callDetailRecordings = remember(recordings, uiState.callDetailNumber) {
+        val target = uiState.callDetailNumber ?: return@remember emptyList()
+        recordings.filter { DialerRepository.numbersMatch(it.callerNumber, target) }
     }
     val callDetailName = remember(callDetailLogs, contacts, uiState.callDetailNumber) {
         val target = uiState.callDetailNumber ?: return@remember null
         callDetailLogs.firstOrNull { !it.displayName.isNullOrBlank() }?.displayName
-            ?: contacts.firstOrNull { it.phoneNumber == target }?.name
+            ?: contacts.firstOrNull { c ->
+                c.phoneNumbers.any { DialerRepository.numbersMatch(it.number, target) }
+            }?.name
     }
     val selectedContact = remember(contacts, uiState.contactDetailId) {
         val targetId = uiState.contactDetailId ?: return@remember null
@@ -591,6 +630,8 @@ private fun CLrosSipApp(
                             number = targetNumber,
                             displayName = callDetailName,
                             logsForNumber = callDetailLogs,
+                            recordingsForNumber = callDetailRecordings,
+                            playbackState = playbackState,
                             onBack = viewModel::closeCallDetails,
                             onCall = { number, name ->
                                 if (uiState.callingMode == AppCallingMode.DEFAULT_DIALER_PLUS_SIP) {
@@ -600,6 +641,9 @@ private fun CLrosSipApp(
                                 }
                             },
                             onSaveContact = viewModel::openAddContactDialog,
+                            onTogglePlayRecording = viewModel::togglePlayRecording,
+                            onSeekRecording = viewModel::seekRecording,
+                            onDismissReceiverTip = viewModel::dismissReceiverModeTip,
                             onNotify = viewModel::notifyMessage
                         )
                     }
@@ -617,6 +661,9 @@ private fun CLrosSipApp(
                             callLogsForContact = selectedContactLogs,
                             recordingsForContact = selectedContactRecordings,
                             playbackState = playbackState,
+                            callingMode = uiState.callingMode,
+                            activeSims = activeSims,
+                            configuredAccounts = configuredAccounts,
                             onBack = viewModel::closeContactDetails,
                             onCall = { number, name ->
                                 if (uiState.callingMode == AppCallingMode.DEFAULT_DIALER_PLUS_SIP) {
@@ -625,11 +672,18 @@ private fun CLrosSipApp(
                                     runWithSipMicPermission(PendingCallAction.SmartCall(number, name))
                                 }
                             },
+                            onCallWithSim = { number, simInfo ->
+                                runWithSimCallPermission(PendingCallAction.DirectSimCall(number, simInfo))
+                            },
+                            onCallWithSip = { number, name, accountIndex ->
+                                runWithSipMicPermission(PendingCallAction.DirectSipCall(number, name, accountIndex))
+                            },
                             onToggleFavorite = viewModel::toggleLocalContactFavorite,
                             onEditLocal = viewModel::openEditContactDialog,
                             onDeleteLocal = viewModel::requestDeleteLocalContact,
                             onTogglePlayRecording = viewModel::togglePlayRecording,
                             onSeekRecording = viewModel::seekRecording,
+                            onDismissReceiverTip = viewModel::dismissReceiverModeTip,
                             onNotify = viewModel::notifyMessage
                         )
                     }
@@ -705,12 +759,36 @@ private fun CLrosSipApp(
                 ) {
                     CallRecordingScreen(
                         autoRecordEnabled = uiState.autoRecordCalls,
+                        simSpeakerAssistEnabled = uiState.simSpeakerAssistEnabled,
+                        simRecordAudioSource = uiState.simRecordAudioSource,
+                        oemReadiness = uiState.oemRecordingReadiness,
+                        hasLinkedOemFolder = uiState.hasLinkedOemRecordingsFolder,
                         recordings = recordings,
                         playbackState = playbackState,
                         onBack = viewModel::closeCallRecordingScreen,
                         onToggleAutoRecord = viewModel::setAutoRecordCalls,
+                        onToggleSimSpeakerAssist = viewModel::setSimSpeakerAssistEnabled,
+                        onSelectSimAudioSource = viewModel::setSimRecordAudioSource,
+                        onRequestDefaultDialer = {
+                            launchDefaultDialerSetup(openDialpadWithHint = false)
+                        },
+                        onRequestMicPermission = {
+                            runtimePermissionLauncher.launch(arrayOf(Manifest.permission.RECORD_AUDIO))
+                        },
+                        onOpenOemBackgroundPermissions = {
+                            OemRecordingHelper.openOemBackgroundPermissions(context)
+                        },
+                        onPickOemRecordingsFolder = {
+                            runCatching {
+                                oemRecordingsFolderLauncher.launch(null)
+                            }.onFailure {
+                                viewModel.notifyMessage("Unable to open folder picker on this device")
+                            }
+                        },
+                        onResyncOemRecordingsFolder = viewModel::resyncLinkedOemRecordingsFolder,
                         onTogglePlay = viewModel::togglePlayRecording,
                         onSeek = viewModel::seekRecording,
+                        onDismissReceiverTip = viewModel::dismissReceiverModeTip,
                         onDeleteRecording = viewModel::deleteRecording
                     )
                 }

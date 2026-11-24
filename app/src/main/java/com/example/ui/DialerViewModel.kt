@@ -25,9 +25,15 @@ import com.example.sip.SipManager
 import com.example.sip.isValidSipServer
 import com.example.sip.isValidSipUsername
 import com.example.sip.resolveAccountDisplayName
+import android.net.Uri
+import com.example.telecom.OemRecordingHelper
+import com.example.telecom.OemRecordingReadiness
 import com.example.telecom.SimCallBridge
+import com.example.telecom.SimRecordAudioSource
 import com.example.telecom.TelecomHelper
 import com.example.telecom.TelecomSimInfo
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -98,6 +104,10 @@ data class DialerUiState(
     val pendingDeleteContact: ContactItem? = null,
     val hasContactsPermission: Boolean = false,
     val autoRecordCalls: Boolean = false,
+    val simSpeakerAssistEnabled: Boolean = false,
+    val simRecordAudioSource: SimRecordAudioSource = SimRecordAudioSource.AUTO,
+    val oemRecordingReadiness: OemRecordingReadiness = OemRecordingReadiness(),
+    val hasLinkedOemRecordingsFolder: Boolean = false,
     val pendingAccountPickerTarget: AccountPickerTarget? = null
 )
 
@@ -106,7 +116,7 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
     private val appContext = application.applicationContext
     private val sessionStore = SecureSessionStore(application)
     private val repository = DialerRepository(application)
-    private val recordingPlayer = CallRecordingPlayer()
+    private val recordingPlayer = CallRecordingPlayer(application)
     val sipManager: SipManager = SipManager.getInstance(application)
 
     val connectionState: StateFlow<SipConnectionState> = sipManager.connectionState
@@ -163,7 +173,11 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
                 TelecomHelper.isDefaultDialer(application),
             hasOverlayPermission = initialOverlayGranted,
             isFloatingOverlayEnabled = initialOverlayEnabled,
-            autoRecordCalls = sessionStore.isAutoRecordEnabled()
+            autoRecordCalls = sessionStore.isAutoRecordEnabled(),
+            simSpeakerAssistEnabled = sessionStore.isSimSpeakerAssistEnabled(),
+            simRecordAudioSource = sessionStore.getSimRecordAudioSource(),
+            oemRecordingReadiness = OemRecordingHelper.readReadiness(application),
+            hasLinkedOemRecordingsFolder = !sessionStore.getOemRecordingsFolderUri().isNullOrBlank()
         )
     )
     val uiState: StateFlow<DialerUiState> = _uiState.asStateFlow()
@@ -177,9 +191,13 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
 
     init {
         val autoRecord = sessionStore.isAutoRecordEnabled()
+        val speakerAssist = sessionStore.isSimSpeakerAssistEnabled()
+        val audioSource = sessionStore.getSimRecordAudioSource()
         sipManager.setAutoRecordEnabled(autoRecord)
         SimCallBridge.init(appContext)
         SimCallBridge.setAutoRecordEnabled(autoRecord)
+        SimCallBridge.setSimSpeakerAssistEnabled(speakerAssist)
+        SimCallBridge.setPreferredAudioSource(audioSource)
 
         sipManager.setDisplayNameResolver { number ->
             findContactByNumber(number)?.name
@@ -733,6 +751,7 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun openCallRecordingScreen() {
+        refreshOemRecordingReadiness()
         _uiState.update {
             it.copy(
                 showSettingsScreen = true,
@@ -890,6 +909,76 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
+    fun setSimSpeakerAssistEnabled(enabled: Boolean) {
+        sessionStore.setSimSpeakerAssistEnabled(enabled)
+        SimCallBridge.setSimSpeakerAssistEnabled(enabled)
+        _uiState.update { it.copy(simSpeakerAssistEnabled = enabled) }
+        viewModelScope.launch {
+            _messages.emit(
+                if (enabled) "SIM Speaker Assist enabled for clearer two-way capture"
+                else "SIM Speaker Assist turned off"
+            )
+        }
+    }
+
+    fun setSimRecordAudioSource(source: SimRecordAudioSource) {
+        sessionStore.setSimRecordAudioSource(source)
+        SimCallBridge.setPreferredAudioSource(source)
+        _uiState.update { it.copy(simRecordAudioSource = source) }
+        viewModelScope.launch {
+            _messages.emit("SIM audio source set to ${source.label}")
+        }
+    }
+
+    fun refreshOemRecordingReadiness() {
+        val readiness = OemRecordingHelper.readReadiness(appContext)
+        _uiState.update {
+            it.copy(
+                oemRecordingReadiness = readiness,
+                hasLinkedOemRecordingsFolder = !sessionStore.getOemRecordingsFolderUri().isNullOrBlank()
+            )
+        }
+    }
+
+    fun importOemRecordingsFromFolder(treeUri: Uri) {
+        sessionStore.setOemRecordingsFolderUri(treeUri.toString())
+        _uiState.update { it.copy(hasLinkedOemRecordingsFolder = true) }
+        syncLinkedOemRecordingsFolder(treeUri)
+    }
+
+    fun resyncLinkedOemRecordingsFolder() {
+        val raw = sessionStore.getOemRecordingsFolderUri() ?: return
+        syncLinkedOemRecordingsFolder(Uri.parse(raw))
+    }
+
+    private fun syncLinkedOemRecordingsFolder(treeUri: Uri) {
+        viewModelScope.launch {
+            val existingPaths = recordings.value.map { it.filePath }.toSet()
+            val imported = withContext(Dispatchers.IO) {
+                OemRecordingHelper.importRecordingsFromFolder(appContext, treeUri, existingPaths)
+            }
+            if (imported.isEmpty()) {
+                _messages.emit("No new OEM call recordings found in selected folder")
+                return@launch
+            }
+            imported.forEach { rec ->
+                val resolvedName = findContactByNumber(rec.callerNumber)?.name ?: rec.callerName
+                repository.saveRecording(
+                    filePath = rec.filePath,
+                    callerNumber = rec.callerNumber,
+                    callerName = resolvedName,
+                    accountSlot = 1,
+                    accountLabel = rec.sourceLabel,
+                    direction = CallDirection.INCOMING,
+                    durationSeconds = rec.durationSeconds,
+                    fileSizeBytes = rec.fileSizeBytes,
+                    createdAtMillis = rec.createdAtMillis
+                )
+            }
+            _messages.emit("Imported ${imported.size} OEM call recording(s)")
+        }
+    }
+
     fun togglePlayRecording(recording: CallRecordingEntity) {
         val ok = recordingPlayer.togglePlay(recording)
         if (!ok) {
@@ -902,6 +991,10 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
 
     fun seekRecording(positionMs: Int) {
         recordingPlayer.seekTo(positionMs)
+    }
+
+    fun dismissReceiverModeTip() {
+        recordingPlayer.dismissReceiverModeTip()
     }
 
     fun deleteRecording(recording: CallRecordingEntity) {
@@ -1241,6 +1334,7 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun closeCallDetails() {
+        recordingPlayer.stop()
         _uiState.update { it.copy(callDetailNumber = null) }
     }
 

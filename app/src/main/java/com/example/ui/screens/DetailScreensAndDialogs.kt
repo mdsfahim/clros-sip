@@ -11,11 +11,17 @@ import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -23,7 +29,9 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -44,7 +52,7 @@ import androidx.compose.material.icons.rounded.Call
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Edit
-import androidx.compose.material.icons.rounded.GraphicEq
+import androidx.compose.material.icons.rounded.Hearing
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.Person
@@ -64,27 +72,32 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
-import androidx.compose.material3.Slider
-import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
@@ -95,6 +108,9 @@ import com.example.data.RecordingPlaybackState
 import com.example.data.local.CallDirection
 import com.example.data.local.CallLogEntity
 import com.example.data.local.CallRecordingEntity
+import com.example.sip.AppCallingMode
+import com.example.sip.SipAccountConfig
+import com.example.telecom.TelecomSimInfo
 import com.example.ui.theme.BrandMint
 import com.example.ui.theme.BrandMintOnSoft
 import com.example.ui.theme.BrandMintSoft
@@ -103,6 +119,7 @@ import com.example.ui.theme.FavoriteGold
 import com.example.ui.theme.InkPrimary
 import com.example.ui.theme.InkSecondary
 import com.example.ui.theme.InkTertiary
+import com.example.ui.theme.LocalAppDisplayMetrics
 import com.example.ui.theme.SurfaceDivider
 import com.example.ui.theme.SurfaceLight
 import com.example.ui.theme.SurfaceMuted
@@ -113,26 +130,45 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import kotlin.math.abs
+import kotlin.math.roundToInt
+
+private val ContactActionBg = Color(0xFFECECEC)
+private val ContactIconTint = Color(0xFF444444)
+private val ContactDividerColor = Color(0xFFF0F0F0)
+private val ContactMissedRed = Color(0xFFE03C28)
+private val ContactViewAllGreen = Color(0xFF26B868)
+private val ContactHighlightGreen = Color(0xFF26C26E)
+private val ReceiverBannerDarkBg = Color(0xFF2B2B2B)
 
 @Composable
 fun CallDetailsScreen(
     number: String,
     displayName: String?,
     logsForNumber: List<CallLogEntity>,
+    recordingsForNumber: List<CallRecordingEntity>,
+    playbackState: RecordingPlaybackState,
     onBack: () -> Unit,
     onCall: (String, String?) -> Unit,
     onSaveContact: (String) -> Unit,
+    onTogglePlayRecording: (CallRecordingEntity) -> Unit,
+    onSeekRecording: (Int) -> Unit,
+    onDismissReceiverTip: () -> Unit,
     onNotify: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
     BackHandler(onBack = onBack)
     val context = LocalContext.current
+    val metrics = LocalAppDisplayMetrics.current
     val dateFormatter = remember { SimpleDateFormat("MM/dd/yy h:mm a", Locale.getDefault()) }
+
+    val (recordingByLogId, unmatchedRecordings) = remember(logsForNumber, recordingsForNumber) {
+        pairRecordingsWithLogs(logsForNumber, recordingsForNumber)
+    }
 
     Box(
         modifier = modifier
             .fillMaxSize()
-            .background(SurfaceLight)
+            .background(SurfaceWhite)
             .statusBarsPadding()
             .navigationBarsPadding(),
         contentAlignment = Alignment.TopCenter
@@ -145,6 +181,7 @@ fun CallDetailsScreen(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .background(SurfaceWhite)
                     .padding(horizontal = 8.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
@@ -193,165 +230,163 @@ fun CallDetailsScreen(
                 }
             }
 
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 24.dp, vertical = 8.dp),
-                horizontalAlignment = Alignment.CenterHorizontally
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(92.dp)
-                        .clip(CircleShape)
-                        .background(
-                            if (displayName.isNullOrBlank()) Color(0xFFD8D8DA)
-                            else avatarColorForName(displayName)
-                        ),
-                    contentAlignment = Alignment.Center
-                ) {
-                    if (displayName.isNullOrBlank()) {
-                        Icon(
-                            imageVector = Icons.Rounded.Person,
-                            contentDescription = null,
-                            tint = Color.White,
-                            modifier = Modifier.size(62.dp)
-                        )
-                    } else {
-                        Text(
-                            text = displayName.first().uppercase(),
-                            color = Color.White,
-                            fontSize = 38.sp,
-                            fontWeight = FontWeight.Light
-                        )
-                    }
-                }
-
-                Spacer(modifier = Modifier.height(14.dp))
-
-                Text(
-                    text = displayName?.takeIf { it.isNotBlank() } ?: number,
-                    style = MaterialTheme.typography.headlineMedium,
-                    fontWeight = FontWeight.Normal,
-                    color = InkPrimary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                if (!displayName.isNullOrBlank()) {
-                    Text(
-                        text = number,
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = InkSecondary
-                    )
-                }
-
-                Spacer(modifier = Modifier.height(22.dp))
-
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(44.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    DetailActionCircle(
-                        icon = Icons.Rounded.Call,
-                        label = stringResource(R.string.action_call),
-                        enabled = true,
-                        onClick = { onCall(number, displayName) },
-                        testTag = "detail_action_call"
-                    )
-                    DetailActionCircle(
-                        icon = Icons.AutoMirrored.Rounded.Message,
-                        label = stringResource(R.string.action_message),
-                        enabled = true,
-                        onClick = { launchNativeSms(context, number, onNotify) },
-                        testTag = "detail_action_message"
-                    )
-                }
-            }
-
-            Spacer(modifier = Modifier.height(14.dp))
-            HorizontalDivider(
-                modifier = Modifier.padding(horizontal = 20.dp),
-                color = SurfaceDivider
-            )
-
-            Text(
-                text = "Call logs (${logsForNumber.size})",
-                style = MaterialTheme.typography.labelLarge,
-                color = InkSecondary,
-                modifier = Modifier.padding(horizontal = 20.dp, vertical = 14.dp)
-            )
-
             LazyColumn(
                 modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(horizontal = 20.dp, vertical = 4.dp),
-                verticalArrangement = Arrangement.spacedBy(14.dp)
+                contentPadding = PaddingValues(bottom = 96.dp)
             ) {
-                items(logsForNumber, key = { it.id }) { log ->
-                    val isMissed = log.callDirection == CallDirection.MISSED
-                    val icon = when (log.callDirection) {
-                        CallDirection.OUTGOING -> Icons.AutoMirrored.Rounded.CallMade
-                        CallDirection.INCOMING -> Icons.AutoMirrored.Rounded.CallReceived
-                        CallDirection.MISSED -> Icons.AutoMirrored.Rounded.CallMissed
-                    }
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
+                item(key = "call_detail_header") {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = metrics.horizontalGutter, vertical = 8.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally
                     ) {
-                        Column {
-                            Text(
-                                text = dateFormatter.format(Date(log.timestampMillis)),
-                                style = MaterialTheme.typography.bodyLarge,
-                                color = InkPrimary
-                            )
-                            Spacer(modifier = Modifier.height(3.dp))
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
+                        Box(
+                            modifier = Modifier
+                                .size(metrics.detailAvatarSize)
+                                .clip(CircleShape)
+                                .background(
+                                    if (displayName.isNullOrBlank()) Color(0xFFD8D8DA)
+                                    else avatarColorForName(displayName)
+                                ),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            if (displayName.isNullOrBlank()) {
                                 Icon(
-                                    imageVector = icon,
+                                    imageVector = Icons.Rounded.Person,
                                     contentDescription = null,
-                                    tint = if (isMissed) CallHangupRed else InkTertiary,
-                                    modifier = Modifier.size(14.dp)
+                                    tint = Color.White,
+                                    modifier = Modifier.size(metrics.detailAvatarSize * 0.65f)
                                 )
-                                Surface(
-                                    shape = RoundedCornerShape(4.dp),
-                                    color = BrandMintSoft
-                                ) {
-                                    Text(
-                                        text = "SIP ${log.accountSlot}",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        fontSize = 10.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        color = BrandMintOnSoft,
-                                        modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
-                                    )
-                                }
+                            } else {
                                 Text(
-                                    text = log.number,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = InkSecondary
+                                    text = displayName.first().uppercase(),
+                                    color = Color.White,
+                                    fontSize = 38.sp,
+                                    fontWeight = FontWeight.Normal
                                 )
                             }
                         }
+
+                        Spacer(modifier = Modifier.height(14.dp))
+
                         Text(
-                            text = log.statusLabel,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = if (isMissed) CallHangupRed else InkSecondary
+                            text = displayName?.takeIf { it.isNotBlank() } ?: number,
+                            fontSize = 24.sp,
+                            fontWeight = FontWeight.Normal,
+                            color = Color(0xFF141414),
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        if (!displayName.isNullOrBlank()) {
+                            Spacer(modifier = Modifier.height(2.dp))
+                            Text(
+                                text = number,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = InkSecondary
+                            )
+                        }
+
+                        Spacer(modifier = Modifier.height(22.dp))
+
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(44.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            DetailActionCircle(
+                                icon = Icons.Rounded.Call,
+                                label = stringResource(R.string.action_call),
+                                enabled = true,
+                                circleSize = metrics.quickActionCircleSize,
+                                onClick = { onCall(number, displayName) },
+                                testTag = "detail_action_call"
+                            )
+                            DetailActionCircle(
+                                icon = Icons.AutoMirrored.Rounded.Message,
+                                label = stringResource(R.string.action_message),
+                                enabled = true,
+                                circleSize = metrics.quickActionCircleSize,
+                                onClick = { launchNativeSms(context, number, onNotify) },
+                                testTag = "detail_action_message"
+                            )
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(14.dp))
+                    HorizontalDivider(color = ContactDividerColor)
+
+                    Text(
+                        text = "Call logs (${logsForNumber.size})",
+                        fontSize = 14.sp,
+                        color = Color(0xFF777777),
+                        modifier = Modifier.padding(horizontal = metrics.horizontalGutter, vertical = 14.dp)
+                    )
+                }
+
+                items(logsForNumber, key = { "cdlog_${it.id}" }) { log ->
+                    ContactCallLogRow(
+                        log = log,
+                        recording = recordingByLogId[log.id],
+                        playbackState = playbackState,
+                        dateFormatter = dateFormatter,
+                        horizontalGutter = metrics.horizontalGutter,
+                        onTogglePlayRecording = onTogglePlayRecording,
+                        onSeekRecording = onSeekRecording
+                    )
+                }
+
+                if (unmatchedRecordings.isNotEmpty()) {
+                    item(key = "call_detail_extra_recs_header") {
+                        Text(
+                            text = "Saved Call Recordings (${unmatchedRecordings.size})",
+                            fontSize = 13.5.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = Color(0xFF777777),
+                            modifier = Modifier.padding(
+                                start = metrics.horizontalGutter,
+                                end = metrics.horizontalGutter,
+                                top = 14.dp,
+                                bottom = 6.dp
+                            )
+                        )
+                    }
+                    items(unmatchedRecordings, key = { "cdrec_${it.id}" }) { rec ->
+                        StandaloneContactRecordingRow(
+                            recording = rec,
+                            playbackState = playbackState,
+                            dateFormatter = dateFormatter,
+                            horizontalGutter = metrics.horizontalGutter,
+                            onTogglePlay = onTogglePlayRecording,
+                            onSeek = onSeekRecording
                         )
                     }
                 }
             }
         }
+
+        // Floating Receiver Mode Tip Popup
+        AnimatedVisibility(
+            visible = playbackState.showReceiverModeTip,
+            enter = slideInVertically(initialOffsetY = { it }) + fadeIn(),
+            exit = slideOutVertically(targetOffsetY = { it }) + fadeOut(),
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .widthIn(max = 560.dp)
+                .padding(horizontal = 14.dp, vertical = 14.dp)
+        ) {
+            ReceiverModeTipBanner(onDismiss = onDismissReceiverTip)
+        }
     }
 }
 
 /**
- * Contact Details screen matching the clean white ColorOS Contact Page design:
- * - Pinned top app bar with Back, Favorite, and More menu
- * - Centered avatar, contact name, and Call quick-action button (opens multi-number picker sheet when >1 number)
- * - Full list of saved phone numbers with Recent badge & Message button per number
- * - Matching Call Logs section with inline Call Recording play/pause & expandable seek bar whenever recordings exist
+ * Contact Details screen faithfully matching the user's ColorOS Contact Details HTML design:
+ * - Pinned white top bar with Back, Edit (local), Favorite star, and More menu
+ * - Centered avatar, contact name, and centered Call quick-action button
+ * - Saved phone numbers list with "Recent" badge and circular Message buttons
+ * - 2-step Number Picker -> Uppercase SIM / SIP Line Picker sheets (with mint highlight)
+ * - Call Logs with declined circle-slash icon, mini SIM/SIP slot box, voicemail/recording tape icon,
+ *   inline circular play/pause toggle, slim dark-thumb scrubber, and floating receiver-mode popup.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -360,52 +395,57 @@ fun ContactDetailsScreen(
     callLogsForContact: List<CallLogEntity>,
     recordingsForContact: List<CallRecordingEntity>,
     playbackState: RecordingPlaybackState,
+    callingMode: AppCallingMode,
+    activeSims: List<TelecomSimInfo>,
+    configuredAccounts: List<SipAccountConfig>,
     onBack: () -> Unit,
     onCall: (String, String?) -> Unit,
+    onCallWithSim: (String, TelecomSimInfo) -> Unit,
+    onCallWithSip: (String, String?, Int) -> Unit,
     onToggleFavorite: (ContactItem) -> Unit,
     onEditLocal: (ContactItem) -> Unit,
     onDeleteLocal: (ContactItem) -> Unit,
     onTogglePlayRecording: (CallRecordingEntity) -> Unit,
     onSeekRecording: (Int) -> Unit,
+    onDismissReceiverTip: () -> Unit,
     onNotify: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
     BackHandler(onBack = onBack)
     val context = LocalContext.current
+    val metrics = LocalAppDisplayMetrics.current
     val avatarColor = remember(contact.name) { avatarColorForName(contact.name) }
     val dateFormatter = remember { SimpleDateFormat("MM/dd/yy h:mm a", Locale.getDefault()) }
 
     var moreMenuExpanded by remember { mutableStateOf(false) }
     var showNumberPickerSheet by remember { mutableStateOf(false) }
+    var pendingLinePickerNumber by remember { mutableStateOf<String?>(null) }
     var showAllLogs by remember { mutableStateOf(false) }
 
     val allNumbers = remember(contact) {
         contact.phoneNumbers.ifEmpty { listOf(ContactPhoneEntry(contact.phoneNumber, "Mobile")) }
     }
 
-    // Most recently called number among this contact's saved numbers for the "Recent" pill
+    val availableSims = remember(callingMode, activeSims) {
+        if (callingMode == AppCallingMode.DEFAULT_DIALER_PLUS_SIP) activeSims else emptyList()
+    }
+    val totalCallingLines = availableSims.size + configuredAccounts.size
+
+    fun triggerCallForNumber(number: String) {
+        if (totalCallingLines > 1) {
+            pendingLinePickerNumber = number
+        } else {
+            onCall(number, contact.name)
+        }
+    }
+
     val mostRecentCalledNumber = remember(callLogsForContact, allNumbers) {
         val latest = callLogsForContact.firstOrNull()?.number ?: return@remember null
         allNumbers.firstOrNull { DialerRepository.numbersMatch(it.number, latest) }?.number
     }
 
-    // Pair recordings to matching call logs (within 3 minutes of log timestamp) + track any standalone recordings
     val (recordingByLogId, unmatchedRecordings) = remember(callLogsForContact, recordingsForContact) {
-        val usedRecIds = HashSet<Long>()
-        val paired = HashMap<Long, CallRecordingEntity>()
-        callLogsForContact.forEach { log ->
-            val match = recordingsForContact.firstOrNull { rec ->
-                !usedRecIds.contains(rec.id) &&
-                    DialerRepository.numbersMatch(rec.callerNumber, log.number) &&
-                    abs(rec.createdAtMillis - log.timestampMillis) <= 180_000L
-            }
-            if (match != null) {
-                paired[log.id] = match
-                usedRecIds.add(match.id)
-            }
-        }
-        val remaining = recordingsForContact.filterNot { usedRecIds.contains(it.id) }
-        paired to remaining
+        pairRecordingsWithLogs(callLogsForContact, recordingsForContact)
     }
 
     val displayedLogs = remember(callLogsForContact, showAllLogs) {
@@ -425,7 +465,7 @@ fun ContactDetailsScreen(
                 .fillMaxSize()
                 .widthIn(max = 600.dp)
         ) {
-            // Sticky Top App Bar
+            // Sticky / Pinned White Top App Bar
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -443,7 +483,7 @@ fun ContactDetailsScreen(
                     Icon(
                         imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
                         contentDescription = "Back",
-                        tint = InkPrimary
+                        tint = Color(0xFF181818)
                     )
                 }
 
@@ -458,7 +498,7 @@ fun ContactDetailsScreen(
                             Icon(
                                 imageVector = Icons.Rounded.Edit,
                                 contentDescription = stringResource(R.string.edit_contact),
-                                tint = InkPrimary
+                                tint = Color(0xFF181818)
                             )
                         }
                         IconButton(
@@ -470,7 +510,7 @@ fun ContactDetailsScreen(
                             Icon(
                                 imageVector = if (contact.isFavorite) Icons.Rounded.Star else Icons.Rounded.StarOutline,
                                 contentDescription = "Toggle favorite",
-                                tint = if (contact.isFavorite) FavoriteGold else InkPrimary
+                                tint = if (contact.isFavorite) FavoriteGold else Color(0xFF181818)
                             )
                         }
                     }
@@ -485,7 +525,7 @@ fun ContactDetailsScreen(
                             Icon(
                                 imageVector = Icons.Rounded.MoreVert,
                                 contentDescription = "More options",
-                                tint = InkPrimary
+                                tint = Color(0xFF181818)
                             )
                         }
 
@@ -540,19 +580,19 @@ fun ContactDetailsScreen(
             // Full-Page Scroll Content
             LazyColumn(
                 modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(bottom = 48.dp)
+                contentPadding = PaddingValues(bottom = 96.dp)
             ) {
                 // Contact Header (Avatar + Name + Centered Call Quick Action)
                 item(key = "contact_header") {
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 20.dp, vertical = 10.dp),
+                            .padding(horizontal = metrics.horizontalGutter, vertical = 10.dp),
                         horizontalAlignment = Alignment.CenterHorizontally
                     ) {
                         Box(
                             modifier = Modifier
-                                .size(96.dp)
+                                .size(metrics.detailAvatarSize)
                                 .clip(CircleShape)
                                 .background(avatarColor),
                             contentAlignment = Alignment.Center
@@ -572,13 +612,13 @@ fun ContactDetailsScreen(
                             fontSize = 24.sp,
                             fontWeight = FontWeight.Normal,
                             color = Color(0xFF141414),
-                            maxLines = 1,
+                            maxLines = 2,
                             overflow = TextOverflow.Ellipsis
                         )
 
                         Spacer(modifier = Modifier.height(22.dp))
 
-                        // Centered Quick Call Action (opens Number Picker when multiple numbers exist)
+                        // Centered Quick Call Action (2-step picker when multiple numbers/lines exist)
                         Column(
                             horizontalAlignment = Alignment.CenterHorizontally,
                             modifier = Modifier
@@ -587,7 +627,7 @@ fun ContactDetailsScreen(
                                     if (allNumbers.size > 1) {
                                         showNumberPickerSheet = true
                                     } else {
-                                        onCall(allNumbers.first().number, contact.name)
+                                        triggerCallForNumber(allNumbers.first().number)
                                     }
                                 }
                                 .padding(horizontal = 12.dp, vertical = 4.dp)
@@ -595,16 +635,16 @@ fun ContactDetailsScreen(
                         ) {
                             Box(
                                 modifier = Modifier
-                                    .size(48.dp)
+                                    .size(metrics.quickActionCircleSize)
                                     .clip(CircleShape)
-                                    .background(Color(0xFFECECEC)),
+                                    .background(ContactActionBg),
                                 contentAlignment = Alignment.Center
                             ) {
                                 Icon(
                                     imageVector = Icons.Rounded.Call,
                                     contentDescription = stringResource(R.string.action_call),
-                                    tint = Color(0xFF444444),
-                                    modifier = Modifier.size(21.dp)
+                                    tint = ContactIconTint,
+                                    modifier = Modifier.size(20.dp)
                                 )
                             }
                             Spacer(modifier = Modifier.height(8.dp))
@@ -617,10 +657,10 @@ fun ContactDetailsScreen(
                     }
 
                     Spacer(modifier = Modifier.height(10.dp))
-                    HorizontalDivider(color = Color(0xFFF0F0F0))
+                    HorizontalDivider(color = ContactDividerColor)
                 }
 
-                // Saved Phone Numbers List (supports 1 or multiple numbers per contact)
+                // Saved Phone Numbers List
                 items(allNumbers, key = { "num_${it.number}_${it.label}" }) { entry ->
                     val isRecent = mostRecentCalledNumber != null &&
                         DialerRepository.numbersMatch(entry.number, mostRecentCalledNumber)
@@ -628,7 +668,7 @@ fun ContactDetailsScreen(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 20.dp, vertical = 10.dp),
+                            .padding(horizontal = metrics.horizontalGutter, vertical = 10.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
@@ -636,7 +676,7 @@ fun ContactDetailsScreen(
                             modifier = Modifier
                                 .weight(1f)
                                 .clip(RoundedCornerShape(14.dp))
-                                .clickable { onCall(entry.number, contact.name) }
+                                .clickable { triggerCallForNumber(entry.number) }
                                 .padding(vertical = 6.dp)
                                 .testTag("contact_number_call_${entry.number}"),
                             verticalAlignment = Alignment.CenterVertically,
@@ -645,7 +685,7 @@ fun ContactDetailsScreen(
                             Icon(
                                 imageVector = Icons.Rounded.Call,
                                 contentDescription = "Call ${entry.number}",
-                                tint = Color(0xFF444444),
+                                tint = ContactIconTint,
                                 modifier = Modifier.size(20.dp)
                             )
                             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
@@ -659,7 +699,8 @@ fun ContactDetailsScreen(
                                         fontWeight = FontWeight.Normal,
                                         color = Color(0xFF161616),
                                         maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f, fill = false)
                                     )
                                     if (isRecent) {
                                         Surface(
@@ -686,31 +727,39 @@ fun ContactDetailsScreen(
 
                         Spacer(modifier = Modifier.width(10.dp))
 
+                        // 48dp accessible touch target with 44dp #ECECEC circle matching HTML
                         Box(
                             modifier = Modifier
                                 .size(48.dp)
                                 .clip(CircleShape)
-                                .background(Color(0xFFECECEC))
                                 .clickable { launchNativeSms(context, entry.number, onNotify) }
                                 .testTag("contact_number_msg_${entry.number}"),
                             contentAlignment = Alignment.Center
                         ) {
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Rounded.Message,
-                                contentDescription = "Message ${entry.number}",
-                                tint = Color(0xFF444444),
-                                modifier = Modifier.size(20.dp)
-                            )
+                            Box(
+                                modifier = Modifier
+                                    .size(44.dp)
+                                    .clip(CircleShape)
+                                    .background(ContactActionBg),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Rounded.Message,
+                                    contentDescription = "Message ${entry.number}",
+                                    tint = ContactIconTint,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
                         }
                     }
                 }
 
-                // Contact Source Indicator
+                // Contact Source Indicator Row
                 item(key = "contact_source_row") {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 20.dp, vertical = 10.dp),
+                            .padding(horizontal = metrics.horizontalGutter, vertical = 10.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(18.dp)
                     ) {
@@ -729,13 +778,17 @@ fun ContactDetailsScreen(
                             )
                         }
                         Text(
-                            text = if (contact.isDeviceContact) "Device Contact • CLros Sip" else "CLros Sip Local Contact",
+                            text = if (contact.isDeviceContact) {
+                                "Device Contact • CLros Sip"
+                            } else {
+                                "CLros Sip Local Contact"
+                            },
                             fontSize = 14.5.sp,
                             color = Color(0xFF333333)
                         )
                     }
                     Spacer(modifier = Modifier.height(6.dp))
-                    HorizontalDivider(color = Color(0xFFF0F0F0))
+                    HorizontalDivider(color = ContactDividerColor)
                 }
 
                 // Call Logs & Inline Call Recording Player Section
@@ -743,7 +796,7 @@ fun ContactDetailsScreen(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 20.dp, vertical = 14.dp),
+                            .padding(horizontal = metrics.horizontalGutter, vertical = 16.dp),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
@@ -757,7 +810,7 @@ fun ContactDetailsScreen(
                                 text = if (showAllLogs) "Show less" else "View all",
                                 fontSize = 14.sp,
                                 fontWeight = FontWeight.Medium,
-                                color = BrandMintOnSoft,
+                                color = ContactViewAllGreen,
                                 modifier = Modifier
                                     .clip(RoundedCornerShape(8.dp))
                                     .clickable { showAllLogs = !showAllLogs }
@@ -774,23 +827,22 @@ fun ContactDetailsScreen(
                             text = "No call history with ${contact.name} yet.",
                             style = MaterialTheme.typography.bodyMedium,
                             color = InkTertiary,
-                            modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp)
+                            modifier = Modifier.padding(horizontal = metrics.horizontalGutter, vertical = 8.dp)
                         )
                     }
                 } else {
                     items(displayedLogs, key = { "clog_${it.id}" }) { log ->
-                        val pairedRecording = recordingByLogId[log.id]
                         ContactCallLogRow(
                             log = log,
-                            recording = pairedRecording,
+                            recording = recordingByLogId[log.id],
                             playbackState = playbackState,
                             dateFormatter = dateFormatter,
+                            horizontalGutter = metrics.horizontalGutter,
                             onTogglePlayRecording = onTogglePlayRecording,
                             onSeekRecording = onSeekRecording
                         )
                     }
 
-                    // Show any additional recordings for this contact not tied to an existing log row
                     if (unmatchedRecordings.isNotEmpty()) {
                         item(key = "standalone_recordings_header") {
                             Text(
@@ -798,7 +850,12 @@ fun ContactDetailsScreen(
                                 fontSize = 13.5.sp,
                                 fontWeight = FontWeight.Medium,
                                 color = Color(0xFF777777),
-                                modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 14.dp, bottom = 6.dp)
+                                modifier = Modifier.padding(
+                                    start = metrics.horizontalGutter,
+                                    end = metrics.horizontalGutter,
+                                    top = 14.dp,
+                                    bottom = 6.dp
+                                )
                             )
                         }
                         items(unmatchedRecordings, key = { "crec_${it.id}" }) { rec ->
@@ -806,6 +863,7 @@ fun ContactDetailsScreen(
                                 recording = rec,
                                 playbackState = playbackState,
                                 dateFormatter = dateFormatter,
+                                horizontalGutter = metrics.horizontalGutter,
                                 onTogglePlay = onTogglePlayRecording,
                                 onSeek = onSeekRecording
                             )
@@ -814,66 +872,204 @@ fun ContactDetailsScreen(
                 }
             }
         }
+
+        // Floating Dark Receiver Mode Tip Popup (matches HTML .receiver-popup)
+        AnimatedVisibility(
+            visible = playbackState.showReceiverModeTip,
+            enter = slideInVertically(initialOffsetY = { it }) + fadeIn(),
+            exit = slideOutVertically(targetOffsetY = { it }) + fadeOut(),
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .widthIn(max = 560.dp)
+                .padding(horizontal = 14.dp, vertical = 14.dp)
+        ) {
+            ReceiverModeTipBanner(onDismiss = onDismissReceiverTip)
+        }
     }
 
-    // Multi-Number Picker Bottom Sheet (shown when tapping header Call on a multi-number contact)
+    // Step 1: Multi-Number Picker Bottom Sheet (matching HTML .bottom-sheet)
     if (showNumberPickerSheet && allNumbers.size > 1) {
         val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
         ModalBottomSheet(
             onDismissRequest = { showNumberPickerSheet = false },
             sheetState = sheetState,
             containerColor = SurfaceWhite,
+            dragHandle = null,
             shape = RoundedCornerShape(topStart = 26.dp, topEnd = 26.dp)
         ) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .navigationBarsPadding()
-                    .padding(bottom = 12.dp)
+                    .padding(top = 10.dp, bottom = 6.dp)
             ) {
-                Text(
-                    text = "Choose number to call",
-                    style = MaterialTheme.typography.labelLarge,
-                    color = InkSecondary,
-                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp)
-                )
                 allNumbers.forEachIndexed { idx, entry ->
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
+                            .heightIn(min = 58.dp)
                             .clickable {
                                 showNumberPickerSheet = false
-                                onCall(entry.number, contact.name)
+                                triggerCallForNumber(entry.number)
                             }
-                            .padding(horizontal = 20.dp, vertical = 16.dp)
+                            .padding(horizontal = 16.dp, vertical = 16.dp)
                             .testTag("choose_number_option_$idx"),
                         horizontalAlignment = Alignment.CenterHorizontally
                     ) {
                         Text(
                             text = entry.number,
-                            fontSize = 17.sp,
+                            fontSize = 16.5.sp,
+                            fontWeight = FontWeight.Normal,
                             color = Color(0xFF161616)
                         )
-                        Text(
-                            text = entry.label,
-                            fontSize = 12.5.sp,
-                            color = InkSecondary
-                        )
+                        if (entry.label.isNotBlank()) {
+                            Text(
+                                text = entry.label,
+                                fontSize = 12.sp,
+                                color = Color(0xFF777777)
+                            )
+                        }
                     }
                     HorizontalDivider(color = Color(0xFFEEEEEE))
                 }
-                TextButton(
-                    onClick = { showNumberPickerSheet = false },
+
+                Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(52.dp)
-                        .testTag("choose_number_cancel")
+                        .heightIn(min = 56.dp)
+                        .clickable { showNumberPickerSheet = false }
+                        .padding(horizontal = 16.dp, vertical = 16.dp)
+                        .testTag("choose_number_cancel"),
+                    contentAlignment = Alignment.Center
                 ) {
-                    Text("Cancel", fontSize = 16.sp, color = InkSecondary)
+                    Text(
+                        text = stringResource(R.string.action_cancel),
+                        fontSize = 16.sp,
+                        fontWeight = FontWeight.Normal,
+                        color = Color(0xFF161616)
+                    )
                 }
             }
         }
     }
+
+    // Step 2: Uppercase SIM / SIP Line Picker Bottom Sheet (matching HTML openSimPicker)
+    pendingLinePickerNumber?.let { targetNumber ->
+        val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        ModalBottomSheet(
+            onDismissRequest = { pendingLinePickerNumber = null },
+            sheetState = sheetState,
+            containerColor = SurfaceWhite,
+            dragHandle = null,
+            shape = RoundedCornerShape(topStart = 26.dp, topEnd = 26.dp)
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .navigationBarsPadding()
+                    .padding(top = 10.dp, bottom = 6.dp)
+            ) {
+                // SIM options
+                availableSims.forEachIndexed { idx, sim ->
+                    val labelName = sim.carrierName.ifBlank { sim.displayName }.uppercase(Locale.getDefault())
+                    val highlight = idx == 1 || (availableSims.size == 1 && configuredAccounts.isNotEmpty() && idx == 0)
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 58.dp)
+                            .clickable {
+                                pendingLinePickerNumber = null
+                                onCallWithSim(targetNumber, sim)
+                            }
+                            .padding(horizontal = 16.dp, vertical = 18.dp)
+                            .testTag("contact_line_picker_sim_${sim.slotIndex}"),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = "CALL WITH \"$labelName\"",
+                            fontSize = 15.sp,
+                            letterSpacing = 0.4.sp,
+                            fontWeight = FontWeight.Normal,
+                            color = if (highlight) ContactHighlightGreen else Color(0xFF161616),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    HorizontalDivider(color = Color(0xFFEEEEEE))
+                }
+
+                // SIP options
+                configuredAccounts.forEachIndexed { idx, account ->
+                    val labelName = account.displayName.uppercase(Locale.getDefault())
+                    val highlight = availableSims.isEmpty() && idx == 1 ||
+                        (availableSims.isNotEmpty() && idx == 0)
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 58.dp)
+                            .clickable {
+                                pendingLinePickerNumber = null
+                                onCallWithSip(targetNumber, contact.name, idx)
+                            }
+                            .padding(horizontal = 16.dp, vertical = 18.dp)
+                            .testTag("contact_line_picker_sip_$idx"),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = "CALL WITH \"$labelName\"",
+                            fontSize = 15.sp,
+                            letterSpacing = 0.4.sp,
+                            fontWeight = FontWeight.Normal,
+                            color = if (highlight) ContactHighlightGreen else Color(0xFF161616),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    HorizontalDivider(color = Color(0xFFEEEEEE))
+                }
+
+                // CANCEL row
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 58.dp)
+                        .clickable { pendingLinePickerNumber = null }
+                        .padding(horizontal = 16.dp, vertical = 18.dp)
+                        .testTag("contact_line_picker_cancel"),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = "CANCEL",
+                        fontSize = 15.sp,
+                        letterSpacing = 0.4.sp,
+                        fontWeight = FontWeight.Normal,
+                        color = Color(0xFF161616)
+                    )
+                }
+            }
+        }
+    }
+}
+
+private fun pairRecordingsWithLogs(
+    logs: List<CallLogEntity>,
+    recordings: List<CallRecordingEntity>
+): Pair<Map<Long, CallRecordingEntity>, List<CallRecordingEntity>> {
+    val usedRecIds = HashSet<Long>()
+    val paired = HashMap<Long, CallRecordingEntity>()
+    logs.forEach { log ->
+        val match = recordings.firstOrNull { rec ->
+            !usedRecIds.contains(rec.id) &&
+                DialerRepository.numbersMatch(rec.callerNumber, log.number) &&
+                abs(rec.createdAtMillis - log.timestampMillis) <= 180_000L
+        }
+        if (match != null) {
+            paired[log.id] = match
+            usedRecIds.add(match.id)
+        }
+    }
+    val remaining = recordings.filterNot { usedRecIds.contains(it.id) }
+    return paired to remaining
 }
 
 @Composable
@@ -882,10 +1078,13 @@ private fun ContactCallLogRow(
     recording: CallRecordingEntity?,
     playbackState: RecordingPlaybackState,
     dateFormatter: SimpleDateFormat,
+    horizontalGutter: androidx.compose.ui.unit.Dp,
     onTogglePlayRecording: (CallRecordingEntity) -> Unit,
     onSeekRecording: (Int) -> Unit
 ) {
     val isMissed = log.callDirection == CallDirection.MISSED
+    val isDeclined = log.statusLabel.contains("declined", ignoreCase = true) ||
+        log.statusLabel.contains("rejected", ignoreCase = true)
     val dirIcon = when (log.callDirection) {
         CallDirection.OUTGOING -> Icons.AutoMirrored.Rounded.CallMade
         CallDirection.INCOMING -> Icons.AutoMirrored.Rounded.CallReceived
@@ -897,9 +1096,9 @@ private fun ContactCallLogRow(
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 20.dp, vertical = 10.dp)
+            .padding(horizontal = horizontalGutter, vertical = 10.dp)
     ) {
-        // Top Row: DateTime + Optional Inline Circular Play/Pause Toggle + Status Text
+        // Top Row: DateTime + Inline 24dp Circular Play/Pause Toggle + Status Text
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
@@ -907,7 +1106,7 @@ private fun ContactCallLogRow(
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
                 modifier = Modifier.weight(1f)
             ) {
                 Text(
@@ -916,7 +1115,8 @@ private fun ContactCallLogRow(
                     fontWeight = FontWeight.Normal,
                     color = Color(0xFF161616),
                     maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false)
                 )
 
                 if (recording != null) {
@@ -930,7 +1130,7 @@ private fun ContactCallLogRow(
                     ) {
                         Box(
                             modifier = Modifier
-                                .size(26.dp)
+                                .size(24.dp)
                                 .border(1.5.dp, Color(0xFF222222), CircleShape),
                             contentAlignment = Alignment.Center
                         ) {
@@ -938,7 +1138,7 @@ private fun ContactCallLogRow(
                                 imageVector = if (isThisRecPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
                                 contentDescription = if (isThisRecPlaying) "Pause recording" else "Play call recording",
                                 tint = Color(0xFF222222),
-                                modifier = Modifier.size(16.dp)
+                                modifier = Modifier.size(15.dp)
                             )
                         }
                     }
@@ -950,26 +1150,32 @@ private fun ContactCallLogRow(
             Text(
                 text = log.statusLabel,
                 fontSize = 13.5.sp,
-                color = if (isMissed) CallHangupRed else Color(0xFF777777),
-                maxLines = 1
+                color = if (isMissed) ContactMissedRed else Color(0xFF777777),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
             )
         }
 
-        // Meta Row: Direction Icon + Outlined Mini SIP Slot Box + Recording Badge + Number
+        // Meta Row: Direction / Declined Circle-Slash + Outlined Mini SIM/SIP Box + Voicemail/Tape Box + Number
         Row(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(7.dp)
         ) {
-            Icon(
-                imageVector = dirIcon,
-                contentDescription = log.callDirection.name,
-                tint = if (isMissed) CallHangupRed else Color(0xFF888888),
-                modifier = Modifier.size(14.dp)
-            )
+            if (isDeclined) {
+                DeclinedCircleSlashIcon()
+            } else {
+                Icon(
+                    imageVector = dirIcon,
+                    contentDescription = log.callDirection.name,
+                    tint = if (isMissed) ContactMissedRed else Color(0xFF888888),
+                    modifier = Modifier.size(14.dp)
+                )
+            }
+
             Box(
                 modifier = Modifier
-                    .width(14.dp)
-                    .height(17.dp)
+                    .width(13.dp)
+                    .height(16.dp)
                     .border(1.2.dp, Color(0xFF888888), RoundedCornerShape(2.dp)),
                 contentAlignment = Alignment.Center
             ) {
@@ -977,17 +1183,28 @@ private fun ContactCallLogRow(
                     text = "${log.accountSlot}",
                     fontSize = 9.sp,
                     fontWeight = FontWeight.Medium,
-                    color = Color(0xFF666666)
+                    color = Color(0xFF666666),
+                    lineHeight = 10.sp
                 )
             }
+
             if (recording != null) {
-                Icon(
-                    imageVector = Icons.Rounded.GraphicEq,
-                    contentDescription = "Call recording available",
-                    tint = BrandMintOnSoft,
-                    modifier = Modifier.size(14.dp)
-                )
+                Box(
+                    modifier = Modifier
+                        .width(16.dp)
+                        .height(12.dp)
+                        .border(1.2.dp, Color(0xFF888888), RoundedCornerShape(2.dp)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = "∞",
+                        fontSize = 9.sp,
+                        color = Color(0xFF777777),
+                        lineHeight = 9.sp
+                    )
+                }
             }
+
             Text(
                 text = log.number,
                 fontSize = 13.5.sp,
@@ -997,21 +1214,71 @@ private fun ContactCallLogRow(
             )
         }
 
-        // Inline Expandable Audio Player Bar (shown when recording is active)
+        // Inline Expandable Audio Player Bar (exact HTML slim dark-thumb scrubber)
         AnimatedVisibility(
             visible = isThisRecActive && recording != null,
             enter = expandVertically() + fadeIn(),
             exit = shrinkVertically() + fadeOut()
         ) {
             if (recording != null) {
-                InlineContactRecordingScrubber(
-                    recordingId = recording.id,
-                    positionMs = playbackState.positionMs,
-                    durationMs = playbackState.durationMs.coerceAtLeast(recording.durationSeconds * 1000).coerceAtLeast(1),
-                    onSeek = onSeekRecording
-                )
+                Column(modifier = Modifier.padding(top = 10.dp)) {
+                    if (playbackState.isEarpieceMode) {
+                        Surface(
+                            shape = CircleShape,
+                            color = BrandMintSoft,
+                            modifier = Modifier.padding(bottom = 6.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Hearing,
+                                    contentDescription = null,
+                                    tint = BrandMintOnSoft,
+                                    modifier = Modifier.size(14.dp)
+                                )
+                                Text(
+                                    text = stringResource(R.string.receiver_mode_active_badge),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = BrandMintOnSoft,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
+                        }
+                    }
+                    SlimDarkThumbRecordingScrubber(
+                        recordingId = recording.id,
+                        positionMs = playbackState.positionMs,
+                        durationMs = playbackState.durationMs
+                            .coerceAtLeast(recording.durationSeconds * 1000)
+                            .coerceAtLeast(1),
+                        onSeek = onSeekRecording
+                    )
+                }
             }
         }
+    }
+}
+
+@Composable
+private fun DeclinedCircleSlashIcon() {
+    Canvas(modifier = Modifier.size(12.dp)) {
+        val strokeWidth = 1.2.dp.toPx()
+        val color = Color(0xFF888888)
+        drawCircle(
+            color = color,
+            radius = (size.minDimension - strokeWidth) / 2f,
+            style = Stroke(width = strokeWidth)
+        )
+        val inset = size.minDimension * 0.18f
+        drawLine(
+            color = color,
+            start = Offset(inset, inset),
+            end = Offset(size.width - inset, size.height - inset),
+            strokeWidth = strokeWidth
+        )
     }
 }
 
@@ -1020,6 +1287,7 @@ private fun StandaloneContactRecordingRow(
     recording: CallRecordingEntity,
     playbackState: RecordingPlaybackState,
     dateFormatter: SimpleDateFormat,
+    horizontalGutter: androidx.compose.ui.unit.Dp,
     onTogglePlay: (CallRecordingEntity) -> Unit,
     onSeek: (Int) -> Unit
 ) {
@@ -1029,7 +1297,7 @@ private fun StandaloneContactRecordingRow(
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 20.dp, vertical = 8.dp)
+            .padding(horizontal = horizontalGutter, vertical = 8.dp)
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -1044,7 +1312,10 @@ private fun StandaloneContactRecordingRow(
                 Text(
                     text = dateFormatter.format(Date(recording.createdAtMillis)),
                     fontSize = 15.5.sp,
-                    color = Color(0xFF161616)
+                    color = Color(0xFF161616),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false)
                 )
                 Box(
                     modifier = Modifier
@@ -1056,7 +1327,7 @@ private fun StandaloneContactRecordingRow(
                 ) {
                     Box(
                         modifier = Modifier
-                            .size(26.dp)
+                            .size(24.dp)
                             .border(1.5.dp, Color(0xFF222222), CircleShape),
                         contentAlignment = Alignment.Center
                     ) {
@@ -1064,7 +1335,7 @@ private fun StandaloneContactRecordingRow(
                             imageVector = if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
                             contentDescription = if (isPlaying) "Pause recording" else "Play recording",
                             tint = Color(0xFF222222),
-                            modifier = Modifier.size(16.dp)
+                            modifier = Modifier.size(15.dp)
                         )
                     }
                 }
@@ -1081,56 +1352,210 @@ private fun StandaloneContactRecordingRow(
             enter = expandVertically() + fadeIn(),
             exit = shrinkVertically() + fadeOut()
         ) {
-            InlineContactRecordingScrubber(
-                recordingId = recording.id,
-                positionMs = playbackState.positionMs,
-                durationMs = playbackState.durationMs.coerceAtLeast(recording.durationSeconds * 1000).coerceAtLeast(1),
-                onSeek = onSeek
-            )
+            Column(modifier = Modifier.padding(top = 8.dp)) {
+                if (playbackState.isEarpieceMode) {
+                    Surface(
+                        shape = CircleShape,
+                        color = BrandMintSoft,
+                        modifier = Modifier.padding(bottom = 6.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Hearing,
+                                contentDescription = null,
+                                tint = BrandMintOnSoft,
+                                modifier = Modifier.size(14.dp)
+                            )
+                            Text(
+                                text = stringResource(R.string.receiver_mode_active_badge),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = BrandMintOnSoft,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                    }
+                }
+                SlimDarkThumbRecordingScrubber(
+                    recordingId = recording.id,
+                    positionMs = playbackState.positionMs,
+                    durationMs = playbackState.durationMs
+                        .coerceAtLeast(recording.durationSeconds * 1000)
+                        .coerceAtLeast(1),
+                    onSeek = onSeek
+                )
+            }
         }
     }
 }
 
+/**
+ * Custom slim dark-thumb recording scrubber matching the Contact Details HTML reference:
+ * 3dp #DCDCDC track, #3A3A3A progress fill, 14dp white circle thumb with 2.5dp #444444 border,
+ * tap-to-seek and drag-to-seek, and MM:SS timestamps underneath.
+ */
 @Composable
-private fun InlineContactRecordingScrubber(
+fun SlimDarkThumbRecordingScrubber(
     recordingId: Long,
     positionMs: Int,
     durationMs: Int,
-    onSeek: (Int) -> Unit
+    onSeek: (Int) -> Unit,
+    modifier: Modifier = Modifier
 ) {
-    val safePos = positionMs.coerceIn(0, durationMs)
+    val safeDuration = durationMs.coerceAtLeast(1)
+    val safePos = positionMs.coerceIn(0, safeDuration)
+    var isDragging by remember(recordingId) { mutableStateOf(false) }
+    var dragFraction by remember(recordingId) { mutableFloatStateOf(0f) }
+
+    val displayFraction = if (isDragging) {
+        dragFraction.coerceIn(0f, 1f)
+    } else {
+        (safePos.toFloat() / safeDuration.toFloat()).coerceIn(0f, 1f)
+    }
+    val displayPosMs = (displayFraction * safeDuration).roundToInt()
+
+    val density = LocalDensity.current
+    val thumbSize = 14.dp
+    val thumbRadiusPx = with(density) { (thumbSize / 2).toPx() }
+
     Column(
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
-            .padding(top = 8.dp)
+            .testTag("contact_recording_slider_$recordingId")
     ) {
-        Slider(
-            value = safePos.toFloat(),
-            onValueChange = { onSeek(it.toInt()) },
-            valueRange = 0f..durationMs.toFloat(),
-            colors = SliderDefaults.colors(
-                thumbColor = Color(0xFF3A3A3A),
-                activeTrackColor = Color(0xFF3A3A3A),
-                inactiveTrackColor = Color(0xFFDCDCDC)
-            ),
+        BoxWithConstraints(
             modifier = Modifier
                 .fillMaxWidth()
-                .testTag("contact_recording_slider_$recordingId")
-        )
+                .height(32.dp)
+                .pointerInput(recordingId, safeDuration) {
+                    detectTapGestures { tapOffset ->
+                        val width = size.width.toFloat().coerceAtLeast(1f)
+                        val ratio = (tapOffset.x / width).coerceIn(0f, 1f)
+                        onSeek((ratio * safeDuration).roundToInt())
+                    }
+                }
+                .pointerInput(recordingId, safeDuration) {
+                    detectHorizontalDragGestures(
+                        onDragStart = { startOffset ->
+                            val width = size.width.toFloat().coerceAtLeast(1f)
+                            isDragging = true
+                            dragFraction = (startOffset.x / width).coerceIn(0f, 1f)
+                        },
+                        onHorizontalDrag = { change, _ ->
+                            change.consume()
+                            val width = size.width.toFloat().coerceAtLeast(1f)
+                            dragFraction = (change.position.x / width).coerceIn(0f, 1f)
+                        },
+                        onDragEnd = {
+                            val targetMs = (dragFraction * safeDuration).roundToInt()
+                            isDragging = false
+                            onSeek(targetMs)
+                        },
+                        onDragCancel = {
+                            isDragging = false
+                        }
+                    )
+                },
+            contentAlignment = Alignment.CenterStart
+        ) {
+            val trackWidthPx = with(density) { maxWidth.toPx() }.coerceAtLeast(1f)
+            val thumbCenterPx = (displayFraction * trackWidthPx).coerceIn(thumbRadiusPx, (trackWidthPx - thumbRadiusPx).coerceAtLeast(thumbRadiusPx))
+
+            // Track background (#DCDCDC) + active fill (#3A3A3A)
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(3.dp)
+                    .clip(RoundedCornerShape(2.dp))
+                    .background(Color(0xFFDCDCDC))
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth(displayFraction)
+                        .height(3.dp)
+                        .clip(RoundedCornerShape(2.dp))
+                        .background(Color(0xFF3A3A3A))
+                )
+            }
+
+            // 14dp white circular thumb with 2.5dp #444444 border
+            Box(
+                modifier = Modifier
+                    .offset { IntOffset((thumbCenterPx - thumbRadiusPx).roundToInt(), 0) }
+                    .size(thumbSize)
+                    .shadow(2.dp, CircleShape)
+                    .clip(CircleShape)
+                    .background(Color.White)
+                    .border(2.5.dp, Color(0xFF444444), CircleShape)
+            )
+        }
+
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
             Text(
-                text = formatInlineSeconds(safePos / 1000),
+                text = formatInlineSeconds(displayPosMs / 1000),
                 fontSize = 13.sp,
                 color = Color(0xFF888888)
             )
             Text(
-                text = formatInlineSeconds(durationMs / 1000),
+                text = formatInlineSeconds(safeDuration / 1000),
                 fontSize = 13.sp,
                 color = Color(0xFF888888)
             )
+        }
+    }
+}
+
+/**
+ * Floating dark receiver-mode tip banner matching the Contact Details HTML `.receiver-popup`:
+ * #2B2B2B rounded 22.dp card with white message and mint #26C26E "OK" dismiss button.
+ */
+@Composable
+fun ReceiverModeTipBanner(
+    onDismiss: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        modifier = modifier
+            .fillMaxWidth()
+            .shadow(12.dp, RoundedCornerShape(22.dp))
+            .testTag("receiver_mode_tip_banner"),
+        shape = RoundedCornerShape(22.dp),
+        color = ReceiverBannerDarkBg
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 22.dp, vertical = 16.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Text(
+                text = stringResource(R.string.receiver_mode_tip),
+                fontSize = 15.5.sp,
+                lineHeight = 21.sp,
+                color = Color(0xFFF5F5F5),
+                modifier = Modifier.weight(1f)
+            )
+            Spacer(modifier = Modifier.width(12.dp))
+            TextButton(
+                onClick = onDismiss,
+                modifier = Modifier
+                    .heightIn(min = 48.dp)
+                    .testTag("receiver_mode_tip_ok_button")
+            ) {
+                Text(
+                    text = stringResource(R.string.action_ok),
+                    fontSize = 16.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = ContactHighlightGreen
+                )
+            }
         }
     }
 }
@@ -1145,6 +1570,7 @@ private fun DetailActionCircle(
     icon: ImageVector,
     label: String,
     enabled: Boolean,
+    circleSize: androidx.compose.ui.unit.Dp,
     onClick: () -> Unit,
     testTag: String
 ) {
@@ -1158,23 +1584,23 @@ private fun DetailActionCircle(
     ) {
         Box(
             modifier = Modifier
-                .size(56.dp)
+                .size(circleSize)
                 .clip(CircleShape)
-                .background(if (enabled) SurfacePillNeutral else SurfaceMuted),
+                .background(if (enabled) ContactActionBg else SurfaceMuted),
             contentAlignment = Alignment.Center
         ) {
             Icon(
                 imageVector = icon,
                 contentDescription = label,
-                tint = if (enabled) InkPrimary else InkTertiary,
-                modifier = Modifier.size(22.dp)
+                tint = if (enabled) ContactIconTint else InkTertiary,
+                modifier = Modifier.size(21.dp)
             )
         }
         Spacer(modifier = Modifier.height(8.dp))
         Text(
             text = label,
-            style = MaterialTheme.typography.bodySmall,
-            color = if (enabled) InkSecondary else InkTertiary
+            fontSize = 13.5.sp,
+            color = if (enabled) Color(0xFF3A3A3A) else InkTertiary
         )
     }
 }
@@ -1237,13 +1663,18 @@ fun AddContactDialog(
                 enabled = name.isNotBlank() && phone.isNotBlank(),
                 shape = CircleShape,
                 colors = ButtonDefaults.buttonColors(containerColor = BrandMint),
-                modifier = Modifier.testTag("add_contact_save_button")
+                modifier = Modifier
+                    .heightIn(min = 48.dp)
+                    .testTag("add_contact_save_button")
             ) {
                 Text("Save")
             }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) {
+            TextButton(
+                onClick = onDismiss,
+                modifier = Modifier.heightIn(min = 48.dp)
+            ) {
                 Text(stringResource(R.string.action_cancel), color = InkSecondary)
             }
         }
@@ -1308,13 +1739,18 @@ fun EditContactDialog(
                 enabled = name.isNotBlank() && phone.isNotBlank(),
                 shape = CircleShape,
                 colors = ButtonDefaults.buttonColors(containerColor = BrandMint),
-                modifier = Modifier.testTag("edit_contact_save_button")
+                modifier = Modifier
+                    .heightIn(min = 48.dp)
+                    .testTag("edit_contact_save_button")
             ) {
                 Text("Save Changes")
             }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) {
+            TextButton(
+                onClick = onDismiss,
+                modifier = Modifier.heightIn(min = 48.dp)
+            ) {
                 Text(stringResource(R.string.action_cancel), color = InkSecondary)
             }
         }
@@ -1353,7 +1789,9 @@ fun DeleteContactConfirmDialog(
                     containerColor = CallHangupRed,
                     contentColor = Color.White
                 ),
-                modifier = Modifier.testTag("delete_contact_confirm_button")
+                modifier = Modifier
+                    .heightIn(min = 48.dp)
+                    .testTag("delete_contact_confirm_button")
             ) {
                 Text(stringResource(R.string.action_delete))
             }
@@ -1361,7 +1799,9 @@ fun DeleteContactConfirmDialog(
         dismissButton = {
             TextButton(
                 onClick = onDismiss,
-                modifier = Modifier.testTag("delete_contact_cancel_button")
+                modifier = Modifier
+                    .heightIn(min = 48.dp)
+                    .testTag("delete_contact_cancel_button")
             ) {
                 Text(stringResource(R.string.action_cancel), color = InkSecondary)
             }

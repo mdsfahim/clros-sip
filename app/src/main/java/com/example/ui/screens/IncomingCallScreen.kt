@@ -77,6 +77,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
 import com.example.sip.CallUiState
+import com.example.ui.theme.LocalAppDisplayMetrics
 import com.example.ui.theme.PlusJakartaSansFamily
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -109,6 +110,7 @@ fun IncomingCallScreen(
     modifier: Modifier = Modifier
 ) {
     var showSwipeHint by remember { mutableStateOf(false) }
+    val metrics = LocalAppDisplayMetrics.current
 
     LaunchedEffect(showSwipeHint) {
         if (showSwipeHint) {
@@ -129,7 +131,10 @@ fun IncomingCallScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .widthIn(max = 430.dp)
-                .padding(top = 48.dp, bottom = 48.dp),
+                .padding(
+                    top = if (metrics.isShortViewport) 28.dp else 48.dp,
+                    bottom = if (metrics.isShortViewport) 28.dp else 48.dp
+                ),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.SpaceBetween
         ) {
@@ -137,12 +142,12 @@ fun IncomingCallScreen(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 24.dp),
+                    .padding(horizontal = metrics.horizontalGutter),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
                 Box(
                     modifier = Modifier
-                        .size(104.dp)
+                        .size(metrics.callAvatarSize)
                         .clip(CircleShape)
                         .background(IncomingAvatarBg),
                     contentAlignment = Alignment.Center
@@ -152,7 +157,7 @@ fun IncomingCallScreen(
                         contentDescription = "Caller avatar",
                         tint = Color.White,
                         modifier = Modifier
-                            .size(72.dp)
+                            .size(metrics.callAvatarSize * 0.69f)
                             .offset(y = 8.dp)
                     )
                 }
@@ -229,7 +234,7 @@ fun IncomingCallScreen(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 48.dp),
+                    .padding(horizontal = if (metrics.screenWidthDp <= 360) 24.dp else 44.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.Bottom
             ) {
@@ -320,7 +325,7 @@ private fun SwipeUpCallActionButton(
     val chevronAlpha = (1f - (dragProgress * 0.85f)).coerceIn(0.15f, 1f)
 
     Column(
-        modifier = Modifier.width(104.dp),
+        modifier = Modifier.widthIn(min = 92.dp, max = 128.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         // Two stacked upward chevrons (^ ^) fading smoothly as the user drags upward

@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
@@ -65,6 +66,7 @@ import com.example.ui.theme.CallHangupRed
 import com.example.ui.theme.InkPrimary
 import com.example.ui.theme.InkSecondary
 import com.example.ui.theme.InkTertiary
+import com.example.ui.theme.LocalAppDisplayMetrics
 import com.example.ui.theme.SurfaceDivider
 import com.example.ui.theme.SurfaceLight
 import com.example.ui.theme.SurfaceMuted
@@ -90,6 +92,7 @@ fun LoginScreen(
     modifier: Modifier = Modifier
 ) {
     var passwordVisible by remember { mutableStateOf(false) }
+    val metrics = LocalAppDisplayMetrics.current
 
     Box(
         modifier = modifier
@@ -105,7 +108,7 @@ fun LoginScreen(
                 .fillMaxSize()
                 .widthIn(max = 460.dp)
                 .verticalScroll(rememberScrollState())
-                .padding(horizontal = 20.dp, vertical = 20.dp),
+                .padding(horizontal = metrics.horizontalGutter, vertical = 20.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             Spacer(modifier = Modifier.height(6.dp))
@@ -412,7 +415,7 @@ fun LoginScreen(
                         onClick = onSubmit,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(50.dp)
+                            .heightIn(min = metrics.primaryButtonMinHeight)
                             .testTag("sip_login_button"),
                         shape = CircleShape,
                         colors = ButtonDefaults.buttonColors(

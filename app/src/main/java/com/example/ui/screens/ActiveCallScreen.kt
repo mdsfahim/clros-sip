@@ -113,6 +113,7 @@ import com.example.ui.theme.BrandMint
 import com.example.ui.theme.CallHangupRed
 import com.example.ui.theme.FloatingCallPillAudioIdle
 import com.example.ui.theme.FloatingCallPillBg
+import com.example.ui.theme.LocalAppDisplayMetrics
 import com.example.ui.theme.PlusJakartaSansFamily
 import com.example.ui.theme.SignalExcellentGreen
 import com.example.ui.theme.SignalFairAmber
@@ -372,12 +373,13 @@ fun ActiveCallScreen(
             }
 
             // Caller Identity (Contact Picture / Tinted Avatar + Name + Timer + VoIP Signal Quality Badge)
+            val displayMetrics = LocalAppDisplayMetrics.current
             Column(
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
                 Box(
                     modifier = Modifier
-                        .size(100.dp)
+                        .size(displayMetrics.callAvatarSize)
                         .border(2.dp, contactAccent.copy(alpha = 0.55f), CircleShape)
                         .padding(3.dp)
                         .clip(CircleShape)
@@ -540,23 +542,21 @@ fun ActiveCallScreen(
                                 testTag = "call_hold_button"
                             )
 
-                            if (!state.isSimCall) {
-                                val recordLabel = when {
-                                    state.isRecording -> state.formattedRecordingDuration()
-                                    state.recordingStandby -> "Rec Standby"
-                                    else -> stringResource(R.string.action_record)
-                                }
-                                CallControlTile(
-                                    icon = Icons.Rounded.FiberManualRecord,
-                                    label = recordLabel,
-                                    active = state.isRecording || state.recordingStandby,
-                                    activeContainerColor = Color.White,
-                                    activeBorderColor = Color.White,
-                                    activeIconTint = CallHangupRed,
-                                    onClick = onToggleRecording,
-                                    testTag = "call_record_button"
-                                )
+                            val recordLabel = when {
+                                state.isRecording -> state.formattedRecordingDuration()
+                                state.recordingStandby -> "Rec Standby"
+                                else -> stringResource(R.string.action_record)
                             }
+                            CallControlTile(
+                                icon = Icons.Rounded.FiberManualRecord,
+                                label = recordLabel,
+                                active = state.isRecording || state.recordingStandby,
+                                activeContainerColor = Color.White,
+                                activeBorderColor = Color.White,
+                                activeIconTint = CallHangupRed,
+                                onClick = onToggleRecording,
+                                testTag = "call_record_button"
+                            )
                         }
                     }
                 }
@@ -1173,19 +1173,20 @@ private fun CallControlTile(
         label = "tile_scale_$testTag"
     )
 
+    val metrics = LocalAppDisplayMetrics.current
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
         modifier = Modifier
-            .width(88.dp)
+            .widthIn(min = 76.dp, max = 104.dp)
             .alpha(if (enabledVisual || active) 1f else 0.48f)
             .clip(RoundedCornerShape(16.dp))
             .clickable(onClick = onClick)
-            .padding(vertical = 4.dp)
+            .padding(horizontal = 4.dp, vertical = 4.dp)
             .testTag(testTag)
     ) {
         Box(
             modifier = Modifier
-                .size(62.dp)
+                .size(metrics.callControlTileSize)
                 .scale(activeScale)
                 .clip(CircleShape)
                 .background(containerColor)
@@ -1200,10 +1201,10 @@ private fun CallControlTile(
                 imageVector = icon,
                 contentDescription = label,
                 tint = iconTint,
-                modifier = Modifier.size(26.dp)
+                modifier = Modifier.size(metrics.callControlIconSize)
             )
         }
-        Spacer(modifier = Modifier.height(8.dp))
+        Spacer(modifier = Modifier.height(6.dp))
         Text(
             text = label,
             style = MaterialTheme.typography.labelMedium,

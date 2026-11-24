@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -116,6 +117,7 @@ import com.example.ui.theme.FavoriteGold
 import com.example.ui.theme.InkPrimary
 import com.example.ui.theme.InkSecondary
 import com.example.ui.theme.InkTertiary
+import com.example.ui.theme.LocalAppDisplayMetrics
 import com.example.ui.theme.StatusAmber
 import com.example.ui.theme.StatusAmberBg
 import com.example.ui.theme.StatusGreen
@@ -746,13 +748,15 @@ private fun PhoneRecentsTabContent(
         map
     }
 
+    val metrics = LocalAppDisplayMetrics.current
+
     Column(modifier = Modifier.fillMaxSize()) {
         // Call History Filter Tabs: All | Missed | Incoming | Outgoing (always visible)
         LazyRow(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(vertical = 6.dp),
-            contentPadding = PaddingValues(horizontal = 18.dp),
+            contentPadding = PaddingValues(horizontal = metrics.horizontalGutter),
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             items(CallHistoryFilter.entries) { filter ->
@@ -769,7 +773,7 @@ private fun PhoneRecentsTabContent(
                 }
                 Surface(
                     modifier = Modifier
-                        .height(36.dp)
+                        .heightIn(min = 36.dp)
                         .clip(CircleShape)
                         .clickable { onSelectFilter(filter) }
                         .testTag("history_filter_${filter.name.lowercase()}"),
@@ -789,7 +793,7 @@ private fun PhoneRecentsTabContent(
                     )
                 ) {
                     Box(
-                        modifier = Modifier.padding(horizontal = 14.dp),
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
                         contentAlignment = Alignment.Center
                     ) {
                         Text(
@@ -938,7 +942,7 @@ private fun PhoneRecentsTabContent(
                             color = InkSecondary,
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(start = 20.dp, end = 20.dp, top = 12.dp, bottom = 4.dp)
+                                .padding(start = metrics.horizontalGutter, end = metrics.horizontalGutter, top = 12.dp, bottom = 4.dp)
                                 .testTag("call_history_date_header_$dateHeader")
                         )
                     }
@@ -958,7 +962,7 @@ private fun PhoneRecentsTabContent(
                                     onCallLogClick(log.number, log.displayName)
                                 }
                             }
-                            .padding(horizontal = 20.dp, vertical = 13.dp)
+                            .padding(horizontal = metrics.horizontalGutter, vertical = 13.dp)
                             .testTag("call_log_row_${log.id}"),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
@@ -1086,6 +1090,7 @@ private fun ContactsTabContent(
 ) {
     val listState = rememberLazyListState()
     val coroutineScope = rememberCoroutineScope()
+    val metrics = LocalAppDisplayMetrics.current
 
     val filtered = remember(contacts, searchQuery) {
         val q = searchQuery.trim().lowercase()
@@ -1123,7 +1128,7 @@ private fun ContactsTabContent(
             onValueChange = onSearchChange,
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 18.dp, vertical = 6.dp)
+                .padding(horizontal = metrics.horizontalGutter, vertical = 6.dp)
                 .testTag("contacts_search_input"),
             placeholder = {
                 Text(
@@ -1263,7 +1268,7 @@ private fun ContactsTabContent(
                                 text = letter,
                                 style = MaterialTheme.typography.labelLarge,
                                 color = InkSecondary,
-                                modifier = Modifier.padding(start = 20.dp, top = 10.dp, bottom = 4.dp)
+                                modifier = Modifier.padding(start = metrics.horizontalGutter, top = 10.dp, bottom = 4.dp)
                             )
                         }
                         items(sectionContacts, key = { it.id }) { contact ->
@@ -1275,13 +1280,13 @@ private fun ContactsTabContent(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .clickable { onContactClick(contact.id) }
-                                    .padding(start = 20.dp, end = 10.dp, top = 10.dp, bottom = 10.dp)
+                                    .padding(start = metrics.horizontalGutter, end = 10.dp, top = 10.dp, bottom = 10.dp)
                                     .testTag("contact_row_${contact.id}"),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Box(
                                     modifier = Modifier
-                                        .size(42.dp)
+                                        .size(metrics.listAvatarSize)
                                         .clip(CircleShape)
                                         .background(avatarColor),
                                     contentAlignment = Alignment.Center

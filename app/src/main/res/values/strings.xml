@@ -110,4 +110,9 @@
     <string name="notification_channel_incoming_shade_desc">Keeps incoming calls in the notification shade without duplicate banners when Floating Call Overlay is active.</string>
     <string name="notification_channel_ongoing_name">Active Calls</string>
     <string name="notification_channel_ongoing_desc">Ongoing call timer and quick hang-up controls during active SIM and SIP calls.</string>
+    <string name="notification_channel_recording_name">Call Recording Session</string>
+    <string name="notification_channel_recording_desc">Active foreground microphone session while recording a SIM phone call.</string>
+    <string name="receiver_mode_tip">Hold the receiver to your ear to switch to receiver mode.</string>
+    <string name="receiver_mode_active_badge">Earpiece Receiver Mode</string>
+    <string name="action_ok">OK</string>
 </resources>

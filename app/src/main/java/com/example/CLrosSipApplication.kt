@@ -35,6 +35,8 @@ class CLrosSipApplication : Application() {
         sipManager.setAutoRecordEnabled(autoRecord)
         SimCallBridge.init(applicationContext)
         SimCallBridge.setAutoRecordEnabled(autoRecord)
+        SimCallBridge.setSimSpeakerAssistEnabled(sessionStore.isSimSpeakerAssistEnabled())
+        SimCallBridge.setPreferredAudioSource(sessionStore.getSimRecordAudioSource())
 
         val overlayEnabled = sessionStore.isFloatingOverlayEnabled() && Settings.canDrawOverlays(applicationContext)
         CallOverlayController.setRuntimeOptIn(overlayEnabled)

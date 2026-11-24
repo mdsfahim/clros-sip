@@ -63,6 +63,8 @@ class CLrosInCallService : InCallService() {
 
         val sessionStore = SecureSessionStore(applicationContext)
         SimCallBridge.setAutoRecordEnabled(sessionStore.isAutoRecordEnabled())
+        SimCallBridge.setSimSpeakerAssistEnabled(sessionStore.isSimSpeakerAssistEnabled())
+        SimCallBridge.setPreferredAudioSource(sessionStore.getSimRecordAudioSource())
         CallOverlayController.setRuntimeOptIn(sessionStore.isFloatingOverlayEnabled())
 
         overlayController = CallOverlayController(
@@ -275,6 +277,9 @@ object SimCallBridge {
     private var timerJob: Job? = null
     private var contactResolver: ((String) -> Pair<String?, String?>)? = null
     private var autoRecordEnabled: Boolean = false
+    private var simSpeakerAssistEnabled: Boolean = false
+    private var preferredAudioSource: SimRecordAudioSource = SimRecordAudioSource.AUTO
+    private var speakerActivatedByAssist: Boolean = false
     private var autoRecordTriggeredForCall: Boolean = false
 
     private val _callState = MutableStateFlow(CallUiState())
@@ -306,6 +311,14 @@ object SimCallBridge {
 
     fun setAutoRecordEnabled(enabled: Boolean) {
         autoRecordEnabled = enabled
+    }
+
+    fun setSimSpeakerAssistEnabled(enabled: Boolean) {
+        simSpeakerAssistEnabled = enabled
+    }
+
+    fun setPreferredAudioSource(source: SimRecordAudioSource) {
+        preferredAudioSource = source
     }
 
     fun setContactResolver(resolver: (String) -> Pair<String?, String?>) {
@@ -426,8 +439,12 @@ object SimCallBridge {
                 _feedbackMessages.tryEmit("Microphone permission is required for call recording")
                 return
             }
-            val started = recorder.start(current.remoteNumber)
-            if (started) {
+            val result = startSimRecordingSession(
+                recorder = recorder,
+                remoteNumber = current.remoteNumber,
+                callerTitle = current.title
+            )
+            if (result.started) {
                 autoRecordTriggeredForCall = true
                 _callState.update {
                     it.copy(
@@ -436,7 +453,12 @@ object SimCallBridge {
                         recordingSeconds = 0
                     )
                 }
-                _feedbackMessages.tryEmit("Call recording started")
+                val startNotice = if (result.isDirectVoiceLine) {
+                    "SIM recording started (${result.activeSourceLabel})"
+                } else {
+                    "SIM recording started (${result.activeSourceLabel})"
+                }
+                _feedbackMessages.tryEmit(startNotice)
             } else {
                 _feedbackMessages.tryEmit("Unable to start SIM call recording on this device")
             }
@@ -478,11 +500,51 @@ object SimCallBridge {
         return simRecorder
     }
 
-    private fun finalizeSimRecordingIfNeeded(snapshot: CallUiState, emitToast: Boolean) {
-        val recorder = simRecorder ?: return
-        if (!recorder.isRecording) return
+    @Suppress("DEPRECATION")
+    private fun startSimRecordingSession(
+        recorder: SimCallRecorder,
+        remoteNumber: String,
+        callerTitle: String
+    ): SimRecordingStartResult {
+        appContext?.let { SimRecordingForegroundService.start(it, callerTitle) }
+        val result = recorder.start(
+            remoteNumber = remoteNumber,
+            preferredSource = preferredAudioSource,
+            onFallbackFromDirectLine = { sourceLabel ->
+                scope.launch {
+                    if (simSpeakerAssistEnabled && !_callState.value.isSpeakerOn) {
+                        speakerActivatedByAssist = true
+                        runCatching { serviceRef?.setAudioRoute(CallAudioState.ROUTE_SPEAKER) }
+                        _callState.update { if (it.isActive) it.copy(isSpeakerOn = true) else it }
+                        _feedbackMessages.tryEmit("Direct line restricted by OS — switched to $sourceLabel + Speaker Assist")
+                    } else if (preferredAudioSource == SimRecordAudioSource.VOICE_CALL) {
+                        _feedbackMessages.tryEmit("OS restricted VOICE_CALL — switched to $sourceLabel")
+                    }
+                }
+            }
+        )
+        if (!result.started) {
+            appContext?.let { SimRecordingForegroundService.stop(it) }
+        }
+        return result
+    }
 
-        val savedFile = recorder.stop()
+    @Suppress("DEPRECATION")
+    private fun finalizeSimRecordingIfNeeded(snapshot: CallUiState, emitToast: Boolean) {
+        val recorder = simRecorder
+        val wasRecording = recorder?.isRecording == true
+        val savedFile = if (wasRecording) recorder?.stop() else null
+
+        appContext?.let { SimRecordingForegroundService.stop(it) }
+
+        if (speakerActivatedByAssist) {
+            speakerActivatedByAssist = false
+            runCatching { serviceRef?.setAudioRoute(CallAudioState.ROUTE_EARPIECE) }
+            _callState.update { if (it.isActive) it.copy(isSpeakerOn = false) else it }
+        }
+
+        if (!wasRecording) return
+
         if (savedFile != null) {
             val duration = snapshot.recordingSeconds.coerceAtLeast(
                 if (snapshot.durationSeconds > 0) snapshot.durationSeconds else 1
@@ -557,10 +619,17 @@ object SimCallBridge {
             if (!recordingNow && !autoRecordTriggeredForCall && (autoRecordEnabled || recordingStandby)) {
                 autoRecordTriggeredForCall = true
                 val recorder = ensureRecorder()
-                if (recorder != null && recorder.hasAudioPermission() && recorder.start(number)) {
-                    recordingNow = true
-                    recordingStandby = false
-                    recordingSecs = 0
+                if (recorder != null && recorder.hasAudioPermission()) {
+                    val result = startSimRecordingSession(
+                        recorder = recorder,
+                        remoteNumber = number,
+                        callerTitle = displayName.ifBlank { number }
+                    )
+                    if (result.started) {
+                        recordingNow = true
+                        recordingStandby = false
+                        recordingSecs = 0
+                    }
                 }
             }
         } else if (phase == CallPhase.INCOMING_RINGING || phase == CallPhase.OUTGOING_CALLING) {

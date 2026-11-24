@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
@@ -107,6 +108,7 @@ import com.example.ui.theme.CallHangupRed
 import com.example.ui.theme.InkPrimary
 import com.example.ui.theme.InkSecondary
 import com.example.ui.theme.InkTertiary
+import com.example.ui.theme.LocalAppDisplayMetrics
 import com.example.ui.theme.StatusAmber
 import com.example.ui.theme.StatusAmberBg
 import com.example.ui.theme.StatusGreen
@@ -139,6 +141,7 @@ fun SettingsScreen(
     modifier: Modifier = Modifier
 ) {
     BackHandler(onBack = onBack)
+    val metrics = LocalAppDisplayMetrics.current
     var showModeSwitcherSheet by remember { mutableStateOf(false) }
 
     Box(
@@ -186,8 +189,8 @@ fun SettingsScreen(
                 modifier = Modifier
                     .fillMaxSize()
                     .verticalScroll(rememberScrollState())
-                    .padding(horizontal = 18.dp, vertical = 8.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
+                    .padding(horizontal = metrics.horizontalGutter, vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(metrics.sectionSpacing)
             ) {
                 // 0. Calling Mode (Switch anytime between Default Dialer + SIP and Only SIP)
                 val isDefaultMode = callingMode == AppCallingMode.DEFAULT_DIALER_PLUS_SIP
@@ -503,7 +506,7 @@ fun SettingsScreen(
                         },
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(48.dp)
+                            .heightIn(min = metrics.primaryButtonMinHeight)
                             .testTag("settings_request_default_role_button"),
                         shape = CircleShape,
                         colors = ButtonDefaults.buttonColors(containerColor = BrandMint)
@@ -529,6 +532,7 @@ private fun SettingsRowCard(
     testTag: String,
     trailing: @Composable () -> Unit
 ) {
+    val metrics = LocalAppDisplayMetrics.current
     Surface(
         modifier = Modifier
             .fillMaxWidth()
@@ -543,7 +547,7 @@ private fun SettingsRowCard(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 15.dp),
+                .padding(horizontal = metrics.cardPaddingHorizontal, vertical = metrics.cardPaddingVertical),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Box(
@@ -675,12 +679,13 @@ fun CallingAccountsScreen(
                 }
             }
 
+            val metrics = LocalAppDisplayMetrics.current
             Column(
                 modifier = Modifier
                     .fillMaxSize()
                     .verticalScroll(rememberScrollState())
-                    .padding(horizontal = 18.dp, vertical = 6.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
+                    .padding(horizontal = metrics.horizontalGutter, vertical = 6.dp),
+                verticalArrangement = Arrangement.spacedBy(metrics.sectionSpacing)
             ) {
                 Text(
                     text = if (accounts.isEmpty()) {
@@ -1073,7 +1078,7 @@ fun CallingAccountsScreen(
                                 },
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .height(50.dp)
+                                    .heightIn(min = metrics.primaryButtonMinHeight)
                                     .testTag("add_account_submit_button"),
                                 shape = CircleShape,
                                 colors = ButtonDefaults.buttonColors(

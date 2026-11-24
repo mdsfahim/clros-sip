@@ -26,6 +26,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
@@ -79,6 +80,7 @@ import com.example.ui.theme.BrandMintOnSoft
 import com.example.ui.theme.BrandMintSoft
 import com.example.ui.theme.InkPrimary
 import com.example.ui.theme.InkTertiary
+import com.example.ui.theme.LocalAppDisplayMetrics
 import com.example.ui.theme.PlusJakartaSansFamily
 import com.example.ui.theme.SurfaceWhite
 import kotlinx.coroutines.delay
@@ -145,6 +147,7 @@ fun DialpadSheet(
     modifier: Modifier = Modifier
 ) {
     val isDualSimPlusSip = callingMode == AppCallingMode.DEFAULT_DIALER_PLUS_SIP
+    val metrics = LocalAppDisplayMetrics.current
 
     Surface(
         modifier = modifier
@@ -157,7 +160,7 @@ fun DialpadSheet(
             modifier = Modifier
                 .fillMaxWidth()
                 .navigationBarsPadding()
-                .padding(horizontal = 18.dp, vertical = 10.dp),
+                .padding(horizontal = metrics.horizontalGutter, vertical = if (metrics.isShortViewport) 6.dp else 10.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             // Drag Handle Pill
@@ -238,7 +241,7 @@ fun DialpadSheet(
             // 3x4 T9 Keypad Grid
             Column(
                 modifier = Modifier.fillMaxWidth(),
-                verticalArrangement = Arrangement.spacedBy(4.dp)
+                verticalArrangement = Arrangement.spacedBy(metrics.dialpadRowSpacing)
             ) {
                 DialpadRows.forEach { row ->
                     Row(
@@ -249,8 +252,8 @@ fun DialpadSheet(
                             Box(
                                 modifier = Modifier
                                     .weight(1f)
-                                    .height(56.dp)
-                                    .padding(horizontal = 6.dp)
+                                    .heightIn(min = metrics.dialpadKeyMinHeight)
+                                    .padding(horizontal = 4.dp, vertical = 2.dp)
                                     .clip(RoundedCornerShape(16.dp))
                                     .combinedClickable(
                                         onClick = { onDigitPress(key.primary) },
@@ -363,6 +366,7 @@ fun DialpadSheet(
                     SwipeableSimSipCallPill(
                         activeSims = activeSims,
                         accounts = accounts,
+                        pillHeightDp = metrics.dialpadPillMinHeight,
                         showDiscoveryPeek = showSipSwipeHint,
                         onDismissHint = onDismissSipSwipeHint,
                         onCallWithSim = onCallWithSim,
@@ -374,7 +378,7 @@ fun DialpadSheet(
                     Box(
                         modifier = Modifier
                             .weight(1f)
-                            .height(52.dp)
+                            .height(metrics.dialpadPillMinHeight)
                             .shadow(6.dp, RoundedCornerShape(16.dp), ambientColor = CallPillGreen, spotColor = CallPillGreen)
                             .clip(RoundedCornerShape(16.dp))
                             .background(CallPillGreen)
@@ -420,6 +424,7 @@ fun DialpadSheet(
 private fun SwipeableSimSipCallPill(
     activeSims: List<TelecomSimInfo>,
     accounts: List<SipAccountConfig>,
+    pillHeightDp: Dp,
     showDiscoveryPeek: Boolean,
     onDismissHint: () -> Unit,
     onCallWithSim: (TelecomSimInfo?) -> Unit,
@@ -427,7 +432,6 @@ private fun SwipeableSimSipCallPill(
     onAddSipAccountClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val pillHeightDp = 52.dp
     val pillHeightPx = with(LocalDensity.current) { pillHeightDp.toPx() }
     val coroutineScope = rememberCoroutineScope()
 

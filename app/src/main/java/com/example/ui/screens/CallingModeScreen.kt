@@ -13,14 +13,17 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Call
 import androidx.compose.material.icons.rounded.Check
@@ -55,6 +58,7 @@ import com.example.ui.theme.BrandMintSoft
 import com.example.ui.theme.InkPrimary
 import com.example.ui.theme.InkSecondary
 import com.example.ui.theme.InkTertiary
+import com.example.ui.theme.LocalAppDisplayMetrics
 import com.example.ui.theme.SurfaceLight
 import com.example.ui.theme.SurfaceMuted
 import com.example.ui.theme.SurfaceWhite
@@ -82,6 +86,7 @@ fun CallingModeScreen(
         )
     }
     val isDefaultSelected = selectedMode == AppCallingMode.DEFAULT_DIALER_PLUS_SIP
+    val metrics = LocalAppDisplayMetrics.current
 
     Box(
         modifier = modifier
@@ -95,9 +100,10 @@ fun CallingModeScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .widthIn(max = 460.dp)
-                .padding(horizontal = 20.dp, vertical = 28.dp),
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = metrics.horizontalGutter, vertical = 24.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.SpaceBetween
+            verticalArrangement = Arrangement.spacedBy(20.dp, Alignment.CenterVertically)
         ) {
             // Compact Top Header
             Column(
@@ -172,7 +178,7 @@ fun CallingModeScreen(
                     onClick = { onContinue(selectedMode) },
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(52.dp)
+                        .heightIn(min = metrics.primaryButtonMinHeight)
                         .testTag("calling_mode_continue_button"),
                     shape = CircleShape,
                     colors = ButtonDefaults.buttonColors(

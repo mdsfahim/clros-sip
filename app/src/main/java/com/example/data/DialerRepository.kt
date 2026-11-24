@@ -248,7 +248,8 @@ class DialerRepository(context: Context) {
         accountLabel: String,
         direction: CallDirection,
         durationSeconds: Int,
-        fileSizeBytes: Long
+        fileSizeBytes: Long,
+        createdAtMillis: Long = System.currentTimeMillis()
     ) {
         callRecordingDao.insertRecording(
             CallRecordingEntity(
@@ -260,7 +261,7 @@ class DialerRepository(context: Context) {
                 direction = direction.name,
                 durationSeconds = durationSeconds,
                 fileSizeBytes = fileSizeBytes,
-                createdAtMillis = System.currentTimeMillis()
+                createdAtMillis = createdAtMillis
             )
         )
     }

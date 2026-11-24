@@ -10,6 +10,7 @@ import com.example.sip.MAX_SIP_ACCOUNTS
 import com.example.sip.SIP_DEFAULT_DOMAIN
 import com.example.sip.SipAccountConfig
 import com.example.sip.resolveAccountDisplayName
+import com.example.telecom.SimRecordAudioSource
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -168,6 +169,31 @@ class SecureSessionStore(context: Context) {
         prefs.edit().putBoolean(KEY_FLOATING_OVERLAY_ENABLED, enabled).apply()
     }
 
+    fun isSimSpeakerAssistEnabled(): Boolean = prefs.getBoolean(KEY_SIM_SPEAKER_ASSIST, false)
+
+    fun setSimSpeakerAssistEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_SIM_SPEAKER_ASSIST, enabled).apply()
+    }
+
+    fun getSimRecordAudioSource(): SimRecordAudioSource {
+        val raw = prefs.getString(KEY_SIM_RECORD_SOURCE, null) ?: return SimRecordAudioSource.AUTO
+        return runCatching { SimRecordAudioSource.valueOf(raw) }.getOrDefault(SimRecordAudioSource.AUTO)
+    }
+
+    fun setSimRecordAudioSource(source: SimRecordAudioSource) {
+        prefs.edit().putString(KEY_SIM_RECORD_SOURCE, source.name).apply()
+    }
+
+    fun getOemRecordingsFolderUri(): String? = prefs.getString(KEY_OEM_REC_FOLDER_URI, null)
+
+    fun setOemRecordingsFolderUri(uri: String?) {
+        prefs.edit().apply {
+            if (uri.isNullOrBlank()) remove(KEY_OEM_REC_FOLDER_URI)
+            else putString(KEY_OEM_REC_FOLDER_URI, uri)
+            apply()
+        }
+    }
+
     private fun parseAccountsJson(raw: String): List<SipAccountConfig> {
         return runCatching {
             val arr = JSONArray(raw)
@@ -207,6 +233,9 @@ class SecureSessionStore(context: Context) {
         private const val KEY_AUTO_RECORD = "pref_auto_record_calls"
         private const val KEY_OVERLAY_PROMPT_SHOWN = "pref_overlay_prompt_shown"
         private const val KEY_FLOATING_OVERLAY_ENABLED = "pref_floating_overlay_enabled"
+        private const val KEY_SIM_SPEAKER_ASSIST = "pref_sim_speaker_assist"
+        private const val KEY_SIM_RECORD_SOURCE = "pref_sim_record_audio_source"
+        private const val KEY_OEM_REC_FOLDER_URI = "pref_oem_recordings_folder_uri"
 
         private const val LEGACY_KEY_USERNAME = "sip_username"
         private const val LEGACY_KEY_PASSWORD = "sip_password"

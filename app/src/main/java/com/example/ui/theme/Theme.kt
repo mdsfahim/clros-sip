@@ -3,6 +3,7 @@ package com.example.ui.theme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.graphics.Color
 
 private val ColorOsMintScheme = lightColorScheme(
@@ -34,9 +35,12 @@ private val ColorOsMintScheme = lightColorScheme(
 fun CLrosSipTheme(
     content: @Composable () -> Unit
 ) {
-    MaterialTheme(
-        colorScheme = ColorOsMintScheme,
-        typography = AppTypography,
-        content = content
-    )
+    val displayMetrics = rememberAppDisplayMetrics()
+    CompositionLocalProvider(LocalAppDisplayMetrics provides displayMetrics) {
+        MaterialTheme(
+            colorScheme = ColorOsMintScheme,
+            typography = AppTypography,
+            content = content
+        )
+    }
 }
