@@ -3,6 +3,7 @@ package com.example.telecom
 import android.Manifest
 import android.annotation.SuppressLint
 import android.app.role.RoleManager
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -13,8 +14,10 @@ import android.telecom.PhoneAccountHandle
 import android.telecom.TelecomManager
 import android.telephony.SubscriptionManager
 import androidx.core.content.ContextCompat
+import com.example.data.SecureSessionStore
 import com.example.data.local.CallDirection
 import com.example.data.local.CallLogEntity
+import com.example.sip.AppCallingMode
 
 data class TelecomSimInfo(
     val slotIndex: Int,
@@ -26,6 +29,34 @@ data class TelecomSimInfo(
 
 object TelecomHelper {
 
+    fun isSimCallingEnabled(context: Context): Boolean {
+        return SecureSessionStore(context.applicationContext).getCallingMode() ==
+            AppCallingMode.DEFAULT_DIALER_PLUS_SIP
+    }
+
+    /**
+     * Enables or disables [CLrosInCallService] at the Android component level so that in
+     * Only SIP mode the app does not bind to or intercept cellular SIM calls.
+     */
+    fun setInCallServiceEnabled(context: Context, enabled: Boolean) {
+        runCatching {
+            val appCtx = context.applicationContext
+            val component = ComponentName(appCtx, CLrosInCallService::class.java)
+            val desiredState = if (enabled) {
+                PackageManager.COMPONENT_ENABLED_STATE_ENABLED
+            } else {
+                PackageManager.COMPONENT_ENABLED_STATE_DISABLED
+            }
+            if (appCtx.packageManager.getComponentEnabledSetting(component) != desiredState) {
+                appCtx.packageManager.setComponentEnabledSetting(
+                    component,
+                    desiredState,
+                    PackageManager.DONT_KILL_APP
+                )
+            }
+        }
+    }
+
     fun isDefaultDialer(context: Context): Boolean {
         val roleManager = context.getSystemService(RoleManager::class.java)
         if (roleManager != null && roleManager.isRoleAvailable(RoleManager.ROLE_DIALER)) {
@@ -36,6 +67,7 @@ object TelecomHelper {
     }
 
     fun createDefaultDialerIntent(context: Context): Intent? {
+        setInCallServiceEnabled(context, true)
         val roleManager = context.getSystemService(RoleManager::class.java)
         if (roleManager != null && roleManager.isRoleAvailable(RoleManager.ROLE_DIALER)) {
             return roleManager.createRequestRoleIntent(RoleManager.ROLE_DIALER)
@@ -48,6 +80,8 @@ object TelecomHelper {
 
     @SuppressLint("MissingPermission")
     fun getActiveSims(context: Context): List<TelecomSimInfo> {
+        if (!isSimCallingEnabled(context)) return emptyList()
+
         val hasPhoneState = ContextCompat.checkSelfPermission(
             context,
             Manifest.permission.READ_PHONE_STATE
@@ -130,6 +164,7 @@ object TelecomHelper {
         number: String,
         simInfo: TelecomSimInfo? = null
     ): Boolean {
+        if (!isSimCallingEnabled(context)) return false
         val cleaned = number.trim()
         if (cleaned.isEmpty()) return false
 
@@ -176,6 +211,7 @@ object TelecomHelper {
     }
 
     fun readDeviceCallLogs(context: Context, limit: Int = 120): List<CallLogEntity> {
+        if (!isSimCallingEnabled(context)) return emptyList()
         val hasPermission = ContextCompat.checkSelfPermission(
             context,
             Manifest.permission.READ_CALL_LOG

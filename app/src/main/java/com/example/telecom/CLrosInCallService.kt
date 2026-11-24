@@ -44,6 +44,7 @@ class CLrosInCallService : InCallService() {
 
     override fun onCallAdded(call: Call) {
         super.onCallAdded(call)
+        if (!TelecomHelper.isSimCallingEnabled(applicationContext)) return
         SimCallBridge.onCallAdded(call)
         val launchIntent = Intent(this, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or
@@ -122,6 +123,13 @@ object SimCallBridge {
             stopTimer()
             _callState.value = CallUiState()
         }
+    }
+
+    fun clearForSipOnlyMode() {
+        currentCall?.unregisterCallback(callCallback)
+        currentCall = null
+        stopTimer()
+        _callState.value = CallUiState()
     }
 
     fun onAudioStateChanged(isMuted: Boolean, isSpeaker: Boolean) {

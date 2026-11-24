@@ -51,6 +51,9 @@ class SipForegroundService : Service() {
         super.onCreate()
         sipManager = SipManager.getInstance(applicationContext)
         notificationManager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        CallOverlayController.setRuntimeOptIn(
+            SecureSessionStore(applicationContext).isFloatingOverlayEnabled()
+        )
         overlayController = CallOverlayController(
             context = this,
             onAnswer = {
@@ -126,18 +129,26 @@ class SipForegroundService : Service() {
 
     private fun observeSipState() {
         serviceScope.launch {
-            combine(sipManager.accountStatus, sipManager.callState) { account, call ->
-                account to call
-            }.collect { (account, call) ->
-                updateOverlayAndNotifications(account, call)
+            combine(
+                sipManager.accountStatus,
+                sipManager.callState,
+                CallOverlayController.runtimeOptIn
+            ) { account, call, overlayOptIn ->
+                Triple(account, call, overlayOptIn)
+            }.collect { (account, call, overlayOptIn) ->
+                updateOverlayAndNotifications(account, call, overlayOptIn)
             }
         }
     }
 
-    private fun updateOverlayAndNotifications(account: SipAccountStatus, call: CallUiState) {
-        // 1. Draw-over-other-apps floating pill whenever a call is active and minimized
-        val overlayActive = if (call.isActive && call.isMinimized) {
-            overlayController.showOrUpdate(call)
+    private fun updateOverlayAndNotifications(
+        account: SipAccountStatus,
+        call: CallUiState,
+        overlayOptIn: Boolean
+    ) {
+        // 1. Draw-over-other-apps floating pill ONLY when user opted in and call is active & minimized
+        val overlayActive = if (overlayOptIn && call.isActive && call.isMinimized) {
+            overlayController.showOrUpdate(call, userOptedIn = true)
         } else {
             overlayController.dismiss()
             false

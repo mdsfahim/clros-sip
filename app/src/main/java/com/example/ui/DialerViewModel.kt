@@ -13,6 +13,7 @@ import com.example.data.local.CallDirection
 import com.example.data.local.CallLogEntity
 import com.example.data.local.CallRecordingEntity
 import com.example.sip.AppCallingMode
+import com.example.sip.CallOverlayController
 import com.example.sip.CallUiState
 import com.example.sip.MAX_SIP_ACCOUNTS
 import com.example.sip.SIP_DEFAULT_DOMAIN
@@ -89,6 +90,7 @@ data class DialerUiState(
     val showCallingAccountsScreen: Boolean = false,
     val showCallRecordingScreen: Boolean = false,
     val showOverlayPermissionDialog: Boolean = false,
+    val isFloatingOverlayEnabled: Boolean = false,
     val showAddContactDialog: Boolean = false,
     val addContactPrefillPhone: String = "",
     val editingContact: ContactItem? = null,
@@ -153,7 +155,9 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
     private val _uiState = MutableStateFlow(
         DialerUiState(
             callingMode = sessionStore.getCallingMode(),
-            isDefaultDialer = TelecomHelper.isDefaultDialer(application),
+            isDefaultDialer = sessionStore.getCallingMode() == AppCallingMode.DEFAULT_DIALER_PLUS_SIP &&
+                TelecomHelper.isDefaultDialer(application),
+            isFloatingOverlayEnabled = sessionStore.isFloatingOverlayEnabled(),
             autoRecordCalls = sessionStore.isAutoRecordEnabled()
         )
     )
@@ -163,6 +167,7 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
     val messages: SharedFlow<String> = _messages.asSharedFlow()
 
     private var rememberMeSession: Boolean = true
+    private var pendingOverlayOptIn: Boolean = false
 
     init {
         sipManager.setAutoRecordEnabled(sessionStore.isAutoRecordEnabled())
@@ -280,24 +285,32 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
             else -> AppCallingMode.UNSET
         }
 
-        val isDefault = TelecomHelper.isDefaultDialer(appContext)
+        val isSimMode = resolvedMode == AppCallingMode.DEFAULT_DIALER_PLUS_SIP
+        TelecomHelper.setInCallServiceEnabled(appContext, isSimMode)
+        if (!isSimMode) {
+            SimCallBridge.clearForSipOnlyMode()
+            _activeSims.value = emptyList()
+        }
+
+        val overlayOptIn = sessionStore.isFloatingOverlayEnabled() && Settings.canDrawOverlays(appContext)
+        CallOverlayController.setRuntimeOptIn(overlayOptIn)
+
+        val isDefault = isSimMode && TelecomHelper.isDefaultDialer(appContext)
         val shouldEnterMain = when (resolvedMode) {
             AppCallingMode.DEFAULT_DIALER_PLUS_SIP -> true
             AppCallingMode.ONLY_SIP -> savedAccounts.isNotEmpty()
             AppCallingMode.UNSET -> false
         }
-        val shouldPromptOverlay = shouldEnterMain &&
-            !Settings.canDrawOverlays(appContext) &&
-            !sessionStore.hasShownOverlayPrompt()
 
         _uiState.update {
             it.copy(
                 callingMode = resolvedMode,
                 isDefaultDialer = isDefault,
                 isLoggedIn = shouldEnterMain,
+                isFloatingOverlayEnabled = overlayOptIn,
                 showSipSwipeHint = resolvedMode == AppCallingMode.DEFAULT_DIALER_PLUS_SIP &&
                     !sessionStore.hasSeenSipSwipeHint(),
-                showOverlayPermissionDialog = shouldPromptOverlay
+                showOverlayPermissionDialog = false
             )
         }
     }
@@ -310,13 +323,22 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun refreshTelecomEnvironment() {
+        val isSimMode = _uiState.value.callingMode == AppCallingMode.DEFAULT_DIALER_PLUS_SIP
+        if (!isSimMode) {
+            _activeSims.value = emptyList()
+            _uiState.update { it.copy(isDefaultDialer = false) }
+            viewModelScope.launch {
+                repository.refreshDeviceCallLogs(includeSystemSimLogs = false)
+            }
+            return
+        }
+
         val isDefault = TelecomHelper.isDefaultDialer(appContext)
         val sims = TelecomHelper.getActiveSims(appContext)
         _activeSims.value = sims
         _uiState.update { it.copy(isDefaultDialer = isDefault) }
-        val includeSimLogs = _uiState.value.callingMode == AppCallingMode.DEFAULT_DIALER_PLUS_SIP
         viewModelScope.launch {
-            repository.refreshDeviceCallLogs(includeSystemSimLogs = includeSimLogs)
+            repository.refreshDeviceCallLogs(includeSystemSimLogs = true)
         }
     }
 
@@ -324,11 +346,9 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
 
     fun activateDefaultDialerMode(openDialpadWithHint: Boolean) {
         sessionStore.setCallingMode(AppCallingMode.DEFAULT_DIALER_PLUS_SIP)
+        TelecomHelper.setInCallServiceEnabled(appContext, true)
         val isDefault = TelecomHelper.isDefaultDialer(appContext)
         val shouldShowHint = openDialpadWithHint && !sessionStore.hasSeenSipSwipeHint()
-        val shouldPromptOverlay = !openDialpadWithHint &&
-            !Settings.canDrawOverlays(appContext) &&
-            !sessionStore.hasShownOverlayPrompt()
 
         _uiState.update {
             it.copy(
@@ -340,7 +360,7 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
                 showSipSwipeHint = shouldShowHint || it.showSipSwipeHint,
                 showSettingsScreen = if (openDialpadWithHint) false else it.showSettingsScreen,
                 showCallingAccountsScreen = if (openDialpadWithHint) false else it.showCallingAccountsScreen,
-                showOverlayPermissionDialog = shouldPromptOverlay
+                showOverlayPermissionDialog = false
             )
         }
         refreshTelecomEnvironment()
@@ -348,7 +368,7 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
 
         viewModelScope.launch {
             val statusText = if (isDefault) {
-                "CLros Sip set as Default Phone Dialer"
+                "CLros Sip set as Default Phone Dialer (SIM + SIP)"
             } else {
                 "Default Dialer + SIP mode active"
             }
@@ -358,13 +378,19 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
 
     fun activateOnlySipMode() {
         sessionStore.setCallingMode(AppCallingMode.ONLY_SIP)
+        TelecomHelper.setInCallServiceEnabled(appContext, false)
+        SimCallBridge.clearForSipOnlyMode()
+        _activeSims.value = emptyList()
+
         val hasSipAccounts = _configuredAccounts.value.isNotEmpty()
         _uiState.update {
             it.copy(
                 callingMode = AppCallingMode.ONLY_SIP,
+                isDefaultDialer = false,
                 isLoggedIn = hasSipAccounts,
                 showSipSwipeHint = false,
                 isDialpadOpen = false,
+                pendingAccountPickerTarget = null,
                 showSettingsScreen = if (hasSipAccounts) it.showSettingsScreen else false,
                 showCallingAccountsScreen = if (hasSipAccounts) it.showCallingAccountsScreen else false,
                 showCallRecordingScreen = if (hasSipAccounts) it.showCallRecordingScreen else false
@@ -373,7 +399,7 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
         viewModelScope.launch {
             repository.refreshDeviceCallLogs(includeSystemSimLogs = false)
             _messages.emit(
-                if (hasSipAccounts) "Switched to Only SIP mode"
+                if (hasSipAccounts) "Switched to Only SIP mode • SIM calling turned off"
                 else "Sign in to your SIP account to start calling"
             )
         }
@@ -385,7 +411,7 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun handleDialIntentNumber(rawNumber: String) {
-        val cleaned = rawNumber.trim()
+        val cleaned = rawNumber.filter { it.isDigit() || it in "+*#,- ()" }.trim().take(24)
         if (cleaned.isEmpty()) return
         if (_uiState.value.callingMode == AppCallingMode.UNSET) {
             activateDefaultDialerMode(openDialpadWithHint = false)
@@ -394,7 +420,7 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
             it.copy(
                 activeTab = DialerTab.PHONE,
                 isDialpadOpen = true,
-                dialedNumber = cleaned.take(24),
+                dialedNumber = cleaned,
                 showSettingsScreen = false,
                 showCallingAccountsScreen = false,
                 showCallRecordingScreen = false,
@@ -467,17 +493,20 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
         rememberMeSession = form.rememberMe
         _configuredAccounts.value = list
         sessionStore.saveAccounts(list, form.rememberMe)
-        if (_uiState.value.callingMode == AppCallingMode.UNSET) {
+        val effectiveMode = if (_uiState.value.callingMode == AppCallingMode.UNSET) {
             sessionStore.setCallingMode(AppCallingMode.ONLY_SIP)
+            TelecomHelper.setInCallServiceEnabled(appContext, false)
+            AppCallingMode.ONLY_SIP
+        } else {
+            _uiState.value.callingMode
         }
         sipManager.syncAccounts(list, goOnline = true)
 
-        val shouldPromptOverlay = !Settings.canDrawOverlays(appContext) && !sessionStore.hasShownOverlayPrompt()
         _uiState.update {
             it.copy(
-                callingMode = if (it.callingMode == AppCallingMode.UNSET) AppCallingMode.ONLY_SIP else it.callingMode,
+                callingMode = effectiveMode,
                 isLoggedIn = true,
-                showOverlayPermissionDialog = shouldPromptOverlay
+                showOverlayPermissionDialog = false
             )
         }
         viewModelScope.launch {
@@ -485,7 +514,68 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
+    fun toggleFloatingOverlay(enabled: Boolean) {
+        if (!enabled) {
+            pendingOverlayOptIn = false
+            sessionStore.setFloatingOverlayEnabled(false)
+            CallOverlayController.setRuntimeOptIn(false)
+            _uiState.update {
+                it.copy(
+                    isFloatingOverlayEnabled = false,
+                    showOverlayPermissionDialog = false
+                )
+            }
+            viewModelScope.launch {
+                _messages.emit("Floating Call Overlay turned off")
+            }
+            return
+        }
+
+        if (Settings.canDrawOverlays(appContext)) {
+            pendingOverlayOptIn = false
+            sessionStore.setFloatingOverlayEnabled(true)
+            CallOverlayController.setRuntimeOptIn(true)
+            _uiState.update {
+                it.copy(
+                    isFloatingOverlayEnabled = true,
+                    showOverlayPermissionDialog = false
+                )
+            }
+            viewModelScope.launch {
+                _messages.emit("Floating Call Overlay enabled")
+            }
+        } else {
+            pendingOverlayOptIn = true
+            _uiState.update { it.copy(showOverlayPermissionDialog = true) }
+        }
+    }
+
+    fun onOverlayPermissionRefreshed(hasPermission: Boolean) {
+        if (hasPermission && pendingOverlayOptIn) {
+            pendingOverlayOptIn = false
+            sessionStore.setFloatingOverlayEnabled(true)
+            CallOverlayController.setRuntimeOptIn(true)
+            _uiState.update {
+                it.copy(
+                    isFloatingOverlayEnabled = true,
+                    showOverlayPermissionDialog = false
+                )
+            }
+            viewModelScope.launch {
+                _messages.emit("Floating Call Overlay enabled")
+            }
+        } else if (!hasPermission) {
+            val wasEnabled = _uiState.value.isFloatingOverlayEnabled
+            if (wasEnabled) {
+                sessionStore.setFloatingOverlayEnabled(false)
+                CallOverlayController.setRuntimeOptIn(false)
+                _uiState.update { it.copy(isFloatingOverlayEnabled = false) }
+            }
+        }
+    }
+
     fun dismissOverlayPermissionDialog() {
+        pendingOverlayOptIn = false
         sessionStore.markOverlayPromptShown()
         _uiState.update { it.copy(showOverlayPermissionDialog = false) }
     }
@@ -510,8 +600,9 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
         } else {
             _uiState.value = DialerUiState(
                 callingMode = currentMode,
-                isDefaultDialer = _uiState.value.isDefaultDialer,
+                isDefaultDialer = false,
                 isLoggedIn = false,
+                isFloatingOverlayEnabled = _uiState.value.isFloatingOverlayEnabled,
                 hasContactsPermission = _uiState.value.hasContactsPermission,
                 autoRecordCalls = _uiState.value.autoRecordCalls
             )
@@ -865,6 +956,10 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
      * Places a native cellular SIM call from the Dialpad SIM button (Page 0 in Default Dialer mode).
      */
     fun placeSimCallFromDialpad(simInfo: TelecomSimInfo?) {
+        if (_uiState.value.callingMode != AppCallingMode.DEFAULT_DIALER_PLUS_SIP) {
+            viewModelScope.launch { _messages.emit("SIM calling is turned off in Only SIP mode") }
+            return
+        }
         val number = _uiState.value.dialedNumber.trim()
         if (number.isEmpty()) {
             val latest = callLogs.value.firstOrNull()?.number
@@ -1006,6 +1101,10 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun placeSimCall(number: String, simInfo: TelecomSimInfo? = null) {
+        if (_uiState.value.callingMode != AppCallingMode.DEFAULT_DIALER_PLUS_SIP) {
+            viewModelScope.launch { _messages.emit("SIM calling is turned off in Only SIP mode") }
+            return
+        }
         val ok = TelecomHelper.placeSimCall(appContext, number, simInfo)
         if (!ok) {
             viewModelScope.launch { _messages.emit("Unable to place SIM call on this device") }

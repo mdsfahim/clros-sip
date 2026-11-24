@@ -56,6 +56,8 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
@@ -123,11 +125,13 @@ fun SettingsScreen(
     autoRecordEnabled: Boolean,
     recordingsCount: Int,
     hasOverlayPermission: Boolean,
+    isFloatingOverlayEnabled: Boolean,
     onBack: () -> Unit,
     onSelectCallingMode: (AppCallingMode) -> Unit,
     onRequestDefaultDialerRole: () -> Unit,
     onOpenCallingAccounts: () -> Unit,
     onOpenCallRecording: () -> Unit,
+    onToggleFloatingOverlay: (Boolean) -> Unit,
     onOpenOverlaySettings: () -> Unit,
     onSpamShieldClick: () -> Unit,
     modifier: Modifier = Modifier
@@ -191,10 +195,10 @@ fun SettingsScreen(
                     iconTint = BrandMintOnSoft,
                     title = stringResource(R.string.settings_calling_mode),
                     subtitle = if (isDefaultMode) {
-                        if (isDefaultDialer) "Default Dialer + SIP • Active system phone app"
+                        if (isDefaultDialer) "Default Dialer + SIP • SIM & SIP calling active"
                         else "Default Dialer + SIP • Tap to switch or set default"
                     } else {
-                        "Only SIP Account • System dialer handles SIM calls"
+                        "Only SIP Account • SIM calling turned off"
                     },
                     onClick = { showModeSwitcherSheet = true },
                     testTag = "settings_calling_mode_row",
@@ -278,30 +282,103 @@ fun SettingsScreen(
                     }
                 )
 
-                // 3. Floating Call Overlay (Draw Over Other Apps)
-                SettingsRowCard(
-                    icon = Icons.Rounded.Layers,
-                    iconBg = if (hasOverlayPermission) StatusGreenBg else StatusAmberBg,
-                    iconTint = if (hasOverlayPermission) BrandMintOnSoft else StatusAmber,
-                    title = stringResource(R.string.settings_overlay_title),
-                    subtitle = stringResource(R.string.settings_overlay_desc),
-                    onClick = onOpenOverlaySettings,
-                    testTag = "settings_overlay_row",
-                    trailing = {
-                        Surface(
-                            shape = CircleShape,
-                            color = if (hasOverlayPermission) StatusGreenBg else StatusAmberBg
+                // 3. Floating Call Overlay (Explicit Opt-In Draw Over Other Apps)
+                val overlayActive = hasOverlayPermission && isFloatingOverlayEnabled
+                Surface(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(22.dp))
+                        .clickable { onToggleFloatingOverlay(!overlayActive) }
+                        .testTag("settings_overlay_row"),
+                    shape = RoundedCornerShape(22.dp),
+                    color = SurfaceWhite,
+                    shadowElevation = 1.dp,
+                    border = BorderStroke(1.dp, SurfaceDivider.copy(alpha = 0.85f))
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 14.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Text(
-                                text = if (hasOverlayPermission) "Enabled" else "Enable",
-                                style = MaterialTheme.typography.labelSmall,
-                                fontWeight = FontWeight.SemiBold,
-                                color = if (hasOverlayPermission) BrandMintOnSoft else StatusAmber,
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                            Box(
+                                modifier = Modifier
+                                    .size(44.dp)
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .background(if (overlayActive) StatusGreenBg else SurfaceMuted),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Layers,
+                                    contentDescription = null,
+                                    tint = if (overlayActive) BrandMintOnSoft else InkSecondary,
+                                    modifier = Modifier.size(22.dp)
+                                )
+                            }
+                            Spacer(modifier = Modifier.width(14.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = stringResource(R.string.settings_overlay_title),
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = InkPrimary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Spacer(modifier = Modifier.height(2.dp))
+                                Text(
+                                    text = stringResource(R.string.settings_overlay_desc),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = InkSecondary,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Switch(
+                                checked = overlayActive,
+                                onCheckedChange = { checked -> onToggleFloatingOverlay(checked) },
+                                modifier = Modifier.testTag("settings_overlay_switch"),
+                                colors = SwitchDefaults.colors(
+                                    checkedThumbColor = Color.White,
+                                    checkedTrackColor = BrandMint,
+                                    uncheckedThumbColor = Color.White,
+                                    uncheckedTrackColor = SurfaceDivider
+                                )
                             )
                         }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(
+                                text = stringResource(R.string.settings_overlay_safety_note),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = InkTertiary,
+                                modifier = Modifier.weight(1f)
+                            )
+                            if (hasOverlayPermission) {
+                                Text(
+                                    text = "System settings",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = BrandMintOnSoft,
+                                    modifier = Modifier
+                                        .clip(CircleShape)
+                                        .clickable(onClick = onOpenOverlaySettings)
+                                        .padding(horizontal = 8.dp, vertical = 4.dp)
+                                        .testTag("settings_overlay_system_link")
+                                )
+                            }
+                        }
                     }
-                )
+                }
 
                 // 4. Spam & Caller ID Shield (Coming soon)
                 SettingsRowCard(
@@ -1580,14 +1657,14 @@ fun OverlayPermissionDialog(
         },
         title = {
             Text(
-                text = "Show Calls Over Other Apps",
+                text = "Enable Floating Call Overlay",
                 style = MaterialTheme.typography.titleLarge,
                 color = InkPrimary
             )
         },
         text = {
             Text(
-                text = "Allow CLros Sip to display a compact floating call banner over other apps when calls arrive, so you can answer and keep using your phone without interruption. Tap the banner anytime to open the full call screen.",
+                text = "When enabled, CLros Sip displays a compact call pill only while an active call is minimized. It stays below the status bar, ignores obscured touches, and can be switched off anytime in Settings.",
                 style = MaterialTheme.typography.bodyMedium,
                 color = InkSecondary
             )
@@ -1599,7 +1676,7 @@ fun OverlayPermissionDialog(
                 colors = ButtonDefaults.buttonColors(containerColor = BrandMint),
                 modifier = Modifier.testTag("overlay_dialog_enable_button")
             ) {
-                Text("Enable Overlay")
+                Text("Allow in Settings")
             }
         },
         dismissButton = {
@@ -1607,7 +1684,7 @@ fun OverlayPermissionDialog(
                 onClick = onDismiss,
                 modifier = Modifier.testTag("overlay_dialog_later_button")
             ) {
-                Text("Later (Use Notifications)", color = InkSecondary)
+                Text("Keep Off", color = InkSecondary)
             }
         }
     )

@@ -22,6 +22,9 @@ import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
 import com.example.R
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlin.math.abs
 
 /**
@@ -55,8 +58,8 @@ class CallOverlayController(
 
     fun canDrawOverlays(): Boolean = Settings.canDrawOverlays(context)
 
-    fun showOrUpdate(call: CallUiState): Boolean {
-        if (!canDrawOverlays()) {
+    fun showOrUpdate(call: CallUiState, userOptedIn: Boolean = runtimeOptIn.value): Boolean {
+        if (!userOptedIn || !call.isActive || !call.isMinimized || !canDrawOverlays()) {
             dismiss()
             return false
         }
@@ -89,6 +92,7 @@ class CallOverlayController(
         fun dp(value: Int): Int = (value * density).toInt()
 
         val outerContainer = FrameLayout(context).apply {
+            filterTouchesWhenObscured = true
             setPadding(dp(12), dp(8), dp(12), dp(8))
         }
 
@@ -99,6 +103,7 @@ class CallOverlayController(
         }
 
         val pillRow = LinearLayout(context).apply {
+            filterTouchesWhenObscured = true
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             background = pillBackground
@@ -108,6 +113,7 @@ class CallOverlayController(
 
         // Left: Red Decline / Hangup Circular Button
         val endBtn = ImageButton(context).apply {
+            filterTouchesWhenObscured = true
             layoutParams = LinearLayout.LayoutParams(dp(48), dp(48))
             background = circleDrawable(Color.parseColor("#F04E23"))
             setImageResource(R.drawable.ic_overlay_call_end)
@@ -119,6 +125,7 @@ class CallOverlayController(
 
         // Center: Tappable Caller Info + Slot Badge + Live Timer (also draggable vertically)
         val centerCol = LinearLayout(context).apply {
+            filterTouchesWhenObscured = true
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER
             layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
@@ -194,6 +201,7 @@ class CallOverlayController(
 
         // Right: Pulsing Mint Answer Button (shown when ringing)
         val ansBtn = ImageButton(context).apply {
+            filterTouchesWhenObscured = true
             layoutParams = LinearLayout.LayoutParams(dp(48), dp(48))
             background = circleDrawable(Color.parseColor("#2AC77A"))
             setImageResource(R.drawable.ic_overlay_call)
@@ -205,6 +213,7 @@ class CallOverlayController(
 
         // Right: Speaker Toggle Button (shown after answering / active call)
         val spkBtn = ImageButton(context).apply {
+            filterTouchesWhenObscured = true
             layoutParams = LinearLayout.LayoutParams(dp(48), dp(48))
             background = circleDrawable(Color.parseColor("#9E9E9E"))
             setImageResource(R.drawable.ic_overlay_speaker)
@@ -251,17 +260,17 @@ class CallOverlayController(
             )
         )
 
+        // Keep overlay strictly below system status bar (no FLAG_LAYOUT_IN_SCREEN)
         val params = WindowManager.LayoutParams(
             WindowManager.LayoutParams.MATCH_PARENT,
             WindowManager.LayoutParams.WRAP_CONTENT,
             WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
-                WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
-                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+                WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
             PixelFormat.TRANSLUCENT
         ).apply {
             gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
-            y = dp(32)
+            y = dp(12)
         }
 
         // Tap center area to open full call screen; drag vertically to reposition pill over any app
@@ -382,5 +391,11 @@ class CallOverlayController(
 
     companion object {
         private const val TAG = "CallOverlayController"
+        private val _runtimeOptIn = MutableStateFlow(false)
+        val runtimeOptIn: StateFlow<Boolean> = _runtimeOptIn.asStateFlow()
+
+        fun setRuntimeOptIn(enabled: Boolean) {
+            _runtimeOptIn.value = enabled
+        }
     }
 }

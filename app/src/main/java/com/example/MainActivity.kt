@@ -127,7 +127,10 @@ class MainActivity : ComponentActivity() {
         if (action == Intent.ACTION_DIAL || action == Intent.ACTION_VIEW) {
             val data = intent.data
             if (data != null && data.scheme.equals("tel", ignoreCase = true)) {
-                val number = Uri.decode(data.schemeSpecificPart.orEmpty()).trim()
+                val number = Uri.decode(data.schemeSpecificPart.orEmpty())
+                    .filter { it.isDigit() || it in "+*#,- ()" }
+                    .trim()
+                    .take(24)
                 if (number.isNotEmpty()) {
                     _incomingDialNumber.value = number
                 }
@@ -194,7 +197,9 @@ private fun CLrosSipApp(
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
-                hasOverlayPermission = Settings.canDrawOverlays(context)
+                val granted = Settings.canDrawOverlays(context)
+                hasOverlayPermission = granted
+                viewModel.onOverlayPermissionRefreshed(granted)
                 viewModel.refreshTelecomEnvironment()
                 viewModel.refreshDeviceContacts()
             }
@@ -300,6 +305,7 @@ private fun CLrosSipApp(
 
     fun launchDefaultDialerSetup(openDialpadWithHint: Boolean) {
         openDialpadAfterRolePrompt = openDialpadWithHint
+        TelecomHelper.setInCallServiceEnabled(context, true)
         if (TelecomHelper.isDefaultDialer(context)) {
             viewModel.activateDefaultDialerMode(openDialpadWithHint = openDialpadWithHint)
             requestTelecomAndVoipPermissions(includeTelecom = true)
@@ -339,6 +345,10 @@ private fun CLrosSipApp(
     }
 
     fun runWithSimCallPermission(action: PendingCallAction) {
+        if (uiState.callingMode != AppCallingMode.DEFAULT_DIALER_PLUS_SIP) {
+            viewModel.notifyMessage("SIM calling is turned off in Only SIP mode")
+            return
+        }
         val hasCallPhone = ContextCompat.checkSelfPermission(
             context,
             Manifest.permission.CALL_PHONE
@@ -436,8 +446,9 @@ private fun CLrosSipApp(
         }
     }
 
-    // Only show in-app Compose FloatingCallPill fallback if SYSTEM_ALERT_WINDOW is NOT granted
-    val showInAppFloatingPill = callState.isActive && callState.isMinimized && !hasOverlayPermission
+    // Show in-app Compose FloatingCallPill fallback whenever system overlay is turned off or ungranted
+    val isSystemOverlayActive = hasOverlayPermission && uiState.isFloatingOverlayEnabled
+    val showInAppFloatingPill = callState.isActive && callState.isMinimized && !isSystemOverlayActive
 
     Box(modifier = Modifier.fillMaxSize()) {
         when {
@@ -598,6 +609,7 @@ private fun CLrosSipApp(
                         autoRecordEnabled = uiState.autoRecordCalls,
                         recordingsCount = recordings.size,
                         hasOverlayPermission = hasOverlayPermission,
+                        isFloatingOverlayEnabled = uiState.isFloatingOverlayEnabled,
                         onBack = viewModel::closeSettingsScreen,
                         onSelectCallingMode = { newMode ->
                             when (newMode) {
@@ -615,6 +627,7 @@ private fun CLrosSipApp(
                         },
                         onOpenCallingAccounts = { viewModel.openCallingAccountsScreen(fromSettings = true) },
                         onOpenCallRecording = viewModel::openCallRecordingScreen,
+                        onToggleFloatingOverlay = viewModel::toggleFloatingOverlay,
                         onOpenOverlaySettings = { openOverlayPermissionSettings(context) },
                         onSpamShieldClick = {
                             viewModel.notifyMessage("Spam & Caller ID Shield is coming soon")
@@ -753,11 +766,10 @@ private fun CLrosSipApp(
             }
         }
 
-        // One-time Post-Setup Overlay Permission Prompt
+        // User-Initiated Floating Call Overlay Opt-In Dialog (only shown when user toggles ON in Settings)
         if (uiState.showOverlayPermissionDialog && !hasOverlayPermission) {
             OverlayPermissionDialog(
                 onEnableOverlay = {
-                    viewModel.dismissOverlayPermissionDialog()
                     openOverlayPermissionSettings(context)
                 },
                 onDismiss = viewModel::dismissOverlayPermissionDialog

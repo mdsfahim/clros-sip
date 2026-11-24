@@ -2,6 +2,7 @@ package com.example.data
 
 import android.content.Context
 import android.content.SharedPreferences
+import android.provider.Settings
 import androidx.security.crypto.EncryptedSharedPreferences
 import androidx.security.crypto.MasterKey
 import com.example.sip.AppCallingMode
@@ -149,6 +150,23 @@ class SecureSessionStore(context: Context) {
         prefs.edit().putBoolean(KEY_OVERLAY_PROMPT_SHOWN, true).apply()
     }
 
+    /**
+     * Explicit opt-in preference for the floating call pill overlay.
+     * Defaults to false on fresh installs (when system overlay permission is not granted)
+     * and preserves true for existing users who already opted in via Android Settings.
+     */
+    fun isFloatingOverlayEnabled(): Boolean {
+        return if (prefs.contains(KEY_FLOATING_OVERLAY_ENABLED)) {
+            prefs.getBoolean(KEY_FLOATING_OVERLAY_ENABLED, false)
+        } else {
+            Settings.canDrawOverlays(appContext)
+        }
+    }
+
+    fun setFloatingOverlayEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_FLOATING_OVERLAY_ENABLED, enabled).apply()
+    }
+
     private fun parseAccountsJson(raw: String): List<SipAccountConfig> {
         return runCatching {
             val arr = JSONArray(raw)
@@ -187,6 +205,7 @@ class SecureSessionStore(context: Context) {
         private const val KEY_IS_LOGGED_IN = "sip_is_logged_in"
         private const val KEY_AUTO_RECORD = "pref_auto_record_calls"
         private const val KEY_OVERLAY_PROMPT_SHOWN = "pref_overlay_prompt_shown"
+        private const val KEY_FLOATING_OVERLAY_ENABLED = "pref_floating_overlay_enabled"
 
         private const val LEGACY_KEY_USERNAME = "sip_username"
         private const val LEGACY_KEY_PASSWORD = "sip_password"
