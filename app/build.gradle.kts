@@ -19,6 +19,10 @@ android {
     versionCode = 1
     versionName = "1.0"
 
+    buildConfigField("String", "SIP_PROVIDER_NAME", "\"Bangla Call\"")
+    buildConfigField("String", "SIP_DEFAULT_DOMAIN", "\"sip.amarip.net\"")
+    buildConfigField("int", "SIP_DEFAULT_PORT", "5060")
+
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }
 
@@ -63,11 +67,29 @@ android {
     compose = true
     buildConfig = true
   }
+  packaging {
+    jniLibs {
+      useLegacyPackaging = false
+    }
+    resources {
+      excludes += setOf(
+        "/META-INF/{AL2.0,LGPL2.1}",
+        "/META-INF/DEPENDENCIES",
+        "/META-INF/LICENSE*",
+        "/META-INF/NOTICE*"
+      )
+    }
+  }
   testOptions { unitTests { isIncludeAndroidResources = true } }
   dependenciesInfo {
     includeInApk = false
     includeInBundle = true
   }
+}
+
+ksp {
+  arg("room.incremental", "true")
+  arg("room.generateKotlin", "true")
 }
 
 // Configure the Secrets Gradle Plugin to use .env and .env.example files
@@ -98,7 +120,9 @@ dependencies {
   implementation(libs.androidx.compose.ui.graphics)
   implementation(libs.androidx.compose.ui.tooling.preview)
   implementation(libs.androidx.core.ktx)
+  implementation(libs.androidx.core.splashscreen)
   // implementation(libs.androidx.datastore.preferences)
+  implementation(libs.androidx.lifecycle.process)
   implementation(libs.androidx.lifecycle.runtime.compose)
   implementation(libs.androidx.lifecycle.runtime.ktx)
   implementation(libs.androidx.lifecycle.viewmodel.compose)

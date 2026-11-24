@@ -36,6 +36,8 @@
     <string name="action_recording">Recording</string>
     <string name="action_add_call">Add call</string>
     <string name="action_end_call">End Call</string>
+    <string name="action_answer">Answer</string>
+    <string name="action_decline">Decline</string>
     <string name="search_contacts_placeholder">Search contacts or numbers</string>
     <string name="empty_recents_title">No recent calls</string>
     <string name="empty_recents_subtitle">Tap the mint dialpad to place a Bangla Call SIP call.</string>
@@ -44,5 +46,9 @@
     <string name="sync_device_contacts">Sync Device Contacts</string>
     <string name="add_contact">Add Contact</string>
     <string name="notification_channel_sip_name">Bangla Call SIP Service</string>
-    <string name="notification_channel_sip_desc">Keeps Bangla Call SIP registration and active VoIP calls running reliably.</string>
+    <string name="notification_channel_sip_desc">Keeps Bangla Call SIP registration active in the background.</string>
+    <string name="notification_channel_incoming_name">Incoming Calls</string>
+    <string name="notification_channel_incoming_desc">High-priority ringtone and full-screen alerts for incoming Bangla Call VoIP calls.</string>
+    <string name="notification_channel_ongoing_name">Active Calls</string>
+    <string name="notification_channel_ongoing_desc">Ongoing call timer and quick hang-up controls during active Bangla Call VoIP calls.</string>
 </resources>

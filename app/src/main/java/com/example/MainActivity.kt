@@ -2,6 +2,7 @@ package com.example
 
 import android.Manifest
 import android.app.Activity
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.media.AudioManager
 import android.os.Build
@@ -37,8 +38,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.example.sip.SipForegroundService
 import com.example.sip.SipManager
 import com.example.ui.DialerViewModel
 import com.example.ui.screens.AccountInfoDialog
@@ -54,6 +57,7 @@ import com.example.ui.theme.CLrosSipTheme
 class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        installSplashScreen()
         super.onCreate(savedInstanceState)
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.light(
@@ -66,10 +70,24 @@ class MainActivity : ComponentActivity() {
             )
         )
 
+        handleIncomingCallIntent(intent)
+
         setContent {
             CLrosSipTheme {
                 CLrosSipApp()
             }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleIncomingCallIntent(intent)
+    }
+
+    private fun handleIncomingCallIntent(intent: Intent?) {
+        if (intent?.getBooleanExtra(SipForegroundService.EXTRA_OPEN_CALL_UI, false) == true) {
+            SipManager.getInstance(applicationContext).setMinimized(false)
         }
     }
 
@@ -106,12 +124,16 @@ private fun CLrosSipApp(
     val snackbarHostState = remember { SnackbarHostState() }
     var pendingAudioAction by remember { mutableStateOf<PendingAudioAction?>(null) }
 
-    // Bind hardware volume keys to STREAM_VOICE_CALL while a SIP call is active
+    // Bind hardware volume keys to STREAM_VOICE_CALL and wake lock-screen when a SIP call is active
     LaunchedEffect(callState.isActive) {
-        activity?.volumeControlStream = if (callState.isActive) {
-            AudioManager.STREAM_VOICE_CALL
-        } else {
-            AudioManager.USE_DEFAULT_STREAM_TYPE
+        activity?.let { act ->
+            act.volumeControlStream = if (callState.isActive) {
+                AudioManager.STREAM_VOICE_CALL
+            } else {
+                AudioManager.USE_DEFAULT_STREAM_TYPE
+            }
+            act.setShowWhenLocked(callState.isActive)
+            act.setTurnScreenOn(callState.isActive)
         }
     }
 
@@ -322,6 +344,7 @@ private fun CLrosSipApp(
                 onToggleRecording = viewModel.sipManager::toggleRecording,
                 onSendDtmf = viewModel.sipManager::sendDtmf,
                 onMinimize = { viewModel.sipManager.setMinimized(true) },
+                onAnswer = { runWithMicPermission(PendingAudioAction.AnswerIncoming) },
                 onHangup = viewModel.sipManager::hangup
             )
         }

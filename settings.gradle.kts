@@ -19,9 +19,12 @@ dependencyResolutionManagement {
   repositories {
     google()
     mavenCentral()
-    maven { url = uri("https://linphone.org/maven_repository") }
-    maven { url = uri("https://download.linphone.org/maven_repository") }
-    maven { url = uri("https://download.linphone.org/releases/maven_repository") }
+    maven {
+      url = uri("https://download.linphone.org/releases/maven_repository")
+      content {
+        includeGroupByRegex("org\\.linphone.*")
+      }
+    }
   }
 }
 

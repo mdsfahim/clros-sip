@@ -73,7 +73,7 @@ data class CompletedCallEvent(
     val endReason: String
 )
 
-const val SIP_PROVIDER_NAME = "Bangla Call"
-const val SIP_DEFAULT_DOMAIN = "sip.amarip.net"
-const val SIP_DEFAULT_PORT = 5060
+val SIP_PROVIDER_NAME: String = com.example.BuildConfig.SIP_PROVIDER_NAME
+val SIP_DEFAULT_DOMAIN: String = com.example.BuildConfig.SIP_DEFAULT_DOMAIN
+val SIP_DEFAULT_PORT: Int = com.example.BuildConfig.SIP_DEFAULT_PORT
 val SIP_USERNAME_REGEX = Regex("^09649\\d{6}$")

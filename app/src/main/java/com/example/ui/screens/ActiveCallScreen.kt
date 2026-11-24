@@ -96,6 +96,7 @@ fun ActiveCallScreen(
     onToggleRecording: () -> Unit,
     onSendDtmf: (Char) -> Unit,
     onMinimize: () -> Unit,
+    onAnswer: () -> Unit,
     onHangup: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -242,106 +243,191 @@ fun ActiveCallScreen(
                 )
             }
 
-            // Center Controls Grid OR In-Call DTMF Keypad
-            AnimatedContent(
-                targetState = state.isKeypadVisible,
-                label = "call_controls_or_keypad"
-            ) { showKeypad ->
-                if (showKeypad) {
-                    InCallDtmfPad(
-                        dtmfEntered = state.dtmfEntered,
-                        onDigitPress = onSendDtmf
-                    )
-                } else {
-                    Column(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalArrangement = Arrangement.spacedBy(24.dp)
-                    ) {
-                        Row(
+            val isIncomingRinging = state.phase == CallPhase.INCOMING_RINGING
+
+            // Center Controls Grid OR In-Call DTMF Keypad (hidden while still ringing incoming)
+            if (isIncomingRinging) {
+                Text(
+                    text = "Swipe or tap Answer to accept this Bangla Call SIP call",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = Color.White.copy(alpha = 0.72f),
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.padding(horizontal = 24.dp)
+                )
+            } else {
+                AnimatedContent(
+                    targetState = state.isKeypadVisible,
+                    label = "call_controls_or_keypad"
+                ) { showKeypad ->
+                    if (showKeypad) {
+                        InCallDtmfPad(
+                            dtmfEntered = state.dtmfEntered,
+                            onDigitPress = onSendDtmf
+                        )
+                    } else {
+                        Column(
                             modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceEvenly
+                            verticalArrangement = Arrangement.spacedBy(24.dp)
                         ) {
-                            CallControlTile(
-                                icon = Icons.Rounded.MicOff,
-                                label = stringResource(R.string.action_mute),
-                                active = state.isMuted,
-                                onClick = onToggleMute,
-                                testTag = "call_mute_button"
-                            )
-                            CallControlTile(
-                                icon = if (state.isOnHold) Icons.Rounded.PlayArrow else Icons.Rounded.Pause,
-                                label = if (state.isOnHold) "Resume" else stringResource(R.string.action_hold),
-                                active = state.isOnHold,
-                                onClick = onToggleHold,
-                                testTag = "call_hold_button"
-                            )
-                            CallControlTile(
-                                icon = Icons.Rounded.FiberManualRecord,
-                                label = if (state.isRecording) {
-                                    stringResource(R.string.action_recording)
-                                } else {
-                                    stringResource(R.string.action_record)
-                                },
-                                active = state.isRecording,
-                                activeTintOverride = CallHangupRed,
-                                onClick = onToggleRecording,
-                                testTag = "call_record_button"
-                            )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceEvenly
+                            ) {
+                                CallControlTile(
+                                    icon = Icons.Rounded.MicOff,
+                                    label = stringResource(R.string.action_mute),
+                                    active = state.isMuted,
+                                    onClick = onToggleMute,
+                                    testTag = "call_mute_button"
+                                )
+                                CallControlTile(
+                                    icon = if (state.isOnHold) Icons.Rounded.PlayArrow else Icons.Rounded.Pause,
+                                    label = if (state.isOnHold) "Resume" else stringResource(R.string.action_hold),
+                                    active = state.isOnHold,
+                                    onClick = onToggleHold,
+                                    testTag = "call_hold_button"
+                                )
+                                CallControlTile(
+                                    icon = Icons.Rounded.FiberManualRecord,
+                                    label = if (state.isRecording) {
+                                        stringResource(R.string.action_recording)
+                                    } else {
+                                        stringResource(R.string.action_record)
+                                    },
+                                    active = state.isRecording,
+                                    activeTintOverride = CallHangupRed,
+                                    onClick = onToggleRecording,
+                                    testTag = "call_record_button"
+                                )
+                            }
                         }
                     }
                 }
             }
 
-            // Bottom Action Bar: Speaker | Red End Call | Keypad
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(bottom = 16.dp),
-                horizontalArrangement = Arrangement.SpaceEvenly,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                CallControlTile(
-                    icon = Icons.AutoMirrored.Rounded.VolumeUp,
-                    label = stringResource(R.string.action_speaker),
-                    active = state.isSpeakerOn,
-                    onClick = onToggleSpeaker,
-                    testTag = "call_speaker_button"
+            // Bottom Action Bar: Decline / Answer (Incoming) OR Speaker | End Call | Keypad (Active)
+            if (isIncomingRinging) {
+                val pulseTransition = rememberInfiniteTransition(label = "incoming_answer_pulse")
+                val pulseScale by pulseTransition.animateFloat(
+                    initialValue = 1f,
+                    targetValue = 1.09f,
+                    animationSpec = infiniteRepeatable(
+                        animation = tween(durationMillis = 800),
+                        repeatMode = RepeatMode.Reverse
+                    ),
+                    label = "incoming_pulse_scale"
                 )
-
-                // Prominent Red Circular End Call Button
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Box(
-                        modifier = Modifier
-                            .size(72.dp)
-                            .shadow(14.dp, CircleShape, ambientColor = CallHangupRed, spotColor = CallHangupRed)
-                            .clip(CircleShape)
-                            .background(CallHangupRed)
-                            .clickable(onClick = onHangup)
-                            .testTag("call_end_button"),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.CallEnd,
-                            contentDescription = stringResource(R.string.action_end_call),
-                            tint = Color.White,
-                            modifier = Modifier.size(34.dp)
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(bottom = 24.dp),
+                    horizontalArrangement = Arrangement.SpaceEvenly,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Box(
+                            modifier = Modifier
+                                .size(72.dp)
+                                .shadow(14.dp, CircleShape, ambientColor = CallHangupRed, spotColor = CallHangupRed)
+                                .clip(CircleShape)
+                                .background(CallHangupRed)
+                                .clickable(onClick = onHangup)
+                                .testTag("incoming_call_decline_button"),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.CallEnd,
+                                contentDescription = stringResource(R.string.action_decline),
+                                tint = Color.White,
+                                modifier = Modifier.size(34.dp)
+                            )
+                        }
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Text(
+                            text = stringResource(R.string.action_decline),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = Color.White
                         )
                     }
-                    Spacer(modifier = Modifier.height(8.dp))
-                    Text(
-                        text = stringResource(R.string.action_end_call),
-                        style = MaterialTheme.typography.labelMedium,
-                        color = Color.White
+
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Box(
+                            modifier = Modifier
+                                .size(72.dp)
+                                .scale(pulseScale)
+                                .shadow(14.dp, CircleShape, ambientColor = BrandMint, spotColor = BrandMint)
+                                .clip(CircleShape)
+                                .background(BrandMint)
+                                .clickable(onClick = onAnswer)
+                                .testTag("incoming_call_answer_button"),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Call,
+                                contentDescription = stringResource(R.string.action_answer),
+                                tint = Color.White,
+                                modifier = Modifier.size(32.dp)
+                            )
+                        }
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Text(
+                            text = stringResource(R.string.action_answer),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = Color.White
+                        )
+                    }
+                }
+            } else {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(bottom = 16.dp),
+                    horizontalArrangement = Arrangement.SpaceEvenly,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    CallControlTile(
+                        icon = Icons.AutoMirrored.Rounded.VolumeUp,
+                        label = stringResource(R.string.action_speaker),
+                        active = state.isSpeakerOn,
+                        onClick = onToggleSpeaker,
+                        testTag = "call_speaker_button"
+                    )
+
+                    // Prominent Red Circular End Call Button
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Box(
+                            modifier = Modifier
+                                .size(72.dp)
+                                .shadow(14.dp, CircleShape, ambientColor = CallHangupRed, spotColor = CallHangupRed)
+                                .clip(CircleShape)
+                                .background(CallHangupRed)
+                                .clickable(onClick = onHangup)
+                                .testTag("call_end_button"),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.CallEnd,
+                                contentDescription = stringResource(R.string.action_end_call),
+                                tint = Color.White,
+                                modifier = Modifier.size(34.dp)
+                            )
+                        }
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Text(
+                            text = stringResource(R.string.action_end_call),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = Color.White
+                        )
+                    }
+
+                    CallControlTile(
+                        icon = Icons.Rounded.Dialpad,
+                        label = stringResource(R.string.action_keypad),
+                        active = state.isKeypadVisible,
+                        onClick = onToggleKeypad,
+                        testTag = "call_keypad_button"
                     )
                 }
-
-                CallControlTile(
-                    icon = Icons.Rounded.Dialpad,
-                    label = stringResource(R.string.action_keypad),
-                    active = state.isKeypadVisible,
-                    onClick = onToggleKeypad,
-                    testTag = "call_keypad_button"
-                )
             }
         }
     }

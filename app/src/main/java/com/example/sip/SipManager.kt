@@ -472,6 +472,15 @@ class SipManager private constructor(context: Context) {
         }
     }
 
+    fun refreshRegistrationIfLoggedIn() {
+        runOnMain {
+            val linphoneCore = core ?: return@runOnMain
+            if (linphoneCore.defaultAccount != null && _accountStatus.value.username.isNotBlank()) {
+                runCatching { linphoneCore.refreshRegisters() }
+            }
+        }
+    }
+
     fun updateTransport(transport: SipTransportProtocol) {
         val status = _accountStatus.value
         _accountStatus.update { it.copy(transport = transport) }
