@@ -1,0 +1,2251 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Phone Dialer - ColorOS / Realme UI</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <style>
+    :root {
+      --mint: #2AC77A;
+      --mint-dark: #23B06B;
+      --call-red: #F04E23;
+      --bg-light: #FAFAFA;
+      --text-primary: #141414;
+      --text-secondary: #8A8A8E;
+    }
+
+    * {
+      box-sizing: border-box;
+      -webkit-tap-highlight-color: transparent;
+      user-select: none;
+    }
+
+    body {
+      font-family: 'Plus Jakarta Sans', 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+      background: linear-gradient(135deg, #ECEFF4 0%, #DCE2EC 100%);
+      margin: 0;
+      padding: 0;
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      overflow-x: hidden;
+    }
+
+    /* Hide scrollbars cleanly inside phone viewport */
+    .no-scrollbar::-webkit-scrollbar {
+      display: none;
+    }
+    .no-scrollbar {
+      -ms-overflow-style: none;
+      scrollbar-width: none;
+    }
+
+    /* Sleek Phone Frame on Desktop, Full Screen on Mobile */
+    .phone-chassis {
+      width: 100%;
+      max-width: 400px;
+      height: 100vh;
+      max-height: 840px;
+      background: #FAFAFA;
+      position: relative;
+      overflow: hidden;
+      display: flex;
+      flex-direction: column;
+    }
+
+    @media (min-width: 520px) {
+      .phone-chassis {
+        height: 812px;
+        border-radius: 44px;
+        border: 11px solid #1C1C1E;
+        box-shadow:
+          0 30px 70px -15px rgba(15, 23, 42, 0.28),
+          0 0 0 2px #3A3A3C,
+          inset 0 0 0 1px rgba(255,255,255,0.4);
+      }
+    }
+
+    /* Touch ripple / active press feedback */
+    .pressable {
+      transition: transform 0.1s ease, background-color 0.15s ease, opacity 0.15s ease;
+    }
+    .pressable:active {
+      transform: scale(0.95);
+      opacity: 0.78;
+    }
+
+    .dial-key {
+      transition: background-color 0.12s ease, transform 0.08s ease;
+      border-radius: 9999px;
+    }
+    .dial-key:active {
+      background-color: rgba(0, 0, 0, 0.06);
+      transform: scale(0.94);
+    }
+
+    /* Slide-up sheets */
+    .sheet-transition {
+      transition: transform 0.32s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.25s ease;
+    }
+
+    /* Full screen call warm brown gradient (Image 4) */
+    .active-call-bg {
+      background: radial-gradient(circle at 50% 18%, #593217 0%, #482610 48%, #341A09 100%);
+    }
+
+    /* Floating pill banner shadow & animation (Images 2 & 3) */
+    .floating-pill {
+      background-color: #383838;
+      border-radius: 28px;
+      box-shadow: 0 12px 32px rgba(0, 0, 0, 0.32), 0 2px 8px rgba(0, 0, 0, 0.18);
+      transition: transform 0.35s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.25s ease;
+    }
+
+    @keyframes pulseRing {
+      0% { transform: scale(1); opacity: 0.6; }
+      70% { transform: scale(1.22); opacity: 0; }
+      100% { transform: scale(1.22); opacity: 0; }
+    }
+    .answer-pulse::before {
+      content: '';
+      position: absolute;
+      inset: 0;
+      border-radius: 9999px;
+      background-color: #2AC77A;
+      animation: pulseRing 1.6s infinite ease-out;
+      z-index: 0;
+    }
+
+    /* Screen transitions */
+    .screen-layer {
+      position: absolute;
+      inset: 0;
+      background: #FAFAFA;
+      transition: transform 0.28s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.22s ease;
+    }
+  </style>
+</head>
+<body>
+
+  <!-- External Demo Controls Bar (Visible on Desktop/Tablet above frame) -->
+  <div class="hidden sm:flex items-center gap-3 mb-4 px-4 py-2 bg-white/80 backdrop-blur-md rounded-full shadow-sm border border-white/60 text-xs font-medium text-slate-700">
+    <span class="flex items-center gap-1.5 text-slate-500">
+      <span class="w-2 h-2 rounded-full bg-[#2AC77A]"></span>
+      ColorOS Dialer Interactive Demo
+    </span>
+    <span class="text-slate-300">|</span>
+    <button onclick="triggerIncomingCall('+880 9649-200610')" class="px-3 py-1.5 rounded-full bg-slate-900 text-white hover:bg-slate-800 transition flex items-center gap-1.5 shadow-sm cursor-pointer">
+      <svg class="w-3.5 h-3.5 text-[#2AC77A]" fill="currentColor" viewBox="0 0 24 24"><path d="M20.01 15.38c-1.23 0-2.42-.2-3.53-.56-.35-.12-.74-.03-1.01.24l-1.57 1.97c-2.83-1.35-5.48-3.9-6.89-6.83l1.95-1.66c.27-.28.35-.67.24-1.02-.37-1.11-.56-2.3-.56-3.53 0-.54-.45-.99-.99-.99H4.19C3.65 3 3 3.24 3 3.99 3 13.28 10.73 21 20.01 21c.71 0 .99-.63.99-1.18v-3.45c0-.54-.45-.99-.99-.99z"/></svg>
+      Simulate Incoming Call (+880 9649-200610)
+    </button>
+    <button onclick="toggleAudioMuted()" id="sound-toggle-btn" class="px-2.5 py-1.5 rounded-full bg-slate-100 hover:bg-slate-200 text-slate-700 transition cursor-pointer" title="Toggle Keypad DTMF Tones">
+      🔊 DTMF On
+    </button>
+  </div>
+
+  <!-- Mobile Phone Chassis -->
+  <div class="phone-chassis" id="phone-app">
+
+    <!-- ===================================================================== -->
+    <!-- SIP LOGIN SCREEN (Default Provider: sip.amarip.net - Bangla Call)     -->
+    <!-- ===================================================================== -->
+    <div id="sip-login-screen" class="screen-layer z-40 flex flex-col justify-between bg-[#F8F9FA] px-6 pt-10 pb-8 overflow-y-auto no-scrollbar">
+      <div>
+        <!-- Branding Header -->
+        <div class="flex flex-col items-center text-center mb-7">
+          <div class="w-16 h-16 rounded-[22px] bg-[#28C76F] text-white flex items-center justify-center shadow-[0_10px_25px_rgba(40,199,111,0.32)] mb-4">
+            <svg class="w-8 h-8" viewBox="0 0 24 24" fill="currentColor">
+              <path d="M20.01 15.38c-1.23 0-2.42-.2-3.53-.56-.35-.12-.74-.03-1.01.24l-1.57 1.97c-2.83-1.35-5.48-3.9-6.89-6.83l1.95-1.66c.27-.28.35-.67.24-1.02-.37-1.11-.56-2.3-.56-3.53 0-.54-.45-.99-.99-.99H4.19C3.65 3 3 3.24 3 3.99 3 13.28 10.73 21 20.01 21c.71 0 .99-.63.99-1.18v-3.45c0-.54-.45-.99-.99-.99z"/>
+            </svg>
+          </div>
+          <h1 class="text-[24px] font-semibold text-[#141414] tracking-tight">Bangla Call</h1>
+          <p class="text-[13px] text-[#8A8A8E] mt-0.5">SIP VoIP Dialer</p>
+        </div>
+
+        <!-- Login Form Card -->
+        <form id="sip-login-form" onsubmit="handleSipLogin(event)" class="bg-white rounded-[26px] p-5 shadow-[0_6px_24px_rgba(0,0,0,0.04)] border border-slate-100 space-y-4">
+          <!-- Default Provider Card (Locked / Read-Only) -->
+          <div>
+            <div class="flex items-center justify-between mb-1.5">
+              <label class="text-[12px] font-medium text-[#8A8A8E]">SIP Provider</label>
+              <span class="text-[10.5px] font-semibold px-2 py-0.5 rounded-full bg-[#E8F8F0] text-[#28C76F]">Default</span>
+            </div>
+            <div class="w-full px-3.5 py-3 rounded-2xl bg-[#F2F3F5] border border-slate-200/70 flex items-center justify-between">
+              <div>
+                <div class="text-[14px] font-semibold text-[#141414]">sip.amarip.net - Bangla Call</div>
+                <div class="text-[11px] text-[#8A8A8E] mt-0.5">Server: sip.amarip.net &bull; UDP/WSS 5060</div>
+              </div>
+              <svg class="w-4 h-4 text-[#28C76F] shrink-0" viewBox="0 0 24 24" fill="currentColor">
+                <path d="M12 1L3 5v6c0 5.55 3.84 10.74 9 12 5.16-1.26 9-6.45 9-12V5l-9-4zm-2 16l-4-4 1.41-1.41L10 14.17l6.59-6.59L18 9l-8 8z"/>
+              </svg>
+            </div>
+          </div>
+
+          <!-- 11-Digit Username Input -->
+          <div>
+            <label for="sip-username" class="block text-[12px] font-medium text-[#8A8A8E] mb-1.5">
+              SIP Username (11-digit number)
+            </label>
+            <input
+              id="sip-username"
+              type="tel"
+              inputmode="numeric"
+              maxlength="11"
+              placeholder="09649XXXXXX"
+              oninput="validateSipUsernameInput(this)"
+              class="w-full px-4 py-3 rounded-2xl bg-[#F5F6F8] text-[15px] font-medium text-[#141414] placeholder-[#A1A1AA] border border-transparent focus:border-[#28C76F] focus:bg-white focus:outline-none transition tracking-wide"
+            />
+            <p id="sip-username-error" class="hidden text-[11.5px] text-[#F04E23] mt-1.5 pl-1">
+              Enter a valid 11-digit number starting with 09649 (e.g., 09649200610).
+            </p>
+          </div>
+
+          <!-- SIP Password Input with Eye Toggle -->
+          <div>
+            <label for="sip-password" class="block text-[12px] font-medium text-[#8A8A8E] mb-1.5">
+              SIP Password
+            </label>
+            <div class="relative flex items-center">
+              <input
+                id="sip-password"
+                type="password"
+                placeholder="Enter SIP password"
+                oninput="document.getElementById('sip-password-error').classList.add('hidden')"
+                class="w-full pl-4 pr-11 py-3 rounded-2xl bg-[#F5F6F8] text-[15px] text-[#141414] placeholder-[#A1A1AA] border border-transparent focus:border-[#28C76F] focus:bg-white focus:outline-none transition"
+              />
+              <button type="button" onclick="toggleSipPasswordVisibility()" aria-label="Toggle password visibility" class="absolute right-3 p-1.5 text-[#8A8A8E] hover:text-[#141414] cursor-pointer">
+                <svg id="sip-eye-icon" class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24">
+                  <path stroke-linecap="round" stroke-linejoin="round" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z"/>
+                  <path stroke-linecap="round" stroke-linejoin="round" d="M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z"/>
+                </svg>
+              </button>
+            </div>
+            <p id="sip-password-error" class="hidden text-[11.5px] text-[#F04E23] mt-1.5 pl-1">
+              Please enter your SIP account password.
+            </p>
+          </div>
+
+          <!-- Remember Me / Auto-Login Switch -->
+          <div class="flex items-center justify-between pt-1">
+            <span class="text-[13.5px] text-[#3A3A3C]">Remember Me &amp; Auto-Login</span>
+            <label class="relative inline-flex items-center cursor-pointer">
+              <input id="sip-remember-toggle" type="checkbox" checked class="sr-only peer" />
+              <div class="w-11 h-6 bg-slate-200 rounded-full peer peer-checked:bg-[#28C76F] transition-colors after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:rounded-full after:h-5 after:w-5 after:shadow-xs after:transition-all peer-checked:after:translate-x-5"></div>
+            </label>
+          </div>
+
+          <!-- Primary Login Submit Button -->
+          <button
+            id="sip-login-submit-btn"
+            type="submit"
+            class="w-full py-3.5 rounded-full bg-[#28C76F] hover:bg-[#23B363] text-white text-[15px] font-semibold shadow-[0_8px_20px_rgba(40,199,111,0.35)] flex items-center justify-center gap-2 pressable cursor-pointer mt-2"
+          >
+            <span id="sip-login-btn-text">Sign In &amp; Register SIP</span>
+          </button>
+        </form>
+
+        <!-- Quick Demo Fill Link -->
+        <div class="mt-4 text-center">
+          <button type="button" onclick="fillDemoSipCredentials()" class="text-[12.5px] font-medium text-[#28C76F] hover:underline cursor-pointer">
+            Demo Fill (09649200610)
+          </button>
+        </div>
+      </div>
+
+      <!-- Footer Encryption Note -->
+      <div class="text-center text-[11px] text-[#9A9AA0] pt-4">
+        Powered by AmarIP VoIP &bull; TLS/SRTP Ready
+      </div>
+    </div>
+
+    <!-- Floating Incoming / Connected Call Pill Banner (Images 2 & 3) -->
+    <div id="floating-call-pill" class="floating-pill fixed sm:absolute top-3 left-3 right-3 z-50 px-3.5 py-3 flex items-center justify-between -translate-y-36 opacity-0 pointer-events-none">
+      <!-- Left: Red Hang-up Circle Button -->
+      <button onclick="endFloatingCall(event)" aria-label="Decline or End Call" class="w-12 h-12 rounded-full bg-[#F04E23] flex items-center justify-center text-white shadow-md pressable shrink-0 cursor-pointer">
+        <svg class="w-6 h-6" viewBox="0 0 24 24" fill="currentColor">
+          <path d="M12 9c-1.6 0-3.15.25-4.6.72v3.1c0 .39-.23.74-.56.9-.98.49-1.87 1.12-2.66 1.85-.18.18-.43.28-.7.28-.28 0-.53-.11-.71-.29L.29 13.08a.956.956 0 0 1-.29-.7c0-.28.11-.53.29-.71C3.34 8.78 7.46 7 12 7s8.66 1.78 11.71 4.67c.18.18.29.43.29.71 0 .28-.11.53-.29.71l-2.48 2.48c-.18.18-.43.29-.71.29-.27 0-.52-.11-.7-.28a11.27 11.27 0 0 0-2.67-1.85.996.996 0 0 1-.56-.9v-3.1C15.15 9.25 13.6 9 12 9z"/>
+        </svg>
+      </button>
+
+      <!-- Center: Phone Number + SIM [1] + Timer (tappable to expand full screen) -->
+      <div onclick="expandFloatingCall()" class="flex-1 flex flex-col items-center justify-center px-2 cursor-pointer overflow-hidden">
+        <div id="pill-caller-number" class="text-white text-[18px] font-normal tracking-tight truncate leading-snug">
+          +880 9649-200610
+        </div>
+        <div class="flex items-center justify-center gap-1.5 mt-0.5 text-[#A0A0A5] text-[13px]">
+          <!-- SIM 1 Badge -->
+          <span class="inline-flex items-center justify-center w-3.5 h-4 border border-[#9E9EA4] rounded-[2px] text-[9px] font-semibold leading-none text-[#B4B4BA]" id="pill-sim-badge">1</span>
+          <span id="pill-call-timer" class="hidden font-normal tracking-wide text-[#B4B4BA]">00:00</span>
+        </div>
+      </div>
+
+      <!-- Right Action: Green Answer Button (Image 3) OR Light-Grey Speaker Toggle (Image 2) -->
+      <div class="flex items-center gap-1 shrink-0">
+        <!-- Answer Button (Incoming State) -->
+        <button id="pill-answer-btn" onclick="answerFloatingCall(event)" aria-label="Answer Call" class="relative w-12 h-12 rounded-full bg-[#2AC77A] flex items-center justify-center text-white shadow-md pressable answer-pulse cursor-pointer">
+          <svg class="w-5 h-5 relative z-10" viewBox="0 0 24 24" fill="currentColor">
+            <path d="M20.01 15.38c-1.23 0-2.42-.2-3.53-.56-.35-.12-.74-.03-1.01.24l-1.57 1.97c-2.83-1.35-5.48-3.9-6.89-6.83l1.95-1.66c.27-.28.35-.67.24-1.02-.37-1.11-.56-2.3-.56-3.53 0-.54-.45-.99-.99-.99H4.19C3.65 3 3 3.24 3 3.99 3 13.28 10.73 21 20.01 21c.71 0 .99-.63.99-1.18v-3.45c0-.54-.45-.99-.99-.99z"/>
+          </svg>
+        </button>
+
+        <!-- Speaker Button (Connected State) -->
+        <button id="pill-speaker-btn" onclick="togglePillSpeaker(event)" aria-label="Toggle Speaker" class="hidden w-12 h-12 rounded-full bg-[#BDBDBD] flex items-center justify-center text-white shadow-md pressable cursor-pointer">
+          <svg class="w-6 h-6" viewBox="0 0 24 24" fill="currentColor">
+            <path d="M3 9v6h4l5 5V4L7 9H3zm13.5 3c0-1.77-1.02-3.29-2.5-4.03v8.05c1.48-.73 2.5-2.25 2.5-4.02zM14 3.23v2.06c2.89.86 5 3.54 5 6.71s-2.11 5.85-5 6.71v2.06c4.01-.91 7-4.49 7-8.77s-2.99-7.86-7-8.77z"/>
+          </svg>
+        </button>
+
+        <!-- Subtle 3 vertical dots on far right of pill -->
+        <div class="flex flex-col gap-[3px] pl-1 opacity-40">
+          <span class="w-1 h-1 rounded-full bg-black"></span>
+          <span class="w-1 h-1 rounded-full bg-black"></span>
+          <span class="w-1 h-1 rounded-full bg-black"></span>
+        </div>
+      </div>
+    </div>
+
+    <!-- ===================================================================== -->
+    <!-- MAIN SCREEN: PHONE (RECENTS) & CONTACTS TABS (Images 1, 5, 9)         -->
+    <!-- ===================================================================== -->
+    <div id="main-screen" class="flex-1 flex flex-col bg-[#FAFAFA] h-full overflow-hidden relative">
+
+      <!-- Top Header Bar ("Edit" on left, SIP Status Pill + "⋮" on right) -->
+      <header class="px-5 pt-4 pb-2 flex items-center justify-between bg-[#FAFAFA] shrink-0 z-10">
+        <button id="edit-mode-btn" onclick="toggleEditMode()" class="text-[16px] font-normal text-[#141414] py-1 px-1 -ml-1 rounded hover:bg-black/5 transition cursor-pointer">
+          Edit
+        </button>
+
+        <!-- Right Side: Live SIP Status Pill + Three-Dot Menu Button -->
+        <div class="relative flex items-center gap-1.5">
+          <!-- Clickable SIP Connection Status Pill -->
+          <button
+            id="sip-status-pill"
+            onclick="toggleTopMenu(event)"
+            class="px-2.5 py-1 rounded-full bg-[#E8F8F0] text-[#28C76F] text-[11.5px] font-semibold flex items-center gap-1.5 pressable cursor-pointer"
+            title="SIP Connection Status"
+          >
+            <span id="sip-status-dot" class="w-2 h-2 rounded-full bg-[#28C76F] animate-pulse"></span>
+            <span id="sip-status-text">Registered</span>
+          </button>
+
+          <!-- Three-Dot (⋮) Icon -->
+          <button onclick="toggleTopMenu(event)" aria-label="More options" class="p-1.5 -mr-1.5 rounded-full hover:bg-black/5 text-[#141414] transition cursor-pointer">
+            <svg class="w-5 h-5" viewBox="0 0 24 24" fill="currentColor">
+              <circle cx="12" cy="5.5" r="1.6"/>
+              <circle cx="12" cy="12" r="1.6"/>
+              <circle cx="12" cy="18.5" r="1.6"/>
+            </svg>
+          </button>
+
+          <!-- Anchored ColorOS Top-Right Account & Connection Dropdown Menu -->
+          <div id="top-more-menu" class="hidden absolute right-0 top-9 w-64 bg-white rounded-[22px] shadow-[0_14px_38px_rgba(0,0,0,0.14)] border border-slate-100 overflow-hidden z-40 text-[13.5px] text-[#141414]">
+            <!-- Account Summary Header -->
+            <div class="px-4 py-3.5 bg-[#F8F9FA] border-b border-slate-100">
+              <div class="flex items-center justify-between">
+                <span id="menu-sip-username" class="text-[15px] font-semibold text-[#141414]">09649200610</span>
+                <span id="menu-sip-badge" class="text-[10.5px] font-semibold px-2 py-0.5 rounded-full bg-[#E8F8F0] text-[#28C76F]">Registered</span>
+              </div>
+              <div class="text-[11.5px] text-[#8A8A8E] mt-0.5">sip.amarip.net - Bangla Call</div>
+              <div id="menu-sip-transport" class="text-[11px] text-[#28C76F] font-medium mt-1">Registered &bull; TLS/WSS (24ms)</div>
+            </div>
+
+            <!-- Menu Actions -->
+            <div class="py-1.5">
+              <button onclick="toggleSipRegistrationState(); toggleTopMenu();" id="menu-toggle-reg-btn" class="w-full text-left px-4 py-2.5 hover:bg-slate-50 transition flex items-center justify-between cursor-pointer">
+                <span id="menu-toggle-reg-label">Go Offline</span>
+                <span class="text-[11px] text-[#8A8A8E]">Switch state</span>
+              </button>
+              <button onclick="triggerIncomingCall('+880 9649-200610'); toggleTopMenu();" class="w-full text-left px-4 py-2.5 hover:bg-slate-50 transition text-[#28C76F] font-medium cursor-pointer">
+                Simulate incoming call
+              </button>
+              <button onclick="clearAllRecents(); toggleTopMenu();" class="w-full text-left px-4 py-2.5 hover:bg-slate-50 transition cursor-pointer">
+                Clear call history
+              </button>
+              <div class="my-1 border-t border-slate-100"></div>
+              <button onclick="logoutSipAccount(); toggleTopMenu();" class="w-full text-left px-4 py-2.5 hover:bg-red-50/60 transition text-[#F04E23] font-medium cursor-pointer">
+                SIP Account Settings / Logout
+              </button>
+            </div>
+          </div>
+        </div>
+      </header>
+
+      <!-- Navigation Tabs: "Phone" and "Contacts" -->
+      <nav class="flex items-center justify-around px-6 pt-1 pb-2 bg-[#FAFAFA] shrink-0">
+        <button onclick="switchMainTab('phone')" id="tab-btn-phone" class="relative pb-2.5 px-3 text-[18px] font-medium text-[#2AC77A] transition cursor-pointer">
+          Phone
+          <span id="tab-indicator-phone" class="absolute bottom-0 left-2 right-2 h-[2.5px] bg-[#2AC77A] rounded-full transition-all"></span>
+        </button>
+        <button onclick="switchMainTab('contacts')" id="tab-btn-contacts" class="relative pb-2.5 px-3 text-[18px] font-normal text-[#141414] transition cursor-pointer">
+          Contacts
+          <span id="tab-indicator-contacts" class="hidden absolute bottom-0 left-2 right-2 h-[2.5px] bg-[#2AC77A] rounded-full transition-all"></span>
+        </button>
+      </nav>
+
+      <!-- Edit Mode Bulk Delete Action Bar (Visible when "Edit" is active) -->
+      <div id="edit-action-bar" class="hidden px-5 py-2.5 bg-emerald-50/90 border-y border-emerald-100 flex items-center justify-between text-[14px]">
+        <button onclick="selectAllRecents()" class="text-[#2AC77A] font-medium cursor-pointer" id="select-all-btn">Select All</button>
+        <span id="selected-count-label" class="text-slate-600 text-xs">0 selected</span>
+        <button onclick="deleteSelectedRecents()" class="text-[#F04E23] font-medium cursor-pointer">Delete</button>
+      </div>
+
+      <!-- =================================================================== -->
+      <!-- TAB 1 CONTENT: PHONE / RECENTS LIST (Image 1)                       -->
+      <!-- =================================================================== -->
+      <div id="view-phone" class="flex-1 overflow-y-auto no-scrollbar pb-28">
+        <!-- Live Dialpad Filter Hint Banner (shown when typing on keypad) -->
+        <div id="dial-filter-header" class="hidden px-5 py-1.5 text-[12px] text-[#8A8A8E] flex items-center justify-between">
+          <span>Matching calls &amp; contacts</span>
+          <button onclick="clearDialInput()" class="text-[#2AC77A] font-medium">Clear</button>
+        </div>
+
+        <div id="recents-list" class="divide-y divide-transparent">
+          <!-- Center: Dual-SIM Green Pill Button [1] Bangla Call | [2] Acc Name -->
+          <div class="flex-1 h-[54px] rounded-[16px] bg-[#2AC77A] flex items-center overflow-hidden shadow-[0_6px_18px_rgba(42,199,122,0.35)]">
+            <button onclick="placeDialedCall(1)" class="flex-1 h-full flex items-center justify-center gap-1.5 text-white hover:bg-black/5 active:bg-black/10 transition px-2 cursor-pointer">
+              <!-- Phone handset with superscript 1 -->
+              <div class="relative flex items-center">
+                <svg class="w-4 h-4" viewBox="0 0 24 24" fill="currentColor">
+                  <path d="M20.01 15.38c-1.23 0-2.42-.2-3.53-.56-.35-.12-.74-.03-1.01.24l-1.57 1.97c-2.83-1.35-5.48-3.9-6.89-6.83l1.95-1.66c.27-.28.35-.67.24-1.02-.37-1.11-.56-2.3-.56-3.53 0-.54-.45-.99-.99-.99H4.19C3.65 3 3 3.24 3 3.99 3 13.28 10.73 21 20.01 21c.71 0 .99-.63.99-1.18v-3.45c0-.54-.45-.99-.99-.99z"/>
+                </svg>
+                <span class="text-[9px] font-bold -mt-2.5 ml-0.5">1</span>
+              </div>
+              <span class="text-[13px] font-normal tracking-tight truncate">Bangla Call</span>
+            </button>
+
+            <div class="w-[1px] h-6 bg-white/25"></div>
+
+            <button onclick="placeDialedCall(2)" class="flex-1 h-full flex items-center justify-center gap-1.5 text-white hover:bg-black/5 active:bg-black/10 transition px-2 cursor-pointer">
+              <!-- Phone handset with superscript 2 -->
+              <div class="relative flex items-center">
+                <svg class="w-4 h-4" viewBox="0 0 24 24" fill="currentColor">
+                  <path d="M20.01 15.38c-1.23 0-2.42-.2-3.53-.56-.35-.12-.74-.03-1.01.24l-1.57 1.97c-2.83-1.35-5.48-3.9-6.89-6.83l1.95-1.66c.27-.28.35-.67.24-1.02-.37-1.11-.56-2.3-.56-3.53 0-.54-.45-.99-.99-.99H4.19C3.65 3 3 3.24 3 3.99 3 13.28 10.73 21 20.01 21c.71 0 .99-.63.99-1.18v-3.45c0-.54-.45-.99-.99-.99z"/>
+                </svg>
+                <span class="text-[9px] font-bold -mt-2.5 ml-0.5">2</span>
+              </div>
+              <span class="text-[13px] font-normal tracking-tight truncate">Acc Name</span>
+            </button>
+          </div>
+        </div>
+
+        <!-- Scrollable Contacts Directory -->
+        <div id="contacts-scroll-container" class="flex-1 overflow-y-auto no-scrollbar pr-6 pb-24">
+          <div id="contacts-list-container">
+            <!-- Populated dynamically via JS -->
+          </div>
+        </div>
+
+        <!-- Right-Side Vertical Alphabet + Bengali Index Scroller (Image 9) -->
+        <div id="alpha-index-bar" class="absolute right-1 top-14 bottom-6 flex flex-col items-center justify-between py-1 text-[9.5px] font-medium text-[#8A8A8E] select-none z-20">
+          <!-- Populated dynamically via JS -->
+        </div>
+
+        <!-- Bottom-Right White Circular '+' FAB Button (Image 9) -->
+        <button onclick="openAddContactModal()" aria-label="Add Contact" class="absolute bottom-6 right-6 w-14 h-14 rounded-full bg-white text-[#141414] shadow-[0_6px_20px_rgba(0,0,0,0.12)] border border-slate-100 flex items-center justify-center pressable z-20 cursor-pointer">
+          <svg class="w-6 h-6 stroke-[1.8]" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M12 5v14M5 12h14"/>
+          </svg>
+        </button>
+      </div>
+
+      <!-- Bottom-Right Mint-Green Dialpad FAB (Image 1) -->
+      <button id="open-dialpad-fab" onclick="openDialpadSheet()" aria-label="Open Dialpad" class="absolute bottom-6 right-5 w-[60px] h-[60px] rounded-full bg-[#2AC77A] text-white shadow-[0_8px_22px_rgba(42,199,122,0.42)] flex items-center justify-center pressable z-20 cursor-pointer">
+        <!-- 10-dot ColorOS Keypad Grid Icon -->
+        <svg class="w-6 h-6" viewBox="0 0 24 24" fill="currentColor">
+          <rect x="5" y="4" width="2.6" height="2.6" rx="0.6"/>
+          <rect x="10.7" y="4" width="2.6" height="2.6" rx="0.6"/>
+          <rect x="16.4" y="4" width="2.6" height="2.6" rx="0.6"/>
+          <rect x="5" y="9" width="2.6" height="2.6" rx="0.6"/>
+          <rect x="10.7" y="9" width="2.6" height="2.6" rx="0.6"/>
+          <rect x="16.4" y="9" width="2.6" height="2.6" rx="0.6"/>
+          <rect x="5" y="14" width="2.6" height="2.6" rx="0.6"/>
+          <rect x="10.7" y="14" width="2.6" height="2.6" rx="0.6"/>
+          <rect x="16.4" y="14" width="2.6" height="2.6" rx="0.6"/>
+          <rect x="10.7" y="18.8" width="2.6" height="2.6" rx="0.6"/>
+        </svg>
+      </button>
+
+      <!-- =================================================================== -->
+      <!-- SLIDE-UP DIALPAD BOTTOM SHEET (Image 5)                             -->
+      <!-- =================================================================== -->
+      <div id="dialpad-sheet" class="sheet-transition translate-y-full absolute bottom-0 left-0 right-0 bg-white rounded-t-[28px] shadow-[0_-10px_35px_rgba(0,0,0,0.08)] z-30 pt-2.5 pb-6 px-5 flex flex-col">
+        <!-- Subtle Drag Handle -->
+        <div onclick="closeDialpadSheet()" class="w-full flex justify-center py-1.5 cursor-pointer">
+          <div class="w-7 h-1 rounded-full bg-[#D8D8DC]"></div>
+        </div>
+
+        <!-- Typed Phone Number Display Area (expands smoothly when digits entered) -->
+        <div id="dial-display-wrapper" class="overflow-hidden transition-all duration-200 max-h-0 opacity-0">
+          <div class="flex items-center justify-between pt-2 pb-1 px-2">
+            <button onclick="openAddContactModal(dialedNumber)" class="text-[#2AC77A] p-1.5 rounded-full hover:bg-emerald-50 text-xs font-medium flex items-center gap-1 cursor-pointer" title="Save to Contacts">
+              <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" d="M12 5v14M5 12h14"/></svg>
+            </button>
+            <input
+              id="dial-number-input"
+              type="text"
+              readonly
+              value=""
+              class="w-full text-center text-[30px] font-normal text-[#141414] tracking-wide bg-transparent focus:outline-none"
+            />
+            <span class="w-7"></span>
+          </div>
+          <div id="dial-matched-contact-label" class="text-center text-[12px] text-[#2AC77A] font-medium h-4 mb-1"></div>
+        </div>
+
+        <!-- 3x4 Keypad Grid (Matching Image 5 exact proportions & sub-labels) -->
+        <div class="grid grid-cols-3 gap-y-2 gap-x-3 mt-1 select-none">
+          <!-- 1 -->
+          <button onclick="pressDigit('1')" class="dial-key py-2 flex flex-col items-center justify-center cursor-pointer">
+            <span class="text-[30px] font-normal text-[#141414] leading-tight">1</span>
+            <span class="h-3.5 flex items-center justify-center text-[#9A9AA0]">
+              <!-- Voicemail 'oo' icon -->
+              <svg class="w-4 h-2.5" viewBox="0 0 24 12" fill="none" stroke="currentColor" stroke-width="1.6">
+                <circle cx="6.5" cy="6" r="4"/>
+                <circle cx="17.5" cy="6" r="4"/>
+                <line x1="6.5" y1="10" x2="17.5" y2="10"/>
+              </svg>
+            </span>
+          </button>
+
+          <!-- 2 -->
+          <button onclick="pressDigit('2')" class="dial-key py-2 flex flex-col items-center justify-center cursor-pointer">
+            <span class="text-[30px] font-normal text-[#141414] leading-tight">2</span>
+            <span class="text-[10.5px] font-medium tracking-widest text-[#9A9AA0] h-3.5">ABC</span>
+          </button>
+
+          <!-- 3 -->
+          <button onclick="pressDigit('3')" class="dial-key py-2 flex flex-col items-center justify-center cursor-pointer">
+            <span class="text-[30px] font-normal text-[#141414] leading-tight">3</span>
+            <span class="text-[10.5px] font-medium tracking-widest text-[#9A9AA0] h-3.5">DEF</span>
+          </button>
+
+          <!-- 4 -->
+          <button onclick="pressDigit('4')" class="dial-key py-2 flex flex-col items-center justify-center cursor-pointer">
+            <span class="text-[30px] font-normal text-[#141414] leading-tight">4</span>
+            <span class="text-[10.5px] font-medium tracking-widest text-[#9A9AA0] h-3.5">GHI</span>
+          </button>
+
+          <!-- 5 -->
+          <button onclick="pressDigit('5')" class="dial-key py-2 flex flex-col items-center justify-center cursor-pointer">
+            <span class="text-[30px] font-normal text-[#141414] leading-tight">5</span>
+            <span class="text-[10.5px] font-medium tracking-widest text-[#9A9AA0] h-3.5">JKL</span>
+          </button>
+
+          <!-- 6 -->
+          <button onclick="pressDigit('6')" class="dial-key py-2 flex flex-col items-center justify-center cursor-pointer">
+            <span class="text-[30px] font-normal text-[#141414] leading-tight">6</span>
+            <span class="text-[10.5px] font-medium tracking-widest text-[#9A9AA0] h-3.5">MNO</span>
+          </button>
+
+          <!-- 7 -->
+          <button onclick="pressDigit('7')" class="dial-key py-2 flex flex-col items-center justify-center cursor-pointer">
+            <span class="text-[30px] font-normal text-[#141414] leading-tight">7</span>
+            <span class="text-[10.5px] font-medium tracking-widest text-[#9A9AA0] h-3.5">PQRS</span>
+          </button>
+
+          <!-- 8 -->
+          <button onclick="pressDigit('8')" class="dial-key py-2 flex flex-col items-center justify-center cursor-pointer">
+            <span class="text-[30px] font-normal text-[#141414] leading-tight">8</span>
+            <span class="text-[10.5px] font-medium tracking-widest text-[#9A9AA0] h-3.5">TUV</span>
+          </button>
+
+          <!-- 9 -->
+          <button onclick="pressDigit('9')" class="dial-key py-2 flex flex-col items-center justify-center cursor-pointer">
+            <span class="text-[30px] font-normal text-[#141414] leading-tight">9</span>
+            <span class="text-[10.5px] font-medium tracking-widest text-[#9A9AA0] h-3.5">WXYZ</span>
+          </button>
+
+          <!-- * -->
+          <button onclick="pressDigit('*')" class="dial-key py-2 flex flex-col items-center justify-center cursor-pointer">
+            <span class="text-[28px] font-normal text-[#141414] leading-tight">*</span>
+            <span class="text-[11px] font-medium text-[#9A9AA0] h-3.5">,</span>
+          </button>
+
+          <!-- 0 (+ on long press) -->
+          <button
+            onmousedown="startZeroHold()"
+            onmouseup="endZeroHold()"
+            onmouseleave="cancelZeroHold()"
+            ontouchstart="startZeroHold(event)"
+            ontouchend="endZeroHold(event)"
+            class="dial-key py-2 flex flex-col items-center justify-center cursor-pointer"
+          >
+            <span class="text-[30px] font-normal text-[#141414] leading-tight">0</span>
+            <span class="text-[11px] font-medium text-[#9A9AA0] h-3.5">+</span>
+          </button>
+
+          <!-- # -->
+          <button onclick="pressDigit('#')" class="dial-key py-2 flex flex-col items-center justify-center cursor-pointer">
+            <span class="text-[27px] font-normal text-[#141414] leading-tight">#</span>
+            <span class="text-[11px] font-medium text-[#9A9AA0] h-3.5">;</span>
+          </button>
+        </div>
+
+        <!-- Bottom Action Row: Collapse Keypad | Dual-SIM Green Pill | Backspace -->
+        <div class="flex items-center justify-between mt-4 px-1 gap-3">
+          <!-- Left: Keypad Collapse Icon -->
+          <button onclick="closeDialpadSheet()" aria-label="Hide Dialpad" class="w-11 h-12 flex items-center justify-center text-[#141414] rounded-full hover:bg-black/5 pressable shrink-0 cursor-pointer">
+            <svg class="w-6 h-6" viewBox="0 0 24 24" fill="currentColor">
+              <rect x="5" y="4" width="2.5" height="2.5" rx="0.5"/>
+              <rect x="10.75" y="4" width="2.5" height="2.5" rx="0.5"/>
+              <rect x="16.5" y="4" width="2.5" height="2.5" rx="0.5"/>
+              <rect x="5" y="9" width="2.5" height="2.5" rx="0.5"/>
+              <rect x="10.75" y="9" width="2.5" height="2.5" rx="0.5"/>
+              <rect x="16.5" y="9" width="2.5" height="2.5" rx="0.5"/>
+              <rect x="5" y="14" width="2.5" height="2.5" rx="0.5"/>
+              <rect x="10.75" y="14" width="2.5" height="2.5" rx="0.5"/>
+              <rect x="16.5" y="14" width="2.5" height="2.5" rx="0.5"/>
+              <rect x="10.75" y="19" width="2.5" height="2.5" rx="0.5"/>
+            </svg>
+          </button>
+
+          <!-- Center: Dual-SIM Green Pill Button [1] Acc. Name | [2] Acc Name -->
+          <div class="flex-1 h-[54px] rounded-[16px] bg-[#2AC77A] flex items-center overflow-hidden shadow-[0_6px_18px_rgba(42,199,122,0.35)]">
+            <button onclick="placeDialedCall(1)" class="flex-1 h-full flex items-center justify-center gap-1.5 text-white hover:bg-black/5 active:bg-black/10 transition px-2 cursor-pointer">
+              <!-- Phone handset with superscript 1 -->
+              <div class="relative flex items-center">
+                <svg class="w-4 h-4" viewBox="0 0 24 24" fill="currentColor">
+                  <path d="M20.01 15.38c-1.23 0-2.42-.2-3.53-.56-.35-.12-.74-.03-1.01.24l-1.57 1.97c-2.83-1.35-5.48-3.9-6.89-6.83l1.95-1.66c.27-.28.35-.67.24-1.02-.37-1.11-.56-2.3-.56-3.53 0-.54-.45-.99-.99-.99H4.19C3.65 3 3 3.24 3 3.99 3 13.28 10.73 21 20.01 21c.71 0 .99-.63.99-1.18v-3.45c0-.54-.45-.99-.99-.99z"/>
+                </svg>
+                <span class="text-[9px] font-bold -mt-2.5 ml-0.5">1</span>
+              </div>
+              <span class="text-[13.5px] font-normal tracking-tight truncate">Acc. Name</span>
+            </button>
+
+            <div class="w-[1px] h-6 bg-white/25"></div>
+
+            <button onclick="placeDialedCall(2)" class="flex-1 h-full flex items-center justify-center gap-1.5 text-white hover:bg-black/5 active:bg-black/10 transition px-2 cursor-pointer">
+              <!-- Phone handset with superscript 2 -->
+              <div class="relative flex items-center">
+                <svg class="w-4 h-4" viewBox="0 0 24 24" fill="currentColor">
+                  <path d="M20.01 15.38c-1.23 0-2.42-.2-3.53-.56-.35-.12-.74-.03-1.01.24l-1.57 1.97c-2.83-1.35-5.48-3.9-6.89-6.83l1.95-1.66c.27-.28.35-.67.24-1.02-.37-1.11-.56-2.3-.56-3.53 0-.54-.45-.99-.99-.99H4.19C3.65 3 3 3.24 3 3.99 3 13.28 10.73 21 20.01 21c.71 0 .99-.63.99-1.18v-3.45c0-.54-.45-.99-.99-.99z"/>
+                </svg>
+                <span class="text-[9px] font-bold -mt-2.5 ml-0.5">2</span>
+              </div>
+              <span class="text-[13.5px] font-normal tracking-tight truncate">Acc Name</span>
+            </button>
+          </div>
+
+          <!-- Right: Backspace Button -->
+          <button
+            onclick="deleteLastDigit()"
+            oncontextmenu="clearDialInput(); return false;"
+            aria-label="Backspace"
+            class="w-11 h-12 flex items-center justify-center text-[#D4D4D8] hover:text-[#9A9AA0] rounded-full pressable shrink-0 cursor-pointer"
+          >
+            <svg class="w-6 h-6" viewBox="0 0 24 24" fill="currentColor">
+              <path d="M22 3H7c-.69 0-1.23.35-1.59.88L0 12l5.41 8.11c.36.53.9.89 1.59.89h15c1.1 0 2-.9 2-2V5c0-1.1-.9-2-2-2zm-3 12.59L17.59 17 14 13.41 10.41 17 9 15.59 12.59 12 9 8.41 10.41 7 14 10.59 17.59 7 19 8.41 15.41 12 19 15.59z"/>
+            </svg>
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <!-- ===================================================================== -->
+    <!-- SCREEN: UNKNOWN NUMBER / CALL LOG DETAILS (Image 6)                   -->
+    <!-- ===================================================================== -->
+    <div id="call-log-detail-screen" class="screen-layer translate-x-full z-30 flex flex-col bg-[#FAFAFA]">
+      <!-- Top Bar: Back arrow, + Add contact, ⋮ Menu -->
+      <header class="px-4 pt-4 pb-3 flex items-center justify-between">
+        <button onclick="closeCallLogDetail()" class="p-2 -ml-1 rounded-full hover:bg-black/5 text-[#141414] cursor-pointer">
+          <svg class="w-6 h-6" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M19 12H5m0 0l6 6m-6-6l6-6"/>
+          </svg>
+        </button>
+        <div class="flex items-center gap-2">
+          <button onclick="openAddContactModal(currentDetailNumber)" aria-label="Save number" class="p-2 rounded-full hover:bg-black/5 text-[#141414] cursor-pointer">
+            <svg class="w-6 h-6" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M12 5v14M5 12h14"/>
+            </svg>
+          </button>
+          <button onclick="showToast('Number copied to clipboard'); copyToClipboard(currentDetailNumber);" aria-label="More" class="p-2 -mr-1 rounded-full hover:bg-black/5 text-[#141414] cursor-pointer">
+            <svg class="w-5 h-5" viewBox="0 0 24 24" fill="currentColor">
+              <circle cx="12" cy="5.5" r="1.6"/>
+              <circle cx="12" cy="12" r="1.6"/>
+              <circle cx="12" cy="18.5" r="1.6"/>
+            </svg>
+          </button>
+        </div>
+      </header>
+
+      <!-- Grey Circular Person Silhouette Avatar & Number -->
+      <div class="flex flex-col items-center pt-2 pb-6">
+        <div class="w-24 h-24 rounded-full bg-[#D8D8DA] flex items-end justify-center overflow-hidden mb-4">
+          <svg class="w-20 h-20 text-white translate-y-1.5" viewBox="0 0 24 24" fill="currentColor">
+            <path d="M12 12c2.76 0 5-2.24 5-5s-2.24-5-5-5-5 2.24-5 5 2.24 5 5 5zm0 2c-3.33 0-10 1.67-10 5v3h20v-3c0-3.33-6.67-5-10-5z"/>
+          </svg>
+        </div>
+        <h2 id="detail-unknown-number" class="text-[28px] font-normal text-[#141414] tracking-tight">7678</h2>
+
+        <!-- 3 Action Buttons: Call, Message, Video -->
+        <div class="flex items-center justify-center gap-10 mt-6">
+          <button onclick="openSimPicker(currentDetailNumber, currentDetailNumber)" class="flex flex-col items-center gap-2 pressable cursor-pointer">
+            <div class="w-14 h-14 rounded-full bg-[#EAEAEB] flex items-center justify-center text-[#141414]">
+              <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24">
+                <path stroke-linecap="round" stroke-linejoin="round" d="M3 5a2 2 0 012-2h3.28a1 1 0 01.948.684l1.498 4.493a1 1 0 01-.502 1.21l-2.257 1.13a11.042 11.042 0 005.516 5.516l1.13-2.257a1 1 0 011.21-.502l4.493 1.498a1 1 0 01.684.949V19a2 2 0 01-2 2h-1C9.716 21 3 14.284 3 6V5z"/>
+              </svg>
+            </div>
+            <span class="text-[12.5px] text-[#7A7A7E]">Call</span>
+          </button>
+
+          <button onclick="openSmsModal(currentDetailNumber)" class="flex flex-col items-center gap-2 pressable cursor-pointer">
+            <div class="w-14 h-14 rounded-full bg-[#EAEAEB] flex items-center justify-center text-[#141414]">
+              <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24">
+                <path stroke-linecap="round" stroke-linejoin="round" d="M8 10h8M8 14h5m-9 6l3.6-3H19a2 2 0 002-2V6a2 2 0 00-2-2H5a2 2 0 00-2 2v14z"/>
+              </svg>
+            </div>
+            <span class="text-[12.5px] text-[#7A7A7E]">Message</span>
+          </button>
+
+          <div class="flex flex-col items-center gap-2 opacity-45">
+            <div class="w-14 h-14 rounded-full bg-[#F1F1F2] flex items-center justify-center text-[#9A9AA0]">
+              <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24">
+                <rect x="3" y="6" width="13" height="12" rx="2"/>
+                <path d="M16 10l5-3v10l-5-3v-4z"/>
+                <circle cx="7.5" cy="12" r="1" fill="currentColor"/>
+              </svg>
+            </div>
+            <span class="text-[12.5px] text-[#9A9AA0]">Video</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="mx-5 border-t border-slate-200/70"></div>
+
+      <!-- Call Logs Section -->
+      <div class="px-5 pt-4 flex-1 overflow-y-auto no-scrollbar">
+        <div class="flex items-center justify-between mb-4">
+          <span class="text-[13.5px] text-[#8A8A8E]">Call logs</span>
+          <button onclick="showToast('Showing all call logs for ' + currentDetailNumber)" class="text-[13.5px] text-[#2AC77A] font-medium cursor-pointer">View all</button>
+        </div>
+
+        <div id="detail-call-history-list" class="space-y-4">
+          <!-- Populated dynamically -->
+        </div>
+      </div>
+    </div>
+
+    <!-- ===================================================================== -->
+    <!-- SCREEN: CONTACT DETAILS & DUAL-SIM PICKER SHEET (Images 7 & 8)        -->
+    <!-- ===================================================================== -->
+    <div id="contact-detail-screen" class="screen-layer translate-x-full z-30 flex flex-col bg-[#FAFAFA]">
+      <!-- Top Bar: Back arrow, Star favorite, ⋮ Menu -->
+      <header class="px-4 pt-4 pb-3 flex items-center justify-between">
+        <button onclick="closeContactDetail()" class="p-2 -ml-1 rounded-full hover:bg-black/5 text-[#141414] cursor-pointer">
+          <svg class="w-6 h-6" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M19 12H5m0 0l6 6m-6-6l6-6"/>
+          </svg>
+        </button>
+        <div class="flex items-center gap-2">
+          <button onclick="toggleContactFavorite()" id="contact-fav-btn" aria-label="Favorite" class="p-2 rounded-full hover:bg-black/5 text-[#141414] cursor-pointer">
+            <svg class="w-6 h-6" fill="none" stroke="currentColor" stroke-width="1.7" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M11.48 3.499a.562.562 0 011.04 0l2.125 5.111a.563.563 0 00.475.345l5.518.442c.499.04.701.663.321.988l-4.204 3.602a.563.563 0 00-.182.557l1.285 5.385a.562.562 0 01-.84.61l-4.725-2.885a.563.563 0 00-.586 0L6.982 20.54a.562.562 0 01-.84-.61l1.285-5.386a.562.562 0 00-.182-.557l-4.204-3.602a.563.563 0 01.321-.988l5.518-.442a.563.563 0 00.475-.345L11.48 3.5z"/>
+            </svg>
+          </button>
+          <div class="relative">
+            <button onclick="toggleContactMenu()" aria-label="Contact options" class="p-2 -mr-1 rounded-full hover:bg-black/5 text-[#141414] cursor-pointer">
+              <svg class="w-5 h-5" viewBox="0 0 24 24" fill="currentColor">
+                <circle cx="12" cy="5.5" r="1.6"/>
+                <circle cx="12" cy="12" r="1.6"/>
+                <circle cx="12" cy="18.5" r="1.6"/>
+              </svg>
+            </button>
+            <div id="contact-options-menu" class="hidden absolute right-0 mt-1 w-40 bg-white rounded-2xl shadow-xl border border-slate-100 py-1.5 z-40 text-[14px] text-[#141414]">
+              <button onclick="deleteCurrentContact(); toggleContactMenu();" class="w-full text-left px-4 py-2.5 text-[#F04E23] hover:bg-slate-50">Delete contact</button>
+              <button onclick="showToast('Contact shared'); toggleContactMenu();" class="w-full text-left px-4 py-2.5 hover:bg-slate-50">Share contact</button>
+            </div>
+          </div>
+        </div>
+      </header>
+
+      <!-- Contact Avatar & Name (Image 8) -->
+      <div class="flex flex-col items-center pt-2 pb-6">
+        <div id="contact-detail-avatar" class="w-24 h-24 rounded-full bg-[#F7C644] flex items-center justify-center text-white text-[42px] font-light mb-4 shadow-xs">
+          N
+        </div>
+        <h2 id="contact-detail-name" class="text-[28px] font-normal text-[#141414] tracking-tight">Name</h2>
+
+        <!-- 3 Action Circles: Call, Message, Video -->
+        <div class="flex items-center justify-center gap-10 mt-6">
+          <button onclick="openSimPicker(currentContact.phone, currentContact.name)" class="flex flex-col items-center gap-2 pressable cursor-pointer">
+            <div class="w-14 h-14 rounded-full bg-[#EAEAEB] flex items-center justify-center text-[#141414]">
+              <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24">
+                <path stroke-linecap="round" stroke-linejoin="round" d="M3 5a2 2 0 012-2h3.28a1 1 0 01.948.684l1.498 4.493a1 1 0 01-.502 1.21l-2.257 1.13a11.042 11.042 0 005.516 5.516l1.13-2.257a1 1 0 011.21-.502l4.493 1.498a1 1 0 01.684.949V19a2 2 0 01-2 2h-1C9.716 21 3 14.284 3 6V5z"/>
+              </svg>
+            </div>
+            <span class="text-[12.5px] text-[#7A7A7E]">Call</span>
+          </button>
+
+          <button onclick="openSmsModal(currentContact.name)" class="flex flex-col items-center gap-2 pressable cursor-pointer">
+            <div class="w-14 h-14 rounded-full bg-[#EAEAEB] flex items-center justify-center text-[#141414]">
+              <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24">
+                <path stroke-linecap="round" stroke-linejoin="round" d="M8 10h8M8 14h5m-9 6l3.6-3H19a2 2 0 002-2V6a2 2 0 00-2-2H5a2 2 0 00-2 2v14z"/>
+              </svg>
+            </div>
+            <span class="text-[12.5px] text-[#7A7A7E]">Message</span>
+          </button>
+
+          <div class="flex flex-col items-center gap-2 opacity-45">
+            <div class="w-14 h-14 rounded-full bg-[#F1F1F2] flex items-center justify-center text-[#9A9AA0]">
+              <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24">
+                <rect x="3" y="6" width="13" height="12" rx="2"/>
+                <path d="M16 10l5-3v10l-5-3v-4z"/>
+                <circle cx="7.5" cy="12" r="1" fill="currentColor"/>
+              </svg>
+            </div>
+            <span class="text-[12.5px] text-[#9A9AA0]">Video</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="mx-5 border-t border-slate-200/70"></div>
+
+      <!-- Phone Number Row & Google Account Indicator (Images 7 & 8) -->
+      <div class="px-5 pt-4 space-y-5">
+        <div class="flex items-center justify-between">
+          <div onclick="openSimPicker(currentContact.phone, currentContact.name)" class="flex items-center gap-4 flex-1 cursor-pointer">
+            <svg class="w-5 h-5 text-[#141414]" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M3 5a2 2 0 012-2h3.28a1 1 0 01.948.684l1.498 4.493a1 1 0 01-.502 1.21l-2.257 1.13a11.042 11.042 0 005.516 5.516l1.13-2.257a1 1 0 011.21-.502l4.493 1.498a1 1 0 01.684.949V19a2 2 0 01-2 2h-1C9.716 21 3 14.284 3 6V5z"/>
+            </svg>
+            <div>
+              <div id="contact-detail-phone" class="text-[16.5px] font-normal text-[#141414]">1234-56789</div>
+              <div class="text-[12.5px] text-[#8A8A8E]">Mobile</div>
+            </div>
+          </div>
+
+          <button onclick="openSmsModal(currentContact.name)" aria-label="Send message" class="w-12 h-12 rounded-full bg-[#EAEAEB] flex items-center justify-center text-[#141414] pressable cursor-pointer">
+            <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M8 10h8M8 14h5m-9 6l3.6-3H19a2 2 0 002-2V6a2 2 0 00-2-2H5a2 2 0 00-2 2v14z"/>
+            </svg>
+          </button>
+        </div>
+
+        <!-- Google Account Indicator (Seen in Image 7) -->
+        <div class="flex items-center gap-4 pt-1">
+          <div class="w-5 h-5 flex items-center justify-center">
+            <svg class="w-4 h-4" viewBox="0 0 24 24">
+              <path fill="#4285F4" d="M23.745 12.27c0-.79-.07-1.54-.19-2.27h-11.3v4.51h6.47c-.29 1.48-1.14 2.73-2.4 3.58v3h3.86c2.26-2.09 3.56-5.17 3.56-8.82z"/>
+              <path fill="#34A853" d="M12.255 24c3.24 0 5.95-1.08 7.93-2.91l-3.86-3c-1.08.72-2.45 1.16-4.07 1.16-3.13 0-5.78-2.11-6.73-4.96h-3.98v3.09C3.515 21.3 7.565 24 12.255 24z"/>
+              <path fill="#FBBC05" d="M5.525 14.29c-.25-.72-.38-1.49-.38-2.29s.14-1.57.38-2.29V6.62h-3.98a11.86 11.86 0 000 10.76l3.98-3.09z"/>
+              <path fill="#EA4335" d="M12.255 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C18.205 1.19 15.495 0 12.255 0c-4.69 0-8.74 2.7-10.71 6.62l3.98 3.09c.95-2.85 3.6-4.96 6.73-4.96z"/>
+            </svg>
+          </div>
+          <span class="text-[14px] text-[#3A3A3C]">Google</span>
+        </div>
+      </div>
+    </div>
+
+    <!-- ===================================================================== -->
+    <!-- DUAL-SIM CALL PICKER BOTTOM SHEET OVERLAY (Image 7)                   -->
+    <!-- ===================================================================== -->
+    <div id="sim-picker-backdrop" onclick="closeSimPicker()" class="hidden absolute inset-0 bg-black/45 z-40 transition-opacity"></div>
+    <div id="sim-picker-sheet" class="sheet-transition translate-y-full absolute bottom-0 left-0 right-0 bg-white rounded-t-[26px] z-50 pt-4 pb-6 px-6 shadow-2xl">
+      <div class="flex flex-col items-center text-center">
+        <button onclick="confirmSimSelection(1)" class="w-full py-3.5 text-[16.5px] font-medium text-[#141414] tracking-wide hover:bg-slate-50 rounded-xl transition cursor-pointer">
+          CALL WITH "BANGLA CALL"
+        </button>
+        <button onclick="confirmSimSelection(2)" class="w-full py-3.5 text-[16.5px] font-medium text-[#2AC77A] tracking-wide hover:bg-emerald-50/50 rounded-xl transition cursor-pointer">
+          CALL WITH "ACC NAME"
+        </button>
+        <div class="w-full border-t border-slate-200/80 my-2"></div>
+        <button onclick="closeSimPicker()" class="w-full py-3 text-[16.5px] font-normal text-[#141414] tracking-wide hover:bg-slate-50 rounded-xl transition cursor-pointer">
+          CANCEL
+        </button>
+      </div>
+    </div>
+
+    <!-- ===================================================================== -->
+    <!-- FULL-SCREEN ACTIVE / OUTGOING CALL SCREEN (Image 4)                   -->
+    <!-- ===================================================================== -->
+    <div id="active-call-screen" class="screen-layer translate-y-full z-40 active-call-bg text-white flex flex-col justify-between px-6 pt-5 pb-12">
+      <!-- Top Bar: Minimize button (to test floating pill banner!) -->
+      <div class="flex items-center justify-between">
+        <button onclick="minimizeActiveCall()" aria-label="Minimize Call" class="p-2 -ml-2 rounded-full hover:bg-white/10 text-white/80 transition flex items-center gap-1.5 text-xs cursor-pointer" title="Minimize to floating banner">
+          <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M19 9l-7 7-7-7"/>
+          </svg>
+        </button>
+        <span class="text-[11px] uppercase tracking-widest text-white/40 font-medium">HD Voice</span>
+        <span class="w-8"></span>
+      </div>
+
+      <!-- Caller Identity & Status (Top Center of Image 4) -->
+      <div class="flex flex-col items-center text-center -mt-2">
+        <!-- Circular Light-Grey Person Silhouette Avatar -->
+        <div class="w-[92px] h-[92px] rounded-full bg-[#D8D8DA] flex items-end justify-center overflow-hidden mb-5 shadow-lg">
+          <svg class="w-[78px] h-[78px] text-white translate-y-1.5" viewBox="0 0 24 24" fill="currentColor">
+            <path d="M12 12c2.76 0 5-2.24 5-5s-2.24-5-5-5-5 2.24-5 5 2.24 5 5 5zm0 2c-3.33 0-10 1.67-10 5v3h20v-3c0-3.33-6.67-5-10-5z"/>
+          </svg>
+        </div>
+
+        <h1 id="active-call-name" class="text-[28px] font-normal tracking-tight text-white">464</h1>
+
+        <!-- SIM 1 / 2 Badge -->
+        <div class="mt-1.5 flex items-center justify-center">
+          <span id="active-call-sim" class="inline-flex items-center justify-center w-3.5 h-4 border border-white/60 rounded-[2px] text-[9.5px] font-semibold leading-none text-white/85">1</span>
+        </div>
+
+        <!-- Status ("Calling..." -> live timer "00:00") -->
+        <div id="active-call-status" class="mt-3 text-[15.5px] font-normal text-white/90 tracking-wide">
+          Calling...
+        </div>
+      </div>
+
+      <!-- In-Call DTMF Keypad Overlay (Toggled by bottom-right keypad icon) -->
+      <div id="in-call-keypad" class="hidden bg-black/35 backdrop-blur-md rounded-3xl p-4 my-2">
+        <div id="in-call-dtmf-display" class="text-center text-lg tracking-widest text-white/90 h-6 mb-2 font-mono"></div>
+        <div class="grid grid-cols-3 gap-2 text-center">
+          <button onclick="pressInCallDigit('1')" class="py-2 rounded-xl hover:bg-white/10 text-xl font-normal">1</button>
+          <button onclick="pressInCallDigit('2')" class="py-2 rounded-xl hover:bg-white/10 text-xl font-normal">2</button>
+          <button onclick="pressInCallDigit('3')" class="py-2 rounded-xl hover:bg-white/10 text-xl font-normal">3</button>
+          <button onclick="pressInCallDigit('4')" class="py-2 rounded-xl hover:bg-white/10 text-xl font-normal">4</button>
+          <button onclick="pressInCallDigit('5')" class="py-2 rounded-xl hover:bg-white/10 text-xl font-normal">5</button>
+          <button onclick="pressInCallDigit('6')" class="py-2 rounded-xl hover:bg-white/10 text-xl font-normal">6</button>
+          <button onclick="pressInCallDigit('7')" class="py-2 rounded-xl hover:bg-white/10 text-xl font-normal">7</button>
+          <button onclick="pressInCallDigit('8')" class="py-2 rounded-xl hover:bg-white/10 text-xl font-normal">8</button>
+          <button onclick="pressInCallDigit('9')" class="py-2 rounded-xl hover:bg-white/10 text-xl font-normal">9</button>
+          <button onclick="pressInCallDigit('*')" class="py-2 rounded-xl hover:bg-white/10 text-xl font-normal">*</button>
+          <button onclick="pressInCallDigit('0')" class="py-2 rounded-xl hover:bg-white/10 text-xl font-normal">0</button>
+          <button onclick="pressInCallDigit('#')" class="py-2 rounded-xl hover:bg-white/10 text-xl font-normal">#</button>
+        </div>
+      </div>
+
+      <!-- 3x2 Control Grid (Matching Image 4 exact icons & states) -->
+      <div id="active-call-controls" class="grid grid-cols-3 gap-y-7 gap-x-4 px-2 my-4">
+        <!-- 1. Recording Standby (White filled circle by default per screenshot) -->
+        <button onclick="toggleCallFeature('record')" id="btn-call-record" class="flex flex-col items-center gap-2.5 pressable cursor-pointer">
+          <div id="icon-call-record" class="w-14 h-14 rounded-full bg-white text-[#482610] flex items-center justify-center shadow-md transition-colors">
+            <!-- Cassette Tape Icon -->
+            <svg class="w-6 h-6" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7">
+              <rect x="3" y="6" width="18" height="12" rx="2"/>
+              <circle cx="8" cy="12" r="2"/>
+              <circle cx="16" cy="12" r="2"/>
+              <line x1="8" y1="14" x2="16" y2="14"/>
+            </svg>
+          </div>
+          <span id="label-call-record" class="text-[11.5px] text-white/95 text-center leading-tight whitespace-nowrap">Recording Standby</span>
+        </button>
+
+        <!-- 2. Hold -->
+        <button onclick="toggleCallFeature('hold')" id="btn-call-hold" class="flex flex-col items-center gap-2.5 pressable cursor-pointer">
+          <div id="icon-call-hold" class="w-14 h-14 rounded-full border border-white/25 text-white/45 flex items-center justify-center transition-colors">
+            <svg class="w-5 h-5" viewBox="0 0 24 24" fill="currentColor">
+              <rect x="8" y="6" width="2.5" height="12" rx="1"/>
+              <rect x="13.5" y="6" width="2.5" height="12" rx="1"/>
+            </svg>
+          </div>
+          <span id="label-call-hold" class="text-[12px] text-white/45">Hold</span>
+        </button>
+
+        <!-- 3. Add call -->
+        <button onclick="showToast('Conference call requires active network line')" class="flex flex-col items-center gap-2.5 pressable cursor-pointer">
+          <div class="w-14 h-14 rounded-full text-white/45 flex items-center justify-center">
+            <svg class="w-7 h-7" fill="none" stroke="currentColor" stroke-width="1.5" viewBox="0 0 24 24">
+              <path stroke-linecap="round" d="M12 5v14M5 12h14"/>
+            </svg>
+          </div>
+          <span class="text-[12px] text-white/45">Add call</span>
+        </button>
+
+        <!-- 4. Mute -->
+        <button onclick="toggleCallFeature('mute')" id="btn-call-mute" class="flex flex-col items-center gap-2.5 pressable cursor-pointer">
+          <div id="icon-call-mute" class="w-14 h-14 rounded-full text-white flex items-center justify-center transition-colors">
+            <svg class="w-6 h-6" fill="none" stroke="currentColor" stroke-width="1.7" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M19 11a7 7 0 01-7 7m0 0a7 7 0 01-7-7m7 7v4m0 0H8m4 0h4m-4-8a3 3 0 01-3-3V5a3 3 0 116 0v6a3 3 0 01-3 3z"/>
+              <line x1="4" y1="4" x2="20" y2="20" stroke-linecap="round"/>
+            </svg>
+          </div>
+          <span id="label-call-mute" class="text-[12px] text-white/95">Mute</span>
+        </button>
+
+        <!-- 5. Video -->
+        <button onclick="showToast('Carrier video calling unavailable')" class="flex flex-col items-center gap-2.5 pressable cursor-pointer">
+          <div class="w-14 h-14 rounded-full text-white/45 flex items-center justify-center">
+            <svg class="w-6 h-6" fill="none" stroke="currentColor" stroke-width="1.6" viewBox="0 0 24 24">
+              <rect x="3" y="6" width="13" height="12" rx="2"/>
+              <path d="M16 10l5-3v10l-5-3v-4z"/>
+              <circle cx="7.5" cy="12" r="1" fill="currentColor"/>
+            </svg>
+          </div>
+          <span class="text-[12px] text-white/45">Video</span>
+        </button>
+
+        <!-- 6. Empty 6th slot matching Image 4 layout -->
+        <div></div>
+      </div>
+
+      <!-- Bottom Call Action Row: Speaker | Red-Orange End Call | In-Call Keypad -->
+      <div class="flex items-center justify-around px-2">
+        <!-- Left: Speaker Toggle -->
+        <button onclick="toggleCallFeature('speaker')" id="btn-call-speaker" aria-label="Speaker" class="w-14 h-14 rounded-full text-white flex items-center justify-center pressable transition-colors cursor-pointer">
+          <svg class="w-6 h-6" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M11 5L6 9H2v6h4l5 4V5zM15.54 8.46a5 5 0 010 7.07M19.07 4.93a10 10 0 010 14.14"/>
+          </svg>
+        </button>
+
+        <!-- Center: Large Red-Orange (#F04E23) Hang-Up Circle -->
+        <button onclick="hangUpActiveCall()" aria-label="End Call" class="w-[68px] h-[68px] rounded-full bg-[#F04E23] text-white flex items-center justify-center shadow-[0_8px_24px_rgba(240,78,35,0.45)] pressable cursor-pointer">
+          <svg class="w-8 h-8" viewBox="0 0 24 24" fill="currentColor">
+            <path d="M12 9c-1.6 0-3.15.25-4.6.72v3.1c0 .39-.23.74-.56.9-.98.49-1.87 1.12-2.66 1.85-.18.18-.43.28-.7.28-.28 0-.53-.11-.71-.29L.29 13.08a.956.956 0 0 1-.29-.7c0-.28.11-.53.29-.71C3.34 8.78 7.46 7 12 7s8.66 1.78 11.71 4.67c.18.18.29.43.29.71 0 .28-.11.53-.29.71l-2.48 2.48c-.18.18-.43.29-.71.29-.27 0-.52-.11-.7-.28a11.27 11.27 0 0 0-2.67-1.85.996.996 0 0 1-.56-.9v-3.1C15.15 9.25 13.6 9 12 9z"/>
+          </svg>
+        </button>
+
+        <!-- Right: In-Call Keypad Toggle -->
+        <button onclick="toggleInCallKeypad()" id="btn-call-keypad" aria-label="Keypad" class="w-14 h-14 rounded-full text-white flex items-center justify-center pressable transition-colors cursor-pointer">
+          <svg class="w-6 h-6" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7">
+            <rect x="4" y="3" width="16" height="18" rx="2.5"/>
+            <circle cx="8.5" cy="7.5" r="0.9" fill="currentColor"/>
+            <circle cx="12" cy="7.5" r="0.9" fill="currentColor"/>
+            <circle cx="15.5" cy="7.5" r="0.9" fill="currentColor"/>
+            <circle cx="8.5" cy="11.5" r="0.9" fill="currentColor"/>
+            <circle cx="12" cy="11.5" r="0.9" fill="currentColor"/>
+            <circle cx="15.5" cy="11.5" r="0.9" fill="currentColor"/>
+            <circle cx="8.5" cy="15.5" r="0.9" fill="currentColor"/>
+            <circle cx="12" cy="15.5" r="0.9" fill="currentColor"/>
+            <circle cx="15.5" cy="15.5" r="0.9" fill="currentColor"/>
+          </svg>
+        </button>
+      </div>
+    </div>
+
+    <!-- ===================================================================== -->
+    <!-- MODAL: ADD NEW CONTACT                                                -->
+    <!-- ===================================================================== -->
+    <div id="add-contact-modal" class="hidden absolute inset-0 bg-black/45 z-50 flex items-end sm:items-center justify-center p-4">
+      <div class="bg-white w-full rounded-[26px] p-6 shadow-2xl">
+        <div class="flex items-center justify-between mb-4">
+          <button onclick="closeAddContactModal()" class="text-[#8A8A8E] text-sm font-medium cursor-pointer">Cancel</button>
+          <h3 class="text-[17px] font-semibold text-[#141414]">New Contact</h3>
+          <button onclick="saveNewContact()" class="text-[#2AC77A] text-sm font-semibold cursor-pointer">Save</button>
+        </div>
+        <div class="space-y-3.5">
+          <div>
+            <label class="block text-xs text-[#8A8A8E] mb-1">Name</label>
+            <input id="new-contact-name" type="text" placeholder="Enter name" class="w-full px-3.5 py-2.5 rounded-xl bg-[#F2F2F4] text-[15px] text-[#141414] focus:outline-none focus:ring-2 focus:ring-[#2AC77A]" />
+          </div>
+          <div>
+            <label class="block text-xs text-[#8A8A8E] mb-1">Phone Number</label>
+            <input id="new-contact-phone" type="tel" placeholder="Enter phone number" class="w-full px-3.5 py-2.5 rounded-xl bg-[#F2F2F4] text-[15px] text-[#141414] focus:outline-none focus:ring-2 focus:ring-[#2AC77A]" />
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- ===================================================================== -->
+    <!-- MODAL: QUICK SMS MESSAGE DRAWER                                       -->
+    <!-- ===================================================================== -->
+    <div id="sms-modal" class="hidden absolute inset-0 bg-black/45 z-50 flex items-end justify-center p-4">
+      <div class="bg-white w-full rounded-[26px] p-5 shadow-2xl">
+        <div class="flex items-center justify-between mb-3">
+          <span class="text-sm font-semibold text-[#141414]">Message to <span id="sms-recipient" class="text-[#2AC77A]"></span></span>
+          <button onclick="closeSmsModal()" class="text-[#8A8A8E] text-sm cursor-pointer">✕</button>
+        </div>
+        <div class="flex gap-2">
+          <input id="sms-input-text" type="text" placeholder="Type text message..." class="flex-1 px-3.5 py-2.5 rounded-full bg-[#F2F2F4] text-sm focus:outline-none" />
+          <button onclick="sendSimulatedSms()" class="px-4 py-2.5 rounded-full bg-[#2AC77A] text-white text-sm font-medium pressable cursor-pointer">Send</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Subtle In-Phone Toast Notification -->
+    <div id="phone-toast" class="pointer-events-none opacity-0 transition-opacity duration-200 absolute bottom-24 left-1/2 -translate-x-1/2 bg-[#262628]/95 text-white text-[13px] px-4 py-2 rounded-full shadow-lg z-50 whitespace-nowrap">
+      Notification
+    </div>
+
+  </div>
+
+  <script>
+    // =========================================================================
+    // 1. STATE & DATA INITIALIZATION (Matching exact screenshots)
+    // =========================================================================
+    let recentCalls = [
+      { id: 1, number: '464', name: null, label: 'Unknown', time: '8:46 AM', date: '11/24/26', sim: 1, type: 'outgoing', status: 'Outgoing (Not Connected)' },
+      { id: 2, number: '7678', name: null, label: 'Unknown', time: '8:46 AM', date: '11/24/26', sim: 1, type: 'outgoing', status: 'Outgoing (Not Connected)' },
+      { id: 3, number: '8475', name: null, label: 'Unknown', time: '8:46 AM', date: '11/24/26', sim: 1, type: 'outgoing', status: 'Outgoing (Not Connected)' },
+      { id: 4, number: '46478', name: null, label: 'Unknown', time: '8:45 AM', date: '11/24/26', sim: 1, type: 'outgoing', status: 'Outgoing (Not Connected)' },
+      { id: 5, number: '847678', name: null, label: 'Unknown', time: '8:45 AM', date: '11/24/26', sim: 1, type: 'outgoing', status: 'Outgoing (Not Connected)' },
+      { id: 6, number: '46485', name: null, label: 'Unknown', time: '8:45 AM', date: '11/24/26', sim: 1, type: 'outgoing', status: 'Outgoing (Not Connected)' },
+      { id: 7, number: '0188', name: null, label: 'Unknown', time: '8:45 AM', date: '11/24/26', sim: 1, type: 'outgoing', status: 'Outgoing (Not Connected)' },
+      { id: 8, number: '6663', name: null, label: 'Unknown', time: '8:45 AM', date: '11/24/26', sim: 1, type: 'outgoing', status: 'Outgoing (Not Connected)' },
+      { id: 9, number: '235', name: null, label: 'Unknown', time: '8:45 AM', date: '11/24/26', sim: 1, type: 'outgoing', status: 'Outgoing (Not Connected)' }
+    ];
+
+    // Pre-populated contacts matching Image 9 & Images 7/8
+    let contacts = [
+      { id: 'c1', name: 'A', phone: '+880 1711-000101', color: '#F7C644', favorite: false },
+      { id: 'c2', name: 'A-2', phone: '+880 1711-000102', color: '#2772D6', favorite: false },
+      { id: 'c3', name: 'Alif', phone: '+880 1819-234567', color: '#6AC238', favorite: false },
+      { id: 'c4', name: 'Anika', phone: '+880 1912-345678', color: '#E8B725', favorite: true },
+      { id: 'c5', name: 'Antor', phone: '+880 1611-987654', color: '#F3934E', favorite: false },
+      { id: 'c6', name: 'Arafat FI', phone: '+880 1515-445566', color: '#82C92C', favorite: false },
+      { id: 'c7', name: 'Arman', phone: '+880 1722-334455', color: '#F7C644', favorite: false },
+      { id: 'c8', name: 'Arnob', phone: '+880 1833-221100', color: '#47BFA6', favorite: false },
+      { id: 'c9', name: 'Asif', phone: '+880 1944-556677', color: '#82C92C', favorite: false },
+      { id: 'c10', name: 'Babar', phone: '+880 1711-223344', color: '#2772D6', favorite: false },
+      { id: 'c11', name: 'Dihan', phone: '+880 1811-778899', color: '#F3934E', favorite: false },
+      { id: 'c12', name: 'Farhan', phone: '+880 1612-554433', color: '#47BFA6', favorite: false },
+      { id: 'c13', name: 'Jisan', phone: '+880 1755-667788', color: '#6AC238', favorite: false },
+      { id: 'c14', name: 'Karim', phone: '+880 1911-443322', color: '#F7C644', favorite: false },
+      { id: 'c15', name: 'Mahmud', phone: '+880 1822-998877', color: '#2772D6', favorite: false },
+      { id: 'c16', name: 'Name', phone: '1234-56789', color: '#F7C644', favorite: false },
+      { id: 'c17', name: 'Rafiq', phone: '+880 1713-112233', color: '#F3934E', favorite: false },
+      { id: 'c18', name: 'Sadia', phone: '+880 1814-223344', color: '#47BFA6', favorite: false },
+      { id: 'c19', name: 'Tanvir', phone: '+880 1915-334455', color: '#6AC238', favorite: false },
+      { id: 'c20', name: 'Wasif', phone: '+880 1616-445566', color: '#2772D6', favorite: false }
+    ];
+
+    const alphaIndexItems = [
+      '☆', '•', 'A', '•', 'B', '•', 'D', '•', 'F', '•', 'J', '•', 'K', '•', 'M', '•', 'N', '•', 'R', '•', 'S', '•', 'T', '•', 'W', '•',
+      'অ', '•', 'আ', '•', 'ই', '•', 'ন', '•', 'ফ', '•', 'ব', '•', 'ম', '•', 'র', '•', 'স', '•', '#'
+    ];
+
+    let activeTab = 'phone';
+    let isDialpadOpen = false;
+    let dialedNumber = '';
+    let isEditMode = false;
+    let selectedRecentIds = new Set();
+    let currentDetailNumber = '7678';
+    let currentContact = contacts[15]; // Default to "Name" (1234-56789)
+    let pendingSimTarget = { phone: '', name: '' };
+
+    // SIP Account & Connection State (Default: sip.amarip.net - Bangla Call)
+    let sipSession = {
+      isLoggedIn: false,
+      provider: 'sip.amarip.net - Bangla Call',
+      server: 'sip.amarip.net',
+      username: '',
+      password: '',
+      status: 'offline' // 'registered' | 'connecting' | 'offline'
+    };
+
+    // Active Call & Floating Call State
+    let callState = {
+      active: false,
+      minimized: false,
+      incoming: false,
+      connected: false,
+      number: '',
+      displayName: '',
+      sim: 1,
+      seconds: 0,
+      timerInterval: null,
+      connectTimeout: null,
+      muted: false,
+      hold: false,
+      speaker: false,
+      recording: true, // Standby white circle by default per Image 4
+      keypadVisible: false
+    };
+
+    // =========================================================================
+    // 2. WEB AUDIO API - REALISTIC DTMF KEYPAD TONES
+    // =========================================================================
+    let audioCtx = null;
+    let dtmfEnabled = true;
+
+    const dtmfFrequencies = {
+      '1': [697, 1209], '2': [697, 1336], '3': [697, 1477],
+      '4': [770, 1209], '5': [770, 1336], '6': [770, 1477],
+      '7': [852, 1209], '8': [852, 1336], '9': [852, 1477],
+      '*': [941, 1209], '0': [941, 1336], '#': [941, 1477],
+      '+': [941, 1336]
+    };
+
+    function playDtmfTone(key) {
+      if (!dtmfEnabled) return;
+      const freqs = dtmfFrequencies[key];
+      if (!freqs) return;
+      try {
+        if (!audioCtx) {
+          audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+        }
+        if (audioCtx.state === 'suspended') audioCtx.resume();
+
+        const now = audioCtx.currentTime;
+        const osc1 = audioCtx.createOscillator();
+        const osc2 = audioCtx.createOscillator();
+        const gain = audioCtx.createGain();
+
+        osc1.type = 'sine';
+        osc2.type = 'sine';
+        osc1.frequency.setValueAtTime(freqs[0], now);
+        osc2.frequency.setValueAtTime(freqs[1], now);
+
+        gain.gain.setValueAtTime(0.06, now);
+        gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.14);
+
+        osc1.connect(gain);
+        osc2.connect(gain);
+        gain.connect(audioCtx.destination);
+
+        osc1.start(now);
+        osc2.start(now);
+        osc1.stop(now + 0.15);
+        osc2.stop(now + 0.15);
+      } catch (e) {
+        // Ignore audio context restrictions if blocked
+      }
+    }
+
+    function toggleAudioMuted() {
+      dtmfEnabled = !dtmfEnabled;
+      const btn = document.getElementById('sound-toggle-btn');
+      if (btn) btn.textContent = dtmfEnabled ? '🔊 DTMF On' : '🔇 DTMF Off';
+    }
+
+    // =========================================================================
+    // 3. RENDER RECENTS / CALL LOG (Image 1)
+    // =========================================================================
+    function renderRecentsList() {
+      const container = document.getElementById('recents-list');
+      const filterHeader = document.getElementById('dial-filter-header');
+      const query = dialedNumber.replace(/\D/g, '');
+
+      let filtered = recentCalls;
+      if (query.length > 0) {
+        filtered = recentCalls.filter(item =>
+          item.number.replace(/\D/g, '').includes(query) ||
+          (item.name && item.name.toLowerCase().includes(dialedNumber.toLowerCase()))
+        );
+        filterHeader.classList.remove('hidden');
+      } else {
+        filterHeader.classList.add('hidden');
+      }
+
+      if (filtered.length === 0) {
+        container.innerHTML = `
+          <div class="py-16 text-center text-[#9A9AA0] text-sm">
+            ${query ? 'No matching recent calls for "' + escapeHtml(dialedNumber) + '"' : 'No recent calls'}
+          </div>
+        `;
+        return;
+      }
+
+      container.innerHTML = filtered.map(call => {
+        const isSelected = selectedRecentIds.has(call.id);
+        const title = call.name || call.number;
+        const subtitle = call.name ? call.number : call.label;
+
+        return `
+          <div class="flex items-center justify-between px-5 py-3.5 hover:bg-black/[0.02] active:bg-black/[0.04] transition">
+            <!-- Left Side: Outgoing Arrow + Number + SIM [1] Unknown -->
+            <div onclick="${isEditMode ? `toggleRecentSelection(${call.id})` : `startOutgoingCall('${escapeHtml(call.number)}', ${call.sim}, ${call.name ? `'${escapeHtml(call.name)}'` : 'null'})`}" class="flex items-start gap-3.5 flex-1 cursor-pointer min-w-0">
+              ${isEditMode ? `
+                <div class="pt-1.5">
+                  <div class="w-5 h-5 rounded-full border ${isSelected ? 'bg-[#2AC77A] border-[#2AC77A]' : 'border-[#C7C7CC]'} flex items-center justify-center text-white text-xs">
+                    ${isSelected ? '✓' : ''}
+                  </div>
+                </div>
+              ` : `
+                <div class="pt-1.5 text-[#B5B5BA] shrink-0">
+                  <!-- Crisp Outgoing Diagonal Top-Left Arrow (↖) matching Image 1 -->
+                  <svg class="w-3.5 h-3.5" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5">
+                    <path stroke-linecap="round" stroke-linejoin="round" d="M12 12L4 4m0 0h6.5M4 4v6.5"/>
+                  </svg>
+                </div>
+              `}
+
+              <div class="min-w-0 flex-1">
+                <div class="text-[17px] font-normal text-[#141414] leading-snug truncate">${escapeHtml(title)}</div>
+                <div class="flex items-center gap-1.5 mt-0.5 text-[12.5px] text-[#8A8A8E]">
+                  <!-- SIM Badge [1] or [2] -->
+                  <span class="inline-flex items-center justify-center w-[13px] h-[15px] border border-[#9E9EA4] rounded-[2px] text-[9px] font-semibold leading-none text-[#8A8A8E] shrink-0">${call.sim}</span>
+                  <span class="truncate">${escapeHtml(subtitle)}</span>
+                </div>
+              </div>
+            </div>
+
+            <!-- Right Side: Timestamp + Circular Info (i) Button -->
+            <div class="flex items-center gap-3 shrink-0 ml-2">
+              <span class="text-[12.5px] text-[#9A9AA0] font-normal">${escapeHtml(call.time)}</span>
+              ${!isEditMode ? `
+                <button onclick="openCallLogDetail('${escapeHtml(call.number)}')" aria-label="Call details" class="p-1 rounded-full text-[#141414] hover:bg-black/5 pressable cursor-pointer">
+                  <svg class="w-[21px] h-[21px]" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.55">
+                    <circle cx="12" cy="12" r="9.2"/>
+                    <path stroke-linecap="round" d="M12 11v5"/>
+                    <circle cx="12" cy="7.8" r="0.9" fill="currentColor" stroke="none"/>
+                  </svg>
+                </button>
+              ` : ''}
+            </div>
+          </div>
+        `;
+      }).join('');
+    }
+
+    // =========================================================================
+    // 4. EDIT MODE FOR RECENTS
+    // =========================================================================
+    function toggleEditMode() {
+      if (activeTab !== 'phone') {
+        switchMainTab('phone');
+      }
+      isEditMode = !isEditMode;
+      selectedRecentIds.clear();
+      const editBtn = document.getElementById('edit-mode-btn');
+      const actionBar = document.getElementById('edit-action-bar');
+      editBtn.textContent = isEditMode ? 'Done' : 'Edit';
+      editBtn.classList.toggle('text-[#2AC77A]', isEditMode);
+      actionBar.classList.toggle('hidden', !isEditMode);
+      updateSelectedCountLabel();
+      renderRecentsList();
+    }
+
+    function toggleRecentSelection(id) {
+      if (selectedRecentIds.has(id)) {
+        selectedRecentIds.delete(id);
+      } else {
+        selectedRecentIds.add(id);
+      }
+      updateSelectedCountLabel();
+      renderRecentsList();
+    }
+
+    function selectAllRecents() {
+      if (selectedRecentIds.size === recentCalls.length) {
+        selectedRecentIds.clear();
+      } else {
+        recentCalls.forEach(c => selectedRecentIds.add(c.id));
+      }
+      updateSelectedCountLabel();
+      renderRecentsList();
+    }
+
+    function updateSelectedCountLabel() {
+      document.getElementById('selected-count-label').textContent = `${selectedRecentIds.size} selected`;
+    }
+
+    function deleteSelectedRecents() {
+      if (selectedRecentIds.size === 0) {
+        showToast('Select calls to delete');
+        return;
+      }
+      recentCalls = recentCalls.filter(c => !selectedRecentIds.has(c.id));
+      selectedRecentIds.clear();
+      toggleEditMode();
+      showToast('Deleted selected call logs');
+    }
+
+    function clearAllRecents() {
+      recentCalls = [];
+      renderRecentsList();
+      showToast('Call history cleared');
+    }
+
+    // =========================================================================
+    // 5. DIALPAD BOTTOM SHEET INTERACTIONS (Image 5)
+    // =========================================================================
+    function openDialpadSheet() {
+      if (activeTab !== 'phone') switchMainTab('phone');
+      isDialpadOpen = true;
+      document.getElementById('dialpad-sheet').classList.remove('translate-y-full');
+      document.getElementById('open-dialpad-fab').classList.add('scale-0', 'opacity-0');
+    }
+
+    function closeDialpadSheet() {
+      isDialpadOpen = false;
+      document.getElementById('dialpad-sheet').classList.add('translate-y-full');
+      document.getElementById('open-dialpad-fab').classList.remove('scale-0', 'opacity-0');
+    }
+
+    function pressDigit(digit) {
+      playDtmfTone(digit);
+      dialedNumber += digit;
+      updateDialDisplay();
+    }
+
+    function deleteLastDigit() {
+      if (dialedNumber.length > 0) {
+        dialedNumber = dialedNumber.slice(0, -1);
+        updateDialDisplay();
+      }
+    }
+
+    function clearDialInput() {
+      dialedNumber = '';
+      updateDialDisplay();
+    }
+
+    // Long press 0 for '+'
+    let zeroHoldTimer = null;
+    let zeroLongPressed = false;
+    function startZeroHold(e) {
+      if (e) e.preventDefault();
+      zeroLongPressed = false;
+      zeroHoldTimer = setTimeout(() => {
+        zeroLongPressed = true;
+        pressDigit('+');
+      }, 450);
+    }
+    function endZeroHold(e) {
+      if (e) e.preventDefault();
+      clearTimeout(zeroHoldTimer);
+      if (!zeroLongPressed) {
+        pressDigit('0');
+      }
+    }
+    function cancelZeroHold() {
+      clearTimeout(zeroHoldTimer);
+    }
+
+    function updateDialDisplay() {
+      const wrapper = document.getElementById('dial-display-wrapper');
+      const input = document.getElementById('dial-number-input');
+      const matchLabel = document.getElementById('dial-matched-contact-label');
+
+      input.value = dialedNumber;
+
+      if (dialedNumber.length > 0) {
+        wrapper.classList.remove('max-h-0', 'opacity-0');
+        wrapper.classList.add('max-h-24', 'opacity-100');
+
+        // Check if number matches any contact
+        const clean = dialedNumber.replace(/\D/g, '');
+        const matched = contacts.find(c => c.phone.replace(/\D/g, '').includes(clean));
+        matchLabel.textContent = matched ? `${matched.name} (${matched.phone})` : '';
+      } else {
+        wrapper.classList.add('max-h-0', 'opacity-0');
+        wrapper.classList.remove('max-h-24', 'opacity-100');
+        matchLabel.textContent = '';
+      }
+
+      renderRecentsList();
+    }
+
+    function placeDialedCall(simNumber) {
+      if (!dialedNumber) {
+        // Redial the most recent number if input is empty (standard Android dialer behavior)
+        if (recentCalls.length > 0) {
+          dialedNumber = recentCalls[0].number;
+          updateDialDisplay();
+        } else {
+          showToast('Enter a phone number');
+        }
+        return;
+      }
+      const numToCall = dialedNumber;
+      const clean = numToCall.replace(/\D/g, '');
+      const matched = contacts.find(c => c.phone.replace(/\D/g, '') === clean);
+      dialedNumber = '';
+      updateDialDisplay();
+      closeDialpadSheet();
+      startOutgoingCall(numToCall, simNumber, matched ? matched.name : null);
+    }
+
+    // =========================================================================
+    // 6. CONTACTS TAB, SEARCH & ALPHABET INDEX SCROLLER (Image 9)
+    // =========================================================================
+    function switchMainTab(tab) {
+      activeTab = tab;
+      const phoneView = document.getElementById('view-phone');
+      const contactsView = document.getElementById('view-contacts');
+      const phoneBtn = document.getElementById('tab-btn-phone');
+      const contactsBtn = document.getElementById('tab-btn-contacts');
+      const phoneInd = document.getElementById('tab-indicator-phone');
+      const contactsInd = document.getElementById('tab-indicator-contacts');
+      const dialFab = document.getElementById('open-dialpad-fab');
+
+      if (tab === 'phone') {
+        phoneView.classList.remove('hidden');
+        contactsView.classList.add('hidden');
+        phoneBtn.classList.replace('text-[#141414]', 'text-[#2AC77A]');
+        phoneBtn.classList.replace('font-normal', 'font-medium');
+        contactsBtn.classList.replace('text-[#2AC77A]', 'text-[#141414]');
+        contactsBtn.classList.replace('font-medium', 'font-normal');
+        phoneInd.classList.remove('hidden');
+        contactsInd.classList.add('hidden');
+        dialFab.classList.remove('hidden');
+      } else {
+        if (isDialpadOpen) closeDialpadSheet();
+        if (isEditMode) toggleEditMode();
+        phoneView.classList.add('hidden');
+        contactsView.classList.remove('hidden');
+        contactsBtn.classList.replace('text-[#141414]', 'text-[#2AC77A]');
+        contactsBtn.classList.replace('font-normal', 'font-medium');
+        phoneBtn.classList.replace('text-[#2AC77A]', 'text-[#141414]');
+        phoneBtn.classList.replace('font-medium', 'font-normal');
+        contactsInd.classList.remove('hidden');
+        phoneInd.classList.add('hidden');
+        dialFab.classList.add('hidden');
+        renderContactsList(document.getElementById('contact-search-input').value);
+      }
+    }
+
+    function renderAlphaIndexBar() {
+      const bar = document.getElementById('alpha-index-bar');
+      bar.innerHTML = alphaIndexItems.map(char => {
+        if (char === '•') {
+          return `<span class="text-[7px] leading-none opacity-60">•</span>`;
+        }
+        return `<button onclick="scrollToContactLetter('${char}')" class="w-4 h-3.5 flex items-center justify-center hover:text-[#2AC77A] hover:font-bold transition leading-none cursor-pointer">${char}</button>`;
+      }).join('');
+    }
+
+    function scrollToContactLetter(letter) {
+      const target = document.getElementById(`contact-section-${letter}`);
+      const container = document.getElementById('contacts-scroll-container');
+      if (target && container) {
+        container.scrollTo({
+          top: target.offsetTop - 8,
+          behavior: 'smooth'
+        });
+        showToast(letter);
+      } else {
+        showToast(letter);
+      }
+    }
+
+    function renderContactsList(searchQuery = '') {
+      const container = document.getElementById('contacts-list-container');
+      const clearBtn = document.getElementById('clear-contact-search');
+      const q = searchQuery.trim().toLowerCase();
+
+      clearBtn.classList.toggle('hidden', q.length === 0);
+
+      const filtered = contacts
+        .filter(c => c.name.toLowerCase().includes(q) || c.phone.includes(q))
+        .sort((a, b) => a.name.localeCompare(b.name));
+
+      if (filtered.length === 0) {
+        container.innerHTML = `<div class="py-16 text-center text-sm text-[#9A9AA0]">No contacts found</div>`;
+        return;
+      }
+
+      // Group alphabetically
+      const groups = {};
+      filtered.forEach(contact => {
+        const firstChar = contact.name.charAt(0).toUpperCase();
+        const key = /[A-Z]/.test(firstChar) ? firstChar : '#';
+        if (!groups[key]) groups[key] = [];
+        groups[key].push(contact);
+      });
+
+      container.innerHTML = Object.keys(groups).sort().map(letter => {
+        const itemsHtml = groups[letter].map(c => {
+          const initial = c.name.charAt(0).toUpperCase();
+          return `
+            <div onclick="openContactDetail('${c.id}')" class="flex items-center gap-4 px-5 py-2.5 hover:bg-black/[0.02] active:bg-black/[0.04] transition cursor-pointer">
+              <div class="w-10 h-10 rounded-full flex items-center justify-center text-white text-[17px] font-normal shrink-0" style="background-color: ${c.color}">
+                ${escapeHtml(initial)}
+              </div>
+              <div class="text-[16.5px] font-normal text-[#141414] truncate">${escapeHtml(c.name)}</div>
+            </div>
+          `;
+        }).join('');
+
+        return `
+          <div id="contact-section-${letter}" class="pt-1 pb-1">
+            <div class="px-5 py-1.5 text-[14px] font-normal text-[#141414]">${letter}</div>
+            ${itemsHtml}
+          </div>
+        `;
+      }).join('');
+    }
+
+    // =========================================================================
+    // 7. CONTACT DETAILS & DUAL-SIM PICKER SHEET (Images 7 & 8)
+    // =========================================================================
+    function openContactDetail(contactId) {
+      const contact = contacts.find(c => c.id === contactId);
+      if (!contact) return;
+      currentContact = contact;
+
+      const avatar = document.getElementById('contact-detail-avatar');
+      avatar.textContent = contact.name.charAt(0).toUpperCase();
+      avatar.style.backgroundColor = contact.color;
+
+      document.getElementById('contact-detail-name').textContent = contact.name;
+      document.getElementById('contact-detail-phone').textContent = contact.phone;
+      updateContactFavoriteIcon();
+
+      document.getElementById('contact-detail-screen').classList.remove('translate-x-full');
+    }
+
+    function closeContactDetail() {
+      document.getElementById('contact-detail-screen').classList.add('translate-x-full');
+    }
+
+    function toggleContactFavorite() {
+      currentContact.favorite = !currentContact.favorite;
+      updateContactFavoriteIcon();
+      showToast(currentContact.favorite ? 'Added to favorites' : 'Removed from favorites');
+    }
+
+    function updateContactFavoriteIcon() {
+      const btn = document.getElementById('contact-fav-btn');
+      if (currentContact.favorite) {
+        btn.innerHTML = `<svg class="w-6 h-6 text-[#F7C644]" fill="currentColor" viewBox="0 0 24 24"><path d="M11.48 3.499a.562.562 0 011.04 0l2.125 5.111a.563.563 0 00.475.345l5.518.442c.499.04.701.663.321.988l-4.204 3.602a.563.563 0 00-.182.557l1.285 5.385a.562.562 0 01-.84.61l-4.725-2.885a.563.563 0 00-.586 0L6.982 20.54a.562.562 0 01-.84-.61l1.285-5.386a.562.562 0 00-.182-.557l-4.204-3.602a.563.563 0 01.321-.988l5.518-.442a.563.563 0 00.475-.345L11.48 3.5z"/></svg>`;
+      } else {
+        btn.innerHTML = `<svg class="w-6 h-6" fill="none" stroke="currentColor" stroke-width="1.7" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M11.48 3.499a.562.562 0 011.04 0l2.125 5.111a.563.563 0 00.475.345l5.518.442c.499.04.701.663.321.988l-4.204 3.602a.563.563 0 00-.182.557l1.285 5.385a.562.562 0 01-.84.61l-4.725-2.885a.563.563 0 00-.586 0L6.982 20.54a.562.562 0 01-.84-.61l1.285-5.386a.562.562 0 00-.182-.557l-4.204-3.602a.563.563 0 01.321-.988l5.518-.442a.563.563 0 00.475-.345L11.48 3.5z"/></svg>`;
+      }
+    }
+
+    function deleteCurrentContact() {
+      contacts = contacts.filter(c => c.id !== currentContact.id);
+      renderContactsList(document.getElementById('contact-search-input').value);
+      closeContactDetail();
+      showToast('Contact deleted');
+    }
+
+    // Dual-SIM Picker Sheet (Image 7)
+    function openSimPicker(phone, name) {
+      pendingSimTarget = { phone, name };
+      document.getElementById('sim-picker-backdrop').classList.remove('hidden');
+      document.getElementById('sim-picker-sheet').classList.remove('translate-y-full');
+    }
+
+    function closeSimPicker() {
+      document.getElementById('sim-picker-backdrop').classList.add('hidden');
+      document.getElementById('sim-picker-sheet').classList.add('translate-y-full');
+    }
+
+    function confirmSimSelection(simNum) {
+      closeSimPicker();
+      const displayName = pendingSimTarget.name !== pendingSimTarget.phone ? pendingSimTarget.name : null;
+      startOutgoingCall(pendingSimTarget.phone, simNum, displayName);
+    }
+
+    // =========================================================================
+    // 8. CALL LOG DETAIL SCREEN (Image 6)
+    // =========================================================================
+    function openCallLogDetail(number) {
+      currentDetailNumber = number;
+      document.getElementById('detail-unknown-number').textContent = number;
+
+      const matchingLogs = recentCalls.filter(c => c.number === number);
+      const listContainer = document.getElementById('detail-call-history-list');
+
+      listContainer.innerHTML = matchingLogs.map(log => `
+        <div class="flex items-center justify-between">
+          <div>
+            <div class="text-[16px] font-normal text-[#141414]">${escapeHtml(log.date)} ${escapeHtml(log.time)}</div>
+            <div class="flex items-center gap-1.5 mt-1 text-[12.5px] text-[#8A8A8E]">
+              <svg class="w-3 h-3 text-[#B5B5BA]" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5">
+                <path stroke-linecap="round" stroke-linejoin="round" d="M12 12L4 4m0 0h6.5M4 4v6.5"/>
+              </svg>
+              <span class="inline-flex items-center justify-center w-[13px] h-[15px] border border-[#9E9EA4] rounded-[2px] text-[9px] font-semibold leading-none text-[#8A8A8E]">${log.sim}</span>
+              <span>${escapeHtml(log.number)}</span>
+            </div>
+          </div>
+          <div class="text-[13px] text-[#8A8A8E]">${escapeHtml(log.status)}</div>
+        </div>
+      `).join('');
+
+      document.getElementById('call-log-detail-screen').classList.remove('translate-x-full');
+    }
+
+    function closeCallLogDetail() {
+      document.getElementById('call-log-detail-screen').classList.add('translate-x-full');
+    }
+
+    // =========================================================================
+    // 9. FULL-SCREEN OUTGOING / ACTIVE CALL & FLOATING BANNER (Images 2, 3, 4)
+    // =========================================================================
+    function formatDuration(sec) {
+      const m = String(Math.floor(sec / 60)).padStart(2, '0');
+      const s = String(sec % 60).padStart(2, '0');
+      return `${m}:${s}`;
+    }
+
+    function getCurrentFormattedTime() {
+      const now = new Date();
+      let h = now.getHours();
+      const m = String(now.getMinutes()).padStart(2, '0');
+      const ampm = h >= 12 ? 'PM' : 'AM';
+      h = h % 12 || 12;
+      return `${h}:${m} ${ampm}`;
+    }
+
+    function startOutgoingCall(number, sim = 1, contactName = null) {
+      if (sipSession.status !== 'registered') {
+        showToast('SIP Offline — Reconnect in top-right menu to call');
+        return;
+      }
+      resetCallTimers();
+      callState = {
+        active: true,
+        minimized: false,
+        incoming: false,
+        connected: false,
+        number: number,
+        displayName: contactName || number,
+        sim: sim,
+        seconds: 0,
+        timerInterval: null,
+        connectTimeout: null,
+        muted: false,
+        hold: false,
+        speaker: false,
+        recording: true,
+        keypadVisible: false
+      };
+
+      // Update UI to match Image 4 ("Calling...")
+      document.getElementById('active-call-name').textContent = callState.displayName;
+      document.getElementById('active-call-sim').textContent = sim;
+      document.getElementById('active-call-status').textContent = 'Calling...';
+      document.getElementById('in-call-dtmf-display').textContent = '';
+      document.getElementById('in-call-keypad').classList.add('hidden');
+      document.getElementById('active-call-controls').classList.remove('hidden');
+
+      syncCallFeatureStyles();
+      hideFloatingPill();
+      document.getElementById('active-call-screen').classList.remove('translate-y-full');
+
+      // Transition from "Calling..." to connected timer after 2.6 seconds
+      callState.connectTimeout = setTimeout(() => {
+        if (!callState.active) return;
+        callState.connected = true;
+        document.getElementById('active-call-status').textContent = '00:00';
+        document.getElementById('pill-call-timer').textContent = '00:00';
+        document.getElementById('pill-call-timer').classList.remove('hidden');
+
+        callState.timerInterval = setInterval(() => {
+          if (!callState.hold) {
+            callState.seconds++;
+            const formatted = formatDuration(callState.seconds);
+            document.getElementById('active-call-status').textContent = formatted;
+            document.getElementById('pill-call-timer').textContent = formatted;
+          }
+        }, 1000);
+      }, 2600);
+    }
+
+    function hangUpActiveCall() {
+      const durationStr = callState.connected
+        ? `Outgoing (${formatDuration(callState.seconds)})`
+        : 'Outgoing (Not Connected)';
+
+      // Log call to top of recents list
+      if (callState.number) {
+        recentCalls.unshift({
+          id: Date.now(),
+          number: callState.number,
+          name: callState.displayName !== callState.number ? callState.displayName : null,
+          label: 'Unknown',
+          time: getCurrentFormattedTime(),
+          date: '11/24/26',
+          sim: callState.sim,
+          type: 'outgoing',
+          status: durationStr
+        });
+        renderRecentsList();
+      }
+
+      resetCallTimers();
+      callState.active = false;
+      document.getElementById('active-call-screen').classList.add('translate-y-full');
+      hideFloatingPill();
+    }
+
+    function resetCallTimers() {
+      if (callState.timerInterval) clearInterval(callState.timerInterval);
+      if (callState.connectTimeout) clearTimeout(callState.connectTimeout);
+      callState.timerInterval = null;
+      callState.connectTimeout = null;
+    }
+
+    function toggleCallFeature(feature) {
+      if (feature === 'record') {
+        callState.recording = !callState.recording;
+        showToast(callState.recording ? 'Recording Standby' : 'Recording Off');
+      } else if (feature === 'hold') {
+        if (!callState.connected) {
+          showToast('Wait for call to connect');
+          return;
+        }
+        callState.hold = !callState.hold;
+        document.getElementById('active-call-status').textContent = callState.hold ? 'On Hold' : formatDuration(callState.seconds);
+      } else if (feature === 'mute') {
+        callState.muted = !callState.muted;
+      } else if (feature === 'speaker') {
+        callState.speaker = !callState.speaker;
+      }
+      syncCallFeatureStyles();
+    }
+
+    function syncCallFeatureStyles() {
+      // Recording Standby (White circle when active/standby per Image 4)
+      const recIcon = document.getElementById('icon-call-record');
+      const recLabel = document.getElementById('label-call-record');
+      if (callState.recording) {
+        recIcon.className = 'w-14 h-14 rounded-full bg-white text-[#482610] flex items-center justify-center shadow-md transition-colors';
+        recLabel.className = 'text-[11.5px] text-white/95 text-center leading-tight whitespace-nowrap';
+      } else {
+        recIcon.className = 'w-14 h-14 rounded-full border border-white/25 text-white/60 flex items-center justify-center transition-colors';
+        recLabel.className = 'text-[11.5px] text-white/60 text-center leading-tight whitespace-nowrap';
+      }
+
+      // Hold
+      const holdIcon = document.getElementById('icon-call-hold');
+      const holdLabel = document.getElementById('label-call-hold');
+      if (callState.hold) {
+        holdIcon.className = 'w-14 h-14 rounded-full bg-white text-[#482610] flex items-center justify-center shadow-md transition-colors';
+        holdLabel.className = 'text-[12px] text-white font-medium';
+      } else {
+        holdIcon.className = 'w-14 h-14 rounded-full border border-white/25 text-white/45 flex items-center justify-center transition-colors';
+        holdLabel.className = 'text-[12px] text-white/45';
+      }
+
+      // Mute
+      const muteIcon = document.getElementById('icon-call-mute');
+      if (callState.muted) {
+        muteIcon.className = 'w-14 h-14 rounded-full bg-white text-[#482610] flex items-center justify-center shadow-md transition-colors';
+      } else {
+        muteIcon.className = 'w-14 h-14 rounded-full text-white flex items-center justify-center transition-colors';
+      }
+
+      // Speaker
+      const spkBtn = document.getElementById('btn-call-speaker');
+      if (callState.speaker) {
+        spkBtn.className = 'w-14 h-14 rounded-full bg-white text-[#482610] flex items-center justify-center shadow-md pressable transition-colors cursor-pointer';
+      } else {
+        spkBtn.className = 'w-14 h-14 rounded-full text-white flex items-center justify-center pressable transition-colors cursor-pointer';
+      }
+    }
+
+    function toggleInCallKeypad() {
+      callState.keypadVisible = !callState.keypadVisible;
+      document.getElementById('in-call-keypad').classList.toggle('hidden', !callState.keypadVisible);
+      document.getElementById('active-call-controls').classList.toggle('hidden', callState.keypadVisible);
+    }
+
+    function pressInCallDigit(d) {
+      playDtmfTone(d);
+      const disp = document.getElementById('in-call-dtmf-display');
+      disp.textContent += d;
+    }
+
+    // Minimize full-screen call to Floating Pill (Image 2)
+    function minimizeActiveCall() {
+      if (!callState.active) return;
+      callState.minimized = true;
+      document.getElementById('active-call-screen').classList.add('translate-y-full');
+
+      document.getElementById('pill-caller-number').textContent = callState.displayName;
+      document.getElementById('pill-sim-badge').textContent = callState.sim;
+      document.getElementById('pill-answer-btn').classList.add('hidden');
+      document.getElementById('pill-speaker-btn').classList.remove('hidden');
+      document.getElementById('pill-call-timer').classList.remove('hidden');
+      document.getElementById('pill-call-timer').textContent = callState.connected ? formatDuration(callState.seconds) : '00:00';
+
+      showFloatingPill();
+    }
+
+    // Trigger Incoming Call Floating Pill (Image 3)
+    function triggerIncomingCall(callerNumber = '+880 9649-200610') {
+      resetCallTimers();
+      callState = {
+        active: true,
+        minimized: true,
+        incoming: true,
+        connected: false,
+        number: callerNumber,
+        displayName: callerNumber,
+        sim: 1,
+        seconds: 0,
+        timerInterval: null,
+        connectTimeout: null,
+        muted: false,
+        hold: false,
+        speaker: false,
+        recording: true,
+        keypadVisible: false
+      };
+
+      document.getElementById('active-call-screen').classList.add('translate-y-full');
+      document.getElementById('pill-caller-number').textContent = callerNumber;
+      document.getElementById('pill-sim-badge').textContent = '1';
+      document.getElementById('pill-call-timer').classList.add('hidden');
+      document.getElementById('pill-speaker-btn').classList.add('hidden');
+      document.getElementById('pill-answer-btn').classList.remove('hidden');
+
+      showFloatingPill();
+    }
+
+    // Answer Incoming Call -> Transitions Pill to Connected State (Image 2)
+    function answerFloatingCall(e) {
+      if (e) e.stopPropagation();
+      callState.incoming = false;
+      callState.connected = true;
+      callState.seconds = 0;
+
+      document.getElementById('pill-answer-btn').classList.add('hidden');
+      document.getElementById('pill-speaker-btn').classList.remove('hidden');
+      document.getElementById('pill-call-timer').textContent = '00:00';
+      document.getElementById('pill-call-timer').classList.remove('hidden');
+
+      document.getElementById('active-call-name').textContent = callState.displayName;
+      document.getElementById('active-call-sim').textContent = callState.sim;
+      document.getElementById('active-call-status').textContent = '00:00';
+
+      callState.timerInterval = setInterval(() => {
+        if (!callState.hold) {
+          callState.seconds++;
+          const formatted = formatDuration(callState.seconds);
+          document.getElementById('pill-call-timer').textContent = formatted;
+          document.getElementById('active-call-status').textContent = formatted;
+        }
+      }, 1000);
+    }
+
+    function togglePillSpeaker(e) {
+      if (e) e.stopPropagation();
+      callState.speaker = !callState.speaker;
+      const btn = document.getElementById('pill-speaker-btn');
+      if (callState.speaker) {
+        btn.classList.replace('bg-[#BDBDBD]', 'bg-[#2AC77A]');
+      } else {
+        btn.classList.replace('bg-[#2AC77A]', 'bg-[#BDBDBD]');
+      }
+      syncCallFeatureStyles();
+    }
+
+    function expandFloatingCall() {
+      if (callState.incoming) return; // Answer first or tap green button
+      callState.minimized = false;
+      hideFloatingPill();
+      syncCallFeatureStyles();
+      document.getElementById('active-call-screen').classList.remove('translate-y-full');
+    }
+
+    function endFloatingCall(e) {
+      if (e) e.stopPropagation();
+      if (callState.incoming) {
+        recentCalls.unshift({
+          id: Date.now(),
+          number: callState.number,
+          name: null,
+          label: 'Unknown',
+          time: getCurrentFormattedTime(),
+          date: '11/24/26',
+          sim: callState.sim,
+          type: 'missed',
+          status: 'Declined'
+        });
+        renderRecentsList();
+        resetCallTimers();
+        callState.active = false;
+        hideFloatingPill();
+        showToast('Call declined');
+      } else {
+        hangUpActiveCall();
+      }
+    }
+
+    function showFloatingPill() {
+      const pill = document.getElementById('floating-call-pill');
+      pill.classList.remove('-translate-y-36', 'opacity-0', 'pointer-events-none');
+    }
+
+    function hideFloatingPill() {
+      const pill = document.getElementById('floating-call-pill');
+      pill.classList.add('-translate-y-36', 'opacity-0', 'pointer-events-none');
+    }
+
+    // =========================================================================
+    // 10. SIP LOGIN, SESSION PERSISTENCE & CONNECTION STATUS CONTROLS
+    // =========================================================================
+    function validateSipUsernameInput(inputEl) {
+      // Allow digits only and max 11 characters
+      inputEl.value = inputEl.value.replace(/\D/g, '').slice(0, 11);
+      const errEl = document.getElementById('sip-username-error');
+      if (inputEl.value.length > 0 && !inputEl.value.startsWith('09649')) {
+        errEl.classList.remove('hidden');
+      } else {
+        errEl.classList.add('hidden');
+      }
+    }
+
+    function toggleSipPasswordVisibility() {
+      const pwdInput = document.getElementById('sip-password');
+      const eyeIcon = document.getElementById('sip-eye-icon');
+      if (pwdInput.type === 'password') {
+        pwdInput.type = 'text';
+        eyeIcon.innerHTML = `<path stroke-linecap="round" stroke-linejoin="round" d="M13.875 18.825A10.05 10.05 0 0112 19c-4.478 0-8.268-2.943-9.543-7a9.97 9.97 0 011.563-3.029m5.858.908a3 3 0 114.243 4.243M9.878 9.878l4.242 4.242M9.88 9.88l-3.29-3.29m7.532 7.532l3.29 3.29M3 3l3.59 3.59m0 0A9.953 9.953 0 0112 5c4.478 0 8.268 2.943 9.543 7a10.025 10.025 0 01-4.132 5.411m0 0L21 21"/>`;
+      } else {
+        pwdInput.type = 'password';
+        eyeIcon.innerHTML = `<path stroke-linecap="round" stroke-linejoin="round" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z"/><path stroke-linecap="round" stroke-linejoin="round" d="M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z"/>`;
+      }
+    }
+
+    function fillDemoSipCredentials() {
+      const userEl = document.getElementById('sip-username');
+      const passEl = document.getElementById('sip-password');
+      userEl.value = '09649200610';
+      passEl.value = 'AmarIP@2026';
+      document.getElementById('sip-username-error').classList.add('hidden');
+      document.getElementById('sip-password-error').classList.add('hidden');
+    }
+
+    function handleSipLogin(e) {
+      e.preventDefault();
+      const username = document.getElementById('sip-username').value.trim();
+      const password = document.getElementById('sip-password').value.trim();
+      const remember = document.getElementById('sip-remember-toggle').checked;
+
+      const userErr = document.getElementById('sip-username-error');
+      const passErr = document.getElementById('sip-password-error');
+
+      let valid = true;
+      if (!/^09649\d{6}$/.test(username)) {
+        userErr.classList.remove('hidden');
+        valid = false;
+      } else {
+        userErr.classList.add('hidden');
+      }
+
+      if (!password) {
+        passErr.classList.remove('hidden');
+        valid = false;
+      } else {
+        passErr.classList.add('hidden');
+      }
+
+      if (!valid) return;
+
+      // Show registering spinner state
+      const submitBtn = document.getElementById('sip-login-submit-btn');
+      const btnText = document.getElementById('sip-login-btn-text');
+      submitBtn.disabled = true;
+      btnText.innerHTML = `
+        <svg class="w-4 h-4 animate-spin text-white" fill="none" viewBox="0 0 24 24">
+          <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle>
+          <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v4a4 4 0 00-4 4H4z"></path>
+        </svg>
+        Registering with sip.amarip.net...
+      `;
+
+      setSipConnectionStatus('connecting');
+
+      setTimeout(() => {
+        sipSession.isLoggedIn = true;
+        sipSession.username = username;
+        sipSession.password = password;
+
+        if (remember) {
+          try {
+            localStorage.setItem('bangla_call_sip_session', JSON.stringify({
+              username,
+              password,
+              server: 'sip.amarip.net'
+            }));
+          } catch (err) {}
+        } else {
+          try { localStorage.removeItem('bangla_call_sip_session'); } catch (err) {}
+        }
+
+        submitBtn.disabled = false;
+        btnText.textContent = 'Sign In & Register SIP';
+
+        setSipConnectionStatus('registered');
+        document.getElementById('menu-sip-username').textContent = username;
+        document.getElementById('sip-login-screen').classList.add('hidden');
+        showToast('Registered with sip.amarip.net');
+      }, 950);
+    }
+
+    function setSipConnectionStatus(status) {
+      sipSession.status = status;
+      const pill = document.getElementById('sip-status-pill');
+      const dot = document.getElementById('sip-status-dot');
+      const text = document.getElementById('sip-status-text');
+      const menuBadge = document.getElementById('menu-sip-badge');
+      const menuTransport = document.getElementById('menu-sip-transport');
+      const toggleRegLabel = document.getElementById('menu-toggle-reg-label');
+
+      if (status === 'registered') {
+        pill.className = 'px-2.5 py-1 rounded-full bg-[#E8F8F0] text-[#28C76F] text-[11.5px] font-semibold flex items-center gap-1.5 pressable cursor-pointer';
+        dot.className = 'w-2 h-2 rounded-full bg-[#28C76F] animate-pulse';
+        text.textContent = 'Registered';
+
+        menuBadge.className = 'text-[10.5px] font-semibold px-2 py-0.5 rounded-full bg-[#E8F8F0] text-[#28C76F]';
+        menuBadge.textContent = 'Registered';
+        menuTransport.className = 'text-[11px] text-[#28C76F] font-medium mt-1';
+        menuTransport.innerHTML = 'Registered &bull; TLS/WSS (24ms)';
+        toggleRegLabel.textContent = 'Go Offline';
+      } else if (status === 'connecting') {
+        pill.className = 'px-2.5 py-1 rounded-full bg-amber-50 text-amber-600 text-[11.5px] font-semibold flex items-center gap-1.5 pressable cursor-pointer';
+        dot.className = 'w-2 h-2 rounded-full bg-amber-500 animate-ping';
+        text.textContent = 'Connecting...';
+
+        menuBadge.className = 'text-[10.5px] font-semibold px-2 py-0.5 rounded-full bg-amber-50 text-amber-600';
+        menuBadge.textContent = 'Connecting...';
+        menuTransport.className = 'text-[11px] text-amber-600 font-medium mt-1';
+        menuTransport.innerHTML = 'Handshaking with sip.amarip.net...';
+        toggleRegLabel.textContent = 'Cancel Registration';
+      } else {
+        pill.className = 'px-2.5 py-1 rounded-full bg-red-50 text-[#F04E23] text-[11.5px] font-semibold flex items-center gap-1.5 pressable cursor-pointer';
+        dot.className = 'w-2 h-2 rounded-full bg-[#F04E23]';
+        text.textContent = 'Offline';
+
+        menuBadge.className = 'text-[10.5px] font-semibold px-2 py-0.5 rounded-full bg-red-50 text-[#F04E23]';
+        menuBadge.textContent = 'Offline';
+        menuTransport.className = 'text-[11px] text-[#F04E23] font-medium mt-1';
+        menuTransport.innerHTML = 'Unregistered &bull; Tap Reconnect';
+        toggleRegLabel.textContent = 'Reconnect SIP';
+      }
+    }
+
+    function toggleSipRegistrationState() {
+      if (sipSession.status === 'registered') {
+        setSipConnectionStatus('offline');
+        showToast('SIP account set to Offline');
+      } else {
+        setSipConnectionStatus('connecting');
+        setTimeout(() => {
+          setSipConnectionStatus('registered');
+          showToast('Reconnected to sip.amarip.net');
+        }, 800);
+      }
+    }
+
+    function logoutSipAccount() {
+      try { localStorage.removeItem('bangla_call_sip_session'); } catch (err) {}
+      sipSession.isLoggedIn = false;
+      setSipConnectionStatus('offline');
+      document.getElementById('sip-login-screen').classList.remove('hidden');
+    }
+
+    function restoreSavedSipSession() {
+      try {
+        const saved = localStorage.getItem('bangla_call_sip_session');
+        if (saved) {
+          const parsed = JSON.parse(saved);
+          if (parsed && parsed.username) {
+            sipSession.isLoggedIn = true;
+            sipSession.username = parsed.username;
+            sipSession.password = parsed.password || '';
+            document.getElementById('sip-username').value = parsed.username;
+            document.getElementById('sip-password').value = parsed.password || '';
+            document.getElementById('menu-sip-username').textContent = parsed.username;
+            document.getElementById('sip-login-screen').classList.add('hidden');
+            setSipConnectionStatus('registered');
+          }
+        }
+      } catch (err) {}
+    }
+
+    // =========================================================================
+    // 11. MODALS, MENUS & HELPERS
+    // =========================================================================
+    function toggleTopMenu(e) {
+      if (e) e.stopPropagation();
+      document.getElementById('top-more-menu').classList.toggle('hidden');
+    }
+
+    function toggleContactMenu() {
+      document.getElementById('contact-options-menu').classList.toggle('hidden');
+    }
+
+    function openAddContactModal(prefillPhone = '') {
+      document.getElementById('new-contact-name').value = '';
+      document.getElementById('new-contact-phone').value = prefillPhone || '';
+      document.getElementById('add-contact-modal').classList.remove('hidden');
+    }
+
+    function closeAddContactModal() {
+      document.getElementById('add-contact-modal').classList.add('hidden');
+    }
+
+    function saveNewContact() {
+      const name = document.getElementById('new-contact-name').value.trim();
+      const phone = document.getElementById('new-contact-phone').value.trim();
+      if (!name || !phone) {
+        showToast('Please enter name and phone');
+        return;
+      }
+      const palette = ['#F7C644', '#2772D6', '#6AC238', '#F3934E', '#47BFA6', '#82C92C'];
+      const color = palette[contacts.length % palette.length];
+      contacts.push({
+        id: 'c' + Date.now(),
+        name,
+        phone,
+        color,
+        favorite: false
+      });
+
+      // Update matching recent call labels
+      recentCalls.forEach(r => {
+        if (r.number === phone) r.name = name;
+      });
+
+      closeAddContactModal();
+      renderRecentsList();
+      renderContactsList(document.getElementById('contact-search-input').value);
+      showToast(`Saved ${name}`);
+    }
+
+    function openSmsModal(recipient) {
+      document.getElementById('sms-recipient').textContent = recipient;
+      document.getElementById('sms-input-text').value = '';
+      document.getElementById('sms-modal').classList.remove('hidden');
+    }
+
+    function closeSmsModal() {
+      document.getElementById('sms-modal').classList.add('hidden');
+    }
+
+    function sendSimulatedSms() {
+      const txt = document.getElementById('sms-input-text').value.trim();
+      if (!txt) return;
+      closeSmsModal();
+      showToast('Message sent');
+    }
+
+    let toastTimeout = null;
+    function showToast(msg) {
+      const toast = document.getElementById('phone-toast');
+      toast.textContent = msg;
+      toast.classList.remove('opacity-0');
+      clearTimeout(toastTimeout);
+      toastTimeout = setTimeout(() => {
+        toast.classList.add('opacity-0');
+      }, 2000);
+    }
+
+    function copyToClipboard(text) {
+      const temp = document.createElement('textarea');
+      temp.value = text;
+      document.body.appendChild(temp);
+      temp.select();
+      document.execCommand('copy');
+      document.body.removeChild(temp);
+    }
+
+    function escapeHtml(str) {
+      if (!str) return '';
+      return String(str)
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#039;');
+    }
+
+    // Close open dropdowns when clicking elsewhere
+    document.addEventListener('click', (e) => {
+      if (!e.target.closest('#top-more-menu') && !e.target.closest('[aria-label="More options"]') && !e.target.closest('#sip-status-pill')) {
+        document.getElementById('top-more-menu').classList.add('hidden');
+      }
+      if (!e.target.closest('#contact-options-menu') && !e.target.closest('[aria-label="Contact options"]')) {
+        document.getElementById('contact-options-menu').classList.add('hidden');
+      }
+    });
+
+    // Initialize App on Load
+    window.addEventListener('DOMContentLoaded', () => {
+      renderRecentsList();
+      renderAlphaIndexBar();
+      renderContactsList();
+      restoreSavedSipSession();
+    });
+  </script>
+</body>
+</html>

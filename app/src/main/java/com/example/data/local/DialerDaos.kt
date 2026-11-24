@@ -1,0 +1,46 @@
+package com.example.data.local
+
+import androidx.room.Dao
+import androidx.room.Insert
+import androidx.room.OnConflictStrategy
+import androidx.room.Query
+import kotlinx.coroutines.flow.Flow
+
+@Dao
+interface CallLogDao {
+    @Query("SELECT * FROM call_logs ORDER BY timestampMillis DESC")
+    fun observeAllCallLogs(): Flow<List<CallLogEntity>>
+
+    @Query("SELECT * FROM call_logs WHERE number = :number ORDER BY timestampMillis DESC")
+    fun observeLogsForNumber(number: String): Flow<List<CallLogEntity>>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertCallLog(log: CallLogEntity): Long
+
+    @Query("UPDATE call_logs SET displayName = :displayName WHERE number = :number")
+    suspend fun updateDisplayNameForNumber(number: String, displayName: String)
+
+    @Query("DELETE FROM call_logs WHERE id IN (:ids)")
+    suspend fun deleteByIds(ids: List<Long>)
+
+    @Query("DELETE FROM call_logs")
+    suspend fun clearAll()
+}
+
+@Dao
+interface LocalContactDao {
+    @Query("SELECT * FROM local_contacts ORDER BY name COLLATE NOCASE ASC")
+    fun observeAllContacts(): Flow<List<LocalContactEntity>>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertContact(contact: LocalContactEntity): Long
+
+    @Query("UPDATE local_contacts SET isFavorite = :isFavorite WHERE id = :id")
+    suspend fun setFavorite(id: Long, isFavorite: Boolean)
+
+    @Query("DELETE FROM local_contacts WHERE id = :id")
+    suspend fun deleteById(id: Long)
+
+    @Query("SELECT COUNT(*) FROM local_contacts")
+    suspend fun count(): Int
+}

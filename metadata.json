@@ -1,0 +1,6 @@
+{
+  "name": "CLros sip",
+  "description": "Native Android SIP VoIP dialer for Bangla Call (sip.amarip.net) built with Jetpack Compose and Linphone SDK.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
