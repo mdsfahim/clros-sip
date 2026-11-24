@@ -1,11 +1,16 @@
 package com.example.sip
 
+import android.app.KeyguardManager
 import android.content.Context
 import android.media.AudioManager
 import android.media.ToneGenerator
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.os.Handler
 import android.os.Looper
+import android.os.PowerManager
 import android.util.Log
+import com.example.data.SecureSessionStore
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -24,17 +29,21 @@ import org.linphone.core.AVPFMode
 import org.linphone.core.Account
 import org.linphone.core.AudioDevice
 import org.linphone.core.Call
+import org.linphone.core.CallStats
 import org.linphone.core.Core
 import org.linphone.core.CoreListenerStub
 import org.linphone.core.Factory
 import org.linphone.core.MediaEncryption
 import org.linphone.core.RegistrationState
+import org.linphone.core.StreamType
+import org.linphone.core.TransportType
 import java.io.File
 
 /**
- * Native audio-only VoIP engine wrapping Linphone SDK 5.x [Factory] and [Core] for Bangla Call
- * (sip.amarip.net). Delegates Android `MODE_IN_COMMUNICATION`, audio focus, and earpiece/speaker
- * routing to [CallAudioRouter] so call audio never conflicts with internal SDK audio helpers.
+ * Native audio-only Multi-SIP UDP engine wrapping Linphone SDK 5.x [Factory] and [Core] for
+ * CLros Sip (UDP port 5060 only). Supports simultaneous registration of up to 3 accounts across
+ * custom SIP servers, ordered slot routing, pre-bound two-way call recording, and unified audio
+ * routing via [CallAudioRouter].
  */
 class SipManager private constructor(context: Context) {
 
@@ -50,12 +59,27 @@ class SipManager private constructor(context: Context) {
     private var ringbackJob: Job? = null
     private var audioRouteReinforceJob: Job? = null
     private var ringbackToneGenerator: ToneGenerator? = null
+
     private var callWasConnected = false
-    private var currentPassword: String = ""
     private var resolvedNameLookup: ((String) -> String?)? = null
+    private var resolvedPhotoUriLookup: ((String) -> String?)? = null
+
+    // Multi-account UDP state (up to 3 ordered accounts)
+    private var configuredAccounts: List<SipAccountConfig> = emptyList()
+    private val linphoneAccountsById = LinkedHashMap<String, Account>()
+    private var isManuallyOffline: Boolean = false
+
+    // Active call recording tracking
+    private var autoRecordEnabled: Boolean = SecureSessionStore(appContext).isAutoRecordEnabled()
+    private var preparedRecordingFile: File? = null
+    private var recordingCapturedAudio: Boolean = false
+    private var recordingFinalizedForCall: Boolean = false
 
     private val _connectionState = MutableStateFlow(SipConnectionState.OFFLINE)
     val connectionState: StateFlow<SipConnectionState> = _connectionState.asStateFlow()
+
+    private val _accountStates = MutableStateFlow<List<SipAccountRuntimeState>>(emptyList())
+    val accountStates: StateFlow<List<SipAccountRuntimeState>> = _accountStates.asStateFlow()
 
     private val _accountStatus = MutableStateFlow(SipAccountStatus())
     val accountStatus: StateFlow<SipAccountStatus> = _accountStatus.asStateFlow()
@@ -65,6 +89,9 @@ class SipManager private constructor(context: Context) {
 
     private val _completedCalls = MutableSharedFlow<CompletedCallEvent>(extraBufferCapacity = 8)
     val completedCalls: SharedFlow<CompletedCallEvent> = _completedCalls.asSharedFlow()
+
+    private val _completedRecordings = MutableSharedFlow<CompletedRecordingEvent>(extraBufferCapacity = 8)
+    val completedRecordings: SharedFlow<CompletedRecordingEvent> = _completedRecordings.asSharedFlow()
 
     private val _feedbackMessages = MutableSharedFlow<String>(extraBufferCapacity = 8)
     val feedbackMessages: SharedFlow<String> = _feedbackMessages.asSharedFlow()
@@ -83,20 +110,30 @@ class SipManager private constructor(context: Context) {
                 RegistrationState.Failed -> SipConnectionState.ERROR
                 RegistrationState.Cleared, RegistrationState.None -> SipConnectionState.OFFLINE
             }
-            _connectionState.value = mappedState
-            _accountStatus.update { current ->
-                current.copy(
-                    state = mappedState,
-                    statusMessage = message.ifBlank {
-                        when (mappedState) {
-                            SipConnectionState.REGISTERED -> "Registered on $SIP_DEFAULT_DOMAIN"
-                            SipConnectionState.CONNECTING -> "Registering with $SIP_DEFAULT_DOMAIN…"
-                            SipConnectionState.ERROR -> "Registration failed"
-                            SipConnectionState.OFFLINE -> "Disconnected"
-                        }
-                    }
-                )
+
+            val accId = linphoneAccountsById.entries.firstOrNull { it.value == account }?.key
+            val accUser = account.params.identityAddress?.username.orEmpty()
+            val statusMsg = message.ifBlank {
+                when (mappedState) {
+                    SipConnectionState.REGISTERED -> "UDP Registered"
+                    SipConnectionState.CONNECTING -> "Registering UDP…"
+                    SipConnectionState.ERROR -> "Registration failed"
+                    SipConnectionState.OFFLINE -> "Offline"
+                }
             }
+
+            _accountStates.update { currentList ->
+                currentList.map { item ->
+                    val matches = (!accId.isNullOrBlank() && item.id == accId) ||
+                        (accUser.isNotBlank() && item.username == accUser)
+                    if (matches) {
+                        item.copy(state = mappedState, statusMessage = statusMsg)
+                    } else {
+                        item
+                    }
+                }
+            }
+            recomputeAggregateStatus()
         }
 
         override fun onAudioDevicesListUpdated(core: Core) {
@@ -136,22 +173,29 @@ class SipManager private constructor(context: Context) {
                 Call.State.IncomingReceived, Call.State.IncomingEarlyMedia -> {
                     activeCall = call
                     callWasConnected = false
+                    recordingCapturedAudio = false
+                    recordingFinalizedForCall = false
+                    preparedRecordingFile = null
                     stopCallTimer()
                     stopRingbackTone()
-                    audioRouter.activateCallAudio(
-                        core = core,
-                        call = call,
-                        speakerOn = false,
-                        micMuted = false
-                    )
+
+                    val (slot, accLabel) = resolveIncomingAccountInfo(call)
+                    val openFullScreenImmediately = isDeviceLockedOrScreenOff()
+                    val photoUri = resolvedPhotoUriLookup?.invoke(remoteNum)
                     _callState.value = CallUiState(
                         phase = CallPhase.INCOMING_RINGING,
                         remoteNumber = remoteNum,
                         displayName = remoteDisplay,
+                        photoUri = photoUri,
+                        accountSlot = slot,
+                        accountLabel = accLabel,
                         isIncoming = true,
-                        isMinimized = true,
-                        statusDetail = "Incoming SIP call"
+                        isMinimized = !openFullScreenImmediately,
+                        recordingStandby = autoRecordEnabled,
+                        statusDetail = "Incoming UDP call",
+                        networkQuality = initialNetworkQuality()
                     )
+                    SipForegroundService.start(appContext)
                 }
 
                 Call.State.OutgoingInit, Call.State.OutgoingProgress -> {
@@ -229,10 +273,19 @@ class SipManager private constructor(context: Context) {
                         speakerOn = current.isSpeakerOn,
                         micMuted = current.isMuted
                     )
-                    // Re-apply audio route briefly after StreamsRunning so Android AudioFlinger
-                    // locks the live RTP track onto the active earpiece/speaker communication device.
                     scheduleAudioRouteReinforcement(call)
                     startCallTimer()
+
+                    // Start pre-bound call recording automatically when Auto-Record or Standby is on
+                    var nowRecording = current.isRecording
+                    if ((autoRecordEnabled || current.recordingStandby) &&
+                        !nowRecording &&
+                        !recordingFinalizedForCall &&
+                        state == Call.State.StreamsRunning
+                    ) {
+                        nowRecording = startNativeRecording(call)
+                    }
+
                     _callState.update {
                         it.copy(
                             phase = CallPhase.CONNECTED,
@@ -240,7 +293,9 @@ class SipManager private constructor(context: Context) {
                             displayName = remoteDisplay,
                             isOnHold = false,
                             isMuted = call.microphoneMuted,
-                            statusDetail = "HD VoIP Connected"
+                            isRecording = nowRecording,
+                            recordingStandby = if (nowRecording) false else it.recordingStandby,
+                            statusDetail = "UDP • HD Voice"
                         )
                     }
                 }
@@ -261,6 +316,11 @@ class SipManager private constructor(context: Context) {
                     cancelAudioRouteReinforcement()
                     val snapshot = _callState.value
                     val isRealActive = activeCall == call || snapshot.isActive
+
+                    if (activeCall == call || core.callsNb == 0) {
+                        finalizeRecordingIfNeeded(call, snapshot, emitToast = false)
+                    }
+
                     if (isRealActive && state != Call.State.Released) {
                         val reason = when {
                             state == Call.State.Error -> message.ifBlank { "Call failed" }
@@ -275,12 +335,12 @@ class SipManager private constructor(context: Context) {
                     }
                     if (activeCall == call || core.callsNb == 0) {
                         stopCallTimer()
-                        if (call.params.recordFile != null) {
-                            runCatching { call.stopRecording() }
-                        }
                         audioRouter.releaseCallAudio()
                         activeCall = null
                         callWasConnected = false
+                        preparedRecordingFile = null
+                        recordingCapturedAudio = false
+                        recordingFinalizedForCall = false
                         _callState.value = CallUiState()
                     }
                 }
@@ -288,10 +348,35 @@ class SipManager private constructor(context: Context) {
                 else -> Unit
             }
         }
+
+        override fun onCallStatsUpdated(core: Core, call: Call, callStats: CallStats) {
+            if (call != activeCall) return
+            if (callStats.type != StreamType.Audio) return
+            val computed = buildNetworkQualitySnapshot(call, callStats)
+            _callState.update { state ->
+                if (!state.isActive) state else state.copy(networkQuality = computed)
+            }
+        }
     }
 
     fun setDisplayNameResolver(resolver: (String) -> String?) {
         resolvedNameLookup = resolver
+    }
+
+    fun setPhotoUriResolver(resolver: (String) -> String?) {
+        resolvedPhotoUriLookup = resolver
+    }
+
+    fun setAutoRecordEnabled(enabled: Boolean) {
+        autoRecordEnabled = enabled
+    }
+
+    private fun isDeviceLockedOrScreenOff(): Boolean {
+        val keyguard = appContext.getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager
+        val power = appContext.getSystemService(Context.POWER_SERVICE) as? PowerManager
+        val locked = keyguard?.isKeyguardLocked == true
+        val screenOff = power?.isInteractive == false
+        return locked || screenOff
     }
 
     private fun runOnMain(block: () -> Unit) {
@@ -308,8 +393,6 @@ class SipManager private constructor(context: Context) {
             val factory = Factory.instance()
             factory.setDebugMode(false, "CLrosSip")
 
-            // Use createConfigWithFactory to preserve Linphone's built-in Android audio drivers,
-            // while disabling video/Camera2 and letting CallAudioRouter own AudioFocus & MODE_IN_COMMUNICATION.
             val configFile = File(appContext.filesDir, "linphonerc").absolutePath
             val config = factory.createConfigWithFactory(configFile, null)
             config.setBool("video", "capture", false)
@@ -331,7 +414,6 @@ class SipManager private constructor(context: Context) {
                 created.videoActivationPolicy = policy
             }
 
-            // Configure clean plain-RTP audio compatibility for AmarIP / PSTN SIP trunks
             created.mediaEncryption = MediaEncryption.None
             created.isMediaEncryptionMandatory = false
             created.avpfMode = AVPFMode.Disabled
@@ -340,12 +422,10 @@ class SipManager private constructor(context: Context) {
             created.isMicEnabled = true
             created.micGainDb = 0f
             created.playbackGainDb = 0f
-            // Prevent Linphone's internal native ringer from switching AudioManager out of MODE_IN_COMMUNICATION
             created.isNativeRingingEnabled = false
             created.isKeepAliveEnabled = true
             created.isIpv6Enabled = false
 
-            // Ensure standard PSTN & VoIP audio codecs (PCMU, PCMA, Opus, G722, GSM, G729) are enabled
             val preferredAudioCodecs = setOf("PCMU", "PCMA", "opus", "G722", "GSM", "G729")
             created.audioPayloadTypes.forEach { payload ->
                 if (preferredAudioCodecs.any { it.equals(payload.mimeType, ignoreCase = true) }) {
@@ -353,11 +433,11 @@ class SipManager private constructor(context: Context) {
                 }
             }
 
-            // Use ephemeral local ports (-1) so outbound registration to remote port 5060 never collides locally.
+            // Strictly UDP signaling (ephemeral local UDP port to remote 5060; disable TCP/TLS)
             val transports = created.transports
             transports.udpPort = -1
-            transports.tcpPort = -1
-            transports.tlsPort = -1
+            transports.tcpPort = 0
+            transports.tlsPort = 0
             created.transports = transports
 
             created.addListener(coreListener)
@@ -378,114 +458,179 @@ class SipManager private constructor(context: Context) {
         }
     }
 
-    fun login(
-        username: String,
-        password: String,
-        transport: SipTransportProtocol = _accountStatus.value.transport
-    ) {
+    /**
+     * Synchronizes and simultaneously registers 1..3 ordered CLros Sip accounts over UDP 5060.
+     */
+    fun syncAccounts(accounts: List<SipAccountConfig>, goOnline: Boolean = !isManuallyOffline) {
         runOnMain {
-            val cleanUser = username.trim()
-            currentPassword = password
-            _connectionState.value = SipConnectionState.CONNECTING
-            _accountStatus.value = SipAccountStatus(
-                state = SipConnectionState.CONNECTING,
-                username = cleanUser,
-                domain = SIP_DEFAULT_DOMAIN,
-                providerName = SIP_PROVIDER_NAME,
-                transport = transport,
-                statusMessage = "Connecting to $SIP_DEFAULT_DOMAIN (${transport.label})…"
-            )
+            val limited = accounts.take(MAX_SIP_ACCOUNTS)
+            configuredAccounts = limited
+            isManuallyOffline = !goOnline
+
+            if (limited.isEmpty()) {
+                logout()
+                return@runOnMain
+            }
 
             val linphoneCore = ensureCoreInitialized() ?: return@runOnMain
 
             try {
                 linphoneCore.clearAccounts()
                 linphoneCore.clearAllAuthInfo()
+                linphoneAccountsById.clear()
 
                 val factory = Factory.instance()
-                val authInfo = factory.createAuthInfo(
-                    cleanUser,
-                    null,
-                    password,
-                    null,
-                    null,
-                    SIP_DEFAULT_DOMAIN,
-                    null
-                )
+                val initialStates = mutableListOf<SipAccountRuntimeState>()
+                var primaryAccount: Account? = null
 
-                val accountParams = linphoneCore.createAccountParams()
-                val identity = factory.createAddress("sip:$cleanUser@$SIP_DEFAULT_DOMAIN")
-                accountParams.identityAddress = identity
+                limited.forEachIndexed { idx, acc ->
+                    val cleanUser = acc.username.trim()
+                    val domain = acc.serverDomain.trim().ifBlank { SIP_DEFAULT_DOMAIN }
+                    val authInfo = factory.createAuthInfo(
+                        cleanUser,
+                        null,
+                        acc.password,
+                        null,
+                        null,
+                        domain,
+                        null
+                    )
+                    linphoneCore.addAuthInfo(authInfo)
 
-                val serverAddress = factory.createAddress("sip:$SIP_DEFAULT_DOMAIN:$SIP_DEFAULT_PORT")
-                serverAddress?.transport = transport.toLinphoneTransport()
-                accountParams.serverAddress = serverAddress
-                accountParams.isRegisterEnabled = true
-                accountParams.expires = 600
-                accountParams.avpfMode = AVPFMode.Disabled
-                accountParams.isRtpBundleEnabled = false
+                    val accountParams = linphoneCore.createAccountParams()
+                    accountParams.identityAddress = factory.createAddress("sip:$cleanUser@$domain")
 
-                // Standard symmetric RTP without forced ICE/TURN so PSTN SIP trunks route audio cleanly
-                val natPolicy = linphoneCore.createNatPolicy()
-                natPolicy.isIceEnabled = false
-                natPolicy.isStunEnabled = false
-                natPolicy.isTurnEnabled = false
-                accountParams.natPolicy = natPolicy
+                    val serverAddress = factory.createAddress("sip:$domain:$SIP_DEFAULT_PORT")
+                    serverAddress?.transport = TransportType.Udp
+                    accountParams.serverAddress = serverAddress
+                    accountParams.isRegisterEnabled = goOnline
+                    accountParams.expires = 600
+                    accountParams.avpfMode = AVPFMode.Disabled
+                    accountParams.isRtpBundleEnabled = false
 
-                val account = linphoneCore.createAccount(accountParams)
-                linphoneCore.addAuthInfo(authInfo)
-                linphoneCore.addAccount(account)
-                linphoneCore.defaultAccount = account
+                    val natPolicy = linphoneCore.createNatPolicy()
+                    natPolicy.isIceEnabled = false
+                    natPolicy.isStunEnabled = false
+                    natPolicy.isTurnEnabled = false
+                    accountParams.natPolicy = natPolicy
 
+                    val linphoneAccount = linphoneCore.createAccount(accountParams)
+                    linphoneCore.addAccount(linphoneAccount)
+                    linphoneAccountsById[acc.id] = linphoneAccount
+                    if (idx == 0) primaryAccount = linphoneAccount
+
+                    initialStates.add(
+                        SipAccountRuntimeState(
+                            id = acc.id,
+                            slotIndex = idx + 1,
+                            displayName = acc.displayName,
+                            username = cleanUser,
+                            serverDomain = domain,
+                            state = if (goOnline) SipConnectionState.CONNECTING else SipConnectionState.OFFLINE,
+                            statusMessage = if (goOnline) "Registering UDP…" else "Offline"
+                        )
+                    )
+                }
+
+                primaryAccount?.let { linphoneCore.defaultAccount = it }
+                _accountStates.value = initialStates
+                recomputeAggregateStatus()
                 SipForegroundService.start(appContext)
             } catch (t: Throwable) {
-                Log.e(TAG, "SIP login failed", t)
+                Log.e(TAG, "Multi-account UDP SIP sync failed", t)
                 _connectionState.value = SipConnectionState.ERROR
                 _accountStatus.update {
                     it.copy(
                         state = SipConnectionState.ERROR,
-                        statusMessage = t.localizedMessage ?: "Failed to configure SIP account"
+                        statusMessage = t.localizedMessage ?: "Failed to configure SIP UDP accounts"
                     )
                 }
             }
         }
     }
 
-    fun reRegister() {
+    /**
+     * Updates slot priority (1..3) without tearing down active UDP registrations.
+     */
+    fun reorderAccounts(reordered: List<SipAccountConfig>) {
         runOnMain {
-            val status = _accountStatus.value
+            val limited = reordered.take(MAX_SIP_ACCOUNTS)
+            configuredAccounts = limited
+            val stateById = _accountStates.value.associateBy { it.id }
+
+            _accountStates.value = limited.mapIndexed { idx, acc ->
+                val existing = stateById[acc.id]
+                SipAccountRuntimeState(
+                    id = acc.id,
+                    slotIndex = idx + 1,
+                    displayName = acc.displayName,
+                    username = acc.username,
+                    serverDomain = acc.serverDomain,
+                    state = existing?.state ?: SipConnectionState.OFFLINE,
+                    statusMessage = existing?.statusMessage ?: "Offline"
+                )
+            }
+
+            val firstId = limited.firstOrNull()?.id
+            val newPrimary = firstId?.let { linphoneAccountsById[it] }
+            if (newPrimary != null) {
+                runCatching { core?.defaultAccount = newPrimary }
+            }
+            recomputeAggregateStatus()
+        }
+    }
+
+    /**
+     * Toggles UDP registration online/offline across all configured accounts (matching "Go offline"
+     * / "Go online" in the Account Status Popup).
+     */
+    fun setOnline(online: Boolean) {
+        runOnMain {
+            isManuallyOffline = !online
             val linphoneCore = core
-            if (linphoneCore != null && linphoneCore.defaultAccount != null) {
-                _connectionState.value = SipConnectionState.CONNECTING
-                _accountStatus.update {
-                    it.copy(
-                        state = SipConnectionState.CONNECTING,
-                        statusMessage = "Re-registering on $SIP_DEFAULT_DOMAIN…"
+            if (linphoneCore == null || linphoneAccountsById.isEmpty()) {
+                if (online && configuredAccounts.isNotEmpty()) {
+                    syncAccounts(configuredAccounts, goOnline = true)
+                }
+                return@runOnMain
+            }
+
+            linphoneAccountsById.values.forEach { account ->
+                runCatching {
+                    val params = account.params.clone()
+                    params.isRegisterEnabled = online
+                    account.params = params
+                }
+            }
+
+            _accountStates.update { list ->
+                list.map { item ->
+                    item.copy(
+                        state = if (online) SipConnectionState.CONNECTING else SipConnectionState.OFFLINE,
+                        statusMessage = if (online) "Registering UDP…" else "Offline"
                     )
                 }
-                linphoneCore.refreshRegisters()
-            } else if (status.username.isNotBlank() && currentPassword.isNotBlank()) {
-                login(status.username, currentPassword, status.transport)
-            } else {
-                _feedbackMessages.tryEmit("No active SIP account to re-register")
             }
-        }
-    }
-
-    fun refreshRegistrationIfLoggedIn() {
-        runOnMain {
-            val linphoneCore = core ?: return@runOnMain
-            if (linphoneCore.defaultAccount != null && _accountStatus.value.username.isNotBlank()) {
+            recomputeAggregateStatus()
+            if (online) {
                 runCatching { linphoneCore.refreshRegisters() }
             }
         }
     }
 
-    fun updateTransport(transport: SipTransportProtocol) {
-        val status = _accountStatus.value
-        _accountStatus.update { it.copy(transport = transport) }
-        if (status.username.isNotBlank() && currentPassword.isNotBlank()) {
-            login(status.username, currentPassword, transport)
+    fun toggleOnline(): Boolean {
+        val nextOnline = isManuallyOffline || _connectionState.value == SipConnectionState.OFFLINE
+        setOnline(nextOnline)
+        return nextOnline
+    }
+
+    fun refreshRegistrationIfLoggedIn() {
+        runOnMain {
+            if (isManuallyOffline) return@runOnMain
+            val linphoneCore = core ?: return@runOnMain
+            if (configuredAccounts.isNotEmpty() && linphoneAccountsById.isNotEmpty()) {
+                runCatching { linphoneCore.refreshRegisters() }
+            }
         }
     }
 
@@ -494,7 +639,7 @@ class SipManager private constructor(context: Context) {
             hangup()
             core?.let { linphoneCore ->
                 runCatching {
-                    linphoneCore.defaultAccount?.let { account ->
+                    linphoneAccountsById.values.forEach { account ->
                         val params = account.params.clone()
                         params.isRegisterEnabled = false
                         account.params = params
@@ -503,18 +648,20 @@ class SipManager private constructor(context: Context) {
                     linphoneCore.clearAllAuthInfo()
                 }
             }
-            currentPassword = ""
+            configuredAccounts = emptyList()
+            linphoneAccountsById.clear()
+            isManuallyOffline = false
+            _accountStates.value = emptyList()
             _connectionState.value = SipConnectionState.OFFLINE
             _accountStatus.value = SipAccountStatus(
                 state = SipConnectionState.OFFLINE,
-                transport = _accountStatus.value.transport,
                 statusMessage = "Signed out"
             )
             SipForegroundService.stop(appContext)
         }
     }
 
-    fun makeCall(number: String, displayName: String? = null) {
+    fun makeCall(number: String, displayName: String? = null, accountIndex: Int = 0) {
         runOnMain {
             val cleaned = number.trim().replace(" ", "")
             if (cleaned.isEmpty()) {
@@ -522,9 +669,14 @@ class SipManager private constructor(context: Context) {
                 return@runOnMain
             }
 
+            if (isManuallyOffline) {
+                _feedbackMessages.tryEmit("SIP is Offline — tap Go online in Account popup to call")
+                return@runOnMain
+            }
+
             val linphoneCore = ensureCoreInitialized()
-            if (linphoneCore == null || linphoneCore.defaultAccount == null) {
-                _feedbackMessages.tryEmit("Sign in to Bangla Call SIP before placing calls")
+            if (linphoneCore == null || configuredAccounts.isEmpty()) {
+                _feedbackMessages.tryEmit("Add a CLros Sip account before placing SIP calls")
                 return@runOnMain
             }
 
@@ -533,13 +685,21 @@ class SipManager private constructor(context: Context) {
                 return@runOnMain
             }
 
+            val safeIndex = accountIndex.coerceIn(0, (configuredAccounts.size - 1).coerceAtLeast(0))
+            val chosenConfig = configuredAccounts[safeIndex]
+            val chosenLinphoneAccount = linphoneAccountsById[chosenConfig.id] ?: linphoneCore.defaultAccount
+            if (chosenLinphoneAccount == null) {
+                _feedbackMessages.tryEmit("SIP account not ready — please wait a moment")
+                return@runOnMain
+            }
+
             val resolvedName = displayName ?: resolvedNameLookup?.invoke(cleaned).orEmpty()
-            val sipUri = if (cleaned.startsWith("sip:", ignoreCase = true)) {
-                cleaned
-            } else if (cleaned.contains("@")) {
-                "sip:$cleaned"
-            } else {
-                "sip:$cleaned@$SIP_DEFAULT_DOMAIN"
+            val resolvedPhoto = resolvedPhotoUriLookup?.invoke(cleaned)
+            val domain = chosenConfig.serverDomain.trim().ifBlank { SIP_DEFAULT_DOMAIN }
+            val sipUri = when {
+                cleaned.startsWith("sip:", ignoreCase = true) -> cleaned
+                cleaned.contains("@") -> "sip:$cleaned"
+                else -> "sip:$cleaned@$domain"
             }
 
             val remoteAddress = linphoneCore.interpretUrl(sipUri)
@@ -556,8 +716,15 @@ class SipManager private constructor(context: Context) {
             callParams.isAudioEnabled = true
             callParams.isVideoEnabled = false
             callParams.mediaEncryption = MediaEncryption.None
+            callParams.account = chosenLinphoneAccount
 
-            // Enter MODE_IN_COMMUNICATION and bind earpiece/mic before opening RTP media streams
+            // Pre-bind recording WAV target BEFORE invite so Linphone recording captures both sides cleanly
+            val recFile = createRecordingFile(cleaned)
+            callParams.recordFile = recFile.absolutePath
+            preparedRecordingFile = recFile
+            recordingCapturedAudio = false
+            recordingFinalizedForCall = false
+
             linphoneCore.reloadSoundDevices()
             audioRouter.activateCallAudio(
                 core = linphoneCore,
@@ -569,6 +736,8 @@ class SipManager private constructor(context: Context) {
             val call = linphoneCore.inviteAddressWithParams(remoteAddress, callParams)
             if (call == null) {
                 audioRouter.releaseCallAudio()
+                cleanupUnusedRecordingFile(recFile)
+                preparedRecordingFile = null
                 _feedbackMessages.tryEmit("Unable to initiate SIP call")
                 return@runOnMain
             }
@@ -585,14 +754,24 @@ class SipManager private constructor(context: Context) {
                 phase = CallPhase.OUTGOING_CALLING,
                 remoteNumber = cleaned,
                 displayName = resolvedName,
+                photoUri = resolvedPhoto,
+                accountSlot = safeIndex + 1,
+                accountLabel = "${chosenConfig.displayName} (UDP)",
                 isIncoming = false,
                 isMinimized = false,
-                statusDetail = "Calling…"
+                recordingStandby = autoRecordEnabled,
+                statusDetail = "Calling…",
+                networkQuality = initialNetworkQuality()
             )
             SipForegroundService.start(appContext)
         }
     }
 
+    /**
+     * Accepts an incoming call while preserving the current `isMinimized` state — so answering
+     * from the floating overlay pill or background notification keeps the call docked in the pill
+     * without interrupting the user's current app.
+     */
     fun answerCall() {
         runOnMain {
             val state = _callState.value
@@ -612,6 +791,11 @@ class SipManager private constructor(context: Context) {
                         params.isAudioEnabled = true
                         params.isVideoEnabled = false
                         params.mediaEncryption = MediaEncryption.None
+                        val recFile = createRecordingFile(state.remoteNumber)
+                        params.recordFile = recFile.absolutePath
+                        preparedRecordingFile = recFile
+                        recordingCapturedAudio = false
+                        recordingFinalizedForCall = false
                         call.acceptWithParams(params)
                     } else {
                         call.accept()
@@ -639,9 +823,7 @@ class SipManager private constructor(context: Context) {
             val call = activeCall ?: core?.currentCall
             if (call != null) {
                 runCatching {
-                    if (state.isRecording) {
-                        call.stopRecording()
-                    }
+                    finalizeRecordingIfNeeded(call, state, emitToast = false)
                     call.terminate()
                 }.onFailure {
                     stopCallTimer()
@@ -689,7 +871,7 @@ class SipManager private constructor(context: Context) {
                         it.copy(
                             isOnHold = newHold,
                             phase = if (newHold) CallPhase.ON_HOLD else CallPhase.CONNECTED,
-                            statusDetail = if (newHold) "On Hold" else "HD VoIP Connected"
+                            statusDetail = if (newHold) "On Hold" else "UDP • HD Voice"
                         )
                     }
                 }.onFailure {
@@ -713,32 +895,176 @@ class SipManager private constructor(context: Context) {
         runOnMain {
             val current = _callState.value
             if (!current.isActive) return@runOnMain
-            val newRecording = !current.isRecording
+
+            // Before call connects, allow arming/disarming recording standby
+            if (current.phase == CallPhase.OUTGOING_CALLING || current.phase == CallPhase.INCOMING_RINGING) {
+                val nextStandby = !current.recordingStandby
+                _callState.update { it.copy(recordingStandby = nextStandby) }
+                _feedbackMessages.tryEmit(
+                    if (nextStandby) "Recording armed — will start on answer" else "Recording standby off"
+                )
+                return@runOnMain
+            }
 
             val call = activeCall
             if (call == null) {
                 _feedbackMessages.tryEmit("No active call to record")
                 return@runOnMain
             }
-            runCatching {
-                if (newRecording) {
-                    val recDir = File(appContext.filesDir, "recordings").apply { mkdirs() }
-                    val recFile = File(recDir, "banglacall_${System.currentTimeMillis()}.wav")
-                    val params = call.params
-                    params.recordFile = recFile.absolutePath
-                    call.startRecording()
+
+            if (!current.isRecording) {
+                // If an earlier recording in the same call was stopped, prepare a fresh file
+                if (preparedRecordingFile == null || recordingFinalizedForCall) {
+                    val freshFile = createRecordingFile(current.remoteNumber)
+                    runCatching {
+                        val updatedParams = core?.createCallParams(call)
+                        if (updatedParams != null) {
+                            updatedParams.recordFile = freshFile.absolutePath
+                            call.update(updatedParams)
+                        } else {
+                            call.params.recordFile = freshFile.absolutePath
+                        }
+                    }
+                    preparedRecordingFile = freshFile
+                    recordingCapturedAudio = false
+                    recordingFinalizedForCall = false
+                }
+
+                val started = startNativeRecording(call)
+                if (started) {
+                    _callState.update {
+                        it.copy(
+                            isRecording = true,
+                            recordingStandby = false,
+                            recordingSeconds = 0
+                        )
+                    }
                     _feedbackMessages.tryEmit("Call recording started")
                 } else {
-                    call.stopRecording()
+                    _feedbackMessages.tryEmit("Unable to start call recording")
+                }
+            } else {
+                finalizeRecordingIfNeeded(call, current, emitToast = true)
+                _callState.update { it.copy(isRecording = false, recordingStandby = false) }
+            }
+        }
+    }
+
+    private fun startNativeRecording(call: Call): Boolean {
+        return runCatching {
+            val target = preparedRecordingFile ?: createRecordingFile(_callState.value.remoteNumber).also {
+                preparedRecordingFile = it
+            }
+            if (call.params.recordFile.isNullOrBlank()) {
+                call.params.recordFile = target.absolutePath
+            }
+            call.startRecording()
+            recordingCapturedAudio = true
+            recordingFinalizedForCall = false
+            true
+        }.onFailure { err ->
+            Log.e(TAG, "Linphone startRecording failed", err)
+        }.getOrDefault(false)
+    }
+
+    private fun finalizeRecordingIfNeeded(
+        call: Call,
+        snapshot: CallUiState,
+        emitToast: Boolean
+    ) {
+        val file = preparedRecordingFile
+        if (recordingCapturedAudio && !recordingFinalizedForCall) {
+            recordingFinalizedForCall = true
+            runCatching { call.stopRecording() }
+            if (file != null && file.exists() && file.length() > 44L) {
+                val duration = snapshot.recordingSeconds.coerceAtLeast(
+                    if (snapshot.durationSeconds > 0) snapshot.durationSeconds else 1
+                )
+                _completedRecordings.tryEmit(
+                    CompletedRecordingEvent(
+                        filePath = file.absolutePath,
+                        callerNumber = snapshot.remoteNumber,
+                        callerName = snapshot.displayName.takeIf { it.isNotBlank() },
+                        accountSlot = snapshot.accountSlot,
+                        accountLabel = snapshot.accountLabel,
+                        isIncoming = snapshot.isIncoming,
+                        durationSeconds = duration,
+                        fileSizeBytes = file.length()
+                    )
+                )
+                if (emitToast) {
                     _feedbackMessages.tryEmit("Call recording saved")
                 }
-            }.onFailure {
-                _feedbackMessages.tryEmit("Recording unavailable during current call state")
-                return@runOnMain
+            } else {
+                cleanupUnusedRecordingFile(file)
+                if (emitToast) {
+                    _feedbackMessages.tryEmit("Recording too short — discarded")
+                }
             }
-
-            _callState.update { it.copy(isRecording = newRecording) }
+        } else if (!recordingCapturedAudio) {
+            cleanupUnusedRecordingFile(file)
         }
+    }
+
+    private fun createRecordingFile(remoteNumber: String): File {
+        val recDir = File(appContext.filesDir, "recordings").apply { mkdirs() }
+        val safeNum = remoteNumber.filter { it.isDigit() }.takeLast(11).ifBlank { "call" }
+        return File(recDir, "clros_${safeNum}_${System.currentTimeMillis()}.wav")
+    }
+
+    private fun cleanupUnusedRecordingFile(file: File?) {
+        if (file != null && file.exists() && file.length() <= 44L) {
+            runCatching { file.delete() }
+        }
+    }
+
+    private fun resolveIncomingAccountInfo(call: Call): Pair<Int, String> {
+        val localUser = runCatching {
+            call.callLog.localAddress.username
+        }.getOrNull().orEmpty().ifBlank {
+            runCatching { call.toAddress.username }.getOrNull().orEmpty()
+        }
+
+        val matchedIdx = configuredAccounts.indexOfFirst { it.username == localUser }
+        val idx = if (matchedIdx >= 0) matchedIdx else 0
+        val cfg = configuredAccounts.getOrNull(idx)
+        val label = cfg?.let { "${it.displayName} (UDP)" } ?: "SIP (UDP)"
+        return (idx + 1) to label
+    }
+
+    private fun recomputeAggregateStatus() {
+        val states = _accountStates.value
+        val primary = configuredAccounts.firstOrNull()
+        val registeredCount = states.count { it.state == SipConnectionState.REGISTERED }
+        val connectingCount = states.count { it.state == SipConnectionState.CONNECTING }
+        val errorCount = states.count { it.state == SipConnectionState.ERROR }
+
+        val aggregate = when {
+            configuredAccounts.isEmpty() || isManuallyOffline -> SipConnectionState.OFFLINE
+            registeredCount > 0 -> SipConnectionState.REGISTERED
+            connectingCount > 0 -> SipConnectionState.CONNECTING
+            errorCount > 0 -> SipConnectionState.ERROR
+            else -> SipConnectionState.OFFLINE
+        }
+
+        _connectionState.value = aggregate
+        _accountStatus.value = SipAccountStatus(
+            state = aggregate,
+            primaryDisplayName = primary?.displayName.orEmpty(),
+            username = primary?.username.orEmpty(),
+            domain = primary?.serverDomain?.ifBlank { SIP_DEFAULT_DOMAIN } ?: SIP_DEFAULT_DOMAIN,
+            providerName = SIP_PROVIDER_NAME,
+            transport = SipTransportProtocol.UDP,
+            configuredCount = configuredAccounts.size,
+            registeredCount = registeredCount,
+            isManuallyOffline = isManuallyOffline,
+            statusMessage = when (aggregate) {
+                SipConnectionState.REGISTERED -> "$registeredCount/${configuredAccounts.size} UDP Registered"
+                SipConnectionState.CONNECTING -> "Registering UDP 5060…"
+                SipConnectionState.ERROR -> "UDP Registration failed"
+                SipConnectionState.OFFLINE -> "Offline • UDP 5060"
+            }
+        )
     }
 
     fun sendDtmf(digit: Char) {
@@ -819,11 +1145,24 @@ class SipManager private constructor(context: Context) {
         timerJob = scope.launch {
             while (isActive) {
                 delay(1000L)
+                val liveCall = activeCall
+                val liveQuality = if (liveCall != null) {
+                    val stats = runCatching { liveCall.getStats(StreamType.Audio) }.getOrNull()
+                    buildNetworkQualitySnapshot(liveCall, stats)
+                } else {
+                    null
+                }
                 _callState.update { state ->
-                    if (state.phase == CallPhase.CONNECTED && !state.isOnHold) {
-                        state.copy(durationSeconds = state.durationSeconds + 1)
-                    } else {
+                    if (!state.isActive) {
                         state
+                    } else if (state.phase == CallPhase.CONNECTED && !state.isOnHold) {
+                        state.copy(
+                            durationSeconds = state.durationSeconds + 1,
+                            recordingSeconds = if (state.isRecording) state.recordingSeconds + 1 else state.recordingSeconds,
+                            networkQuality = liveQuality ?: state.networkQuality
+                        )
+                    } else {
+                        state.copy(networkQuality = liveQuality ?: state.networkQuality)
                     }
                 }
             }
@@ -833,6 +1172,101 @@ class SipManager private constructor(context: Context) {
     private fun stopCallTimer() {
         timerJob?.cancel()
         timerJob = null
+    }
+
+    private fun initialNetworkQuality(): CallNetworkQuality {
+        val transport = detectNetworkTransport()
+        return CallNetworkQuality(
+            tier = if (transport == "Offline") NetworkQualityTier.DISCONNECTED else NetworkQualityTier.MEASURING,
+            bars = 0,
+            codecLabel = "UDP Audio",
+            networkTransport = transport
+        )
+    }
+
+    private fun detectNetworkTransport(): String {
+        return runCatching {
+            val cm = appContext.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+                ?: return@runCatching "Unknown"
+            val activeNet = cm.activeNetwork ?: return@runCatching "Offline"
+            val caps = cm.getNetworkCapabilities(activeNet) ?: return@runCatching "Offline"
+            val hasInternet = caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+            if (!hasInternet) return@runCatching "Offline"
+            when {
+                caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) -> "Wi-Fi"
+                caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) -> "Cellular"
+                caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) -> "Ethernet"
+                caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN) -> "VPN"
+                else -> "Network"
+            }
+        }.getOrDefault("Network")
+    }
+
+    private fun buildNetworkQualitySnapshot(call: Call, stats: CallStats?): CallNetworkQuality {
+        val transport = detectNetworkTransport()
+        val rawQuality = runCatching { call.currentQuality }.getOrDefault(-1f)
+        val rttMs = runCatching {
+            val rttSec = stats?.roundTripDelay ?: 0f
+            if (rttSec.isFinite() && rttSec > 0f) (rttSec * 1000f).toInt().coerceAtMost(9999) else 0
+        }.getOrDefault(0)
+        val rxLoss = runCatching {
+            val v = stats?.receiverLossRate ?: 0f
+            if (v.isFinite()) v.coerceIn(0f, 100f) else 0f
+        }.getOrDefault(0f)
+        val txLoss = runCatching {
+            val v = stats?.senderLossRate ?: 0f
+            if (v.isFinite()) v.coerceIn(0f, 100f) else 0f
+        }.getOrDefault(0f)
+        val lossPct = maxOf(rxLoss, txLoss)
+        val jitterMs = runCatching {
+            val j = stats?.jitterBufferSizeMs ?: 0f
+            if (j.isFinite() && j > 0f) j.toInt().coerceAtMost(9999) else 0
+        }.getOrDefault(0)
+        val upKbps = runCatching {
+            val u = stats?.uploadBandwidth ?: 0f
+            if (u.isFinite() && u > 0f) u.toInt() else 0
+        }.getOrDefault(0)
+        val downKbps = runCatching {
+            val d = stats?.downloadBandwidth ?: 0f
+            if (d.isFinite() && d > 0f) d.toInt() else 0
+        }.getOrDefault(0)
+        val codec = runCatching {
+            val payload = call.currentParams?.usedAudioPayloadType
+            if (payload != null && !payload.mimeType.isNullOrBlank()) {
+                val khz = payload.clockRate / 1000
+                if (khz > 0) "${payload.mimeType.uppercase()} ${khz}kHz" else payload.mimeType.uppercase()
+            } else {
+                "UDP Audio"
+            }
+        }.getOrDefault("UDP Audio")
+
+        val tier = when {
+            transport == "Offline" -> NetworkQualityTier.DISCONNECTED
+            rawQuality >= 4.0f -> NetworkQualityTier.EXCELLENT
+            rawQuality >= 3.0f -> NetworkQualityTier.GOOD
+            rawQuality >= 2.0f -> NetworkQualityTier.FAIR
+            rawQuality >= 0f -> NetworkQualityTier.POOR
+            rttMs > 0 || downKbps > 0 || upKbps > 0 -> when {
+                rttMs < 120 && lossPct < 1.0f -> NetworkQualityTier.EXCELLENT
+                rttMs < 220 && lossPct < 3.0f -> NetworkQualityTier.GOOD
+                rttMs < 380 && lossPct < 7.0f -> NetworkQualityTier.FAIR
+                else -> NetworkQualityTier.POOR
+            }
+            else -> NetworkQualityTier.MEASURING
+        }
+
+        return CallNetworkQuality(
+            tier = tier,
+            bars = tier.defaultBars,
+            mosScore = if (rawQuality.isFinite() && rawQuality >= 0f) rawQuality.coerceIn(0f, 5f) else -1f,
+            rttMs = rttMs,
+            packetLossPercent = lossPct,
+            jitterMs = jitterMs,
+            uploadKbps = upKbps,
+            downloadKbps = downKbps,
+            codecLabel = codec,
+            networkTransport = transport
+        )
     }
 
     private fun emitCompletedCall(
@@ -845,6 +1279,8 @@ class SipManager private constructor(context: Context) {
             CompletedCallEvent(
                 number = snapshot.remoteNumber,
                 displayName = snapshot.displayName.takeIf { it.isNotBlank() },
+                accountSlot = snapshot.accountSlot,
+                accountLabel = snapshot.accountLabel,
                 isIncoming = snapshot.isIncoming,
                 wasConnected = wasConnected,
                 durationSeconds = snapshot.durationSeconds,
@@ -868,6 +1304,7 @@ class SipManager private constructor(context: Context) {
             }
             core = null
             activeCall = null
+            linphoneAccountsById.clear()
         }
     }
 
@@ -879,7 +1316,7 @@ class SipManager private constructor(context: Context) {
 
         fun getInstance(context: Context): SipManager {
             return INSTANCE ?: synchronized(this) {
-                INSTANCE ?: SipManager(context).also { INSTANCE = it }
+                INSTANCE ?: SipManager(context.applicationContext).also { INSTANCE = it }
             }
         }
     }

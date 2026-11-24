@@ -2,7 +2,6 @@ package com.example.ui.screens
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -16,7 +15,6 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -28,7 +26,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Call
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
-import androidx.compose.material.icons.rounded.VerifiedUser
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
@@ -50,7 +47,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -63,13 +59,8 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
-import com.example.sip.SIP_DEFAULT_DOMAIN
-import com.example.sip.SIP_PROVIDER_NAME
-import com.example.sip.SipTransportProtocol
 import com.example.ui.LoginUiState
-import com.example.ui.theme.BrandMint
 import com.example.ui.theme.BrandMintOnSoft
-import com.example.ui.theme.BrandMintSoft
 import com.example.ui.theme.CallHangupRed
 import com.example.ui.theme.InkPrimary
 import com.example.ui.theme.InkSecondary
@@ -79,15 +70,23 @@ import com.example.ui.theme.SurfaceLight
 import com.example.ui.theme.SurfaceMuted
 import com.example.ui.theme.SurfaceWhite
 
+private val LoginAccentGreen = Color(0xFF28C76F)
+
+/**
+ * Compact Login SIP Account screen matching Login_SIP_Account_CLros.html:
+ * Editable SIP Server, optional Account Name, Username, Auth Secret with visibility toggle,
+ * Remember account switch, and UDP 5060 Sign In action.
+ */
 @Composable
 fun LoginScreen(
     state: LoginUiState,
+    onServerChange: (String) -> Unit,
+    onAccountNameChange: (String) -> Unit,
     onUsernameChange: (String) -> Unit,
     onPasswordChange: (String) -> Unit,
-    onTransportSelect: (SipTransportProtocol) -> Unit,
     onRememberMeChange: (Boolean) -> Unit,
-    onFillSample: () -> Unit,
     onSubmit: () -> Unit,
+    onSwitchToDefaultDialer: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     var passwordVisible by remember { mutableStateOf(false) }
@@ -95,11 +94,7 @@ fun LoginScreen(
     Box(
         modifier = modifier
             .fillMaxSize()
-            .background(
-                Brush.verticalGradient(
-                    colors = listOf(Color(0xFFF3FBF7), SurfaceLight, SurfaceLight)
-                )
-            )
+            .background(SurfaceLight)
             .statusBarsPadding()
             .navigationBarsPadding()
             .imePadding(),
@@ -108,171 +103,167 @@ fun LoginScreen(
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .widthIn(max = 520.dp)
+                .widthIn(max = 460.dp)
                 .verticalScroll(rememberScrollState())
-                .padding(horizontal = 24.dp, vertical = 28.dp),
+                .padding(horizontal = 20.dp, vertical = 20.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            Spacer(modifier = Modifier.height(12.dp))
+            Spacer(modifier = Modifier.height(6.dp))
 
-            // Mint ColorOS Brand Badge
+            // Minimal Brand Header
             Box(
                 modifier = Modifier
-                    .size(72.dp)
-                    .shadow(
-                        elevation = 16.dp,
-                        shape = RoundedCornerShape(24.dp),
-                        ambientColor = BrandMint,
-                        spotColor = BrandMint
-                    )
-                    .clip(RoundedCornerShape(24.dp))
-                    .background(
-                        Brush.linearGradient(
-                            colors = listOf(Color(0xFF2CE294), BrandMint, Color(0xFF1BB371))
-                        )
-                    ),
+                    .size(52.dp)
+                    .shadow(6.dp, RoundedCornerShape(16.dp), ambientColor = LoginAccentGreen, spotColor = LoginAccentGreen)
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(LoginAccentGreen),
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
                     imageVector = Icons.Rounded.Call,
-                    contentDescription = stringResource(R.string.provider_name),
+                    contentDescription = stringResource(R.string.app_name),
                     tint = Color.White,
-                    modifier = Modifier.size(36.dp)
+                    modifier = Modifier.size(26.dp)
                 )
             }
 
-            Spacer(modifier = Modifier.height(16.dp))
+            Spacer(modifier = Modifier.height(12.dp))
 
             Text(
-                text = stringResource(R.string.provider_name),
-                style = MaterialTheme.typography.headlineMedium,
+                text = "Login SIP Account",
+                style = MaterialTheme.typography.titleLarge,
+                fontSize = 20.sp,
+                fontWeight = FontWeight.SemiBold,
                 color = InkPrimary
             )
-            Spacer(modifier = Modifier.height(4.dp))
+            Spacer(modifier = Modifier.height(2.dp))
             Text(
                 text = "${stringResource(R.string.app_name)} • ${stringResource(R.string.provider_subtitle)}",
-                style = MaterialTheme.typography.bodyMedium,
+                style = MaterialTheme.typography.bodySmall,
+                fontSize = 12.5.sp,
                 color = InkSecondary
             )
 
-            Spacer(modifier = Modifier.height(24.dp))
+            Spacer(modifier = Modifier.height(18.dp))
 
-            // Main Login Card
+            // Compact Login Card (UDP 5060 Only)
             Surface(
                 modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(28.dp),
+                shape = RoundedCornerShape(22.dp),
                 color = SurfaceWhite,
-                shadowElevation = 4.dp,
-                border = BorderStroke(1.dp, SurfaceDivider.copy(alpha = 0.8f))
+                border = BorderStroke(1.dp, SurfaceDivider.copy(alpha = 0.85f))
             ) {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(20.dp),
-                    verticalArrangement = Arrangement.spacedBy(16.dp)
+                        .padding(18.dp),
+                    verticalArrangement = Arrangement.spacedBy(13.dp)
                 ) {
-                    // Provider Locked Banner
-                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    // 1. SIP Server Input
+                    Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                        Text(
+                            text = stringResource(R.string.sip_server_label),
+                            style = MaterialTheme.typography.labelMedium,
+                            fontSize = 12.sp,
+                            color = Color(0xFF6E6E73)
+                        )
+                        OutlinedTextField(
+                            value = state.serverDomain,
+                            onValueChange = onServerChange,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("sip_server_input"),
+                            placeholder = {
+                                Text(
+                                    text = stringResource(R.string.sip_server_placeholder),
+                                    color = InkTertiary
+                                )
+                            },
+                            singleLine = true,
+                            isError = state.serverError != null,
+                            keyboardOptions = KeyboardOptions(
+                                keyboardType = KeyboardType.Uri,
+                                imeAction = ImeAction.Next
+                            ),
+                            shape = RoundedCornerShape(14.dp),
+                            colors = OutlinedTextFieldDefaults.colors(
+                                focusedContainerColor = SurfaceWhite,
+                                unfocusedContainerColor = SurfaceMuted,
+                                focusedBorderColor = LoginAccentGreen,
+                                unfocusedBorderColor = Color.Transparent,
+                                errorBorderColor = CallHangupRed,
+                                focusedTextColor = InkPrimary,
+                                unfocusedTextColor = InkPrimary
+                            )
+                        )
+                        if (state.serverError != null) {
+                            Text(
+                                text = state.serverError,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = CallHangupRed,
+                                modifier = Modifier
+                                    .padding(start = 4.dp)
+                                    .testTag("sip_server_error")
+                            )
+                        }
+                    }
+
+                    // 2. Optional Account Name Field
+                    Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Text(
-                                text = stringResource(R.string.sip_provider_label),
+                                text = "Account Name (Optional)",
                                 style = MaterialTheme.typography.labelMedium,
-                                color = InkSecondary
+                                fontSize = 12.sp,
+                                color = Color(0xFF6E6E73)
                             )
-                            Surface(
-                                shape = CircleShape,
-                                color = BrandMintSoft
-                            ) {
+                            Text(
+                                text = "Default: last 3 digits",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontSize = 10.5.sp,
+                                color = InkTertiary
+                            )
+                        }
+                        OutlinedTextField(
+                            value = state.accountName,
+                            onValueChange = onAccountNameChange,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("sip_account_name_input"),
+                            placeholder = {
                                 Text(
-                                    text = stringResource(R.string.sip_provider_default_badge),
-                                    style = MaterialTheme.typography.labelSmall,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = BrandMintOnSoft,
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp)
+                                    text = stringResource(R.string.sip_account_name_placeholder),
+                                    color = InkTertiary
                                 )
-                            }
-                        }
-
-                        Surface(
-                            modifier = Modifier.fillMaxWidth(),
-                            shape = RoundedCornerShape(16.dp),
-                            color = SurfaceMuted,
-                            border = BorderStroke(1.dp, SurfaceDivider)
-                        ) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 14.dp, vertical = 12.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween
-                            ) {
-                                Column {
-                                    Text(
-                                        text = "$SIP_DEFAULT_DOMAIN — $SIP_PROVIDER_NAME",
-                                        style = MaterialTheme.typography.titleMedium,
-                                        fontSize = 14.sp,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = InkPrimary
-                                    )
-                                    Text(
-                                        text = "Server: $SIP_DEFAULT_DOMAIN • ${state.transport.label}",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = InkSecondary
-                                    )
-                                }
-                                Icon(
-                                    imageVector = Icons.Rounded.VerifiedUser,
-                                    contentDescription = "Verified SIP provider",
-                                    tint = BrandMint,
-                                    modifier = Modifier.size(20.dp)
-                                )
-                            }
-                        }
+                            },
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(
+                                keyboardType = KeyboardType.Text,
+                                imeAction = ImeAction.Next
+                            ),
+                            shape = RoundedCornerShape(14.dp),
+                            colors = OutlinedTextFieldDefaults.colors(
+                                focusedContainerColor = SurfaceWhite,
+                                unfocusedContainerColor = SurfaceMuted,
+                                focusedBorderColor = LoginAccentGreen,
+                                unfocusedBorderColor = Color.Transparent,
+                                focusedTextColor = InkPrimary,
+                                unfocusedTextColor = InkPrimary
+                            )
+                        )
                     }
 
-                    // UDP / TCP 5060 Transport Selector
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        SipTransportProtocol.entries.forEach { protocol ->
-                            val selected = state.transport == protocol
-                            Surface(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .height(40.dp)
-                                    .clip(RoundedCornerShape(12.dp))
-                                    .clickable { onTransportSelect(protocol) }
-                                    .testTag("transport_${protocol.name.lowercase()}"),
-                                shape = RoundedCornerShape(12.dp),
-                                color = if (selected) BrandMintSoft else SurfaceMuted,
-                                border = BorderStroke(
-                                    width = if (selected) 1.5.dp else 1.dp,
-                                    color = if (selected) BrandMint else Color.Transparent
-                                )
-                            ) {
-                                Box(contentAlignment = Alignment.Center) {
-                                    Text(
-                                        text = protocol.label,
-                                        style = MaterialTheme.typography.labelLarge,
-                                        fontSize = 13.sp,
-                                        color = if (selected) BrandMintOnSoft else InkSecondary
-                                    )
-                                }
-                            }
-                        }
-                    }
-
-                    // 11-Digit Username Input
-                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    // 3. Username Input
+                    Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
                         Text(
                             text = stringResource(R.string.sip_username_label),
                             style = MaterialTheme.typography.labelMedium,
-                            color = InkSecondary
+                            fontSize = 12.sp,
+                            color = Color(0xFF6E6E73)
                         )
                         OutlinedTextField(
                             value = state.username,
@@ -289,14 +280,14 @@ fun LoginScreen(
                             singleLine = true,
                             isError = state.usernameError != null,
                             keyboardOptions = KeyboardOptions(
-                                keyboardType = KeyboardType.Number,
+                                keyboardType = KeyboardType.Phone,
                                 imeAction = ImeAction.Next
                             ),
-                            shape = RoundedCornerShape(16.dp),
+                            shape = RoundedCornerShape(14.dp),
                             colors = OutlinedTextFieldDefaults.colors(
                                 focusedContainerColor = SurfaceWhite,
                                 unfocusedContainerColor = SurfaceMuted,
-                                focusedBorderColor = BrandMint,
+                                focusedBorderColor = LoginAccentGreen,
                                 unfocusedBorderColor = Color.Transparent,
                                 errorBorderColor = CallHangupRed,
                                 focusedTextColor = InkPrimary,
@@ -315,12 +306,13 @@ fun LoginScreen(
                         }
                     }
 
-                    // SIP Password Input with Visibility Toggle
-                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    // 4. Auth Secret Input with Visibility Toggle
+                    Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
                         Text(
                             text = stringResource(R.string.sip_password_label),
                             style = MaterialTheme.typography.labelMedium,
-                            color = InkSecondary
+                            fontSize = 12.sp,
+                            color = Color(0xFF6E6E73)
                         )
                         OutlinedTextField(
                             value = state.password,
@@ -353,9 +345,9 @@ fun LoginScreen(
                                             Icons.Rounded.Visibility
                                         },
                                         contentDescription = if (passwordVisible) {
-                                            "Hide password"
+                                            "Hide auth secret"
                                         } else {
-                                            "Show password"
+                                            "Show auth secret"
                                         },
                                         tint = InkSecondary
                                     )
@@ -366,11 +358,11 @@ fun LoginScreen(
                                 imeAction = ImeAction.Done
                             ),
                             keyboardActions = KeyboardActions(onDone = { onSubmit() }),
-                            shape = RoundedCornerShape(16.dp),
+                            shape = RoundedCornerShape(14.dp),
                             colors = OutlinedTextFieldDefaults.colors(
                                 focusedContainerColor = SurfaceWhite,
                                 unfocusedContainerColor = SurfaceMuted,
-                                focusedBorderColor = BrandMint,
+                                focusedBorderColor = LoginAccentGreen,
                                 unfocusedBorderColor = Color.Transparent,
                                 errorBorderColor = CallHangupRed,
                                 focusedTextColor = InkPrimary,
@@ -389,7 +381,7 @@ fun LoginScreen(
                         }
                     }
 
-                    // Remember Me Toggle
+                    // 5. Remember Toggle
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
@@ -398,7 +390,8 @@ fun LoginScreen(
                         Text(
                             text = stringResource(R.string.sip_remember_me),
                             style = MaterialTheme.typography.bodyMedium,
-                            color = InkPrimary
+                            fontSize = 13.sp,
+                            color = Color(0xFF3A3A3C)
                         )
                         Switch(
                             checked = state.rememberMe,
@@ -406,7 +399,7 @@ fun LoginScreen(
                             modifier = Modifier.testTag("remember_me_switch"),
                             colors = SwitchDefaults.colors(
                                 checkedThumbColor = Color.White,
-                                checkedTrackColor = BrandMint,
+                                checkedTrackColor = LoginAccentGreen,
                                 uncheckedThumbColor = Color.White,
                                 uncheckedTrackColor = Color(0xFFD6D8DE),
                                 uncheckedBorderColor = Color.Transparent
@@ -414,52 +407,49 @@ fun LoginScreen(
                         )
                     }
 
-                    // Primary Sign In Button
+                    // 6. Primary Sign In Button
                     Button(
                         onClick = onSubmit,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(54.dp)
+                            .height(50.dp)
                             .testTag("sip_login_button"),
                         shape = CircleShape,
                         colors = ButtonDefaults.buttonColors(
-                            containerColor = BrandMint,
+                            containerColor = LoginAccentGreen,
                             contentColor = Color.White
-                        ),
-                        elevation = ButtonDefaults.buttonElevation(
-                            defaultElevation = 4.dp,
-                            pressedElevation = 1.dp
                         )
                     ) {
                         Text(
                             text = stringResource(R.string.sip_sign_in_button),
-                            style = MaterialTheme.typography.labelLarge,
-                            fontSize = 15.sp
+                            fontSize = 14.5.sp,
+                            fontWeight = FontWeight.SemiBold
                         )
                     }
                 }
             }
 
-            Spacer(modifier = Modifier.height(12.dp))
+            Spacer(modifier = Modifier.height(10.dp))
 
-            // Quick Sample Fill Helper Button
             TextButton(
-                onClick = onFillSample,
-                modifier = Modifier.testTag("fill_sample_button")
+                onClick = onSwitchToDefaultDialer,
+                modifier = Modifier.testTag("login_switch_to_default_mode_button")
             ) {
                 Text(
-                    text = stringResource(R.string.sip_fill_sample),
-                    style = MaterialTheme.typography.labelLarge,
+                    text = "Use as Default Dialer + SIP instead",
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Medium,
                     color = BrandMintOnSoft
                 )
             }
 
             Spacer(modifier = Modifier.weight(1f, fill = true))
-            Spacer(modifier = Modifier.height(16.dp))
+            Spacer(modifier = Modifier.height(8.dp))
 
             Text(
                 text = stringResource(R.string.sip_footer_note),
                 style = MaterialTheme.typography.bodySmall,
+                fontSize = 11.5.sp,
                 color = InkTertiary,
                 textAlign = TextAlign.Center
             )

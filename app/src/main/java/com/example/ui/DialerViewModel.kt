@@ -1,19 +1,32 @@
 package com.example.ui
 
 import android.app.Application
+import android.provider.Settings
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.data.CallRecordingPlayer
 import com.example.data.ContactItem
 import com.example.data.DialerRepository
+import com.example.data.RecordingPlaybackState
 import com.example.data.SecureSessionStore
 import com.example.data.local.CallDirection
 import com.example.data.local.CallLogEntity
+import com.example.data.local.CallRecordingEntity
+import com.example.sip.AppCallingMode
 import com.example.sip.CallUiState
-import com.example.sip.SIP_USERNAME_REGEX
+import com.example.sip.MAX_SIP_ACCOUNTS
+import com.example.sip.SIP_DEFAULT_DOMAIN
+import com.example.sip.SipAccountConfig
+import com.example.sip.SipAccountRuntimeState
 import com.example.sip.SipAccountStatus
 import com.example.sip.SipConnectionState
 import com.example.sip.SipManager
-import com.example.sip.SipTransportProtocol
+import com.example.sip.isValidSipServer
+import com.example.sip.isValidSipUsername
+import com.example.sip.resolveAccountDisplayName
+import com.example.telecom.SimCallBridge
+import com.example.telecom.TelecomHelper
+import com.example.telecom.TelecomSimInfo
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -21,27 +34,50 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import java.util.UUID
 
 enum class DialerTab {
     PHONE,
     CONTACTS
 }
 
+enum class CallHistoryFilter {
+    ALL,
+    MISSED,
+    INCOMING,
+    OUTGOING
+}
+
+data class AccountPickerTarget(
+    val number: String,
+    val displayName: String? = null,
+    val clearDialAfter: Boolean = false,
+    val includeSimOptions: Boolean = false,
+    val useCenteredDialog: Boolean = false
+)
+
 data class LoginUiState(
+    val serverDomain: String = SIP_DEFAULT_DOMAIN,
+    val accountName: String = "",
     val username: String = "",
     val password: String = "",
-    val transport: SipTransportProtocol = SipTransportProtocol.UDP,
     val rememberMe: Boolean = true,
+    val serverError: String? = null,
     val usernameError: String? = null,
     val passwordError: String? = null
 )
 
 data class DialerUiState(
+    val callingMode: AppCallingMode = AppCallingMode.UNSET,
+    val isDefaultDialer: Boolean = false,
+    val showSipSwipeHint: Boolean = false,
     val isLoggedIn: Boolean = false,
     val activeTab: DialerTab = DialerTab.PHONE,
+    val callHistoryFilter: CallHistoryFilter = CallHistoryFilter.ALL,
     val isDialpadOpen: Boolean = false,
     val dialedNumber: String = "",
     val contactSearchQuery: String = "",
@@ -49,21 +85,49 @@ data class DialerUiState(
     val selectedLogIds: Set<Long> = emptySet(),
     val callDetailNumber: String? = null,
     val contactDetailId: String? = null,
-    val showAccountInfoDialog: Boolean = false,
+    val showSettingsScreen: Boolean = false,
+    val showCallingAccountsScreen: Boolean = false,
+    val showCallRecordingScreen: Boolean = false,
+    val showOverlayPermissionDialog: Boolean = false,
     val showAddContactDialog: Boolean = false,
     val addContactPrefillPhone: String = "",
-    val hasContactsPermission: Boolean = false
+    val editingContact: ContactItem? = null,
+    val pendingDeleteContact: ContactItem? = null,
+    val hasContactsPermission: Boolean = false,
+    val autoRecordCalls: Boolean = false,
+    val pendingAccountPickerTarget: AccountPickerTarget? = null
 )
 
 class DialerViewModel(application: Application) : AndroidViewModel(application) {
 
+    private val appContext = application.applicationContext
     private val sessionStore = SecureSessionStore(application)
     private val repository = DialerRepository(application)
+    private val recordingPlayer = CallRecordingPlayer()
     val sipManager: SipManager = SipManager.getInstance(application)
 
     val connectionState: StateFlow<SipConnectionState> = sipManager.connectionState
+    val accountStates: StateFlow<List<SipAccountRuntimeState>> = sipManager.accountStates
     val accountStatus: StateFlow<SipAccountStatus> = sipManager.accountStatus
-    val callState: StateFlow<CallUiState> = sipManager.callState
+    val playbackState: StateFlow<RecordingPlaybackState> = recordingPlayer.playbackState
+
+    // Unified CallUiState combining native Telecom SIM calls and Linphone SIP UDP calls
+    val callState: StateFlow<CallUiState> = combine(
+        sipManager.callState,
+        SimCallBridge.callState
+    ) { sipCall, simCall ->
+        if (simCall.isActive) simCall else sipCall
+    }.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.Eagerly,
+        initialValue = CallUiState()
+    )
+
+    private val _configuredAccounts = MutableStateFlow<List<SipAccountConfig>>(emptyList())
+    val configuredAccounts: StateFlow<List<SipAccountConfig>> = _configuredAccounts.asStateFlow()
+
+    private val _activeSims = MutableStateFlow<List<TelecomSimInfo>>(emptyList())
+    val activeSims: StateFlow<List<TelecomSimInfo>> = _activeSims.asStateFlow()
 
     val callLogs: StateFlow<List<CallLogEntity>> = repository.callLogs.stateIn(
         scope = viewModelScope,
@@ -77,30 +141,46 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
         initialValue = emptyList()
     )
 
-    private val _loginState = MutableStateFlow(
-        LoginUiState(transport = sessionStore.getPreferredTransport())
+    val recordings: StateFlow<List<CallRecordingEntity>> = repository.recordings.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5000L),
+        initialValue = emptyList()
     )
+
+    private val _loginState = MutableStateFlow(LoginUiState())
     val loginState: StateFlow<LoginUiState> = _loginState.asStateFlow()
 
-    private val _uiState = MutableStateFlow(DialerUiState())
+    private val _uiState = MutableStateFlow(
+        DialerUiState(
+            callingMode = sessionStore.getCallingMode(),
+            isDefaultDialer = TelecomHelper.isDefaultDialer(application),
+            autoRecordCalls = sessionStore.isAutoRecordEnabled()
+        )
+    )
     val uiState: StateFlow<DialerUiState> = _uiState.asStateFlow()
 
     private val _messages = MutableSharedFlow<String>(extraBufferCapacity = 8)
     val messages: SharedFlow<String> = _messages.asSharedFlow()
 
+    private var rememberMeSession: Boolean = true
+
     init {
+        sipManager.setAutoRecordEnabled(sessionStore.isAutoRecordEnabled())
+
         sipManager.setDisplayNameResolver { number ->
-            val targetDigits = DialerRepository.normalizeDigits(number)
-            if (targetDigits.isEmpty()) return@setDisplayNameResolver null
-            contacts.value.firstOrNull { item ->
-                val contactDigits = DialerRepository.normalizeDigits(item.phoneNumber)
-                contactDigits.isNotEmpty() &&
-                    (contactDigits == targetDigits ||
-                        (targetDigits.length >= 7 && contactDigits.endsWith(targetDigits.takeLast(10))))
-            }?.name
+            findContactByNumber(number)?.name
         }
 
-        // Observe completed SIP calls and persist them to Room automatically
+        sipManager.setPhotoUriResolver { number ->
+            findContactByNumber(number)?.photoUri
+        }
+
+        SimCallBridge.setContactResolver { number ->
+            val match = findContactByNumber(number)
+            Pair(match?.name, match?.photoUri)
+        }
+
+        // Observe completed SIP calls and persist them to Room with their account slot
         viewModelScope.launch {
             sipManager.completedCalls.collect { event ->
                 val direction = when {
@@ -120,7 +200,25 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
                     displayName = event.displayName,
                     direction = direction,
                     durationSeconds = event.durationSeconds,
-                    statusLabel = statusLabel
+                    statusLabel = statusLabel,
+                    accountSlot = event.accountSlot
+                )
+            }
+        }
+
+        // Observe completed call recordings and persist them to Room
+        viewModelScope.launch {
+            sipManager.completedRecordings.collect { rec ->
+                val direction = if (rec.isIncoming) CallDirection.INCOMING else CallDirection.OUTGOING
+                repository.saveRecording(
+                    filePath = rec.filePath,
+                    callerNumber = rec.callerNumber,
+                    callerName = rec.callerName,
+                    accountSlot = rec.accountSlot,
+                    accountLabel = rec.accountLabel,
+                    direction = direction,
+                    durationSeconds = rec.durationSeconds,
+                    fileSizeBytes = rec.fileSizeBytes
                 )
             }
         }
@@ -132,22 +230,76 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
             }
         }
 
-        restoreSavedSessionIfPresent()
+        restoreSavedStateOnLaunch()
         refreshDeviceContacts()
+        refreshTelecomEnvironment()
     }
 
-    private fun restoreSavedSessionIfPresent() {
-        val saved = sessionStore.getSavedSession() ?: return
-        _loginState.update {
+    override fun onCleared() {
+        recordingPlayer.release()
+        super.onCleared()
+    }
+
+    private fun findContactByNumber(number: String): ContactItem? {
+        val targetDigits = DialerRepository.normalizeDigits(number)
+        if (targetDigits.isEmpty()) return null
+        return contacts.value.firstOrNull { item ->
+            item.phoneNumbers.any { entry ->
+                DialerRepository.numbersMatch(entry.number, number)
+            }
+        }
+    }
+
+    private fun restoreSavedStateOnLaunch() {
+        val storedMode = sessionStore.getCallingMode()
+        val saved = sessionStore.getSavedSession()
+        val savedAccounts = saved?.accounts.orEmpty()
+
+        if (saved != null && savedAccounts.isNotEmpty()) {
+            rememberMeSession = saved.rememberMe
+            _configuredAccounts.value = savedAccounts
+            val primary = savedAccounts.first()
+            _loginState.update {
+                it.copy(
+                    serverDomain = primary.serverDomain,
+                    accountName = primary.displayName,
+                    username = primary.username,
+                    password = primary.password,
+                    rememberMe = saved.rememberMe
+                )
+            }
+            sipManager.syncAccounts(savedAccounts, goOnline = true)
+        }
+
+        val resolvedMode = when {
+            storedMode != AppCallingMode.UNSET -> storedMode
+            savedAccounts.isNotEmpty() -> {
+                sessionStore.setCallingMode(AppCallingMode.ONLY_SIP)
+                AppCallingMode.ONLY_SIP
+            }
+            else -> AppCallingMode.UNSET
+        }
+
+        val isDefault = TelecomHelper.isDefaultDialer(appContext)
+        val shouldEnterMain = when (resolvedMode) {
+            AppCallingMode.DEFAULT_DIALER_PLUS_SIP -> true
+            AppCallingMode.ONLY_SIP -> savedAccounts.isNotEmpty()
+            AppCallingMode.UNSET -> false
+        }
+        val shouldPromptOverlay = shouldEnterMain &&
+            !Settings.canDrawOverlays(appContext) &&
+            !sessionStore.hasShownOverlayPrompt()
+
+        _uiState.update {
             it.copy(
-                username = saved.username,
-                password = saved.password,
-                transport = saved.transport,
-                rememberMe = saved.rememberMe
+                callingMode = resolvedMode,
+                isDefaultDialer = isDefault,
+                isLoggedIn = shouldEnterMain,
+                showSipSwipeHint = resolvedMode == AppCallingMode.DEFAULT_DIALER_PLUS_SIP &&
+                    !sessionStore.hasSeenSipSwipeHint(),
+                showOverlayPermissionDialog = shouldPromptOverlay
             )
         }
-        _uiState.update { it.copy(isLoggedIn = true) }
-        sipManager.login(saved.username, saved.password, saved.transport)
     }
 
     fun refreshDeviceContacts() {
@@ -157,18 +309,120 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
-    // --- Login Actions ---
+    fun refreshTelecomEnvironment() {
+        val isDefault = TelecomHelper.isDefaultDialer(appContext)
+        val sims = TelecomHelper.getActiveSims(appContext)
+        _activeSims.value = sims
+        _uiState.update { it.copy(isDefaultDialer = isDefault) }
+        val includeSimLogs = _uiState.value.callingMode == AppCallingMode.DEFAULT_DIALER_PLUS_SIP
+        viewModelScope.launch {
+            repository.refreshDeviceCallLogs(includeSystemSimLogs = includeSimLogs)
+        }
+    }
+
+    // --- Calling Mode Selection & Switching ---
+
+    fun activateDefaultDialerMode(openDialpadWithHint: Boolean) {
+        sessionStore.setCallingMode(AppCallingMode.DEFAULT_DIALER_PLUS_SIP)
+        val isDefault = TelecomHelper.isDefaultDialer(appContext)
+        val shouldShowHint = openDialpadWithHint && !sessionStore.hasSeenSipSwipeHint()
+        val shouldPromptOverlay = !openDialpadWithHint &&
+            !Settings.canDrawOverlays(appContext) &&
+            !sessionStore.hasShownOverlayPrompt()
+
+        _uiState.update {
+            it.copy(
+                callingMode = AppCallingMode.DEFAULT_DIALER_PLUS_SIP,
+                isDefaultDialer = isDefault,
+                isLoggedIn = true,
+                activeTab = if (openDialpadWithHint) DialerTab.PHONE else it.activeTab,
+                isDialpadOpen = if (openDialpadWithHint) true else it.isDialpadOpen,
+                showSipSwipeHint = shouldShowHint || it.showSipSwipeHint,
+                showSettingsScreen = if (openDialpadWithHint) false else it.showSettingsScreen,
+                showCallingAccountsScreen = if (openDialpadWithHint) false else it.showCallingAccountsScreen,
+                showOverlayPermissionDialog = shouldPromptOverlay
+            )
+        }
+        refreshTelecomEnvironment()
+        refreshDeviceContacts()
+
+        viewModelScope.launch {
+            val statusText = if (isDefault) {
+                "CLros Sip set as Default Phone Dialer"
+            } else {
+                "Default Dialer + SIP mode active"
+            }
+            _messages.emit(statusText)
+        }
+    }
+
+    fun activateOnlySipMode() {
+        sessionStore.setCallingMode(AppCallingMode.ONLY_SIP)
+        val hasSipAccounts = _configuredAccounts.value.isNotEmpty()
+        _uiState.update {
+            it.copy(
+                callingMode = AppCallingMode.ONLY_SIP,
+                isLoggedIn = hasSipAccounts,
+                showSipSwipeHint = false,
+                isDialpadOpen = false,
+                showSettingsScreen = if (hasSipAccounts) it.showSettingsScreen else false,
+                showCallingAccountsScreen = if (hasSipAccounts) it.showCallingAccountsScreen else false,
+                showCallRecordingScreen = if (hasSipAccounts) it.showCallRecordingScreen else false
+            )
+        }
+        viewModelScope.launch {
+            repository.refreshDeviceCallLogs(includeSystemSimLogs = false)
+            _messages.emit(
+                if (hasSipAccounts) "Switched to Only SIP mode"
+                else "Sign in to your SIP account to start calling"
+            )
+        }
+    }
+
+    fun dismissSipSwipeHint() {
+        sessionStore.markSipSwipeHintShown()
+        _uiState.update { it.copy(showSipSwipeHint = false) }
+    }
+
+    fun handleDialIntentNumber(rawNumber: String) {
+        val cleaned = rawNumber.trim()
+        if (cleaned.isEmpty()) return
+        if (_uiState.value.callingMode == AppCallingMode.UNSET) {
+            activateDefaultDialerMode(openDialpadWithHint = false)
+        }
+        _uiState.update {
+            it.copy(
+                activeTab = DialerTab.PHONE,
+                isDialpadOpen = true,
+                dialedNumber = cleaned.take(24),
+                showSettingsScreen = false,
+                showCallingAccountsScreen = false,
+                showCallRecordingScreen = false,
+                callDetailNumber = null,
+                contactDetailId = null
+            )
+        }
+    }
+
+    // --- Login Actions (UDP 5060 Only) ---
+
+    fun onLoginServerChange(value: String) {
+        _loginState.update {
+            it.copy(
+                serverDomain = value.trim(),
+                serverError = null
+            )
+        }
+    }
+
+    fun onLoginAccountNameChange(value: String) {
+        _loginState.update { it.copy(accountName = value.take(24)) }
+    }
 
     fun onLoginUsernameChange(raw: String) {
-        val digitsOnly = raw.filter { it.isDigit() }.take(11)
-        val liveError = when {
-            digitsOnly.isEmpty() -> null
-            digitsOnly.length >= 5 && !digitsOnly.startsWith("09649") ->
-                "Number must start with 09649 (e.g., 09649200610)."
-            else -> null
-        }
+        val cleaned = raw.trim().take(32)
         _loginState.update {
-            it.copy(username = digitsOnly, usernameError = liveError)
+            it.copy(username = cleaned, usernameError = null)
         }
     }
 
@@ -178,87 +432,320 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
-    fun onLoginTransportSelected(transport: SipTransportProtocol) {
-        _loginState.update { it.copy(transport = transport) }
-    }
-
     fun onRememberMeToggle(checked: Boolean) {
         _loginState.update { it.copy(rememberMe = checked) }
     }
 
-    fun fillSampleCredentials() {
-        _loginState.update {
-            it.copy(
-                username = "09649200610",
-                password = it.password.ifBlank { "BanglaCall@2026" },
-                usernameError = null,
-                passwordError = null
-            )
-        }
-    }
-
     fun submitLogin() {
         val form = _loginState.value
-        val validUser = SIP_USERNAME_REGEX.matches(form.username)
+        val server = form.serverDomain.trim()
+        val username = form.username.trim()
+        val validServer = isValidSipServer(server)
+        val validUser = isValidSipUsername(username)
         val validPass = form.password.isNotBlank()
 
-        if (!validUser || !validPass) {
+        if (!validServer || !validUser || !validPass) {
             _loginState.update {
                 it.copy(
-                    usernameError = if (!validUser) {
-                        "Enter a valid 11-digit number starting with 09649 (e.g., 09649200610)."
-                    } else null,
-                    passwordError = if (!validPass) {
-                        "Please enter your SIP account password."
-                    } else null
+                    serverError = if (!validServer) "Enter a valid SIP server host or IP (e.g., sip.example.com)." else null,
+                    usernameError = if (!validUser) "Enter a valid SIP username (min 3 characters, no spaces)." else null,
+                    passwordError = if (!validPass) "Please enter your SIP auth secret." else null
                 )
             }
             return
         }
 
-        sessionStore.saveSession(
-            username = form.username,
+        val resolvedName = resolveAccountDisplayName(form.accountName, username)
+        val firstAccount = SipAccountConfig(
+            id = "acc_${UUID.randomUUID().toString().take(8)}",
+            displayName = resolvedName,
+            username = username,
             password = form.password,
-            transport = form.transport,
-            rememberMe = form.rememberMe
+            serverDomain = server
         )
-        sipManager.login(form.username, form.password, form.transport)
-        _uiState.update { it.copy(isLoggedIn = true) }
-        viewModelScope.launch {
-            _messages.emit("Registering ${form.username} on sip.amarip.net (${form.transport.label})…")
+        val list = listOf(firstAccount)
+        rememberMeSession = form.rememberMe
+        _configuredAccounts.value = list
+        sessionStore.saveAccounts(list, form.rememberMe)
+        if (_uiState.value.callingMode == AppCallingMode.UNSET) {
+            sessionStore.setCallingMode(AppCallingMode.ONLY_SIP)
         }
+        sipManager.syncAccounts(list, goOnline = true)
+
+        val shouldPromptOverlay = !Settings.canDrawOverlays(appContext) && !sessionStore.hasShownOverlayPrompt()
+        _uiState.update {
+            it.copy(
+                callingMode = if (it.callingMode == AppCallingMode.UNSET) AppCallingMode.ONLY_SIP else it.callingMode,
+                isLoggedIn = true,
+                showOverlayPermissionDialog = shouldPromptOverlay
+            )
+        }
+        viewModelScope.launch {
+            _messages.emit("Registering $resolvedName ($username@$server) over UDP 5060…")
+        }
+    }
+
+    fun dismissOverlayPermissionDialog() {
+        sessionStore.markOverlayPromptShown()
+        _uiState.update { it.copy(showOverlayPermissionDialog = false) }
     }
 
     fun logout() {
+        recordingPlayer.stop()
         sessionStore.clearSession()
         sipManager.logout()
-        _uiState.value = DialerUiState(
-            isLoggedIn = false,
-            hasContactsPermission = _uiState.value.hasContactsPermission
-        )
+        _configuredAccounts.value = emptyList()
+        val currentMode = _uiState.value.callingMode
+        if (currentMode == AppCallingMode.DEFAULT_DIALER_PLUS_SIP) {
+            // Stay in Default Dialer mode for SIM calling; swiped-up button reverts to "Add SIP Account"
+            _uiState.update {
+                it.copy(
+                    isLoggedIn = true,
+                    showCallingAccountsScreen = false
+                )
+            }
+            viewModelScope.launch {
+                _messages.emit("Signed out of SIP accounts • SIM calling stays active")
+            }
+        } else {
+            _uiState.value = DialerUiState(
+                callingMode = currentMode,
+                isDefaultDialer = _uiState.value.isDefaultDialer,
+                isLoggedIn = false,
+                hasContactsPermission = _uiState.value.hasContactsPermission,
+                autoRecordCalls = _uiState.value.autoRecordCalls
+            )
+        }
         _loginState.update {
-            it.copy(password = "", usernameError = null, passwordError = null)
+            it.copy(password = "", serverError = null, usernameError = null, passwordError = null)
         }
     }
 
-    // --- SIP Account & Menu Actions ---
+    // --- Account Status Popup & Multi-Account UDP Management ---
 
-    fun reRegisterSip() {
-        sipManager.reRegister()
-        viewModelScope.launch { _messages.emit("Re-registering with sip.amarip.net…") }
-    }
-
-    fun switchTransport(transport: SipTransportProtocol) {
-        sessionStore.updateTransport(transport)
-        _loginState.update { it.copy(transport = transport) }
-        sipManager.updateTransport(transport)
+    fun toggleSipOnline() {
+        val nowOnline = sipManager.toggleOnline()
         viewModelScope.launch {
-            _messages.emit("Switched transport to ${transport.label} — re-registering…")
+            _messages.emit(
+                if (nowOnline) "Registering all SIP accounts over UDP 5060…"
+                else "SIP accounts set Offline"
+            )
         }
     }
 
-    fun setAccountInfoDialogVisible(visible: Boolean) {
-        _uiState.update { it.copy(showAccountInfoDialog = visible) }
+    fun openSettingsScreen() {
+        _uiState.update {
+            it.copy(
+                showSettingsScreen = true,
+                showCallingAccountsScreen = false,
+                showCallRecordingScreen = false,
+                isDialpadOpen = false
+            )
+        }
+    }
+
+    fun closeSettingsScreen() {
+        _uiState.update {
+            it.copy(
+                showSettingsScreen = false,
+                showCallingAccountsScreen = false,
+                showCallRecordingScreen = false
+            )
+        }
+    }
+
+    fun openCallingAccountsScreen(fromSettings: Boolean = false) {
+        _uiState.update {
+            it.copy(
+                showSettingsScreen = fromSettings || it.showSettingsScreen,
+                showCallingAccountsScreen = true,
+                showCallRecordingScreen = false,
+                isDialpadOpen = false
+            )
+        }
+    }
+
+    fun closeCallingAccountsScreen() {
+        _uiState.update { it.copy(showCallingAccountsScreen = false) }
+    }
+
+    fun openCallRecordingScreen() {
+        _uiState.update {
+            it.copy(
+                showSettingsScreen = true,
+                showCallRecordingScreen = true,
+                showCallingAccountsScreen = false
+            )
+        }
+    }
+
+    fun closeCallRecordingScreen() {
+        recordingPlayer.stop()
+        _uiState.update { it.copy(showCallRecordingScreen = false) }
+    }
+
+    fun addCallingAccount(
+        serverDomain: String,
+        customName: String,
+        rawUsername: String,
+        password: String
+    ): String? {
+        val current = _configuredAccounts.value
+        if (current.size >= MAX_SIP_ACCOUNTS) {
+            return "Maximum $MAX_SIP_ACCOUNTS calling accounts reached."
+        }
+        val cleanServer = serverDomain.trim()
+        if (!isValidSipServer(cleanServer)) {
+            return "Enter a valid SIP server host or IP."
+        }
+        val cleanUser = rawUsername.trim()
+        if (!isValidSipUsername(cleanUser)) {
+            return "Enter a valid SIP username (min 3 characters, no spaces)."
+        }
+        if (password.isBlank()) {
+            return "Please enter the SIP auth secret."
+        }
+        if (current.any { it.username == cleanUser && it.serverDomain.equals(cleanServer, ignoreCase = true) }) {
+            return "Account $cleanUser@$cleanServer is already added."
+        }
+
+        val resolvedName = resolveAccountDisplayName(customName, cleanUser)
+        val newAccount = SipAccountConfig(
+            id = "acc_${UUID.randomUUID().toString().take(8)}",
+            displayName = resolvedName,
+            username = cleanUser,
+            password = password,
+            serverDomain = cleanServer
+        )
+        val updated = current + newAccount
+        _configuredAccounts.value = updated
+        sessionStore.saveAccounts(updated, rememberMeSession)
+        val goOnline = if (current.isEmpty()) true else !accountStatus.value.isManuallyOffline
+        sipManager.syncAccounts(updated, goOnline = goOnline)
+        viewModelScope.launch {
+            _messages.emit("Added $resolvedName ($cleanUser) — SIP calling enabled")
+        }
+        return null
+    }
+
+    fun updateCallingAccount(
+        accountId: String,
+        serverDomain: String,
+        customName: String,
+        rawUsername: String,
+        password: String
+    ): String? {
+        val current = _configuredAccounts.value
+        val existingIdx = current.indexOfFirst { it.id == accountId }
+        if (existingIdx < 0) return "Account not found."
+
+        val cleanServer = serverDomain.trim()
+        if (!isValidSipServer(cleanServer)) {
+            return "Enter a valid SIP server host or IP."
+        }
+        val cleanUser = rawUsername.trim()
+        if (!isValidSipUsername(cleanUser)) {
+            return "Enter a valid SIP username (min 3 characters, no spaces)."
+        }
+        if (password.isBlank()) {
+            return "Please enter the SIP auth secret."
+        }
+        if (current.any {
+                it.id != accountId &&
+                    it.username == cleanUser &&
+                    it.serverDomain.equals(cleanServer, ignoreCase = true)
+            }
+        ) {
+            return "Another saved account already uses $cleanUser@$cleanServer."
+        }
+
+        val resolvedName = resolveAccountDisplayName(customName, cleanUser)
+        val updatedAccount = SipAccountConfig(
+            id = accountId,
+            displayName = resolvedName,
+            username = cleanUser,
+            password = password,
+            serverDomain = cleanServer
+        )
+        val updatedList = current.map { if (it.id == accountId) updatedAccount else it }
+        _configuredAccounts.value = updatedList
+        sessionStore.saveAccounts(updatedList, rememberMeSession)
+        sipManager.syncAccounts(updatedList, goOnline = !accountStatus.value.isManuallyOffline)
+        viewModelScope.launch {
+            _messages.emit("Updated $resolvedName ($cleanUser) — re-registering UDP 5060")
+        }
+        return null
+    }
+
+    fun removeCallingAccount(accountId: String) {
+        val current = _configuredAccounts.value
+        val isDefaultMode = _uiState.value.callingMode == AppCallingMode.DEFAULT_DIALER_PLUS_SIP
+        if (current.size <= 1 && !isDefaultMode) {
+            viewModelScope.launch {
+                _messages.emit("At least 1 SIP account is required in Only SIP mode. Use Logout to sign out.")
+            }
+            return
+        }
+        val removed = current.firstOrNull { it.id == accountId } ?: return
+        val updated = current.filterNot { it.id == accountId }
+        _configuredAccounts.value = updated
+        if (updated.isEmpty()) {
+            sessionStore.clearSession()
+            sipManager.logout()
+        } else {
+            sessionStore.saveAccounts(updated, rememberMeSession)
+            sipManager.syncAccounts(updated, goOnline = !accountStatus.value.isManuallyOffline)
+        }
+        viewModelScope.launch {
+            _messages.emit("Removed ${removed.displayName} (${removed.username})")
+        }
+    }
+
+    fun reorderCallingAccounts(fromIndex: Int, toIndex: Int) {
+        val current = _configuredAccounts.value.toMutableList()
+        if (fromIndex !in current.indices || toIndex !in current.indices || fromIndex == toIndex) return
+        val moved = current.removeAt(fromIndex)
+        current.add(toIndex, moved)
+        val updated = current.toList()
+        _configuredAccounts.value = updated
+        sessionStore.saveAccounts(updated, rememberMeSession)
+        sipManager.reorderAccounts(updated)
+    }
+
+    // --- Call Recording Settings & Player ---
+
+    fun setAutoRecordCalls(enabled: Boolean) {
+        sessionStore.setAutoRecordEnabled(enabled)
+        sipManager.setAutoRecordEnabled(enabled)
+        _uiState.update { it.copy(autoRecordCalls = enabled) }
+        viewModelScope.launch {
+            _messages.emit(
+                if (enabled) "Auto-Record enabled for SIP calls"
+                else "Auto-Record turned off"
+            )
+        }
+    }
+
+    fun togglePlayRecording(recording: CallRecordingEntity) {
+        val ok = recordingPlayer.togglePlay(recording)
+        if (!ok) {
+            val err = recordingPlayer.playbackState.value.errorMessage
+            if (!err.isNullOrBlank()) {
+                viewModelScope.launch { _messages.emit(err) }
+            }
+        }
+    }
+
+    fun seekRecording(positionMs: Int) {
+        recordingPlayer.seekTo(positionMs)
+    }
+
+    fun deleteRecording(recording: CallRecordingEntity) {
+        recordingPlayer.stopIfPlaying(recording.id)
+        viewModelScope.launch {
+            repository.deleteRecording(recording)
+            _messages.emit("Deleted call recording")
+        }
     }
 
     // --- Main Tabs & Edit Mode ---
@@ -270,6 +757,15 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
                 isDialpadOpen = if (tab == DialerTab.CONTACTS) false else it.isDialpadOpen,
                 isEditMode = if (tab == DialerTab.CONTACTS) false else it.isEditMode,
                 selectedLogIds = if (tab == DialerTab.CONTACTS) emptySet() else it.selectedLogIds
+            )
+        }
+    }
+
+    fun selectCallHistoryFilter(filter: CallHistoryFilter) {
+        _uiState.update {
+            it.copy(
+                callHistoryFilter = filter,
+                selectedLogIds = emptySet()
             )
         }
     }
@@ -294,10 +790,13 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
-    fun toggleSelectAllLogs() {
-        val allIds = callLogs.value.map { it.id }.toSet()
+    fun toggleSelectAllLogs(visibleIds: Set<Long> = callLogs.value.map { it.id }.toSet()) {
         _uiState.update { state ->
-            val next = if (state.selectedLogIds.size == allIds.size) emptySet() else allIds
+            val next = if (state.selectedLogIds.size == visibleIds.size && visibleIds.isNotEmpty()) {
+                emptySet()
+            } else {
+                visibleIds
+            }
             state.copy(selectedLogIds = next)
         }
     }
@@ -305,22 +804,22 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
     fun deleteSelectedCallLogs() {
         val ids = _uiState.value.selectedLogIds.toList()
         if (ids.isEmpty()) return
+        val localSipIds = ids.filter { it >= 0L }
         viewModelScope.launch {
-            repository.deleteCallLogs(ids)
+            if (localSipIds.isNotEmpty()) {
+                repository.deleteCallLogs(localSipIds)
+            }
             _uiState.update { it.copy(isEditMode = false, selectedLogIds = emptySet()) }
-            _messages.emit("Deleted ${ids.size} call log(s)")
+            val msg = if (localSipIds.size < ids.size) {
+                "Deleted ${localSipIds.size} SIP call log(s)"
+            } else {
+                "Deleted ${ids.size} call log(s)"
+            }
+            _messages.emit(msg)
         }
     }
 
-    fun clearAllCallLogs() {
-        viewModelScope.launch {
-            repository.clearAllCallLogs()
-            _uiState.update { it.copy(isEditMode = false, selectedLogIds = emptySet()) }
-            _messages.emit("Call history cleared")
-        }
-    }
-
-    // --- Dialpad & Calling ---
+    // --- Dialpad & Smart SIM + Multi-Account SIP Calling ---
 
     fun openDialpad() {
         _uiState.update {
@@ -351,7 +850,21 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
         _uiState.update { it.copy(dialedNumber = "") }
     }
 
-    fun placeCallFromDialpad() {
+    fun setDialedNumber(number: String) {
+        val cleaned = number.trim().take(24)
+        _uiState.update {
+            it.copy(
+                activeTab = DialerTab.PHONE,
+                isDialpadOpen = true,
+                dialedNumber = cleaned
+            )
+        }
+    }
+
+    /**
+     * Places a native cellular SIM call from the Dialpad SIM button (Page 0 in Default Dialer mode).
+     */
+    fun placeSimCallFromDialpad(simInfo: TelecomSimInfo?) {
         val number = _uiState.value.dialedNumber.trim()
         if (number.isEmpty()) {
             val latest = callLogs.value.firstOrNull()?.number
@@ -363,11 +876,186 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
             return
         }
         _uiState.update { it.copy(dialedNumber = "", isDialpadOpen = false) }
-        placeCall(number, null)
+        placeSimCall(number, simInfo)
     }
 
-    fun placeCall(number: String, displayName: String? = null) {
-        sipManager.makeCall(number, displayName)
+    /**
+     * Called from the Dialpad SIP call button(s).
+     * - 0 accounts: navigates directly to Calling accounts in Settings
+     * - 1 account: [accountIndex] = 0 -> dials directly on slot 1
+     * - 2 accounts: [accountIndex] = 0 or 1 -> dials directly on the tapped account button
+     * - 3 accounts: [accountIndex] = -1 -> opens centered 3-account Dial Popup with Cancel button
+     */
+    fun placeCallFromDialpad(accountIndex: Int = 0) {
+        if (_configuredAccounts.value.isEmpty()) {
+            dismissSipSwipeHint()
+            openCallingAccountsScreen(fromSettings = true)
+            return
+        }
+
+        val currentNumber = _uiState.value.dialedNumber.trim()
+        val effectiveNumber = if (currentNumber.isNotEmpty()) {
+            currentNumber
+        } else {
+            val latest = callLogs.value.firstOrNull()?.number?.trim().orEmpty()
+            if (latest.isNotEmpty()) {
+                _uiState.update { it.copy(dialedNumber = latest) }
+                // For 3-account popup trigger, immediately show the chooser with the filled number;
+                // for direct 1/2-account call buttons, populate the number first to avoid accidental redials.
+                if (accountIndex < 0 && _configuredAccounts.value.size > 1) {
+                    latest
+                } else {
+                    return
+                }
+            } else {
+                viewModelScope.launch { _messages.emit("Enter a number to call") }
+                return
+            }
+        }
+
+        if (accountIndex < 0 && _configuredAccounts.value.size > 1) {
+            _uiState.update {
+                it.copy(
+                    pendingAccountPickerTarget = AccountPickerTarget(
+                        number = effectiveNumber,
+                        displayName = findContactByNumber(effectiveNumber)?.name,
+                        clearDialAfter = true,
+                        includeSimOptions = false,
+                        useCenteredDialog = true
+                    )
+                )
+            }
+            return
+        }
+
+        _uiState.update { it.copy(dialedNumber = "", isDialpadOpen = false) }
+        placeCall(effectiveNumber, findContactByNumber(effectiveNumber)?.name, accountIndex.coerceAtLeast(0))
+    }
+
+    /**
+     * Smart-dial from Call Logs or Contacts:
+     * - In Default Dialer + SIP mode: shows SIM + SIP picker when multiple lines exist; otherwise dials SIM directly.
+     * - In Only SIP mode: dials slot 1 directly when 1 account is configured, or opens SIP account picker for 2-3 accounts.
+     */
+    fun initiateSmartCall(number: String, displayName: String? = null) {
+        val isDefaultMode = _uiState.value.callingMode == AppCallingMode.DEFAULT_DIALER_PLUS_SIP
+        val sipCount = _configuredAccounts.value.size
+        val sims = _activeSims.value
+
+        if (isDefaultMode) {
+            val totalLines = sims.size.coerceAtLeast(1) + sipCount
+            if (totalLines > 1) {
+                _uiState.update {
+                    it.copy(
+                        pendingAccountPickerTarget = AccountPickerTarget(
+                            number = number,
+                            displayName = displayName,
+                            clearDialAfter = false,
+                            includeSimOptions = true
+                        )
+                    )
+                }
+            } else {
+                placeSimCall(number, sims.firstOrNull())
+            }
+            return
+        }
+
+        if (sipCount > 1) {
+            _uiState.update {
+                it.copy(
+                    pendingAccountPickerTarget = AccountPickerTarget(
+                        number = number,
+                        displayName = displayName,
+                        clearDialAfter = false,
+                        includeSimOptions = false
+                    )
+                )
+            }
+        } else {
+            placeCall(number, displayName, accountIndex = 0)
+        }
+    }
+
+    fun dismissAccountPicker() {
+        _uiState.update { it.copy(pendingAccountPickerTarget = null) }
+    }
+
+    fun confirmSimPickerSelection(simInfo: TelecomSimInfo) {
+        val target = _uiState.value.pendingAccountPickerTarget ?: return
+        _uiState.update {
+            it.copy(
+                pendingAccountPickerTarget = null,
+                dialedNumber = if (target.clearDialAfter) "" else it.dialedNumber,
+                isDialpadOpen = if (target.clearDialAfter) false else it.isDialpadOpen
+            )
+        }
+        placeSimCall(target.number, simInfo)
+    }
+
+    fun confirmAccountPickerSelection(accountIndex: Int) {
+        val target = _uiState.value.pendingAccountPickerTarget ?: return
+        _uiState.update {
+            it.copy(
+                pendingAccountPickerTarget = null,
+                dialedNumber = if (target.clearDialAfter) "" else it.dialedNumber,
+                isDialpadOpen = if (target.clearDialAfter) false else it.isDialpadOpen
+            )
+        }
+        placeCall(target.number, target.displayName, accountIndex)
+    }
+
+    fun placeSimCall(number: String, simInfo: TelecomSimInfo? = null) {
+        val ok = TelecomHelper.placeSimCall(appContext, number, simInfo)
+        if (!ok) {
+            viewModelScope.launch { _messages.emit("Unable to place SIM call on this device") }
+        }
+    }
+
+    fun placeCall(number: String, displayName: String? = null, accountIndex: Int = 0) {
+        sipManager.makeCall(number, displayName, accountIndex)
+    }
+
+    // --- Unified Active Call Controls (Routes seamlessly between SIM & SIP calls) ---
+
+    fun answerActiveCall() {
+        if (callState.value.isSimCall) SimCallBridge.answer() else sipManager.answerCall()
+    }
+
+    fun hangupActiveCall() {
+        if (callState.value.isSimCall) SimCallBridge.hangup() else sipManager.hangup()
+    }
+
+    fun toggleActiveCallMute() {
+        if (callState.value.isSimCall) SimCallBridge.toggleMute() else sipManager.toggleMute()
+    }
+
+    fun toggleActiveCallHold() {
+        if (callState.value.isSimCall) SimCallBridge.toggleHold() else sipManager.toggleHold()
+    }
+
+    fun toggleActiveCallSpeaker() {
+        if (callState.value.isSimCall) SimCallBridge.toggleSpeaker() else sipManager.toggleSpeaker()
+    }
+
+    fun toggleActiveCallKeypad() {
+        if (callState.value.isSimCall) SimCallBridge.toggleKeypad() else sipManager.toggleInCallKeypad()
+    }
+
+    fun toggleActiveCallRecording() {
+        if (callState.value.isSimCall) {
+            viewModelScope.launch { _messages.emit("Call recording is supported on SIP calls") }
+        } else {
+            sipManager.toggleRecording()
+        }
+    }
+
+    fun sendActiveCallDtmf(digit: Char) {
+        if (callState.value.isSimCall) SimCallBridge.sendDtmf(digit) else sipManager.sendDtmf(digit)
+    }
+
+    fun setActiveCallMinimized(minimized: Boolean) {
+        if (callState.value.isSimCall) SimCallBridge.setMinimized(minimized) else sipManager.setMinimized(minimized)
     }
 
     // --- Contacts & Details ---
@@ -389,6 +1077,7 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun closeContactDetails() {
+        recordingPlayer.stop()
         _uiState.update { it.copy(contactDetailId = null) }
     }
 
@@ -413,7 +1102,32 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
         viewModelScope.launch {
             repository.addLocalContact(name, phone)
             closeAddContactDialog()
-            _messages.emit("Saved $name to Contacts")
+            _messages.emit("Saved ${name.trim()} to Contacts")
+        }
+    }
+
+    fun openEditContactDialog(contact: ContactItem) {
+        if (contact.isDeviceContact || contact.localId == null) {
+            viewModelScope.launch { _messages.emit("Device contacts are managed in your phone's Contacts app") }
+            return
+        }
+        _uiState.update { it.copy(editingContact = contact) }
+    }
+
+    fun closeEditContactDialog() {
+        _uiState.update { it.copy(editingContact = null) }
+    }
+
+    fun saveEditedLocalContact(contact: ContactItem, name: String, phone: String) {
+        val localId = contact.localId ?: return
+        if (name.isBlank() || phone.isBlank()) {
+            viewModelScope.launch { _messages.emit("Please enter both name and number") }
+            return
+        }
+        viewModelScope.launch {
+            repository.updateLocalContact(localId, name, phone)
+            closeEditContactDialog()
+            _messages.emit("Updated ${name.trim()}")
         }
     }
 
@@ -424,13 +1138,32 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
-    fun deleteLocalContact(contact: ContactItem) {
-        val localId = contact.localId ?: return
+    fun requestDeleteLocalContact(contact: ContactItem) {
+        if (contact.isDeviceContact || contact.localId == null) return
+        _uiState.update { it.copy(pendingDeleteContact = contact) }
+    }
+
+    fun dismissDeleteLocalContact() {
+        _uiState.update { it.copy(pendingDeleteContact = null) }
+    }
+
+    fun confirmDeleteLocalContact() {
+        val target = _uiState.value.pendingDeleteContact ?: return
+        val localId = target.localId ?: return
         viewModelScope.launch {
             repository.deleteLocalContact(localId)
-            closeContactDetails()
-            _messages.emit("Deleted ${contact.name}")
+            _uiState.update { state ->
+                state.copy(
+                    pendingDeleteContact = null,
+                    contactDetailId = if (state.contactDetailId == target.id) null else state.contactDetailId
+                )
+            }
+            _messages.emit("Deleted ${target.name}")
         }
+    }
+
+    fun deleteLocalContact(contact: ContactItem) {
+        requestDeleteLocalContact(contact)
     }
 
     fun notifyMessage(text: String) {

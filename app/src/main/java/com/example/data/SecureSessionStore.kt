@@ -4,18 +4,22 @@ import android.content.Context
 import android.content.SharedPreferences
 import androidx.security.crypto.EncryptedSharedPreferences
 import androidx.security.crypto.MasterKey
-import com.example.sip.SipTransportProtocol
+import com.example.sip.AppCallingMode
+import com.example.sip.MAX_SIP_ACCOUNTS
+import com.example.sip.SIP_DEFAULT_DOMAIN
+import com.example.sip.SipAccountConfig
+import com.example.sip.resolveAccountDisplayName
+import org.json.JSONArray
+import org.json.JSONObject
 
-data class SavedSipCredentials(
-    val username: String,
-    val password: String,
-    val transport: SipTransportProtocol,
+data class SavedMultiSipSession(
+    val accounts: List<SipAccountConfig>,
     val rememberMe: Boolean
 )
 
 /**
- * Persists Bangla Call SIP credentials and transport preference using AES-256
- * EncryptedSharedPreferences backed by Android Keystore.
+ * Persists ordered CLros Sip UDP accounts (up to 3), calling mode preference, auto-record setting,
+ * and onboarding hints using AES-256 EncryptedSharedPreferences backed by Android Keystore.
  */
 class SecureSessionStore(context: Context) {
 
@@ -29,8 +33,6 @@ class SecureSessionStore(context: Context) {
         return try {
             buildEncryptedPrefs()
         } catch (_: Exception) {
-            // If Android Keystore keys were invalidated (e.g., backup restore),
-            // reset the corrupted encrypted file and recreate fresh encrypted storage.
             appContext.deleteSharedPreferences(PREFS_FILE_NAME)
             buildEncryptedPrefs()
         }
@@ -50,71 +52,144 @@ class SecureSessionStore(context: Context) {
         )
     }
 
-    fun saveSession(
-        username: String,
-        password: String,
-        transport: SipTransportProtocol,
-        rememberMe: Boolean
-    ) {
+    fun getCallingMode(): AppCallingMode {
+        val stored = prefs.getString(KEY_CALLING_MODE, null) ?: return AppCallingMode.UNSET
+        return runCatching { AppCallingMode.valueOf(stored) }.getOrDefault(AppCallingMode.UNSET)
+    }
+
+    fun setCallingMode(mode: AppCallingMode) {
+        prefs.edit().putString(KEY_CALLING_MODE, mode.name).apply()
+    }
+
+    fun hasSeenSipSwipeHint(): Boolean = prefs.getBoolean(KEY_SIP_SWIPE_HINT_SHOWN, false)
+
+    fun markSipSwipeHintShown() {
+        prefs.edit().putBoolean(KEY_SIP_SWIPE_HINT_SHOWN, true).apply()
+    }
+
+    fun saveAccounts(accounts: List<SipAccountConfig>, rememberMe: Boolean) {
+        val trimmed = accounts.take(MAX_SIP_ACCOUNTS)
         prefs.edit().apply {
-            if (rememberMe) {
-                putString(KEY_USERNAME, username)
-                putString(KEY_PASSWORD, password)
-                putString(KEY_TRANSPORT, transport.name)
+            if (rememberMe && trimmed.isNotEmpty()) {
+                val jsonArray = JSONArray()
+                trimmed.forEach { acc ->
+                    val obj = JSONObject()
+                    obj.put("id", acc.id)
+                    obj.put("displayName", acc.displayName)
+                    obj.put("username", acc.username)
+                    obj.put("password", acc.password)
+                    obj.put("serverDomain", acc.serverDomain)
+                    jsonArray.put(obj)
+                }
+                putString(KEY_ACCOUNTS_JSON, jsonArray.toString())
                 putBoolean(KEY_REMEMBER_ME, true)
                 putBoolean(KEY_IS_LOGGED_IN, true)
             } else {
-                remove(KEY_USERNAME)
-                remove(KEY_PASSWORD)
-                putString(KEY_TRANSPORT, transport.name)
+                remove(KEY_ACCOUNTS_JSON)
                 putBoolean(KEY_REMEMBER_ME, false)
                 putBoolean(KEY_IS_LOGGED_IN, false)
             }
+            remove(LEGACY_KEY_USERNAME)
+            remove(LEGACY_KEY_PASSWORD)
+            remove(LEGACY_KEY_TRANSPORT)
             apply()
         }
     }
 
-    fun updateTransport(transport: SipTransportProtocol) {
-        prefs.edit().putString(KEY_TRANSPORT, transport.name).apply()
-    }
-
-    fun getSavedSession(): SavedSipCredentials? {
+    fun getSavedSession(): SavedMultiSipSession? {
         val loggedIn = prefs.getBoolean(KEY_IS_LOGGED_IN, false)
         val rememberMe = prefs.getBoolean(KEY_REMEMBER_ME, false)
         if (!loggedIn || !rememberMe) return null
 
-        val username = prefs.getString(KEY_USERNAME, null)?.trim().orEmpty()
-        val password = prefs.getString(KEY_PASSWORD, null).orEmpty()
-        if (username.isEmpty() || password.isEmpty()) return null
+        val rawJson = prefs.getString(KEY_ACCOUNTS_JSON, null)
+        if (!rawJson.isNullOrBlank()) {
+            val parsed = parseAccountsJson(rawJson)
+            if (parsed.isNotEmpty()) {
+                return SavedMultiSipSession(accounts = parsed, rememberMe = true)
+            }
+        }
 
-        val transportName = prefs.getString(KEY_TRANSPORT, SipTransportProtocol.UDP.name)
-        val transport = SipTransportProtocol.entries.firstOrNull { it.name == transportName }
-            ?: SipTransportProtocol.UDP
-
-        return SavedSipCredentials(
-            username = username,
-            password = password,
-            transport = transport,
-            rememberMe = true
-        )
-    }
-
-    fun getPreferredTransport(): SipTransportProtocol {
-        val name = prefs.getString(KEY_TRANSPORT, SipTransportProtocol.UDP.name)
-        return SipTransportProtocol.entries.firstOrNull { it.name == name }
-            ?: SipTransportProtocol.UDP
+        val legacyUser = prefs.getString(LEGACY_KEY_USERNAME, null)?.trim().orEmpty()
+        val legacyPass = prefs.getString(LEGACY_KEY_PASSWORD, null).orEmpty()
+        if (legacyUser.isNotEmpty() && legacyPass.isNotEmpty()) {
+            val migrated = listOf(
+                SipAccountConfig(
+                    id = "acc_migrated_$legacyUser",
+                    displayName = resolveAccountDisplayName(null, legacyUser),
+                    username = legacyUser,
+                    password = legacyPass,
+                    serverDomain = SIP_DEFAULT_DOMAIN
+                )
+            )
+            saveAccounts(migrated, rememberMe = true)
+            return SavedMultiSipSession(accounts = migrated, rememberMe = true)
+        }
+        return null
     }
 
     fun clearSession() {
-        prefs.edit().clear().apply()
+        prefs.edit()
+            .remove(KEY_ACCOUNTS_JSON)
+            .remove(LEGACY_KEY_USERNAME)
+            .remove(LEGACY_KEY_PASSWORD)
+            .remove(LEGACY_KEY_TRANSPORT)
+            .putBoolean(KEY_IS_LOGGED_IN, false)
+            .apply()
+    }
+
+    fun isAutoRecordEnabled(): Boolean = prefs.getBoolean(KEY_AUTO_RECORD, false)
+
+    fun setAutoRecordEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_AUTO_RECORD, enabled).apply()
+    }
+
+    fun hasShownOverlayPrompt(): Boolean = prefs.getBoolean(KEY_OVERLAY_PROMPT_SHOWN, false)
+
+    fun markOverlayPromptShown() {
+        prefs.edit().putBoolean(KEY_OVERLAY_PROMPT_SHOWN, true).apply()
+    }
+
+    private fun parseAccountsJson(raw: String): List<SipAccountConfig> {
+        return runCatching {
+            val arr = JSONArray(raw)
+            buildList {
+                for (i in 0 until arr.length()) {
+                    val obj = arr.optJSONObject(i) ?: continue
+                    val username = obj.optString("username", "").trim()
+                    val password = obj.optString("password", "")
+                    if (username.isEmpty() || password.isEmpty()) continue
+                    val id = obj.optString("id", "").ifBlank { "acc_${i}_$username" }
+                    val serverDomain = obj.optString("serverDomain", "").trim().ifBlank { SIP_DEFAULT_DOMAIN }
+                    val displayName = resolveAccountDisplayName(
+                        obj.optString("displayName", ""),
+                        username
+                    )
+                    add(
+                        SipAccountConfig(
+                            id = id,
+                            displayName = displayName,
+                            username = username,
+                            password = password,
+                            serverDomain = serverDomain
+                        )
+                    )
+                }
+            }.take(MAX_SIP_ACCOUNTS)
+        }.getOrDefault(emptyList())
     }
 
     companion object {
         private const val PREFS_FILE_NAME = "clros_sip_secure_session"
-        private const val KEY_USERNAME = "sip_username"
-        private const val KEY_PASSWORD = "sip_password"
-        private const val KEY_TRANSPORT = "sip_transport"
+        private const val KEY_CALLING_MODE = "pref_calling_mode_v1"
+        private const val KEY_SIP_SWIPE_HINT_SHOWN = "pref_sip_swipe_hint_shown"
+        private const val KEY_ACCOUNTS_JSON = "sip_accounts_udp_v2"
         private const val KEY_REMEMBER_ME = "sip_remember_me"
         private const val KEY_IS_LOGGED_IN = "sip_is_logged_in"
+        private const val KEY_AUTO_RECORD = "pref_auto_record_calls"
+        private const val KEY_OVERLAY_PROMPT_SHOWN = "pref_overlay_prompt_shown"
+
+        private const val LEGACY_KEY_USERNAME = "sip_username"
+        private const val LEGACY_KEY_PASSWORD = "sip_password"
+        private const val LEGACY_KEY_TRANSPORT = "sip_transport"
     }
 }

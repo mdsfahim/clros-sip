@@ -17,7 +17,8 @@ data class CallLogEntity(
     val direction: String = CallDirection.OUTGOING.name,
     val durationSeconds: Int = 0,
     val statusLabel: String = "Outgoing",
-    val timestampMillis: Long = System.currentTimeMillis()
+    val timestampMillis: Long = System.currentTimeMillis(),
+    val accountSlot: Int = 1
 ) {
     val callDirection: CallDirection
         get() = CallDirection.entries.firstOrNull { it.name == direction }
@@ -32,3 +33,24 @@ data class LocalContactEntity(
     val isFavorite: Boolean = false,
     val createdAtMillis: Long = System.currentTimeMillis()
 )
+
+@Entity(tableName = "call_recordings")
+data class CallRecordingEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0L,
+    val filePath: String,
+    val callerNumber: String,
+    val callerName: String? = null,
+    val accountSlot: Int = 1,
+    val accountLabel: String = "",
+    val direction: String = CallDirection.OUTGOING.name,
+    val durationSeconds: Int = 0,
+    val fileSizeBytes: Long = 0L,
+    val createdAtMillis: Long = System.currentTimeMillis()
+) {
+    val title: String
+        get() = callerName?.takeIf { it.isNotBlank() } ?: callerNumber.ifBlank { "Unknown" }
+
+    val callDirection: CallDirection
+        get() = CallDirection.entries.firstOrNull { it.name == direction }
+            ?: CallDirection.OUTGOING
+}

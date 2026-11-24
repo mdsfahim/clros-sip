@@ -1,0 +1,257 @@
+package com.example.telecom
+
+import android.Manifest
+import android.annotation.SuppressLint
+import android.app.role.RoleManager
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.net.Uri
+import android.os.Bundle
+import android.provider.CallLog
+import android.telecom.PhoneAccountHandle
+import android.telecom.TelecomManager
+import android.telephony.SubscriptionManager
+import androidx.core.content.ContextCompat
+import com.example.data.local.CallDirection
+import com.example.data.local.CallLogEntity
+
+data class TelecomSimInfo(
+    val slotIndex: Int,
+    val subscriptionId: Int,
+    val displayName: String,
+    val carrierName: String,
+    val phoneAccountHandle: PhoneAccountHandle? = null
+)
+
+object TelecomHelper {
+
+    fun isDefaultDialer(context: Context): Boolean {
+        val roleManager = context.getSystemService(RoleManager::class.java)
+        if (roleManager != null && roleManager.isRoleAvailable(RoleManager.ROLE_DIALER)) {
+            if (roleManager.isRoleHeld(RoleManager.ROLE_DIALER)) return true
+        }
+        val telecomManager = context.getSystemService(TelecomManager::class.java)
+        return telecomManager?.defaultDialerPackage == context.packageName
+    }
+
+    fun createDefaultDialerIntent(context: Context): Intent? {
+        val roleManager = context.getSystemService(RoleManager::class.java)
+        if (roleManager != null && roleManager.isRoleAvailable(RoleManager.ROLE_DIALER)) {
+            return roleManager.createRequestRoleIntent(RoleManager.ROLE_DIALER)
+        }
+        @Suppress("DEPRECATION")
+        return Intent(TelecomManager.ACTION_CHANGE_DEFAULT_DIALER).apply {
+            putExtra(TelecomManager.EXTRA_CHANGE_DEFAULT_DIALER_PACKAGE_NAME, context.packageName)
+        }
+    }
+
+    @SuppressLint("MissingPermission")
+    fun getActiveSims(context: Context): List<TelecomSimInfo> {
+        val hasPhoneState = ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.READ_PHONE_STATE
+        ) == PackageManager.PERMISSION_GRANTED
+
+        if (!hasPhoneState) {
+            return listOf(
+                TelecomSimInfo(
+                    slotIndex = 1,
+                    subscriptionId = -1,
+                    displayName = "SIM 1",
+                    carrierName = "SIM 1"
+                )
+            )
+        }
+
+        val telecomManager = context.getSystemService(TelecomManager::class.java)
+        val phoneAccounts: List<PhoneAccountHandle> = runCatching {
+            telecomManager?.callCapablePhoneAccounts.orEmpty()
+        }.getOrDefault(emptyList())
+
+        val subscriptionManager = context.getSystemService(SubscriptionManager::class.java)
+        val subs = runCatching {
+            subscriptionManager?.activeSubscriptionInfoList.orEmpty()
+        }.getOrDefault(emptyList())
+
+        if (subs.isNotEmpty()) {
+            return subs
+                .sortedBy { it.simSlotIndex }
+                .take(2)
+                .mapIndexed { idx, sub ->
+                    val slot = (sub.simSlotIndex + 1).coerceAtLeast(idx + 1)
+                    val carrier = sub.carrierName?.toString()?.trim().orEmpty()
+                    val display = sub.displayName?.toString()?.trim().orEmpty()
+                        .ifBlank { carrier }
+                        .ifBlank { "SIM $slot" }
+                    val matchedHandle = phoneAccounts.firstOrNull { handle ->
+                        handle.id.contains(sub.subscriptionId.toString()) ||
+                            (!sub.iccId.isNullOrBlank() && handle.id.contains(sub.iccId))
+                    } ?: phoneAccounts.getOrNull(idx)
+
+                    TelecomSimInfo(
+                        slotIndex = slot,
+                        subscriptionId = sub.subscriptionId,
+                        displayName = display.take(14),
+                        carrierName = carrier.ifBlank { display },
+                        phoneAccountHandle = matchedHandle
+                    )
+                }
+        }
+
+        if (phoneAccounts.isNotEmpty()) {
+            return phoneAccounts.take(2).mapIndexed { idx, handle ->
+                val label = runCatching {
+                    telecomManager?.getPhoneAccount(handle)?.label?.toString()?.trim()
+                }.getOrNull().orEmpty().ifBlank { "SIM ${idx + 1}" }
+                TelecomSimInfo(
+                    slotIndex = idx + 1,
+                    subscriptionId = idx + 1,
+                    displayName = label.take(14),
+                    carrierName = label,
+                    phoneAccountHandle = handle
+                )
+            }
+        }
+
+        return listOf(
+            TelecomSimInfo(
+                slotIndex = 1,
+                subscriptionId = -1,
+                displayName = "SIM 1",
+                carrierName = "SIM 1"
+            )
+        )
+    }
+
+    @SuppressLint("MissingPermission")
+    fun placeSimCall(
+        context: Context,
+        number: String,
+        simInfo: TelecomSimInfo? = null
+    ): Boolean {
+        val cleaned = number.trim()
+        if (cleaned.isEmpty()) return false
+
+        val hasCallPhone = ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.CALL_PHONE
+        ) == PackageManager.PERMISSION_GRANTED
+
+        val uri = Uri.fromParts("tel", cleaned, null)
+
+        if (hasCallPhone) {
+            val telecomManager = context.getSystemService(TelecomManager::class.java)
+            if (telecomManager != null) {
+                val extras = Bundle().apply {
+                    simInfo?.phoneAccountHandle?.let { handle ->
+                        putParcelable(TelecomManager.EXTRA_PHONE_ACCOUNT_HANDLE, handle)
+                    }
+                }
+                val placed = runCatching {
+                    telecomManager.placeCall(uri, extras)
+                    true
+                }.getOrDefault(false)
+                if (placed) return true
+            }
+            return runCatching {
+                val intent = Intent(Intent.ACTION_CALL, uri).apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    simInfo?.phoneAccountHandle?.let { handle ->
+                        putExtra(TelecomManager.EXTRA_PHONE_ACCOUNT_HANDLE, handle)
+                    }
+                }
+                context.startActivity(intent)
+                true
+            }.getOrDefault(false)
+        }
+
+        return runCatching {
+            val intent = Intent(Intent.ACTION_DIAL, uri).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            context.startActivity(intent)
+            true
+        }.getOrDefault(false)
+    }
+
+    fun readDeviceCallLogs(context: Context, limit: Int = 120): List<CallLogEntity> {
+        val hasPermission = ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.READ_CALL_LOG
+        ) == PackageManager.PERMISSION_GRANTED
+        if (!hasPermission) return emptyList()
+
+        val result = mutableListOf<CallLogEntity>()
+        val projection = arrayOf(
+            CallLog.Calls._ID,
+            CallLog.Calls.NUMBER,
+            CallLog.Calls.CACHED_NAME,
+            CallLog.Calls.TYPE,
+            CallLog.Calls.DATE,
+            CallLog.Calls.DURATION,
+            CallLog.Calls.PHONE_ACCOUNT_ID
+        )
+
+        runCatching {
+            context.contentResolver.query(
+                CallLog.Calls.CONTENT_URI,
+                projection,
+                null,
+                null,
+                "${CallLog.Calls.DATE} DESC"
+            )?.use { cursor ->
+                val idIdx = cursor.getColumnIndex(CallLog.Calls._ID)
+                val numIdx = cursor.getColumnIndex(CallLog.Calls.NUMBER)
+                val nameIdx = cursor.getColumnIndex(CallLog.Calls.CACHED_NAME)
+                val typeIdx = cursor.getColumnIndex(CallLog.Calls.TYPE)
+                val dateIdx = cursor.getColumnIndex(CallLog.Calls.DATE)
+                val durIdx = cursor.getColumnIndex(CallLog.Calls.DURATION)
+                val accIdx = cursor.getColumnIndex(CallLog.Calls.PHONE_ACCOUNT_ID)
+
+                var count = 0
+                while (cursor.moveToNext() && count < limit) {
+                    val sysId = if (idIdx >= 0) cursor.getLong(idIdx) else (count + 1L)
+                    val number = if (numIdx >= 0) cursor.getString(numIdx)?.trim().orEmpty() else ""
+                    if (number.isBlank()) continue
+                    val cachedName = if (nameIdx >= 0) cursor.getString(nameIdx)?.trim()?.takeIf { it.isNotBlank() } else null
+                    val callType = if (typeIdx >= 0) cursor.getInt(typeIdx) else CallLog.Calls.OUTGOING_TYPE
+                    val dateMs = if (dateIdx >= 0) cursor.getLong(dateIdx) else System.currentTimeMillis()
+                    val durationSec = if (durIdx >= 0) cursor.getInt(durIdx).coerceAtLeast(0) else 0
+                    val phoneAccId = if (accIdx >= 0) cursor.getString(accIdx).orEmpty() else ""
+
+                    val direction = when (callType) {
+                        CallLog.Calls.INCOMING_TYPE -> CallDirection.INCOMING
+                        CallLog.Calls.MISSED_TYPE, CallLog.Calls.REJECTED_TYPE, CallLog.Calls.BLOCKED_TYPE -> CallDirection.MISSED
+                        else -> CallDirection.OUTGOING
+                    }
+
+                    val formattedDur = "%02d:%02d".format(durationSec / 60, durationSec % 60)
+                    val statusLabel = when (direction) {
+                        CallDirection.MISSED -> "Missed (SIM)"
+                        CallDirection.INCOMING -> "Incoming • SIM ($formattedDur)"
+                        CallDirection.OUTGOING -> if (durationSec > 0) "Outgoing • SIM ($formattedDur)" else "Outgoing • SIM"
+                    }
+
+                    val slot = if (phoneAccId.endsWith("2") || phoneAccId.contains("sim2", ignoreCase = true)) 2 else 1
+
+                    // Negative IDs distinguish system SIM call logs from Room SIP call logs
+                    result.add(
+                        CallLogEntity(
+                            id = -1_000_000L - sysId,
+                            number = number,
+                            displayName = cachedName,
+                            direction = direction.name,
+                            durationSeconds = durationSec,
+                            statusLabel = statusLabel,
+                            timestampMillis = dateMs,
+                            accountSlot = slot
+                        )
+                    )
+                    count++
+                }
+            }
+        }
+        return result
+    }
+}

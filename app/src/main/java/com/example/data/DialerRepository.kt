@@ -8,25 +8,36 @@ import androidx.core.content.ContextCompat
 import com.example.data.local.AppDatabase
 import com.example.data.local.CallDirection
 import com.example.data.local.CallLogEntity
+import com.example.data.local.CallRecordingEntity
 import com.example.data.local.LocalContactEntity
+import com.example.telecom.TelecomHelper
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.withContext
+import java.io.File
+
+data class ContactPhoneEntry(
+    val number: String,
+    val label: String = "Mobile"
+)
 
 data class ContactItem(
     val id: String,
     val localId: Long? = null,
     val name: String,
     val phoneNumber: String,
+    val phoneNumbers: List<ContactPhoneEntry> = listOf(ContactPhoneEntry(phoneNumber)),
+    val photoUri: String? = null,
     val isFavorite: Boolean = false,
     val isDeviceContact: Boolean = false
 )
 
 /**
- * Coordinates Room-persisted call logs and local contacts alongside Android device contacts
- * (`ContactsContract`) whenever `READ_CONTACTS` permission is granted.
+ * Coordinates Room-persisted SIP call logs, call recordings, and local contacts alongside Android
+ * device contacts (`ContactsContract`) and system SIM call logs (`CallLog.Calls`) when operating
+ * in Default Dialer + SIP mode.
  */
 class DialerRepository(context: Context) {
 
@@ -34,10 +45,10 @@ class DialerRepository(context: Context) {
     private val database = AppDatabase.getInstance(appContext)
     private val callLogDao = database.callLogDao()
     private val localContactDao = database.localContactDao()
+    private val callRecordingDao = database.callRecordingDao()
 
     private val deviceContactsFlow = MutableStateFlow<List<ContactItem>>(emptyList())
-
-    val callLogs: Flow<List<CallLogEntity>> = callLogDao.observeAllCallLogs()
+    private val deviceCallLogsFlow = MutableStateFlow<List<CallLogEntity>>(emptyList())
 
     val contacts: Flow<List<ContactItem>> = combine(
         localContactDao.observeAllContacts(),
@@ -49,20 +60,47 @@ class DialerRepository(context: Context) {
                 localId = entity.id,
                 name = entity.name,
                 phoneNumber = entity.phoneNumber,
+                phoneNumbers = listOf(ContactPhoneEntry(entity.phoneNumber, "SIP")),
+                photoUri = null,
                 isFavorite = entity.isFavorite,
                 isDeviceContact = false
             )
         }
         val existingNumbers = localMapped.map { normalizeDigits(it.phoneNumber) }.toHashSet()
         val dedupedDevice = deviceList.filter { item ->
-            val key = normalizeDigits(item.phoneNumber)
-            key.isNotEmpty() && !existingNumbers.contains(key)
+            item.phoneNumbers.any { entry ->
+                val key = normalizeDigits(entry.number)
+                key.isNotEmpty() && !existingNumbers.contains(key)
+            }
         }
         (localMapped + dedupedDevice).sortedBy { it.name.lowercase() }
     }
 
-    fun observeLogsForNumber(number: String): Flow<List<CallLogEntity>> {
-        return callLogDao.observeLogsForNumber(number)
+    val callLogs: Flow<List<CallLogEntity>> = combine(
+        callLogDao.observeAllCallLogs(),
+        deviceCallLogsFlow,
+        contacts
+    ) { sipLogs, simLogs, allContacts ->
+        (sipLogs + simLogs)
+            .sortedByDescending { it.timestampMillis }
+            .map { log ->
+                val matchedContact = allContacts.firstOrNull { item ->
+                    item.phoneNumbers.any { entry -> numbersMatch(entry.number, log.number) }
+                }
+                if (matchedContact != null && matchedContact.name.isNotBlank()) {
+                    log.copy(displayName = matchedContact.name)
+                } else {
+                    log
+                }
+            }
+    }
+
+    suspend fun refreshDeviceCallLogs(includeSystemSimLogs: Boolean) = withContext(Dispatchers.IO) {
+        if (!includeSystemSimLogs) {
+            deviceCallLogsFlow.value = emptyList()
+            return@withContext
+        }
+        deviceCallLogsFlow.value = TelecomHelper.readDeviceCallLogs(appContext)
     }
 
     suspend fun refreshDeviceContacts(): Boolean = withContext(Dispatchers.IO) {
@@ -76,12 +114,23 @@ class DialerRepository(context: Context) {
             return@withContext false
         }
 
-        val results = mutableListOf<ContactItem>()
-        val seen = HashSet<String>()
+        data class ContactAccumulator(
+            val contactId: String,
+            val name: String,
+            var photoUri: String?,
+            var isFavorite: Boolean,
+            val numbers: MutableList<ContactPhoneEntry> = mutableListOf(),
+            val seenDigits: MutableSet<String> = HashSet()
+        )
+
+        val groupedByContact = LinkedHashMap<String, ContactAccumulator>()
         val projection = arrayOf(
-            ContactsContract.CommonDataKinds.Phone._ID,
+            ContactsContract.CommonDataKinds.Phone.CONTACT_ID,
             ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME_PRIMARY,
             ContactsContract.CommonDataKinds.Phone.NUMBER,
+            ContactsContract.CommonDataKinds.Phone.TYPE,
+            ContactsContract.CommonDataKinds.Phone.LABEL,
+            ContactsContract.CommonDataKinds.Phone.PHOTO_URI,
             ContactsContract.CommonDataKinds.Phone.STARRED
         )
 
@@ -93,36 +142,65 @@ class DialerRepository(context: Context) {
                 null,
                 "${ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME_PRIMARY} ASC"
             )?.use { cursor ->
-                val idIdx = cursor.getColumnIndex(ContactsContract.CommonDataKinds.Phone._ID)
+                val contactIdIdx = cursor.getColumnIndex(ContactsContract.CommonDataKinds.Phone.CONTACT_ID)
                 val nameIdx = cursor.getColumnIndex(ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME_PRIMARY)
                 val numIdx = cursor.getColumnIndex(ContactsContract.CommonDataKinds.Phone.NUMBER)
+                val typeIdx = cursor.getColumnIndex(ContactsContract.CommonDataKinds.Phone.TYPE)
+                val labelIdx = cursor.getColumnIndex(ContactsContract.CommonDataKinds.Phone.LABEL)
+                val photoIdx = cursor.getColumnIndex(ContactsContract.CommonDataKinds.Phone.PHOTO_URI)
                 val starIdx = cursor.getColumnIndex(ContactsContract.CommonDataKinds.Phone.STARRED)
 
                 while (cursor.moveToNext()) {
-                    val id = if (idIdx >= 0) cursor.getString(idIdx) else continue
+                    val contactId = if (contactIdIdx >= 0) cursor.getString(contactIdIdx) else continue
                     val name = if (nameIdx >= 0) cursor.getString(nameIdx)?.trim().orEmpty() else ""
                     val number = if (numIdx >= 0) cursor.getString(numIdx)?.trim().orEmpty() else ""
+                    val phoneType = if (typeIdx >= 0) cursor.getInt(typeIdx) else ContactsContract.CommonDataKinds.Phone.TYPE_MOBILE
+                    val customLabel = if (labelIdx >= 0) cursor.getString(labelIdx) else null
+                    val photoUri = if (photoIdx >= 0) cursor.getString(photoIdx)?.takeIf { it.isNotBlank() } else null
                     val starred = if (starIdx >= 0) cursor.getInt(starIdx) == 1 else false
 
                     if (name.isBlank() || number.isBlank()) continue
-                    val dedupeKey = "${name.lowercase()}_${normalizeDigits(number)}"
-                    if (seen.add(dedupeKey)) {
-                        results.add(
-                            ContactItem(
-                                id = "device_$id",
-                                localId = null,
-                                name = name,
-                                phoneNumber = number,
-                                isFavorite = starred,
-                                isDeviceContact = true
-                            )
+                    val normalized = normalizeDigits(number)
+                    if (normalized.isEmpty()) continue
+
+                    val typeLabel = ContactsContract.CommonDataKinds.Phone
+                        .getTypeLabel(appContext.resources, phoneType, customLabel)
+                        .toString()
+                        .ifBlank { "Mobile" }
+
+                    val acc = groupedByContact.getOrPut(contactId) {
+                        ContactAccumulator(
+                            contactId = contactId,
+                            name = name,
+                            photoUri = photoUri,
+                            isFavorite = starred
                         )
+                    }
+                    if (acc.photoUri.isNullOrBlank() && !photoUri.isNullOrBlank()) {
+                        acc.photoUri = photoUri
+                    }
+                    if (starred) acc.isFavorite = true
+                    if (acc.seenDigits.add(normalized)) {
+                        acc.numbers.add(ContactPhoneEntry(number = number, label = typeLabel))
                     }
                 }
             }
         }
 
-        deviceContactsFlow.value = results
+        deviceContactsFlow.value = groupedByContact.values
+            .filter { it.numbers.isNotEmpty() }
+            .map { acc ->
+                ContactItem(
+                    id = "device_${acc.contactId}",
+                    localId = null,
+                    name = acc.name,
+                    phoneNumber = acc.numbers.first().number,
+                    phoneNumbers = acc.numbers.toList(),
+                    photoUri = acc.photoUri,
+                    isFavorite = acc.isFavorite,
+                    isDeviceContact = true
+                )
+            }
         true
     }
 
@@ -131,7 +209,8 @@ class DialerRepository(context: Context) {
         displayName: String?,
         direction: CallDirection,
         durationSeconds: Int,
-        statusLabel: String
+        statusLabel: String,
+        accountSlot: Int = 1
     ) {
         callLogDao.insertCallLog(
             CallLogEntity(
@@ -140,20 +219,61 @@ class DialerRepository(context: Context) {
                 direction = direction.name,
                 durationSeconds = durationSeconds,
                 statusLabel = statusLabel,
-                timestampMillis = System.currentTimeMillis()
+                timestampMillis = System.currentTimeMillis(),
+                accountSlot = accountSlot.coerceIn(1, 3)
             )
         )
     }
 
     suspend fun deleteCallLogs(ids: List<Long>) {
-        if (ids.isNotEmpty()) {
-            callLogDao.deleteByIds(ids)
+        val localIds = ids.filter { it > 0L }
+        if (localIds.isNotEmpty()) {
+            callLogDao.deleteByIds(localIds)
+        }
+        val sysIds = ids.filter { it < 0L }.toSet()
+        if (sysIds.isNotEmpty()) {
+            deviceCallLogsFlow.value = deviceCallLogsFlow.value.filterNot { it.id in sysIds }
         }
     }
 
     suspend fun clearAllCallLogs() {
         callLogDao.clearAll()
     }
+
+    suspend fun saveRecording(
+        filePath: String,
+        callerNumber: String,
+        callerName: String?,
+        accountSlot: Int,
+        accountLabel: String,
+        direction: CallDirection,
+        durationSeconds: Int,
+        fileSizeBytes: Long
+    ) {
+        callRecordingDao.insertRecording(
+            CallRecordingEntity(
+                filePath = filePath,
+                callerNumber = callerNumber,
+                callerName = callerName,
+                accountSlot = accountSlot.coerceIn(1, 3),
+                accountLabel = accountLabel,
+                direction = direction.name,
+                durationSeconds = durationSeconds,
+                fileSizeBytes = fileSizeBytes,
+                createdAtMillis = System.currentTimeMillis()
+            )
+        )
+    }
+
+    suspend fun deleteRecording(recording: CallRecordingEntity) = withContext(Dispatchers.IO) {
+        runCatching {
+            val file = File(recording.filePath)
+            if (file.exists()) file.delete()
+        }
+        callRecordingDao.deleteById(recording.id)
+    }
+
+    val recordings: Flow<List<CallRecordingEntity>> = callRecordingDao.observeAllRecordings()
 
     suspend fun addLocalContact(name: String, phoneNumber: String) {
         val cleanName = name.trim()
@@ -168,6 +288,14 @@ class DialerRepository(context: Context) {
         callLogDao.updateDisplayNameForNumber(cleanPhone, cleanName)
     }
 
+    suspend fun updateLocalContact(localId: Long, name: String, phoneNumber: String) {
+        val cleanName = name.trim()
+        val cleanPhone = phoneNumber.trim()
+        if (cleanName.isEmpty() || cleanPhone.isEmpty()) return
+        localContactDao.updateContact(localId, cleanName, cleanPhone)
+        callLogDao.updateDisplayNameForNumber(cleanPhone, cleanName)
+    }
+
     suspend fun toggleLocalFavorite(localId: Long, newFavorite: Boolean) {
         localContactDao.setFavorite(localId, newFavorite)
     }
@@ -179,6 +307,19 @@ class DialerRepository(context: Context) {
     companion object {
         fun normalizeDigits(input: String): String {
             return input.filter { it.isDigit() }
+        }
+
+        fun numbersMatch(a: String, b: String): Boolean {
+            val da = normalizeDigits(a)
+            val db = normalizeDigits(b)
+            if (da.isEmpty() || db.isEmpty()) return false
+            if (da == db) return true
+            if (da.length >= 7 && db.length >= 7) {
+                val tailA = da.takeLast(10)
+                val tailB = db.takeLast(10)
+                if (tailA == tailB) return true
+            }
+            return false
         }
     }
 }

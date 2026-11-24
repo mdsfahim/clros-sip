@@ -1,0 +1,283 @@
+name: Release Android APK
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      version_tag:
+        description: "Release tag (leave blank to use app versionName, e.g. v1.0.5)"
+        required: false
+        default: ""
+        type: string
+      prerelease:
+        description: "Mark this GitHub Release as a pre-release"
+        required: false
+        default: false
+        type: boolean
+      release_highlights:
+        description: "Optional custom release highlights (overrides CHANGELOG.md section)"
+        required: false
+        default: ""
+        type: string
+
+permissions:
+  contents: write
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  release-apk:
+    name: Build & Publish Release APK
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository with full history
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Resolve release version and tag
+        id: version
+        env:
+          INPUT_TAG: ${{ inputs.version_tag }}
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          GRADLE_VERSION="$(sed -nE 's/^[[:space:]]*versionName[[:space:]]*=[[:space:]]*"([^"]+)".*/\1/p' app/build.gradle.kts | head -n 1)"
+          if [ -z "$GRADLE_VERSION" ]; then
+            echo "::error::Could not determine versionName from app/build.gradle.kts"
+            exit 1
+          fi
+
+          if [ "$REF_TYPE" = "tag" ]; then
+            TAG="$REF_NAME"
+          elif [ -n "$INPUT_TAG" ]; then
+            case "$INPUT_TAG" in
+              v*) TAG="$INPUT_TAG" ;;
+              *)  TAG="v$INPUT_TAG" ;;
+            esac
+          else
+            TAG="v${GRADLE_VERSION}"
+          fi
+
+          VERSION="${TAG#v}"
+          echo "release_tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "app_version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "gradle_version=$GRADLE_VERSION" >> "$GITHUB_OUTPUT"
+          echo "Resolved release tag: $TAG (APK versionName in Gradle: $GRADLE_VERSION)"
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Set up Gradle 9.3.1
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "9.3.1"
+
+      - name: Accept Android SDK licenses
+        run: |
+          if [ -n "${ANDROID_HOME:-}" ] && [ -x "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" ]; then
+            yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null 2>&1 || true
+          fi
+
+      - name: Prepare release signing keystore
+        id: signing
+        env:
+          RELEASE_KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
+          SECRET_STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
+          SECRET_KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          KEYSTORE_FILE="${GITHUB_WORKSPACE}/my-upload-key.jks"
+
+          if [ -n "$RELEASE_KEYSTORE_BASE64" ] && [ -n "$SECRET_STORE_PASSWORD" ] && [ -n "$SECRET_KEY_PASSWORD" ]; then
+            printf '%s' "$RELEASE_KEYSTORE_BASE64" | base64 --decode > "$KEYSTORE_FILE"
+            echo "KEYSTORE_PATH=$KEYSTORE_FILE" >> "$GITHUB_ENV"
+            echo "STORE_PASSWORD=$SECRET_STORE_PASSWORD" >> "$GITHUB_ENV"
+            echo "KEY_PASSWORD=$SECRET_KEY_PASSWORD" >> "$GITHUB_ENV"
+            echo "signing_mode=production" >> "$GITHUB_OUTPUT"
+            echo "Configured production release keystore from repository secrets."
+          else
+            echo "::warning::RELEASE_KEYSTORE_BASE64 / STORE_PASSWORD / KEY_PASSWORD secrets are not configured. Generating a temporary upload keystore so the Release APK can still be built and installed. Configure those 3 secrets in GitHub Settings -> Secrets and variables -> Actions for consistent signing across updates."
+            FALLBACK_PASS="clrossip-ci-ephemeral-key"
+            echo "::add-mask::$FALLBACK_PASS"
+            rm -f "$KEYSTORE_FILE"
+            keytool -genkeypair -v \
+              -keystore "$KEYSTORE_FILE" \
+              -storepass "$FALLBACK_PASS" \
+              -alias upload \
+              -keypass "$FALLBACK_PASS" \
+              -keyalg RSA \
+              -keysize 2048 \
+              -validity 10000 \
+              -dname "CN=CLros Sip,O=CLros Sip,C=US"
+            echo "KEYSTORE_PATH=$KEYSTORE_FILE" >> "$GITHUB_ENV"
+            echo "STORE_PASSWORD=$FALLBACK_PASS" >> "$GITHUB_ENV"
+            echo "KEY_PASSWORD=$FALLBACK_PASS" >> "$GITHUB_ENV"
+            echo "signing_mode=fallback" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Build Release APK
+        run: gradle :app:assembleRelease --stacktrace
+
+      - name: Package versioned APK and SHA-256 checksum
+        id: package
+        env:
+          APP_VERSION: ${{ steps.version.outputs.app_version }}
+        run: |
+          mkdir -p release-assets
+          APK_SOURCE="$(find app/build/outputs/apk/release -maxdepth 2 -type f -name '*.apk' ! -name '*-unsigned.apk' | head -n 1)"
+          if [ -z "$APK_SOURCE" ]; then
+            APK_SOURCE="$(find app/build/outputs/apk/release -maxdepth 2 -type f -name '*.apk' | head -n 1)"
+          fi
+          if [ -z "$APK_SOURCE" ] || [ ! -f "$APK_SOURCE" ]; then
+            echo "::error::No release APK found under app/build/outputs/apk/release/"
+            exit 1
+          fi
+
+          APK_NAME="CLros-Sip-v${APP_VERSION}-release.apk"
+          cp "$APK_SOURCE" "release-assets/${APK_NAME}"
+
+          (
+            cd release-assets
+            sha256sum "${APK_NAME}" > "${APK_NAME}.sha256"
+          )
+
+          APK_SHA256="$(awk '{print $1}' "release-assets/${APK_NAME}.sha256")"
+          APK_SIZE_MB="$(awk -v bytes="$(stat -c%s "release-assets/${APK_NAME}")" 'BEGIN { printf "%.2f MB", bytes / 1048576 }')"
+
+          echo "apk_name=${APK_NAME}" >> "$GITHUB_OUTPUT"
+          echo "apk_path=release-assets/${APK_NAME}" >> "$GITHUB_OUTPUT"
+          echo "sha_path=release-assets/${APK_NAME}.sha256" >> "$GITHUB_OUTPUT"
+          echo "apk_sha256=${APK_SHA256}" >> "$GITHUB_OUTPUT"
+          echo "apk_size=${APK_SIZE_MB}" >> "$GITHUB_OUTPUT"
+
+      - name: Generate Release Notes (Highlights + Commit Changelog)
+        env:
+          RELEASE_TAG: ${{ steps.version.outputs.release_tag }}
+          APP_VERSION: ${{ steps.version.outputs.app_version }}
+          APK_NAME: ${{ steps.package.outputs.apk_name }}
+          APK_SHA256: ${{ steps.package.outputs.apk_sha256 }}
+          APK_SIZE: ${{ steps.package.outputs.apk_size }}
+          SIGNING_MODE: ${{ steps.signing.outputs.signing_mode }}
+          CUSTOM_HIGHLIGHTS: ${{ inputs.release_highlights }}
+          REPO_SLUG: ${{ github.repository }}
+        run: |
+          NOTES_FILE="release-assets/RELEASE_NOTES.md"
+
+          # Find the most recent previous v* tag (excluding current release tag)
+          PREV_TAG="$(git tag --list 'v*' --sort=-v:refname | grep -Fxv "$RELEASE_TAG" | head -n 1 || true)"
+
+          {
+            echo "## CLros Sip v${APP_VERSION}"
+            echo ""
+          } > "$NOTES_FILE"
+
+          # Section 1: Release Highlights (manual override or matching CHANGELOG.md section)
+          if [ -n "$CUSTOM_HIGHLIGHTS" ]; then
+            {
+              echo "### Highlights"
+              printf '%s\n' "$CUSTOM_HIGHLIGHTS"
+              echo ""
+            } >> "$NOTES_FILE"
+          elif [ -f "CHANGELOG.md" ]; then
+            SECTION="$(awk -v ver="$APP_VERSION" '
+              index($0, "## [" ver "]") == 1 { found=1; next }
+              found && index($0, "## [") == 1 { exit }
+              found { print }
+            ' CHANGELOG.md)"
+            if [ -n "$SECTION" ]; then
+              {
+                printf '%s\n' "$SECTION"
+                echo ""
+              } >> "$NOTES_FILE"
+            fi
+          fi
+
+          # Section 2: Automatic Commit Changelog
+          {
+            echo "### What's Changed"
+            if [ -n "$PREV_TAG" ]; then
+              COMMITS="$(git log "${PREV_TAG}..HEAD" --no-merges --pretty=format:'- %s (`%h`) — %an')"
+            else
+              COMMITS="$(git log -n 30 --no-merges --pretty=format:'- %s (`%h`) — %an')"
+            fi
+
+            if [ -n "$COMMITS" ]; then
+              printf '%s\n' "$COMMITS"
+            else
+              echo "- Maintenance and release packaging updates for v${APP_VERSION}."
+            fi
+            echo ""
+
+            if [ -n "$PREV_TAG" ]; then
+              echo "**Full Changelog**: https://github.com/${REPO_SLUG}/compare/${PREV_TAG}...${RELEASE_TAG}"
+              echo ""
+            fi
+
+            # Section 3: APK Metadata & Verification
+            echo "### APK Details & Verification"
+            echo "- **Version:** \`${APP_VERSION}\`"
+            echo "- **Package ID:** \`com.aistudio.msf.clrossip\`"
+            echo "- **Minimum Android:** Android 10 (API 29)"
+            echo "- **APK File:** \`${APK_NAME}\` (${APK_SIZE})"
+            echo "- **SHA-256:** \`${APK_SHA256}\`"
+
+            if [ "$SIGNING_MODE" != "production" ]; then
+              echo ""
+              echo "> **Note:** This APK was signed with an ephemeral CI key because repository signing secrets (\`RELEASE_KEYSTORE_BASE64\`, \`STORE_PASSWORD\`, \`KEY_PASSWORD\`) were not configured yet."
+            fi
+          } >> "$NOTES_FILE"
+
+      - name: Upload Release APK workflow artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: CLros-Sip-v${{ steps.version.outputs.app_version }}-release
+          path: |
+            ${{ steps.package.outputs.apk_path }}
+            ${{ steps.package.outputs.sha_path }}
+          retention-days: 30
+          if-no-files-found: error
+
+      - name: Publish or Update GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_TAG: ${{ steps.version.outputs.release_tag }}
+          APP_VERSION: ${{ steps.version.outputs.app_version }}
+          APK_PATH: ${{ steps.package.outputs.apk_path }}
+          SHA_PATH: ${{ steps.package.outputs.sha_path }}
+          IS_PRERELEASE: ${{ inputs.prerelease }}
+          TARGET_SHA: ${{ github.sha }}
+        run: |
+          RELEASE_TITLE="CLros Sip v${APP_VERSION}"
+          NOTES_FILE="release-assets/RELEASE_NOTES.md"
+
+          if gh release view "$RELEASE_TAG" > /dev/null 2>&1; then
+            echo "Release ${RELEASE_TAG} already exists — updating release notes and APK assets."
+            gh release edit "$RELEASE_TAG" \
+              --title "$RELEASE_TITLE" \
+              --notes-file "$NOTES_FILE"
+            gh release upload "$RELEASE_TAG" "$APK_PATH" "$SHA_PATH" --clobber
+          else
+            EXTRA_ARGS=()
+            if [ "$IS_PRERELEASE" = "true" ]; then
+              EXTRA_ARGS+=(--prerelease)
+            fi
+            gh release create "$RELEASE_TAG" \
+              "$APK_PATH" \
+              "$SHA_PATH" \
+              --target "$TARGET_SHA" \
+              --title "$RELEASE_TITLE" \
+              --notes-file "$NOTES_FILE" \
+              "${EXTRA_ARGS[@]}"
+          fi
+
+      - name: Clean up temporary keystore
+        if: always()
+        run: rm -f "${GITHUB_WORKSPACE}/my-upload-key.jks"

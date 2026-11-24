@@ -7,7 +7,7 @@ import androidx.lifecycle.ProcessLifecycleOwner
 import com.example.sip.SipManager
 
 /**
- * Application entry point wiring process-wide lifecycle observation so Bangla Call SIP
+ * Application entry point wiring process-wide lifecycle observation so CLros Sip
  * registration refreshes cleanly whenever the app resumes from background or device Doze.
  */
 class CLrosSipApplication : Application() {

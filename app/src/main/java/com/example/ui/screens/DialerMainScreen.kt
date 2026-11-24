@@ -28,8 +28,11 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -38,15 +41,20 @@ import androidx.compose.material.icons.automirrored.rounded.CallMissed
 import androidx.compose.material.icons.automirrored.rounded.CallReceived
 import androidx.compose.material.icons.automirrored.rounded.Logout
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Call
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Contacts
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Dialpad
+import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Info
+import androidx.compose.material.icons.rounded.ManageAccounts
 import androidx.compose.material.icons.rounded.MoreVert
-import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.NorthWest
+import androidx.compose.material.icons.rounded.PersonAdd
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -61,6 +69,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -69,25 +78,36 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
 import com.example.data.ContactItem
 import com.example.data.DialerRepository
+import com.example.data.T9ContactMatch
+import com.example.data.T9SearchEngine
 import com.example.data.local.CallDirection
 import com.example.data.local.CallLogEntity
+import com.example.sip.AppCallingMode
+import com.example.sip.MAX_SIP_ACCOUNTS
+import com.example.sip.SipAccountConfig
 import com.example.sip.SipAccountStatus
 import com.example.sip.SipConnectionState
+import com.example.telecom.TelecomSimInfo
+import com.example.ui.CallHistoryFilter
 import com.example.ui.DialerTab
 import com.example.ui.DialerUiState
 import com.example.ui.components.DialpadSheet
+import com.example.ui.components.T9DialpadSuggestionsContent
 import com.example.ui.theme.BrandMint
 import com.example.ui.theme.BrandMintOnSoft
 import com.example.ui.theme.BrandMintSoft
@@ -109,6 +129,7 @@ import com.example.ui.theme.SurfaceWhite
 import com.example.ui.theme.avatarColorForName
 import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
+import java.util.Calendar
 import java.util.Date
 import java.util.Locale
 
@@ -116,13 +137,16 @@ import java.util.Locale
 fun DialerMainScreen(
     uiState: DialerUiState,
     accountStatus: SipAccountStatus,
+    accounts: List<SipAccountConfig>,
+    activeSims: List<TelecomSimInfo>,
     callLogs: List<CallLogEntity>,
     contacts: List<ContactItem>,
     hasTopFloatingPill: Boolean,
     onSelectTab: (DialerTab) -> Unit,
+    onSelectCallHistoryFilter: (CallHistoryFilter) -> Unit,
     onToggleEditMode: () -> Unit,
     onToggleLogSelection: (Long) -> Unit,
-    onToggleSelectAllLogs: () -> Unit,
+    onToggleSelectAllLogs: (Set<Long>) -> Unit,
     onDeleteSelectedLogs: () -> Unit,
     onCallClick: (String, String?) -> Unit,
     onOpenCallDetails: (String) -> Unit,
@@ -130,32 +154,70 @@ fun DialerMainScreen(
     onSearchQueryChange: (String) -> Unit,
     onRequestSyncContacts: () -> Unit,
     onOpenAddContact: (String) -> Unit,
+    onEditContact: (ContactItem) -> Unit,
+    onDeleteContact: (ContactItem) -> Unit,
     onOpenDialpad: () -> Unit,
     onCloseDialpad: () -> Unit,
     onDialDigit: (Char) -> Unit,
     onDialBackspace: () -> Unit,
     onDialClear: () -> Unit,
-    onPlaceCallFromDialpad: () -> Unit,
-    onReRegisterSip: () -> Unit,
-    onOpenAccountInfo: () -> Unit,
-    onClearHistory: () -> Unit,
+    onFillDialpadNumber: (String) -> Unit,
+    onCallSimFromDialpad: (TelecomSimInfo?) -> Unit,
+    onCallFromDialpad: (Int) -> Unit,
+    onAddSipAccountFromDialpad: () -> Unit,
+    onDismissSipSwipeHint: () -> Unit,
+    onToggleSipOnline: () -> Unit,
+    onOpenCallingAccounts: () -> Unit,
+    onOpenSettings: () -> Unit,
     onLogout: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    var overflowMenuExpanded by remember { mutableStateOf(false) }
+    var accountPopupExpanded by remember { mutableStateOf(false) }
+    val pagerScope = rememberCoroutineScope()
+    val pagerState = rememberPagerState(
+        initialPage = if (uiState.activeTab == DialerTab.PHONE) 0 else 1,
+        pageCount = { 2 }
+    )
 
-    val matchedDialContact = remember(uiState.dialedNumber, contacts) {
-        val digits = DialerRepository.normalizeDigits(uiState.dialedNumber)
-        if (digits.length < 2) null
-        else contacts.firstOrNull {
-            DialerRepository.normalizeDigits(it.phoneNumber).contains(digits)
-        }?.let { "${it.name} (${it.phoneNumber})" }
+    // Sync ViewModel activeTab changes into the HorizontalPager
+    LaunchedEffect(uiState.activeTab) {
+        val targetPage = if (uiState.activeTab == DialerTab.PHONE) 0 else 1
+        if (pagerState.currentPage != targetPage) {
+            pagerState.animateScrollToPage(targetPage)
+        }
     }
 
-    val filteredCallLogs = remember(callLogs, uiState.dialedNumber) {
+    // Sync user horizontal swipes back into ViewModel activeTab (collapses dialpad on Contacts)
+    LaunchedEffect(pagerState.settledPage) {
+        val settledTab = if (pagerState.settledPage == 0) DialerTab.PHONE else DialerTab.CONTACTS
+        if (settledTab != uiState.activeTab) {
+            onSelectTab(settledTab)
+        }
+    }
+
+    val t9Matches = remember(uiState.dialedNumber, contacts) {
+        if (uiState.dialedNumber.isBlank()) emptyList()
+        else T9SearchEngine.search(uiState.dialedNumber, contacts)
+    }
+
+    val matchedDialContact = remember(t9Matches) {
+        t9Matches.firstOrNull()?.let { "${it.contact.name} (${it.matchedPhoneNumber})" }
+    }
+
+    val missedCount = remember(callLogs) {
+        callLogs.count { it.callDirection == CallDirection.MISSED }
+    }
+
+    val filteredCallLogs = remember(callLogs, uiState.dialedNumber, uiState.callHistoryFilter) {
+        val byFilter = when (uiState.callHistoryFilter) {
+            CallHistoryFilter.ALL -> callLogs
+            CallHistoryFilter.MISSED -> callLogs.filter { it.callDirection == CallDirection.MISSED }
+            CallHistoryFilter.INCOMING -> callLogs.filter { it.callDirection == CallDirection.INCOMING }
+            CallHistoryFilter.OUTGOING -> callLogs.filter { it.callDirection == CallDirection.OUTGOING }
+        }
         val query = DialerRepository.normalizeDigits(uiState.dialedNumber)
-        if (query.isEmpty()) callLogs
-        else callLogs.filter { log ->
+        if (query.isEmpty()) byFilter
+        else byFilter.filter { log ->
             DialerRepository.normalizeDigits(log.number).contains(query) ||
                 (log.displayName?.contains(uiState.dialedNumber, ignoreCase = true) == true)
         }
@@ -178,7 +240,7 @@ fun DialerMainScreen(
                     .fillMaxSize()
                     .padding(top = if (hasTopFloatingPill) 78.dp else 0.dp)
             ) {
-                // Top Header Bar: Left Edit | Right Live SIP Status Pill + Three-Dot (⋮) Menu
+                // Top Header Bar: Left Edit | Right Account Status Pill (3-option popup) + Settings Gear
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -212,91 +274,147 @@ fun DialerMainScreen(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
-                        SipStatusPill(
-                            state = accountStatus.state,
-                            onClick = { overflowMenuExpanded = true }
-                        )
-
-                        Box {
-                            IconButton(
-                                onClick = { overflowMenuExpanded = true },
+                        // Account Status Pill (or "Add SIP" quick action when in Default Dialer mode with 0 SIP accounts)
+                        if (accounts.isEmpty() && uiState.callingMode == AppCallingMode.DEFAULT_DIALER_PLUS_SIP) {
+                            Surface(
                                 modifier = Modifier
-                                    .size(48.dp)
-                                    .testTag("overflow_menu_button")
+                                    .clip(CircleShape)
+                                    .clickable(onClick = onOpenCallingAccounts)
+                                    .testTag("header_add_sip_pill"),
+                                shape = CircleShape,
+                                color = BrandMintSoft
                             ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.MoreVert,
-                                    contentDescription = "More options",
-                                    tint = InkPrimary
-                                )
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Add,
+                                        contentDescription = null,
+                                        tint = BrandMintOnSoft,
+                                        modifier = Modifier.size(15.dp)
+                                    )
+                                    Text(
+                                        text = stringResource(R.string.status_add_sip),
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = BrandMintOnSoft
+                                    )
+                                }
                             }
+                        } else {
+                            Box {
+                                SipStatusPill(
+                                    state = accountStatus.state,
+                                    onClick = { accountPopupExpanded = true }
+                                )
 
-                            DropdownMenu(
-                                expanded = overflowMenuExpanded,
-                                onDismissRequest = { overflowMenuExpanded = false },
-                                containerColor = SurfaceWhite,
-                                shape = RoundedCornerShape(20.dp)
-                            ) {
+                                DropdownMenu(
+                                    expanded = accountPopupExpanded,
+                                    onDismissRequest = { accountPopupExpanded = false },
+                                    containerColor = SurfaceWhite,
+                                    shape = RoundedCornerShape(22.dp)
+                                ) {
                                 // Account Summary Header
                                 Column(
                                     modifier = Modifier
-                                        .width(230.dp)
+                                        .width(248.dp)
                                         .padding(horizontal = 16.dp, vertical = 10.dp)
                                 ) {
                                     Text(
-                                        text = accountStatus.username.ifBlank { "Bangla Call" },
+                                        text = accountStatus.primaryHeaderTitle,
                                         style = MaterialTheme.typography.titleMedium,
                                         fontWeight = FontWeight.SemiBold,
-                                        color = InkPrimary
+                                        color = InkPrimary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
                                     )
+                                    Spacer(modifier = Modifier.height(2.dp))
                                     Text(
-                                        text = "${accountStatus.domain} • ${accountStatus.transport.label}",
+                                        text = "${accountStatus.domain} • UDP 5060",
                                         style = MaterialTheme.typography.bodySmall,
                                         color = InkSecondary
                                     )
                                 }
                                 HorizontalDivider(color = SurfaceDivider)
 
+                                // Option 1: Go offline / Go online
+                                val isCurrentlyOffline = accountStatus.isManuallyOffline ||
+                                    accountStatus.state == SipConnectionState.OFFLINE
                                 DropdownMenuItem(
-                                    text = { Text(stringResource(R.string.menu_re_register)) },
+                                    text = {
+                                        Text(
+                                            text = stringResource(
+                                                if (isCurrentlyOffline) R.string.popup_go_online
+                                                else R.string.popup_go_offline
+                                            ),
+                                            color = InkPrimary,
+                                            fontWeight = FontWeight.Medium
+                                        )
+                                    },
                                     leadingIcon = {
-                                        Icon(Icons.Rounded.Refresh, contentDescription = null, tint = BrandMintOnSoft)
+                                        Box(
+                                            modifier = Modifier
+                                                .size(10.dp)
+                                                .clip(CircleShape)
+                                                .background(
+                                                    if (isCurrentlyOffline) StatusGreen else StatusRed
+                                                )
+                                        )
                                     },
                                     onClick = {
-                                        overflowMenuExpanded = false
-                                        onReRegisterSip()
+                                        accountPopupExpanded = false
+                                        onToggleSipOnline()
                                     },
-                                    modifier = Modifier.testTag("menu_re_register")
+                                    modifier = Modifier.testTag("popup_toggle_online")
                                 )
 
+                                // Option 2: Account settings (X/3 pill)
                                 DropdownMenuItem(
-                                    text = { Text(stringResource(R.string.menu_account_info)) },
+                                    text = {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.SpaceBetween
+                                        ) {
+                                            Text(
+                                                text = stringResource(R.string.popup_account_settings),
+                                                color = InkPrimary,
+                                                fontWeight = FontWeight.Medium
+                                            )
+                                            Surface(
+                                                shape = CircleShape,
+                                                color = BrandMintSoft
+                                            ) {
+                                                Text(
+                                                    text = "${accounts.size}/$MAX_SIP_ACCOUNTS",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = BrandMintOnSoft,
+                                                    fontWeight = FontWeight.Bold,
+                                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                                                )
+                                            }
+                                        }
+                                    },
                                     leadingIcon = {
-                                        Icon(Icons.Rounded.Info, contentDescription = null, tint = InkPrimary)
+                                        Icon(
+                                            imageVector = Icons.Rounded.ManageAccounts,
+                                            contentDescription = null,
+                                            tint = InkPrimary,
+                                            modifier = Modifier.size(20.dp)
+                                        )
                                     },
                                     onClick = {
-                                        overflowMenuExpanded = false
-                                        onOpenAccountInfo()
+                                        accountPopupExpanded = false
+                                        onOpenCallingAccounts()
                                     },
-                                    modifier = Modifier.testTag("menu_account_info")
+                                    modifier = Modifier.testTag("popup_account_settings")
                                 )
-
-                                if (callLogs.isNotEmpty()) {
-                                    DropdownMenuItem(
-                                        text = { Text(stringResource(R.string.menu_clear_history)) },
-                                        leadingIcon = {
-                                            Icon(Icons.Rounded.DeleteOutline, contentDescription = null, tint = InkSecondary)
-                                        },
-                                        onClick = {
-                                            overflowMenuExpanded = false
-                                            onClearHistory()
-                                        },
-                                        modifier = Modifier.testTag("menu_clear_history")
-                                    )
-                                }
 
                                 HorizontalDivider(color = SurfaceDivider)
 
+                                // Option 3: Logout
                                 DropdownMenuItem(
                                     text = {
                                         Text(
@@ -307,23 +425,39 @@ fun DialerMainScreen(
                                     },
                                     leadingIcon = {
                                         Icon(
-                                            Icons.AutoMirrored.Rounded.Logout,
+                                            imageVector = Icons.AutoMirrored.Rounded.Logout,
                                             contentDescription = null,
-                                            tint = CallHangupRed
+                                            tint = CallHangupRed,
+                                            modifier = Modifier.size(20.dp)
                                         )
                                     },
                                     onClick = {
-                                        overflowMenuExpanded = false
+                                        accountPopupExpanded = false
                                         onLogout()
                                     },
                                     modifier = Modifier.testTag("menu_logout")
                                 )
                             }
+                            }
+                        }
+
+                        // Settings Gear Icon
+                        IconButton(
+                            onClick = onOpenSettings,
+                            modifier = Modifier
+                                .size(48.dp)
+                                .testTag("open_settings_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Settings,
+                                contentDescription = stringResource(R.string.settings_title),
+                                tint = InkPrimary
+                            )
                         }
                     }
                 }
 
-                // ColorOS Top Navigation Tabs: Phone | Contacts
+                // ColorOS Top Navigation Tabs: Recent Calls | Contacts (tap or swipe horizontally)
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -332,54 +466,93 @@ fun DialerMainScreen(
                 ) {
                     ColorOsTabButton(
                         title = stringResource(R.string.tab_phone),
-                        selected = uiState.activeTab == DialerTab.PHONE,
-                        onClick = { onSelectTab(DialerTab.PHONE) },
+                        selected = pagerState.currentPage == 0,
+                        onClick = {
+                            onSelectTab(DialerTab.PHONE)
+                            pagerScope.launch { pagerState.animateScrollToPage(0) }
+                        },
                         testTag = "tab_phone"
                     )
                     ColorOsTabButton(
                         title = stringResource(R.string.tab_contacts),
-                        selected = uiState.activeTab == DialerTab.CONTACTS,
-                        onClick = { onSelectTab(DialerTab.CONTACTS) },
+                        selected = pagerState.currentPage == 1,
+                        onClick = {
+                            onSelectTab(DialerTab.CONTACTS)
+                            pagerScope.launch { pagerState.animateScrollToPage(1) }
+                        },
                         testTag = "tab_contacts"
                     )
                 }
 
                 Spacer(modifier = Modifier.height(6.dp))
 
-                // Active Tab Body
-                when (uiState.activeTab) {
-                    DialerTab.PHONE -> {
-                        PhoneRecentsTabContent(
-                            logs = filteredCallLogs,
-                            dialFilterActive = uiState.dialedNumber.isNotEmpty(),
-                            isEditMode = uiState.isEditMode,
-                            selectedIds = uiState.selectedLogIds,
-                            isDialpadOpen = uiState.isDialpadOpen,
-                            onClearDialFilter = onDialClear,
-                            onToggleSelectAll = onToggleSelectAllLogs,
-                            onDeleteSelected = onDeleteSelectedLogs,
-                            onToggleSelectLog = onToggleLogSelection,
-                            onCallLogClick = onCallClick,
-                            onCallLogInfoClick = onOpenCallDetails
-                        )
-                    }
+                // Swipeable HorizontalPager: Page 0 = Recent Calls (Room), Page 1 = Contacts
+                HorizontalPager(
+                    state = pagerState,
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth()
+                        .testTag("main_sections_pager"),
+                    userScrollEnabled = !uiState.isEditMode
+                ) { page ->
+                    when (page) {
+                        0 -> {
+                            val showT9Suggestions = uiState.isDialpadOpen && uiState.dialedNumber.isNotEmpty()
+                            if (showT9Suggestions) {
+                                T9DialpadSuggestionsContent(
+                                    dialedNumber = uiState.dialedNumber,
+                                    matches = t9Matches,
+                                    matchingLogs = filteredCallLogs,
+                                    onClearDial = onDialClear,
+                                    onCallSuggestion = { number, name ->
+                                        onCallClick(number, name)
+                                    },
+                                    onFillNumber = onFillDialpadNumber,
+                                    onAddNewContact = onOpenAddContact
+                                )
+                            } else {
+                                PhoneRecentsTabContent(
+                                    logs = filteredCallLogs,
+                                    totalLogsCount = callLogs.size,
+                                    missedCount = missedCount,
+                                    activeFilter = uiState.callHistoryFilter,
+                                    dialFilterActive = uiState.dialedNumber.isNotEmpty(),
+                                    isEditMode = uiState.isEditMode,
+                                    selectedIds = uiState.selectedLogIds,
+                                    isDialpadOpen = uiState.isDialpadOpen,
+                                    onSelectFilter = onSelectCallHistoryFilter,
+                                    onClearDialFilter = onDialClear,
+                                    onToggleSelectAll = {
+                                        onToggleSelectAllLogs(filteredCallLogs.map { it.id }.toSet())
+                                    },
+                                    onDeleteSelected = onDeleteSelectedLogs,
+                                    onToggleSelectLog = onToggleLogSelection,
+                                    onCallLogClick = onCallClick,
+                                    onCallLogInfoClick = onOpenCallDetails
+                                )
+                            }
+                        }
 
-                    DialerTab.CONTACTS -> {
-                        ContactsTabContent(
-                            contacts = contacts,
-                            searchQuery = uiState.contactSearchQuery,
-                            hasContactsPermission = uiState.hasContactsPermission,
-                            onSearchChange = onSearchQueryChange,
-                            onRequestSyncContacts = onRequestSyncContacts,
-                            onContactClick = onOpenContactDetails
-                        )
+                        else -> {
+                            ContactsTabContent(
+                                contacts = contacts,
+                                searchQuery = uiState.contactSearchQuery,
+                                hasContactsPermission = uiState.hasContactsPermission,
+                                onSearchChange = onSearchQueryChange,
+                                onRequestSyncContacts = onRequestSyncContacts,
+                                onContactClick = onOpenContactDetails,
+                                onCallContactClick = onCallClick,
+                                onEditContact = onEditContact,
+                                onDeleteContact = onDeleteContact
+                            )
+                        }
                     }
                 }
             }
 
-            // Bottom-Right Mint-Green Floating Dialpad Button (#25D38A) on Phone Tab
+            // Bottom-Right Mint-Green Floating Dialpad Button (#25D38A) on Recent Calls Tab
             AnimatedVisibility(
-                visible = uiState.activeTab == DialerTab.PHONE && !uiState.isDialpadOpen && !uiState.isEditMode,
+                visible = pagerState.currentPage == 0 && !uiState.isDialpadOpen && !uiState.isEditMode,
                 enter = scaleIn() + fadeIn(),
                 exit = scaleOut() + fadeOut(),
                 modifier = Modifier
@@ -406,7 +579,7 @@ fun DialerMainScreen(
 
             // Bottom-Right White Circular '+' FAB on Contacts Tab
             AnimatedVisibility(
-                visible = uiState.activeTab == DialerTab.CONTACTS,
+                visible = pagerState.currentPage == 1,
                 enter = scaleIn() + fadeIn(),
                 exit = scaleOut() + fadeOut(),
                 modifier = Modifier
@@ -431,7 +604,7 @@ fun DialerMainScreen(
                 }
             }
 
-            // Slide-Up T9 Dialpad Sheet
+            // Slide-Up T9 Dialpad Sheet with Swipeable SIM + SIP Call Pill
             AnimatedVisibility(
                 visible = uiState.isDialpadOpen,
                 enter = slideInVertically(initialOffsetY = { it }) + fadeIn(),
@@ -439,12 +612,19 @@ fun DialerMainScreen(
                 modifier = Modifier.align(Alignment.BottomCenter)
             ) {
                 DialpadSheet(
+                    callingMode = uiState.callingMode,
                     dialedNumber = uiState.dialedNumber,
                     matchedContactLabel = matchedDialContact,
+                    activeSims = activeSims,
+                    accounts = accounts,
+                    showSipSwipeHint = uiState.showSipSwipeHint,
+                    onDismissSipSwipeHint = onDismissSipSwipeHint,
                     onDigitPress = onDialDigit,
                     onBackspace = onDialBackspace,
                     onClearAll = onDialClear,
-                    onCallClick = onPlaceCallFromDialpad,
+                    onCallWithSim = onCallSimFromDialpad,
+                    onCallWithAccount = onCallFromDialpad,
+                    onAddSipAccountClick = onAddSipAccountFromDialpad,
                     onCollapseClick = onCloseDialpad,
                     onSaveNumberClick = onOpenAddContact
                 )
@@ -530,10 +710,14 @@ private fun ColorOsTabButton(
 @Composable
 private fun PhoneRecentsTabContent(
     logs: List<CallLogEntity>,
+    totalLogsCount: Int,
+    missedCount: Int,
+    activeFilter: CallHistoryFilter,
     dialFilterActive: Boolean,
     isEditMode: Boolean,
     selectedIds: Set<Long>,
     isDialpadOpen: Boolean,
+    onSelectFilter: (CallHistoryFilter) -> Unit,
     onClearDialFilter: () -> Unit,
     onToggleSelectAll: () -> Unit,
     onDeleteSelected: () -> Unit,
@@ -542,8 +726,90 @@ private fun PhoneRecentsTabContent(
     onCallLogInfoClick: (String) -> Unit
 ) {
     val timeFormatter = remember { SimpleDateFormat("h:mm a", Locale.getDefault()) }
+    val dateHeaderFormatter = remember { SimpleDateFormat("MMM dd, yyyy", Locale.getDefault()) }
+
+    val groupedByDate = remember(logs) {
+        val todayStart = Calendar.getInstance().apply {
+            set(Calendar.HOUR_OF_DAY, 0)
+            set(Calendar.MINUTE, 0)
+            set(Calendar.SECOND, 0)
+            set(Calendar.MILLISECOND, 0)
+        }.timeInMillis
+        val yesterdayStart = todayStart - 86_400_000L
+
+        val map = LinkedHashMap<String, MutableList<CallLogEntity>>()
+        logs.forEach { log ->
+            val label = when {
+                log.timestampMillis >= todayStart -> "Today"
+                log.timestampMillis >= yesterdayStart -> "Yesterday"
+                else -> dateHeaderFormatter.format(Date(log.timestampMillis))
+            }
+            map.getOrPut(label) { mutableListOf() }.add(log)
+        }
+        map
+    }
 
     Column(modifier = Modifier.fillMaxSize()) {
+        // Call History Filter Tabs: All | Missed | Incoming | Outgoing (always visible)
+        LazyRow(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(vertical = 6.dp),
+            contentPadding = PaddingValues(horizontal = 18.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            items(CallHistoryFilter.entries) { filter ->
+                val selected = filter == activeFilter
+                val label = when (filter) {
+                    CallHistoryFilter.ALL -> stringResource(R.string.filter_all)
+                    CallHistoryFilter.MISSED -> if (missedCount > 0) {
+                        "${stringResource(R.string.filter_missed)} ($missedCount)"
+                    } else {
+                        stringResource(R.string.filter_missed)
+                    }
+                    CallHistoryFilter.INCOMING -> stringResource(R.string.filter_incoming)
+                    CallHistoryFilter.OUTGOING -> stringResource(R.string.filter_outgoing)
+                }
+                Surface(
+                    modifier = Modifier
+                        .height(36.dp)
+                        .clip(CircleShape)
+                        .clickable { onSelectFilter(filter) }
+                        .testTag("history_filter_${filter.name.lowercase()}"),
+                    shape = CircleShape,
+                    color = when {
+                        selected && filter == CallHistoryFilter.MISSED -> StatusRedBg
+                        selected -> BrandMintSoft
+                        else -> SurfaceMuted
+                    },
+                    border = BorderStroke(
+                        width = if (selected) 1.2.dp else 1.dp,
+                        color = when {
+                            selected && filter == CallHistoryFilter.MISSED -> CallHangupRed.copy(alpha = 0.5f)
+                            selected -> BrandMint
+                            else -> Color.Transparent
+                        }
+                    )
+                ) {
+                    Box(
+                        modifier = Modifier.padding(horizontal = 14.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = label,
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                            color = when {
+                                selected && filter == CallHistoryFilter.MISSED -> CallHangupRed
+                                selected -> BrandMintOnSoft
+                                else -> InkSecondary
+                            }
+                        )
+                    }
+                }
+            }
+        }
+
         // Edit Mode Bulk Action Bar
         AnimatedVisibility(visible = isEditMode) {
             Surface(
@@ -607,6 +873,18 @@ private fun PhoneRecentsTabContent(
         }
 
         if (logs.isEmpty()) {
+            val emptyTitle = when {
+                dialFilterActive -> "No matching calls"
+                activeFilter == CallHistoryFilter.MISSED -> "No missed calls"
+                activeFilter == CallHistoryFilter.INCOMING -> "No incoming calls"
+                activeFilter == CallHistoryFilter.OUTGOING -> "No outgoing calls"
+                else -> stringResource(R.string.empty_recents_title)
+            }
+            val emptySubtitle = when {
+                dialFilterActive -> "No recent call logs match the entered digits."
+                activeFilter != CallHistoryFilter.ALL -> "Switch filters above to view other call history."
+                else -> stringResource(R.string.empty_recents_subtitle)
+            }
             Box(
                 modifier = Modifier
                     .fillMaxSize()
@@ -633,13 +911,13 @@ private fun PhoneRecentsTabContent(
                     }
                     Spacer(modifier = Modifier.height(16.dp))
                     Text(
-                        text = stringResource(R.string.empty_recents_title),
+                        text = emptyTitle,
                         style = MaterialTheme.typography.titleMedium,
                         color = InkPrimary
                     )
                     Spacer(modifier = Modifier.height(6.dp))
                     Text(
-                        text = stringResource(R.string.empty_recents_subtitle),
+                        text = emptySubtitle,
                         style = MaterialTheme.typography.bodyMedium,
                         color = InkSecondary,
                         textAlign = TextAlign.Center
@@ -650,11 +928,24 @@ private fun PhoneRecentsTabContent(
             LazyColumn(
                 modifier = Modifier.fillMaxSize(),
                 contentPadding = PaddingValues(
-                    top = 4.dp,
+                    top = 2.dp,
                     bottom = if (isDialpadOpen) 380.dp else 110.dp
                 )
             ) {
-                items(logs, key = { it.id }) { log ->
+                groupedByDate.forEach { (dateHeader, dayLogs) ->
+                    item(key = "date_header_$dateHeader") {
+                        Text(
+                            text = dateHeader,
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.SemiBold,
+                            color = InkSecondary,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(start = 20.dp, end = 20.dp, top = 12.dp, bottom = 4.dp)
+                                .testTag("call_history_date_header_$dateHeader")
+                        )
+                    }
+                    items(dayLogs, key = { it.id }) { log ->
                     val isSelected = selectedIds.contains(log.id)
                     val title = log.displayName?.takeIf { it.isNotBlank() } ?: log.number
                     val subtitle = if (!log.displayName.isNullOrBlank()) log.number else log.statusLabel
@@ -727,17 +1018,19 @@ private fun PhoneRecentsTabContent(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
+                                // Per-log Line Badge (SIM 1/2 or SIP 1/2/3)
+                                val isSimLog = log.id < 0L
                                 Surface(
                                     shape = RoundedCornerShape(4.dp),
-                                    color = BrandMintSoft
+                                    color = if (isSimLog) SurfaceMuted else BrandMintSoft
                                 ) {
                                     Text(
-                                        text = "SIP",
+                                        text = if (isSimLog) "SIM ${log.accountSlot}" else "SIP ${log.accountSlot}",
                                         style = MaterialTheme.typography.labelSmall,
-                                        fontSize = 9.sp,
+                                        fontSize = 10.sp,
                                         fontWeight = FontWeight.Bold,
-                                        color = BrandMintOnSoft,
-                                        modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp)
+                                        color = if (isSimLog) InkSecondary else BrandMintOnSoft,
+                                        modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
                                     )
                                 }
                                 Text(
@@ -774,6 +1067,7 @@ private fun PhoneRecentsTabContent(
                                 )
                             }
                         }
+                        }
                     }
                 }
             }
@@ -788,18 +1082,24 @@ private fun ContactsTabContent(
     hasContactsPermission: Boolean,
     onSearchChange: (String) -> Unit,
     onRequestSyncContacts: () -> Unit,
-    onContactClick: (String) -> Unit
+    onContactClick: (String) -> Unit,
+    onCallContactClick: (String, String?) -> Unit,
+    onEditContact: (ContactItem) -> Unit,
+    onDeleteContact: (ContactItem) -> Unit
 ) {
     val listState = rememberLazyListState()
     val coroutineScope = rememberCoroutineScope()
 
     val filtered = remember(contacts, searchQuery) {
         val q = searchQuery.trim().lowercase()
+        val qDigits = DialerRepository.normalizeDigits(q)
         if (q.isEmpty()) contacts
         else contacts.filter { item ->
             item.name.lowercase().contains(q) ||
-                item.phoneNumber.lowercase().contains(q) ||
-                DialerRepository.normalizeDigits(item.phoneNumber).contains(DialerRepository.normalizeDigits(q))
+                item.phoneNumbers.any { entry ->
+                    entry.number.lowercase().contains(q) ||
+                        (qDigits.isNotEmpty() && DialerRepository.normalizeDigits(entry.number).contains(qDigits))
+                }
         }
     }
 
@@ -810,7 +1110,6 @@ private fun ContactsTabContent(
         }.toSortedMap()
     }
 
-    // Build flat index map for quick alphabet rail scrolling
     val sectionPositions = remember(grouped) {
         val map = mutableMapOf<String, Int>()
         var idx = 0
@@ -822,7 +1121,6 @@ private fun ContactsTabContent(
     }
 
     Column(modifier = Modifier.fillMaxSize()) {
-        // ColorOS Rounded Search Bar
         OutlinedTextField(
             value = searchQuery,
             onValueChange = onSearchChange,
@@ -867,7 +1165,6 @@ private fun ContactsTabContent(
             )
         )
 
-        // Device Contacts Sync Prompt when READ_CONTACTS is not granted yet
         if (!hasContactsPermission) {
             Surface(
                 modifier = Modifier
@@ -975,11 +1272,13 @@ private fun ContactsTabContent(
                         items(sectionContacts, key = { it.id }) { contact ->
                             val avatarColor = remember(contact.name) { avatarColorForName(contact.name) }
                             val initial = contact.name.trim().firstOrNull()?.uppercase() ?: "?"
+                            var cardMenuExpanded by remember(contact.id) { mutableStateOf(false) }
+
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .clickable { onContactClick(contact.id) }
-                                    .padding(horizontal = 20.dp, vertical = 10.dp)
+                                    .padding(start = 20.dp, end = 10.dp, top = 10.dp, bottom = 10.dp)
                                     .testTag("contact_row_${contact.id}"),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
@@ -999,17 +1298,39 @@ private fun ContactsTabContent(
                                 }
                                 Spacer(modifier = Modifier.width(14.dp))
                                 Column(modifier = Modifier.weight(1f)) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        Text(
+                                            text = contact.name,
+                                            style = MaterialTheme.typography.titleMedium,
+                                            fontSize = 16.sp,
+                                            fontWeight = FontWeight.Normal,
+                                            color = InkPrimary,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f, fill = false)
+                                        )
+                                        if (!contact.isDeviceContact) {
+                                            Surface(
+                                                shape = RoundedCornerShape(4.dp),
+                                                color = BrandMintSoft
+                                            ) {
+                                                Text(
+                                                    text = "SIP",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    fontSize = 9.5.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = BrandMintOnSoft,
+                                                    modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
+                                                )
+                                            }
+                                        }
+                                    }
+                                    val extraCount = (contact.phoneNumbers.size - 1).coerceAtLeast(0)
                                     Text(
-                                        text = contact.name,
-                                        style = MaterialTheme.typography.titleMedium,
-                                        fontSize = 16.sp,
-                                        fontWeight = FontWeight.Normal,
-                                        color = InkPrimary,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                    Text(
-                                        text = contact.phoneNumber,
+                                        text = if (extraCount > 0) "${contact.phoneNumber}  +$extraCount more" else contact.phoneNumber,
                                         style = MaterialTheme.typography.bodySmall,
                                         color = InkSecondary,
                                         maxLines = 1,
@@ -1023,6 +1344,88 @@ private fun ContactsTabContent(
                                         tint = FavoriteGold,
                                         modifier = Modifier.size(18.dp)
                                     )
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                }
+
+                                // Direct Quick Call Button right on every contact card
+                                Box(
+                                    modifier = Modifier
+                                        .size(48.dp)
+                                        .clip(CircleShape)
+                                        .background(BrandMintSoft)
+                                        .clickable {
+                                            onCallContactClick(contact.phoneNumber, contact.name)
+                                        }
+                                        .testTag("contact_call_${contact.id}"),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Call,
+                                        contentDescription = "Quick call ${contact.name}",
+                                        tint = BrandMintOnSoft,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                }
+
+                                // Card Overflow Menu (Edit / Delete) for saved SIP contacts
+                                if (!contact.isDeviceContact) {
+                                    Box {
+                                        IconButton(
+                                            onClick = { cardMenuExpanded = true },
+                                            modifier = Modifier
+                                                .size(48.dp)
+                                                .testTag("contact_menu_${contact.id}")
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.MoreVert,
+                                                contentDescription = "More actions for ${contact.name}",
+                                                tint = InkSecondary,
+                                                modifier = Modifier.size(20.dp)
+                                            )
+                                        }
+                                        DropdownMenu(
+                                            expanded = cardMenuExpanded,
+                                            onDismissRequest = { cardMenuExpanded = false },
+                                            containerColor = SurfaceWhite,
+                                            shape = RoundedCornerShape(18.dp)
+                                        ) {
+                                            DropdownMenuItem(
+                                                text = { Text(stringResource(R.string.edit_contact)) },
+                                                leadingIcon = {
+                                                    Icon(
+                                                        imageVector = Icons.Rounded.Edit,
+                                                        contentDescription = null,
+                                                        tint = InkPrimary
+                                                    )
+                                                },
+                                                onClick = {
+                                                    cardMenuExpanded = false
+                                                    onEditContact(contact)
+                                                },
+                                                modifier = Modifier.testTag("contact_menu_edit_${contact.id}")
+                                            )
+                                            DropdownMenuItem(
+                                                text = {
+                                                    Text(
+                                                        text = stringResource(R.string.action_delete),
+                                                        color = CallHangupRed
+                                                    )
+                                                },
+                                                leadingIcon = {
+                                                    Icon(
+                                                        imageVector = Icons.Rounded.DeleteOutline,
+                                                        contentDescription = null,
+                                                        tint = CallHangupRed
+                                                    )
+                                                },
+                                                onClick = {
+                                                    cardMenuExpanded = false
+                                                    onDeleteContact(contact)
+                                                },
+                                                modifier = Modifier.testTag("contact_menu_delete_${contact.id}")
+                                            )
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -1036,7 +1439,7 @@ private fun ContactsTabContent(
                         modifier = Modifier
                             .align(Alignment.CenterEnd)
                             .fillMaxHeight()
-                            .padding(end = 6.dp, top = 8.dp, bottom = 92.dp),
+                            .padding(end = 4.dp, top = 16.dp, bottom = 100.dp),
                         verticalArrangement = Arrangement.Center,
                         horizontalAlignment = Alignment.CenterHorizontally
                     ) {
@@ -1045,18 +1448,16 @@ private fun ContactsTabContent(
                                 text = letter,
                                 style = MaterialTheme.typography.labelSmall,
                                 fontSize = 10.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = InkSecondary,
+                                color = InkTertiary,
                                 modifier = Modifier
                                     .clip(CircleShape)
                                     .clickable {
-                                        sectionPositions[letter]?.let { index ->
-                                            coroutineScope.launch {
-                                                listState.animateScrollToItem(index)
-                                            }
+                                        val targetIdx = sectionPositions[letter] ?: 0
+                                        coroutineScope.launch {
+                                            listState.animateScrollToItem(targetIdx)
                                         }
                                     }
-                                    .padding(horizontal = 4.dp, vertical = 2.dp)
+                                    .padding(horizontal = 4.dp, vertical = 1.dp)
                             )
                         }
                     }

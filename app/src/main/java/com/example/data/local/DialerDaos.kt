@@ -35,6 +35,9 @@ interface LocalContactDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertContact(contact: LocalContactEntity): Long
 
+    @Query("UPDATE local_contacts SET name = :name, phoneNumber = :phoneNumber WHERE id = :id")
+    suspend fun updateContact(id: Long, name: String, phoneNumber: String)
+
     @Query("UPDATE local_contacts SET isFavorite = :isFavorite WHERE id = :id")
     suspend fun setFavorite(id: Long, isFavorite: Boolean)
 
@@ -43,4 +46,19 @@ interface LocalContactDao {
 
     @Query("SELECT COUNT(*) FROM local_contacts")
     suspend fun count(): Int
+}
+
+@Dao
+interface CallRecordingDao {
+    @Query("SELECT * FROM call_recordings ORDER BY createdAtMillis DESC")
+    fun observeAllRecordings(): Flow<List<CallRecordingEntity>>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertRecording(recording: CallRecordingEntity): Long
+
+    @Query("DELETE FROM call_recordings WHERE id = :id")
+    suspend fun deleteById(id: Long)
+
+    @Query("DELETE FROM call_recordings")
+    suspend fun clearAll()
 }
