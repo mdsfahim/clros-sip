@@ -10,8 +10,10 @@ import android.os.Handler
 import android.os.Looper
 import android.os.PowerManager
 import android.util.Log
+import com.example.BuildConfig
 import com.example.CallActivity
 import com.example.data.SecureSessionStore
+import com.example.telecom.TelecomHelper
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -35,6 +37,7 @@ import org.linphone.core.Core
 import org.linphone.core.CoreListenerStub
 import org.linphone.core.Factory
 import org.linphone.core.MediaEncryption
+import org.linphone.core.Reason
 import org.linphone.core.RegistrationState
 import org.linphone.core.StreamType
 import org.linphone.core.TransportType
@@ -179,6 +182,13 @@ class SipManager private constructor(context: Context) {
 
             when (state) {
                 Call.State.IncomingReceived, Call.State.IncomingEarlyMedia -> {
+                    val isBlocked = SecureSessionStore(appContext).isNumberBlocked(remoteNum) ||
+                        TelecomHelper.isNumberSystemBlocked(appContext, remoteNum)
+                    if (isBlocked) {
+                        Log.i(TAG, "Auto-declining blocked incoming SIP call from $remoteNum")
+                        runCatching { call.decline(Reason.Declined) }
+                        return
+                    }
                     activeCall = call
                     callWasConnected = false
                     if (incomingRingStartMillis == 0L) {
@@ -427,6 +437,10 @@ class SipManager private constructor(context: Context) {
             config.setInt("rtp", "audio_jitt_comp", 60)
 
             val created = factory.createCoreWithConfig(config, appContext)
+            created.setUserAgent(
+                "${BuildConfig.SIP_PROVIDER_NAME} ${BuildConfig.VERSION_NAME}",
+                null
+            )
             created.isVideoCaptureEnabled = false
             created.isVideoDisplayEnabled = false
             created.isVideoPreviewEnabled = false

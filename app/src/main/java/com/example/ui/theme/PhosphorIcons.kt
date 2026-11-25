@@ -900,4 +900,33 @@ object PhosphorIcons {
             moveTo(12f, 16.5f); lineTo(18.8f, 16.5f)
         }
     }
+
+    val ShareNetwork: ImageVector by lazy {
+        stroked("PhShareNetwork") {
+            // Left node (6, 12), r=2.5
+            moveTo(8.5f, 12f)
+            arcTo(2.5f, 2.5f, 0f, true, true, 3.5f, 12f)
+            arcTo(2.5f, 2.5f, 0f, true, true, 8.5f, 12f)
+            // Top-right node (17.5, 6), r=2.5
+            moveTo(20f, 6f)
+            arcTo(2.5f, 2.5f, 0f, true, true, 15f, 6f)
+            arcTo(2.5f, 2.5f, 0f, true, true, 20f, 6f)
+            // Bottom-right node (17.5, 18), r=2.5
+            moveTo(20f, 18f)
+            arcTo(2.5f, 2.5f, 0f, true, true, 15f, 18f)
+            arcTo(2.5f, 2.5f, 0f, true, true, 20f, 18f)
+            // Connecting segments
+            moveTo(8.2f, 10.8f); lineTo(15.3f, 7.2f)
+            moveTo(8.2f, 13.2f); lineTo(15.3f, 16.8f)
+        }
+    }
+
+    val Prohibit: ImageVector by lazy {
+        stroked("PhProhibit") {
+            moveTo(20.5f, 12f)
+            arcTo(8.5f, 8.5f, 0f, true, true, 3.5f, 12f)
+            arcTo(8.5f, 8.5f, 0f, true, true, 20.5f, 12f)
+            moveTo(6.1f, 6.1f); lineTo(17.9f, 17.9f)
+        }
+    }
 }

@@ -4,8 +4,10 @@ import android.app.Application
 import android.provider.Settings
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.R
 import com.example.data.CallRecordingPlayer
 import com.example.data.ContactItem
+import com.example.data.ContactPhoneType
 import com.example.data.DialerRepository
 import com.example.data.RecordingPlaybackState
 import com.example.data.SecureSessionStore
@@ -26,6 +28,7 @@ import com.example.sip.isValidSipServer
 import com.example.sip.isValidSipUsername
 import com.example.sip.resolveAccountDisplayName
 import android.net.Uri
+import com.example.telecom.MissedCallNotifier
 import com.example.telecom.OemRecordingHelper
 import com.example.telecom.OemRecordingReadiness
 import com.example.telecom.SimCallBridge
@@ -34,7 +37,11 @@ import com.example.telecom.TelecomHelper
 import com.example.telecom.TelecomSimInfo
 import com.example.ui.theme.AppThemeMode
 import com.example.ui.theme.ThemePreferenceController
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -83,6 +90,8 @@ data class LoginUiState(
 data class DialerUiState(
     val callingMode: AppCallingMode = AppCallingMode.UNSET,
     val isDefaultDialer: Boolean = false,
+    val showSetDefaultDialerBanner: Boolean = false,
+    val pendingSetupOverlayCheck: Boolean = false,
     val showSipSwipeHint: Boolean = false,
     val isLoggedIn: Boolean = false,
     val activeTab: DialerTab = DialerTab.PHONE,
@@ -104,6 +113,7 @@ data class DialerUiState(
     val addContactPrefillPhone: String = "",
     val editingContact: ContactItem? = null,
     val pendingDeleteContact: ContactItem? = null,
+    val undoDeleteContact: ContactItem? = null,
     val hasContactsPermission: Boolean = false,
     val autoRecordCalls: Boolean = false,
     val simSpeakerAssistEnabled: Boolean = false,
@@ -151,7 +161,17 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
         initialValue = emptyList()
     )
 
-    val contacts: StateFlow<List<ContactItem>> = repository.contacts.stateIn(
+    private val softDeletedContactIds = MutableStateFlow<Set<String>>(emptySet())
+    private var undoDeleteJob: Job? = null
+    private var pendingUndoContact: ContactItem? = null
+
+    val contacts: StateFlow<List<ContactItem>> = combine(
+        repository.contacts,
+        softDeletedContactIds
+    ) { allContacts, hiddenIds ->
+        if (hiddenIds.isEmpty()) allContacts
+        else allContacts.filterNot { it.id in hiddenIds }
+    }.stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5000L),
         initialValue = emptyList()
@@ -237,6 +257,14 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     override fun onCleared() {
+        val pending = pendingUndoContact
+        if (pending != null) {
+            undoDeleteJob?.cancel()
+            pendingUndoContact = null
+            CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
+                performPermanentContactDelete(pending)
+            }
+        }
         recordingPlayer.release()
         super.onCleared()
     }
@@ -297,6 +325,7 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
         CallOverlayController.setRuntimeOptIn(overlayOptIn)
 
         val isDefault = isSimMode && TelecomHelper.isDefaultDialer(appContext)
+        val showRestoreDefaultBanner = computeDefaultDialerBannerVisible(resolvedMode, isDefault)
         val shouldEnterMain = when (resolvedMode) {
             AppCallingMode.DEFAULT_DIALER_PLUS_SIP -> true
             AppCallingMode.ONLY_SIP -> savedAccounts.isNotEmpty()
@@ -307,6 +336,7 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
             it.copy(
                 callingMode = resolvedMode,
                 isDefaultDialer = isDefault,
+                showSetDefaultDialerBanner = showRestoreDefaultBanner,
                 isLoggedIn = shouldEnterMain,
                 hasOverlayPermission = hasOverlay,
                 isFloatingOverlayEnabled = overlayOptIn,
@@ -317,6 +347,18 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
+    private fun computeDefaultDialerBannerVisible(
+        mode: AppCallingMode,
+        isDefaultNow: Boolean
+    ): Boolean {
+        if (mode != AppCallingMode.DEFAULT_DIALER_PLUS_SIP) return false
+        if (isDefaultNow) {
+            sessionStore.markWasDefaultDialer()
+            return false
+        }
+        return sessionStore.hasBeenDefaultDialerOnce()
+    }
+
     fun refreshDeviceContacts() {
         viewModelScope.launch {
             val granted = repository.refreshDeviceContacts()
@@ -325,10 +367,16 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun refreshTelecomEnvironment() {
-        val isSimMode = _uiState.value.callingMode == AppCallingMode.DEFAULT_DIALER_PLUS_SIP
+        val currentMode = _uiState.value.callingMode
+        val isSimMode = currentMode == AppCallingMode.DEFAULT_DIALER_PLUS_SIP
         if (!isSimMode) {
             _activeSims.value = emptyList()
-            _uiState.update { it.copy(isDefaultDialer = false) }
+            _uiState.update {
+                it.copy(
+                    isDefaultDialer = false,
+                    showSetDefaultDialerBanner = false
+                )
+            }
             viewModelScope.launch {
                 repository.refreshDeviceCallLogs(includeSystemSimLogs = false)
             }
@@ -336,9 +384,15 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
         }
 
         val isDefault = TelecomHelper.isDefaultDialer(appContext)
+        val showRestoreBanner = computeDefaultDialerBannerVisible(currentMode, isDefault)
         val sims = TelecomHelper.getActiveSims(appContext)
         _activeSims.value = sims
-        _uiState.update { it.copy(isDefaultDialer = isDefault) }
+        _uiState.update {
+            it.copy(
+                isDefaultDialer = isDefault,
+                showSetDefaultDialerBanner = showRestoreBanner
+            )
+        }
         viewModelScope.launch {
             repository.refreshDeviceCallLogs(includeSystemSimLogs = true)
         }
@@ -350,16 +404,26 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
         sessionStore.setCallingMode(AppCallingMode.DEFAULT_DIALER_PLUS_SIP)
         TelecomHelper.setInCallServiceEnabled(appContext, true)
         val isDefault = TelecomHelper.isDefaultDialer(appContext)
+        val showRestoreBanner = computeDefaultDialerBannerVisible(
+            AppCallingMode.DEFAULT_DIALER_PLUS_SIP,
+            isDefault
+        )
         val shouldShowHint = openDialpadWithHint && !sessionStore.hasSeenSipSwipeHint()
         val hasOverlay = Settings.canDrawOverlays(appContext)
-        if (!hasOverlay && !sessionStore.hasShownOverlayPrompt()) {
-            pendingFirstOpenOverlayPrompt = true
+        val needsFirstSetupOverlayCheck = if (hasOverlay) {
+            sessionStore.markOverlayPromptShown()
+            false
+        } else {
+            !sessionStore.hasShownOverlayPrompt()
         }
+        pendingFirstOpenOverlayPrompt = needsFirstSetupOverlayCheck
 
         _uiState.update {
             it.copy(
                 callingMode = AppCallingMode.DEFAULT_DIALER_PLUS_SIP,
                 isDefaultDialer = isDefault,
+                showSetDefaultDialerBanner = showRestoreBanner,
+                pendingSetupOverlayCheck = needsFirstSetupOverlayCheck,
                 isLoggedIn = true,
                 hasOverlayPermission = hasOverlay,
                 isFloatingOverlayEnabled = hasOverlay && sessionStore.isFloatingOverlayEnabled(),
@@ -386,20 +450,27 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
 
     fun activateOnlySipMode() {
         sessionStore.setCallingMode(AppCallingMode.ONLY_SIP)
+        sessionStore.clearWasDefaultDialer()
         TelecomHelper.setInCallServiceEnabled(appContext, false)
         SimCallBridge.clearForSipOnlyMode()
         _activeSims.value = emptyList()
 
         val hasSipAccounts = _configuredAccounts.value.isNotEmpty()
         val hasOverlay = Settings.canDrawOverlays(appContext)
-        if (!hasOverlay && !sessionStore.hasShownOverlayPrompt()) {
-            pendingFirstOpenOverlayPrompt = true
+        val needsFirstSetupOverlayCheck = if (hasOverlay) {
+            sessionStore.markOverlayPromptShown()
+            false
+        } else {
+            !sessionStore.hasShownOverlayPrompt()
         }
+        pendingFirstOpenOverlayPrompt = needsFirstSetupOverlayCheck
 
         _uiState.update {
             it.copy(
                 callingMode = AppCallingMode.ONLY_SIP,
                 isDefaultDialer = false,
+                showSetDefaultDialerBanner = false,
+                pendingSetupOverlayCheck = needsFirstSetupOverlayCheck,
                 isLoggedIn = hasSipAccounts,
                 hasOverlayPermission = hasOverlay,
                 isFloatingOverlayEnabled = hasOverlay && sessionStore.isFloatingOverlayEnabled(),
@@ -422,16 +493,19 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     /**
-     * Shows the first-open Floating Call Overlay prompt strictly ONCE, only AFTER runtime
-     * permission modals have finished so dialogs never overlap or loop.
+     * Checks live [Settings.canDrawOverlays] state once during first-time setup for BOTH
+     * Default Dialer + SIP and Only SIP modes. If already granted, proceeds immediately without
+     * showing a dialog; if not granted, prompts once cleanly after initial permissions finish.
      */
     fun showQueuedFirstOpenOverlayPromptIfReady() {
-        if (!pendingFirstOpenOverlayPrompt) return
+        val queued = pendingFirstOpenOverlayPrompt || _uiState.value.pendingSetupOverlayCheck
+        if (!queued) return
         pendingFirstOpenOverlayPrompt = false
 
         val hasOverlay = Settings.canDrawOverlays(appContext)
         if (hasOverlay || sessionStore.hasShownOverlayPrompt()) {
             sessionStore.markOverlayPromptShown()
+            _uiState.update { it.copy(pendingSetupOverlayCheck = false) }
             syncOverlayPermission(clearPendingIfDenied = false)
             return
         }
@@ -440,6 +514,7 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
         sessionStore.markOverlayPromptShown()
         _uiState.update {
             it.copy(
+                pendingSetupOverlayCheck = false,
                 hasOverlayPermission = false,
                 isFloatingOverlayEnabled = false,
                 showOverlayPermissionDialog = true
@@ -656,7 +731,7 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
             }
             if (clearPendingIfDenied && hadPending) {
                 viewModelScope.launch {
-                    _messages.emit("Overlay permission not granted • Using system call notifications")
+                    _messages.emit(appContext.getString(R.string.overlay_enable_later_message))
                 }
             }
         }
@@ -674,6 +749,9 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
                 isFloatingOverlayEnabled = false,
                 showOverlayPermissionDialog = false
             )
+        }
+        viewModelScope.launch {
+            _messages.emit(appContext.getString(R.string.overlay_enable_later_message))
         }
     }
 
@@ -1060,6 +1138,29 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
                 selectedLogIds = emptySet()
             )
         }
+        if (filter == CallHistoryFilter.MISSED) {
+            MissedCallNotifier.clearAllMissedNotifications(appContext)
+        }
+    }
+
+    fun openMissedCallsTab() {
+        _uiState.update {
+            it.copy(
+                activeTab = DialerTab.PHONE,
+                callHistoryFilter = CallHistoryFilter.MISSED,
+                isDialpadOpen = false,
+                isEditMode = false,
+                selectedLogIds = emptySet(),
+                callDetailNumber = null,
+                contactDetailId = null,
+                showSettingsScreen = false,
+                showCallingAccountsScreen = false,
+                showCallRecordingScreen = false,
+                pendingAccountPickerTarget = null
+            )
+        }
+        MissedCallNotifier.clearAllMissedNotifications(appContext)
+        refreshTelecomEnvironment()
     }
 
     fun toggleEditMode() {
@@ -1108,20 +1209,77 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun deleteSelectedCallLogs() {
-        val ids = _uiState.value.selectedLogIds.toList()
+        val ids = _uiState.value.selectedLogIds
+        if (ids.isEmpty()) return
+        deleteCallLogGroup(ids = ids, exitEditMode = true)
+    }
+
+    fun deleteCallLogGroup(ids: Set<Long>, exitEditMode: Boolean = false) {
         if (ids.isEmpty()) return
         val localSipIds = ids.filter { it >= 0L }
+        val systemSimIds = ids.filter { it < 0L }
         viewModelScope.launch {
+            var deletedCount = 0
             if (localSipIds.isNotEmpty()) {
                 repository.deleteCallLogs(localSipIds)
+                deletedCount += localSipIds.size
             }
-            _uiState.update { it.copy(isEditMode = false, selectedLogIds = emptySet()) }
-            val msg = if (localSipIds.size < ids.size) {
-                "Deleted ${localSipIds.size} SIP call log(s)"
-            } else {
-                "Deleted ${ids.size} call log(s)"
+            if (systemSimIds.isNotEmpty()) {
+                deletedCount += repository.deleteSystemCallLogs(systemSimIds)
+            }
+            if (exitEditMode) {
+                _uiState.update { it.copy(isEditMode = false, selectedLogIds = emptySet()) }
+            }
+            val msg = when {
+                deletedCount == 0 && systemSimIds.isNotEmpty() ->
+                    "Call log permission required to delete SIM call history"
+                deletedCount == 1 -> "Deleted call log"
+                deletedCount > 1 -> "Deleted $deletedCount call logs"
+                else -> "Call log deleted"
             }
             _messages.emit(msg)
+        }
+    }
+
+    fun editNumberBeforeCalling(number: String) {
+        val cleaned = number.filter { it.isDigit() || it in "+*#,- ()" }.trim().take(24)
+        _uiState.update {
+            it.copy(
+                activeTab = DialerTab.PHONE,
+                isEditMode = false,
+                selectedLogIds = emptySet(),
+                isDialpadOpen = true,
+                dialedNumber = cleaned,
+                callDetailNumber = null,
+                contactDetailId = null,
+                showSettingsScreen = false,
+                showCallingAccountsScreen = false,
+                showCallRecordingScreen = false
+            )
+        }
+    }
+
+    fun addNumbersToBlocklist(numbers: List<String>, displayLabel: String? = null) {
+        val distinctNumbers = numbers.map { it.trim() }.filter { it.isNotEmpty() }.distinct()
+        if (distinctNumbers.isEmpty()) return
+        viewModelScope.launch {
+            val systemResult = withContext(Dispatchers.IO) {
+                var addedToSystem = false
+                distinctNumbers.forEach { num ->
+                    sessionStore.addBlockedNumber(num)
+                    if (TelecomHelper.addNumberToSystemBlocklist(appContext, num)) {
+                        addedToSystem = true
+                    }
+                }
+                addedToSystem
+            }
+            val targetLabel = displayLabel?.takeIf { it.isNotBlank() } ?: distinctNumbers.first()
+            val message = if (systemResult) {
+                "Blocked $targetLabel"
+            } else {
+                "Added $targetLabel to blocklist"
+            }
+            _messages.emit(message)
         }
     }
 
@@ -1426,6 +1584,33 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
         _uiState.update { it.copy(showAddContactDialog = false, addContactPrefillPhone = "") }
     }
 
+    fun saveNewSystemContact(
+        name: String,
+        phone: String,
+        phoneType: ContactPhoneType,
+        onFallbackToSystemApp: () -> Unit
+    ) {
+        if (name.isBlank() && phone.isBlank()) {
+            viewModelScope.launch { _messages.emit("Please enter a name or number") }
+            return
+        }
+        viewModelScope.launch {
+            val result = repository.saveContactToSystemContacts(
+                name = name,
+                phoneNumber = phone,
+                phoneType = phoneType
+            )
+            closeAddContactDialog()
+            result.onSuccess { savedLabel ->
+                _uiState.update { it.copy(hasContactsPermission = true) }
+                refreshTelecomEnvironment()
+                _messages.emit("Saved $savedLabel to Contacts")
+            }.onFailure {
+                onFallbackToSystemApp()
+            }
+        }
+    }
+
     fun saveNewLocalContact(name: String, phone: String) {
         if (name.isBlank() || phone.isBlank()) {
             viewModelScope.launch { _messages.emit("Please enter both name and number") }
@@ -1463,16 +1648,117 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
-    fun toggleLocalContactFavorite(contact: ContactItem) {
-        val localId = contact.localId
-        if (localId == null || contact.isDeviceContact) {
-            viewModelScope.launch {
-                _messages.emit("Device contact favorites are managed in your phone's Contacts app")
+    fun toggleContactFavorite(contact: ContactItem) {
+        val nextFavorite = !contact.isFavorite
+        viewModelScope.launch {
+            val updated = if (contact.isDeviceContact) {
+                val deviceId = contact.deviceContactId
+                    ?: contact.id.removePrefix("device_").toLongOrNull()
+                if (deviceId != null) {
+                    repository.setDeviceContactFavorite(deviceId, nextFavorite)
+                } else {
+                    false
+                }
+            } else {
+                val localId = contact.localId
+                if (localId != null) {
+                    repository.toggleLocalFavorite(localId, nextFavorite)
+                    true
+                } else {
+                    false
+                }
             }
+            if (updated) {
+                _messages.emit(
+                    if (nextFavorite) "Added ${contact.name} to star contacts"
+                    else "Removed ${contact.name} from star contacts"
+                )
+            } else {
+                _messages.emit("Unable to update star contact")
+            }
+        }
+    }
+
+    fun toggleLocalContactFavorite(contact: ContactItem) {
+        toggleContactFavorite(contact)
+    }
+
+    fun startUndoableDeleteContact(contact: ContactItem) {
+        val previous = pendingUndoContact
+        if (previous != null && previous.id != contact.id) {
+            undoDeleteJob?.cancel()
+            undoDeleteJob = null
+            pendingUndoContact = null
+            viewModelScope.launch {
+                commitContactDeletion(previous)
+            }
+        } else if (previous != null && previous.id == contact.id) {
             return
         }
+
+        pendingUndoContact = contact
+        softDeletedContactIds.update { it + contact.id }
+        _uiState.update { state ->
+            state.copy(
+                pendingDeleteContact = null,
+                undoDeleteContact = contact,
+                contactDetailId = if (state.contactDetailId == contact.id) null else state.contactDetailId
+            )
+        }
+
+        undoDeleteJob = viewModelScope.launch {
+            delay(5_000L)
+            commitContactDeletion(contact)
+        }
+    }
+
+    fun undoPendingDeleteContact() {
+        val target = pendingUndoContact ?: _uiState.value.undoDeleteContact ?: return
+        undoDeleteJob?.cancel()
+        undoDeleteJob = null
+        pendingUndoContact = null
+        softDeletedContactIds.update { it - target.id }
+        _uiState.update { it.copy(undoDeleteContact = null) }
         viewModelScope.launch {
-            repository.toggleLocalFavorite(localId, !contact.isFavorite)
+            _messages.emit("Restored ${target.name}")
+        }
+    }
+
+    private suspend fun commitContactDeletion(contact: ContactItem) {
+        if (pendingUndoContact?.id == contact.id) {
+            pendingUndoContact = null
+        }
+        _uiState.update { state ->
+            if (state.undoDeleteContact?.id == contact.id) {
+                state.copy(undoDeleteContact = null)
+            } else {
+                state
+            }
+        }
+        val deleted = performPermanentContactDelete(contact)
+        softDeletedContactIds.update { it - contact.id }
+        if (!deleted) {
+            _messages.emit("Unable to delete ${contact.name}")
+        }
+    }
+
+    private suspend fun performPermanentContactDelete(contact: ContactItem): Boolean {
+        return if (contact.isDeviceContact) {
+            val deviceId = contact.deviceContactId
+                ?: contact.id.removePrefix("device_").toLongOrNull()
+            if (deviceId != null) {
+                repository.deleteDeviceContact(deviceId, contact.lookupKey)
+            } else {
+                false
+            }
+        } else {
+            val localId = contact.localId
+            if (localId != null) {
+                repository.deleteLocalContact(localId)
+                true
+            } else {
+                false
+            }
         }
     }
 

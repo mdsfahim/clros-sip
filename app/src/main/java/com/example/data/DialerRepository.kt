@@ -1,6 +1,9 @@
 package com.example.data
 
 import android.Manifest
+import android.content.ContentProviderOperation
+import android.content.ContentUris
+import android.content.ContentValues
 import android.content.Context
 import android.content.pm.PackageManager
 import android.provider.ContactsContract
@@ -18,6 +21,15 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.withContext
 import java.io.File
 
+enum class ContactPhoneType(
+    val label: String,
+    val androidType: Int
+) {
+    MOBILE("Mobile", ContactsContract.CommonDataKinds.Phone.TYPE_MOBILE),
+    HOME("Home", ContactsContract.CommonDataKinds.Phone.TYPE_HOME),
+    WORK("Work", ContactsContract.CommonDataKinds.Phone.TYPE_WORK)
+}
+
 data class ContactPhoneEntry(
     val number: String,
     val label: String = "Mobile"
@@ -26,6 +38,8 @@ data class ContactPhoneEntry(
 data class ContactItem(
     val id: String,
     val localId: Long? = null,
+    val deviceContactId: Long? = null,
+    val lookupKey: String? = null,
     val name: String,
     val phoneNumber: String,
     val phoneNumbers: List<ContactPhoneEntry> = listOf(ContactPhoneEntry(phoneNumber)),
@@ -118,6 +132,7 @@ class DialerRepository(context: Context) {
 
         data class ContactAccumulator(
             val contactId: String,
+            val lookupKey: String?,
             val name: String,
             var photoUri: String?,
             var isFavorite: Boolean,
@@ -129,6 +144,7 @@ class DialerRepository(context: Context) {
         val groupedByContact = LinkedHashMap<String, ContactAccumulator>()
         val projection = arrayOf(
             ContactsContract.CommonDataKinds.Phone.CONTACT_ID,
+            ContactsContract.CommonDataKinds.Phone.LOOKUP_KEY,
             ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME_PRIMARY,
             ContactsContract.CommonDataKinds.Phone.NUMBER,
             ContactsContract.CommonDataKinds.Phone.TYPE,
@@ -147,6 +163,7 @@ class DialerRepository(context: Context) {
                 "${ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME_PRIMARY} ASC"
             )?.use { cursor ->
                 val contactIdIdx = cursor.getColumnIndex(ContactsContract.CommonDataKinds.Phone.CONTACT_ID)
+                val lookupKeyIdx = cursor.getColumnIndex(ContactsContract.CommonDataKinds.Phone.LOOKUP_KEY)
                 val nameIdx = cursor.getColumnIndex(ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME_PRIMARY)
                 val numIdx = cursor.getColumnIndex(ContactsContract.CommonDataKinds.Phone.NUMBER)
                 val typeIdx = cursor.getColumnIndex(ContactsContract.CommonDataKinds.Phone.TYPE)
@@ -157,6 +174,7 @@ class DialerRepository(context: Context) {
 
                 while (cursor.moveToNext()) {
                     val contactId = if (contactIdIdx >= 0) cursor.getString(contactIdIdx) else continue
+                    val lookupKey = if (lookupKeyIdx >= 0) cursor.getString(lookupKeyIdx)?.trim()?.takeIf { it.isNotBlank() } else null
                     val name = if (nameIdx >= 0) cursor.getString(nameIdx)?.trim().orEmpty() else ""
                     val number = if (numIdx >= 0) cursor.getString(numIdx)?.trim().orEmpty() else ""
                     val phoneType = if (typeIdx >= 0) cursor.getInt(typeIdx) else ContactsContract.CommonDataKinds.Phone.TYPE_MOBILE
@@ -182,6 +200,7 @@ class DialerRepository(context: Context) {
                     val acc = groupedByContact.getOrPut(contactId) {
                         ContactAccumulator(
                             contactId = contactId,
+                            lookupKey = lookupKey,
                             name = name,
                             photoUri = photoUri,
                             isFavorite = starred,
@@ -208,6 +227,8 @@ class DialerRepository(context: Context) {
                 ContactItem(
                     id = "device_${acc.contactId}",
                     localId = null,
+                    deviceContactId = acc.contactId.toLongOrNull(),
+                    lookupKey = acc.lookupKey,
                     name = acc.name,
                     phoneNumber = acc.numbers.first().number,
                     phoneNumbers = acc.numbers.toList(),
@@ -292,6 +313,71 @@ class DialerRepository(context: Context) {
 
     val recordings: Flow<List<CallRecordingEntity>> = callRecordingDao.observeAllRecordings()
 
+    suspend fun saveContactToSystemContacts(
+        name: String,
+        phoneNumber: String,
+        phoneType: ContactPhoneType = ContactPhoneType.MOBILE
+    ): Result<String> = withContext(Dispatchers.IO) {
+        val cleanName = name.trim()
+        val cleanPhone = phoneNumber.trim()
+        if (cleanName.isEmpty() && cleanPhone.isEmpty()) {
+            return@withContext Result.failure(IllegalArgumentException("Enter a name or phone number"))
+        }
+
+        val hasWritePermission = ContextCompat.checkSelfPermission(
+            appContext,
+            Manifest.permission.WRITE_CONTACTS
+        ) == PackageManager.PERMISSION_GRANTED
+        if (!hasWritePermission) {
+            return@withContext Result.failure(SecurityException("WRITE_CONTACTS permission not granted"))
+        }
+
+        val effectiveDisplayName = cleanName.ifEmpty { cleanPhone }
+        val operations = ArrayList<ContentProviderOperation>().apply {
+            add(
+                ContentProviderOperation.newInsert(ContactsContract.RawContacts.CONTENT_URI)
+                    .withValue(ContactsContract.RawContacts.ACCOUNT_TYPE, null)
+                    .withValue(ContactsContract.RawContacts.ACCOUNT_NAME, null)
+                    .build()
+            )
+            add(
+                ContentProviderOperation.newInsert(ContactsContract.Data.CONTENT_URI)
+                    .withValueBackReference(ContactsContract.Data.RAW_CONTACT_ID, 0)
+                    .withValue(
+                        ContactsContract.Data.MIMETYPE,
+                        ContactsContract.CommonDataKinds.StructuredName.CONTENT_ITEM_TYPE
+                    )
+                    .withValue(
+                        ContactsContract.CommonDataKinds.StructuredName.DISPLAY_NAME,
+                        effectiveDisplayName
+                    )
+                    .build()
+            )
+            if (cleanPhone.isNotEmpty()) {
+                add(
+                    ContentProviderOperation.newInsert(ContactsContract.Data.CONTENT_URI)
+                        .withValueBackReference(ContactsContract.Data.RAW_CONTACT_ID, 0)
+                        .withValue(
+                            ContactsContract.Data.MIMETYPE,
+                            ContactsContract.CommonDataKinds.Phone.CONTENT_ITEM_TYPE
+                        )
+                        .withValue(ContactsContract.CommonDataKinds.Phone.NUMBER, cleanPhone)
+                        .withValue(ContactsContract.CommonDataKinds.Phone.TYPE, phoneType.androidType)
+                        .build()
+                )
+            }
+        }
+
+        runCatching {
+            appContext.contentResolver.applyBatch(ContactsContract.AUTHORITY, operations)
+            if (cleanPhone.isNotEmpty() && cleanName.isNotEmpty()) {
+                callLogDao.updateDisplayNameForNumber(cleanPhone, cleanName)
+            }
+            refreshDeviceContacts()
+            effectiveDisplayName
+        }
+    }
+
     suspend fun addLocalContact(name: String, phoneNumber: String) {
         val cleanName = name.trim()
         val cleanPhone = phoneNumber.trim()
@@ -319,6 +405,57 @@ class DialerRepository(context: Context) {
 
     suspend fun deleteLocalContact(localId: Long) {
         localContactDao.deleteById(localId)
+    }
+
+    suspend fun deleteSystemCallLogs(negativeIds: List<Long>): Int = withContext(Dispatchers.IO) {
+        val deleted = TelecomHelper.deleteDeviceCallLogs(appContext, negativeIds)
+        if (deleted > 0) {
+            deviceCallLogsFlow.value = TelecomHelper.readDeviceCallLogs(appContext)
+        }
+        deleted
+    }
+
+    suspend fun setDeviceContactFavorite(contactId: Long, starred: Boolean): Boolean = withContext(Dispatchers.IO) {
+        val hasWrite = ContextCompat.checkSelfPermission(
+            appContext,
+            Manifest.permission.WRITE_CONTACTS
+        ) == PackageManager.PERMISSION_GRANTED
+        if (!hasWrite) return@withContext false
+
+        val updated = runCatching {
+            val uri = ContentUris.withAppendedId(ContactsContract.Contacts.CONTENT_URI, contactId)
+            val values = ContentValues().apply {
+                put(ContactsContract.Contacts.STARRED, if (starred) 1 else 0)
+            }
+            appContext.contentResolver.update(uri, values, null, null) > 0
+        }.getOrDefault(false)
+
+        if (updated) {
+            refreshDeviceContacts()
+        }
+        updated
+    }
+
+    suspend fun deleteDeviceContact(contactId: Long, lookupKey: String?): Boolean = withContext(Dispatchers.IO) {
+        val hasWrite = ContextCompat.checkSelfPermission(
+            appContext,
+            Manifest.permission.WRITE_CONTACTS
+        ) == PackageManager.PERMISSION_GRANTED
+        if (!hasWrite) return@withContext false
+
+        val deleted = runCatching {
+            val uri = if (!lookupKey.isNullOrBlank()) {
+                ContactsContract.Contacts.getLookupUri(contactId, lookupKey)
+            } else {
+                ContentUris.withAppendedId(ContactsContract.Contacts.CONTENT_URI, contactId)
+            }
+            appContext.contentResolver.delete(uri, null, null) > 0
+        }.getOrDefault(false)
+
+        if (deleted) {
+            refreshDeviceContacts()
+        }
+        deleted
     }
 
     companion object {

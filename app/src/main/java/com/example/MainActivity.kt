@@ -2,6 +2,7 @@ package com.example
 
 import android.Manifest
 import android.app.AppOpsManager
+import android.content.ContentUris
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -10,6 +11,7 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.provider.ContactsContract
 import android.provider.Settings
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
@@ -19,12 +21,22 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -37,6 +49,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
@@ -45,17 +60,19 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.example.data.ContactItem
+import com.example.data.ContactPhoneType
 import com.example.data.DialerRepository
 import com.example.sip.AppCallingMode
 import com.example.sip.SipForegroundService
 import com.example.sip.SipManager
+import com.example.telecom.MissedCallNotifier
 import com.example.telecom.OemRecordingHelper
 import com.example.telecom.TelecomHelper
 import com.example.telecom.TelecomSimInfo
 import com.example.ui.DialerTab
 import com.example.ui.DialerViewModel
 import com.example.ui.screens.AccountPickerBottomSheet
-import com.example.ui.screens.AddContactDialog
 import com.example.ui.screens.CallDetailsScreen
 import com.example.ui.screens.CallRecordingScreen
 import com.example.ui.screens.CallingAccountsScreen
@@ -65,12 +82,18 @@ import com.example.ui.screens.DeleteContactConfirmDialog
 import com.example.ui.screens.DialerMainScreen
 import com.example.ui.screens.EditContactDialog
 import com.example.ui.screens.LoginScreen
+import com.example.ui.screens.NewContactBottomSheet
 import com.example.ui.screens.OverlayPermissionDialog
 import com.example.ui.screens.SettingsScreen
 import com.example.ui.screens.SipAccountDialDialog
 import com.example.ui.theme.AppMotion
+import com.example.ui.theme.AppRadius
+import com.example.ui.theme.AppSpacing
 import com.example.ui.theme.CLrosSipTheme
+import com.example.ui.theme.LocalAppColors
+import com.example.ui.theme.LocalAppTextStyles
 import com.example.ui.theme.ThemePreferenceController
+import com.example.ui.theme.pressScale
 import com.example.ui.theme.resolveDarkTheme
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -82,6 +105,9 @@ class MainActivity : ComponentActivity() {
 
     private val _incomingDialNumber = MutableStateFlow<String?>(null)
     private val incomingDialNumber = _incomingDialNumber.asStateFlow()
+
+    private val _pendingMissedAction = MutableStateFlow<PendingMissedNotificationAction?>(null)
+    private val pendingMissedAction = _pendingMissedAction.asStateFlow()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         installSplashScreen()
@@ -109,9 +135,12 @@ class MainActivity : ComponentActivity() {
             }
             CLrosSipTheme(darkTheme = isDark) {
                 val pendingDial by incomingDialNumber.collectAsStateWithLifecycle()
+                val missedAction by pendingMissedAction.collectAsStateWithLifecycle()
                 CLrosSipApp(
                     pendingDialIntentNumber = pendingDial,
-                    onConsumedDialIntent = { _incomingDialNumber.value = null }
+                    onConsumedDialIntent = { _incomingDialNumber.value = null },
+                    pendingMissedAction = missedAction,
+                    onConsumedMissedAction = { _pendingMissedAction.value = null }
                 )
             }
         }
@@ -129,6 +158,45 @@ class MainActivity : ComponentActivity() {
             CallActivity.launch(this)
             return
         }
+
+        val missedActionType = intent.getStringExtra(MissedCallNotifier.EXTRA_MISSED_ACTION)
+        val missedNumber = intent.getStringExtra(MissedCallNotifier.EXTRA_MISSED_NUMBER)?.trim().orEmpty()
+        val missedName = intent.getStringExtra(MissedCallNotifier.EXTRA_MISSED_NAME)?.trim()?.takeIf { it.isNotBlank() }
+        val missedSipSlot = intent.getIntExtra(MissedCallNotifier.EXTRA_MISSED_SIP_SLOT, 1)
+        val openMissedCalls = intent.getBooleanExtra(MissedCallNotifier.EXTRA_OPEN_MISSED_CALLS, false)
+
+        if (!missedActionType.isNullOrBlank() || openMissedCalls) {
+            intent.removeExtra(MissedCallNotifier.EXTRA_MISSED_ACTION)
+            intent.removeExtra(MissedCallNotifier.EXTRA_MISSED_NUMBER)
+            intent.removeExtra(MissedCallNotifier.EXTRA_MISSED_NAME)
+            intent.removeExtra(MissedCallNotifier.EXTRA_MISSED_SIP_SLOT)
+            intent.removeExtra(MissedCallNotifier.EXTRA_OPEN_MISSED_CALLS)
+
+            _pendingMissedAction.value = when (missedActionType) {
+                MissedCallNotifier.ACTION_CALLBACK_SIM -> if (missedNumber.isNotBlank()) {
+                    PendingMissedNotificationAction.CallbackSim(missedNumber)
+                } else {
+                    PendingMissedNotificationAction.OpenMissedTab
+                }
+                MissedCallNotifier.ACTION_CALLBACK_SIP -> if (missedNumber.isNotBlank()) {
+                    PendingMissedNotificationAction.CallbackSip(
+                        number = missedNumber,
+                        displayName = missedName,
+                        accountSlot = missedSipSlot
+                    )
+                } else {
+                    PendingMissedNotificationAction.OpenMissedTab
+                }
+                MissedCallNotifier.ACTION_MESSAGE_SIM -> if (missedNumber.isNotBlank()) {
+                    PendingMissedNotificationAction.MessageSim(missedNumber)
+                } else {
+                    PendingMissedNotificationAction.OpenMissedTab
+                }
+                else -> PendingMissedNotificationAction.OpenMissedTab
+            }
+            return
+        }
+
         val action = intent.action
         if (action == Intent.ACTION_DIAL || action == Intent.ACTION_VIEW) {
             val data = intent.data
@@ -155,20 +223,43 @@ class MainActivity : ComponentActivity() {
     }
 }
 
+private sealed interface PendingMissedNotificationAction {
+    data object OpenMissedTab : PendingMissedNotificationAction
+    data class CallbackSim(val number: String) : PendingMissedNotificationAction
+    data class CallbackSip(
+        val number: String,
+        val displayName: String?,
+        val accountSlot: Int
+    ) : PendingMissedNotificationAction
+    data class MessageSim(val number: String) : PendingMissedNotificationAction
+}
+
 private sealed interface PendingCallAction {
     data class SmartCall(val number: String, val displayName: String?) : PendingCallAction
     data class DialpadSipCall(val accountIndex: Int) : PendingCallAction
     data class DialpadSimCall(val simInfo: TelecomSimInfo?) : PendingCallAction
     data class PickerSipConfirm(val accountIndex: Int) : PendingCallAction
     data class PickerSimConfirm(val simInfo: TelecomSimInfo) : PendingCallAction
-    data class DirectSimCall(val number: String, val simInfo: TelecomSimInfo) : PendingCallAction
+    data class DirectSimCall(val number: String, val simInfo: TelecomSimInfo? = null) : PendingCallAction
     data class DirectSipCall(val number: String, val displayName: String?, val accountIndex: Int) : PendingCallAction
+}
+
+private sealed interface PendingWriteContactsAction {
+    data class CreateNew(
+        val name: String,
+        val phone: String,
+        val phoneType: ContactPhoneType
+    ) : PendingWriteContactsAction
+    data class ToggleFavorite(val contact: ContactItem) : PendingWriteContactsAction
+    data class DeleteContact(val contact: ContactItem) : PendingWriteContactsAction
 }
 
 @Composable
 private fun CLrosSipApp(
     pendingDialIntentNumber: String?,
     onConsumedDialIntent: () -> Unit,
+    pendingMissedAction: PendingMissedNotificationAction?,
+    onConsumedMissedAction: () -> Unit,
     viewModel: DialerViewModel = viewModel()
 ) {
     val context = LocalContext.current
@@ -190,6 +281,8 @@ private fun CLrosSipApp(
     val snackbarHostState = remember { SnackbarHostState() }
     var pendingCallAction by remember { mutableStateOf<PendingCallAction?>(null) }
     var openDialpadAfterRolePrompt by remember { mutableStateOf(true) }
+    var isRequestingDefaultRole by remember { mutableStateOf(false) }
+    var isRequestingRuntimePermissions by remember { mutableStateOf(false) }
     var overlayPollJob by remember { mutableStateOf<Job?>(null) }
 
     // Bounded multi-step re-check covering Android 10-15 / OPPO ColorOS AppOps propagation delay
@@ -217,6 +310,219 @@ private fun CLrosSipApp(
         contract = ActivityResultContracts.StartActivityForResult()
     ) {
         scheduleOverlayPermissionSync(finalizePendingAfterWindow = true)
+    }
+
+    var pendingWriteContactsAction by remember {
+        mutableStateOf<PendingWriteContactsAction?>(null)
+    }
+    var pendingDeleteCallLogRequest by remember {
+        mutableStateOf<Pair<Set<Long>, Boolean>?>(null)
+    }
+
+    fun openSystemContactsInsert(
+        name: String,
+        phone: String,
+        phoneType: ContactPhoneType
+    ) {
+        val intent = Intent(ContactsContract.Intents.Insert.ACTION).apply {
+            type = ContactsContract.RawContacts.CONTENT_TYPE
+            if (name.isNotBlank()) {
+                putExtra(ContactsContract.Intents.Insert.NAME, name)
+            }
+            if (phone.isNotBlank()) {
+                putExtra(ContactsContract.Intents.Insert.PHONE, phone)
+                putExtra(ContactsContract.Intents.Insert.PHONE_TYPE, phoneType.androidType)
+            }
+        }
+        runCatching {
+            context.startActivity(intent)
+        }.onFailure {
+            viewModel.notifyMessage("No system Contacts app found")
+        }
+    }
+
+    fun openAddToExistingContact(phone: String) {
+        val intent = Intent(Intent.ACTION_INSERT_OR_EDIT).apply {
+            type = ContactsContract.Contacts.CONTENT_ITEM_TYPE
+            if (phone.isNotBlank()) {
+                putExtra(ContactsContract.Intents.Insert.PHONE, phone)
+            }
+        }
+        runCatching {
+            context.startActivity(intent)
+        }.onFailure {
+            viewModel.notifyMessage("No system Contacts app found")
+        }
+    }
+
+    fun shareContactAsText(contact: ContactItem) {
+        val phoneLines = contact.phoneNumbers
+            .ifEmpty { listOf(com.example.data.ContactPhoneEntry(contact.phoneNumber, "Mobile")) }
+            .joinToString(separator = "\n") { entry ->
+                val cleanLabel = entry.label.trim().takeIf { it.isNotEmpty() }
+                if (cleanLabel != null) "$cleanLabel: ${entry.number}" else entry.number
+            }
+        val shareText = buildString {
+            append(contact.name.trim())
+            if (phoneLines.isNotBlank()) {
+                append("\n")
+                append(phoneLines)
+            }
+        }
+        val shareIntent = Intent(Intent.ACTION_SEND).apply {
+            type = "text/plain"
+            putExtra(Intent.EXTRA_SUBJECT, contact.name)
+            putExtra(Intent.EXTRA_TEXT, shareText)
+        }
+        runCatching {
+            context.startActivity(Intent.createChooser(shareIntent, "Share contact"))
+        }.onFailure {
+            viewModel.notifyMessage("No app available to share contact")
+        }
+    }
+
+    fun openSystemBlocklist() {
+        val intent = TelecomHelper.createSystemBlocklistIntent(context)
+        if (intent == null) {
+            viewModel.notifyMessage("Set CLros Sip as default phone app to open system blocklist")
+            return
+        }
+        runCatching {
+            context.startActivity(intent)
+        }.onFailure {
+            viewModel.notifyMessage("System blocklist settings unavailable on this device")
+        }
+    }
+
+    fun openSystemContactEditor(contact: ContactItem) {
+        val contactId = contact.deviceContactId ?: contact.id.removePrefix("device_").toLongOrNull()
+        val lookupKey = contact.lookupKey
+        val contactUri = when {
+            contactId != null && !lookupKey.isNullOrBlank() ->
+                ContactsContract.Contacts.getLookupUri(contactId, lookupKey)
+            contactId != null ->
+                ContentUris.withAppendedId(ContactsContract.Contacts.CONTENT_URI, contactId)
+            else -> null
+        }
+        if (contactUri == null) {
+            viewModel.notifyMessage("Unable to open system contact editor")
+            return
+        }
+        val editIntent = Intent(Intent.ACTION_EDIT).apply {
+            setDataAndType(contactUri, ContactsContract.Contacts.CONTENT_ITEM_TYPE)
+            putExtra("finishActivityOnSaveCompleted", true)
+        }
+        runCatching {
+            context.startActivity(editIntent)
+        }.onFailure {
+            viewModel.notifyMessage("No system Contacts app found")
+        }
+    }
+
+    val writeContactsPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        val action = pendingWriteContactsAction
+        pendingWriteContactsAction = null
+        when (action) {
+            is PendingWriteContactsAction.CreateNew -> {
+                if (granted) {
+                    viewModel.saveNewSystemContact(
+                        name = action.name,
+                        phone = action.phone,
+                        phoneType = action.phoneType,
+                        onFallbackToSystemApp = {
+                            openSystemContactsInsert(action.name, action.phone, action.phoneType)
+                        }
+                    )
+                } else {
+                    viewModel.closeAddContactDialog()
+                    openSystemContactsInsert(action.name, action.phone, action.phoneType)
+                }
+            }
+            is PendingWriteContactsAction.ToggleFavorite -> {
+                if (granted) {
+                    viewModel.toggleContactFavorite(action.contact)
+                } else {
+                    viewModel.notifyMessage("Contacts permission required to star device contacts")
+                }
+            }
+            is PendingWriteContactsAction.DeleteContact -> {
+                if (granted) {
+                    viewModel.startUndoableDeleteContact(action.contact)
+                } else {
+                    viewModel.notifyMessage("Contacts permission required to delete device contacts")
+                }
+            }
+            null -> Unit
+        }
+    }
+
+    val writeCallLogPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        val request = pendingDeleteCallLogRequest
+        pendingDeleteCallLogRequest = null
+        if (request == null) return@rememberLauncherForActivityResult
+        if (granted) {
+            viewModel.deleteCallLogGroup(request.first, exitEditMode = request.second)
+        } else {
+            val localOnly = request.first.filter { it >= 0L }.toSet()
+            if (localOnly.isNotEmpty()) {
+                viewModel.deleteCallLogGroup(localOnly, exitEditMode = request.second)
+            } else {
+                viewModel.notifyMessage("Call log permission is required to delete SIM call logs")
+            }
+        }
+    }
+
+    fun deleteCallLogsWithPermission(ids: Set<Long>, exitEditMode: Boolean = false) {
+        if (ids.isEmpty()) return
+        val needsSystemWrite = ids.any { it < 0L }
+        val hasWriteCallLog = ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.WRITE_CALL_LOG
+        ) == PackageManager.PERMISSION_GRANTED
+        if (needsSystemWrite && !hasWriteCallLog) {
+            pendingDeleteCallLogRequest = ids to exitEditMode
+            writeCallLogPermissionLauncher.launch(Manifest.permission.WRITE_CALL_LOG)
+        } else {
+            viewModel.deleteCallLogGroup(ids, exitEditMode = exitEditMode)
+        }
+    }
+
+    fun toggleContactFavoriteWithPermission(contact: ContactItem) {
+        if (!contact.isDeviceContact) {
+            viewModel.toggleContactFavorite(contact)
+            return
+        }
+        val hasWriteContacts = ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.WRITE_CONTACTS
+        ) == PackageManager.PERMISSION_GRANTED
+        if (hasWriteContacts) {
+            viewModel.toggleContactFavorite(contact)
+        } else {
+            pendingWriteContactsAction = PendingWriteContactsAction.ToggleFavorite(contact)
+            writeContactsPermissionLauncher.launch(Manifest.permission.WRITE_CONTACTS)
+        }
+    }
+
+    fun deleteContactWithUndoPermission(contact: ContactItem) {
+        if (!contact.isDeviceContact) {
+            viewModel.startUndoableDeleteContact(contact)
+            return
+        }
+        val hasWriteContacts = ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.WRITE_CONTACTS
+        ) == PackageManager.PERMISSION_GRANTED
+        if (hasWriteContacts) {
+            viewModel.startUndoableDeleteContact(contact)
+        } else {
+            pendingWriteContactsAction = PendingWriteContactsAction.DeleteContact(contact)
+            writeContactsPermissionLauncher.launch(Manifest.permission.WRITE_CONTACTS)
+        }
     }
 
     fun launchOverlayPermissionSettings() {
@@ -287,15 +593,13 @@ private fun CLrosSipApp(
     val runtimePermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestMultiplePermissions()
     ) { results ->
+        isRequestingRuntimePermissions = false
         val action = pendingCallAction
         pendingCallAction = null
 
         viewModel.refreshTelecomEnvironment()
         viewModel.refreshOemRecordingReadiness()
         viewModel.refreshDeviceContacts()
-
-        // Show first-open Floating Call Overlay prompt cleanly AFTER runtime permission modals close
-        viewModel.showQueuedFirstOpenOverlayPromptIfReady()
 
         val micGranted = results[Manifest.permission.RECORD_AUDIO] == true ||
             ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) ==
@@ -349,6 +653,7 @@ private fun CLrosSipApp(
                 add(Manifest.permission.CALL_PHONE)
                 add(Manifest.permission.READ_PHONE_STATE)
                 add(Manifest.permission.READ_CALL_LOG)
+                add(Manifest.permission.WRITE_CALL_LOG)
                 add(Manifest.permission.READ_CONTACTS)
             }
             add(Manifest.permission.RECORD_AUDIO)
@@ -360,8 +665,26 @@ private fun CLrosSipApp(
             ContextCompat.checkSelfPermission(context, it) != PackageManager.PERMISSION_GRANTED
         }
         if (missing.isNotEmpty()) {
+            isRequestingRuntimePermissions = true
             runtimePermissionLauncher.launch(missing.toTypedArray())
         } else {
+            isRequestingRuntimePermissions = false
+        }
+    }
+
+    // Deterministic first-time Draw Over Other Apps check for BOTH Default Dialer + SIP and Only SIP
+    LaunchedEffect(
+        uiState.pendingSetupOverlayCheck,
+        uiState.callingMode,
+        isRequestingDefaultRole,
+        isRequestingRuntimePermissions
+    ) {
+        if (uiState.pendingSetupOverlayCheck &&
+            uiState.callingMode != AppCallingMode.UNSET &&
+            !isRequestingDefaultRole &&
+            !isRequestingRuntimePermissions
+        ) {
+            delay(260L)
             viewModel.showQueuedFirstOpenOverlayPromptIfReady()
         }
     }
@@ -370,9 +693,14 @@ private fun CLrosSipApp(
     val defaultDialerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.StartActivityForResult()
     ) {
+        isRequestingDefaultRole = false
+        isRequestingRuntimePermissions = true
         viewModel.activateDefaultDialerMode(openDialpadWithHint = openDialpadAfterRolePrompt)
         viewModel.refreshOemRecordingReadiness()
-        requestTelecomAndVoipPermissions(includeTelecom = true)
+        coroutineScope.launch {
+            delay(250L)
+            requestTelecomAndVoipPermissions(includeTelecom = true)
+        }
     }
 
     // Zero-broad-permission SAF folder picker for importing built-in OEM recordings
@@ -394,21 +722,35 @@ private fun CLrosSipApp(
         openDialpadAfterRolePrompt = openDialpadWithHint
         TelecomHelper.setInCallServiceEnabled(context, true)
         if (TelecomHelper.isDefaultDialer(context)) {
+            isRequestingRuntimePermissions = true
             viewModel.activateDefaultDialerMode(openDialpadWithHint = openDialpadWithHint)
-            requestTelecomAndVoipPermissions(includeTelecom = true)
+            coroutineScope.launch {
+                delay(200L)
+                requestTelecomAndVoipPermissions(includeTelecom = true)
+            }
             return
         }
         val roleIntent = TelecomHelper.createDefaultDialerIntent(context)
         if (roleIntent != null) {
+            isRequestingDefaultRole = true
             runCatching {
                 defaultDialerLauncher.launch(roleIntent)
             }.onFailure {
+                isRequestingDefaultRole = false
+                isRequestingRuntimePermissions = true
                 viewModel.activateDefaultDialerMode(openDialpadWithHint = openDialpadWithHint)
-                requestTelecomAndVoipPermissions(includeTelecom = true)
+                coroutineScope.launch {
+                    delay(200L)
+                    requestTelecomAndVoipPermissions(includeTelecom = true)
+                }
             }
         } else {
+            isRequestingRuntimePermissions = true
             viewModel.activateDefaultDialerMode(openDialpadWithHint = openDialpadWithHint)
-            requestTelecomAndVoipPermissions(includeTelecom = true)
+            coroutineScope.launch {
+                delay(200L)
+                requestTelecomAndVoipPermissions(includeTelecom = true)
+            }
         }
     }
 
@@ -463,6 +805,48 @@ private fun CLrosSipApp(
             viewModel.notifyMessage("Device contacts synced")
         } else {
             viewModel.notifyMessage("Using local CLros Sip contacts")
+        }
+    }
+
+    // Handle taps and quick actions from CLros Sip missed call notifications
+    LaunchedEffect(pendingMissedAction) {
+        val action = pendingMissedAction ?: return@LaunchedEffect
+        onConsumedMissedAction()
+        when (action) {
+            PendingMissedNotificationAction.OpenMissedTab -> {
+                viewModel.openMissedCallsTab()
+            }
+            is PendingMissedNotificationAction.CallbackSim -> {
+                MissedCallNotifier.clearSimMissedNotification(context)
+                viewModel.openMissedCallsTab()
+                runWithSimCallPermission(PendingCallAction.DirectSimCall(action.number, null))
+            }
+            is PendingMissedNotificationAction.CallbackSip -> {
+                MissedCallNotifier.clearSipMissedNotification(context)
+                viewModel.openMissedCallsTab()
+                val slotIndex = (action.accountSlot - 1).coerceAtLeast(0)
+                runWithSipMicPermission(
+                    PendingCallAction.DirectSipCall(
+                        number = action.number,
+                        displayName = action.displayName,
+                        accountIndex = slotIndex
+                    )
+                )
+            }
+            is PendingMissedNotificationAction.MessageSim -> {
+                MissedCallNotifier.clearSimMissedNotification(context)
+                val smsIntent = Intent(
+                    Intent.ACTION_SENDTO,
+                    Uri.parse("smsto:${Uri.encode(action.number)}")
+                ).apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                runCatching {
+                    context.startActivity(smsIntent)
+                }.onFailure {
+                    viewModel.notifyMessage("No messaging app found")
+                }
+            }
         }
     }
 
@@ -584,7 +968,9 @@ private fun CLrosSipApp(
                     onToggleEditMode = viewModel::toggleEditMode,
                     onToggleLogGroupSelection = viewModel::toggleLogGroupSelection,
                     onToggleSelectAllLogs = viewModel::toggleSelectAllLogs,
-                    onDeleteSelectedLogs = viewModel::deleteSelectedCallLogs,
+                    onDeleteSelectedLogs = {
+                        deleteCallLogsWithPermission(uiState.selectedLogIds, exitEditMode = true)
+                    },
                     onCallClick = { number, name ->
                         if (uiState.callingMode == AppCallingMode.DEFAULT_DIALER_PLUS_SIP) {
                             viewModel.initiateSmartCall(number, name)
@@ -624,7 +1010,18 @@ private fun CLrosSipApp(
                     onDismissSipSwipeHint = viewModel::dismissSipSwipeHint,
                     onToggleAccountPaused = viewModel::toggleSipAccountPaused,
                     onOpenCallingAccounts = { viewModel.openCallingAccountsScreen(fromSettings = false) },
-                    onOpenSettings = viewModel::openSettingsScreen
+                    onOpenSettings = viewModel::openSettingsScreen,
+                    onRequestSetDefaultDialer = { launchDefaultDialerSetup(openDialpadWithHint = false) },
+                    onEditBeforeCalling = viewModel::editNumberBeforeCalling,
+                    onAddToExistingContact = ::openAddToExistingContact,
+                    onToggleContactFavorite = ::toggleContactFavoriteWithPermission,
+                    onAddToBlocklist = { number, label ->
+                        viewModel.addNumbersToBlocklist(listOf(number), label)
+                    },
+                    onDeleteCallLogGroup = { ids ->
+                        deleteCallLogsWithPermission(ids, exitEditMode = false)
+                    },
+                    onNotify = viewModel::notifyMessage
                 )
 
                 // Call Details Overlay
@@ -669,9 +1066,6 @@ private fun CLrosSipApp(
                             callLogsForContact = selectedContactLogs,
                             recordingsForContact = selectedContactRecordings,
                             playbackState = playbackState,
-                            callingMode = uiState.callingMode,
-                            activeSims = activeSims,
-                            configuredAccounts = configuredAccounts,
                             onBack = viewModel::closeContactDetails,
                             onCall = { number, name ->
                                 if (uiState.callingMode == AppCallingMode.DEFAULT_DIALER_PLUS_SIP) {
@@ -680,15 +1074,15 @@ private fun CLrosSipApp(
                                     runWithSipMicPermission(PendingCallAction.SmartCall(number, name))
                                 }
                             },
-                            onCallWithSim = { number, simInfo ->
-                                runWithSimCallPermission(PendingCallAction.DirectSimCall(number, simInfo))
-                            },
-                            onCallWithSip = { number, name, accountIndex ->
-                                runWithSipMicPermission(PendingCallAction.DirectSipCall(number, name, accountIndex))
-                            },
-                            onToggleFavorite = viewModel::toggleLocalContactFavorite,
+                            onToggleFavorite = ::toggleContactFavoriteWithPermission,
                             onEditLocal = viewModel::openEditContactDialog,
-                            onDeleteLocal = viewModel::requestDeleteLocalContact,
+                            onEditDeviceContact = ::openSystemContactEditor,
+                            onShareContact = ::shareContactAsText,
+                            onAddToBlocklist = { target ->
+                                val nums = target.phoneNumbers.map { it.number }.ifEmpty { listOf(target.phoneNumber) }
+                                viewModel.addNumbersToBlocklist(nums, target.name)
+                            },
+                            onDeleteContact = ::deleteContactWithUndoPermission,
                             onTogglePlayRecording = viewModel::togglePlayRecording,
                             onSeekRecording = viewModel::seekRecording,
                             onDismissReceiverTip = viewModel::dismissReceiverModeTip,
@@ -737,6 +1131,7 @@ private fun CLrosSipApp(
                             }
                             launchOverlayPermissionSettings()
                         },
+                        onOpenBlocklist = ::openSystemBlocklist,
                         onSpamShieldClick = {
                             viewModel.notifyMessage("Spam & Caller ID Shield is coming soon")
                         }
@@ -846,10 +1241,32 @@ private fun CLrosSipApp(
         }
 
         if (uiState.showAddContactDialog) {
-            AddContactDialog(
+            NewContactBottomSheet(
                 initialPhone = uiState.addContactPrefillPhone,
                 onDismiss = viewModel::closeAddContactDialog,
-                onSave = viewModel::saveNewLocalContact
+                onSave = { name, phone, phoneType ->
+                    val hasWritePermission = ContextCompat.checkSelfPermission(
+                        context,
+                        Manifest.permission.WRITE_CONTACTS
+                    ) == PackageManager.PERMISSION_GRANTED
+                    if (hasWritePermission) {
+                        viewModel.saveNewSystemContact(
+                            name = name,
+                            phone = phone,
+                            phoneType = phoneType,
+                            onFallbackToSystemApp = {
+                                openSystemContactsInsert(name, phone, phoneType)
+                            }
+                        )
+                    } else {
+                        pendingWriteContactsAction = PendingWriteContactsAction.CreateNew(name, phone, phoneType)
+                        writeContactsPermissionLauncher.launch(Manifest.permission.WRITE_CONTACTS)
+                    }
+                },
+                onAddMoreInfo = { name, phone, phoneType ->
+                    viewModel.closeAddContactDialog()
+                    openSystemContactsInsert(name, phone, phoneType)
+                }
             )
         }
 
@@ -871,13 +1288,73 @@ private fun CLrosSipApp(
             )
         }
 
+        // 5-second Bottom Undo Delete Contact Bar
+        AnimatedVisibility(
+            visible = uiState.undoDeleteContact != null,
+            enter = AppMotion.bannerEnter(reducedMotion),
+            exit = AppMotion.bannerExit(reducedMotion),
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .navigationBarsPadding()
+                .padding(horizontal = AppSpacing.s200, vertical = AppSpacing.s200)
+        ) {
+            uiState.undoDeleteContact?.let { deletedContact ->
+                val c = LocalAppColors.current
+                val t = LocalAppTextStyles.current
+                Surface(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .widthIn(max = 560.dp)
+                        .testTag("undo_delete_contact_bar"),
+                    shape = RoundedCornerShape(AppRadius.xl),
+                    color = c.surface,
+                    border = BorderStroke(1.dp, c.outline)
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(
+                                start = AppSpacing.s200,
+                                end = AppSpacing.s75,
+                                top = AppSpacing.s50,
+                                bottom = AppSpacing.s50
+                            ),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            text = "Deleted ${deletedContact.name}",
+                            style = t.body4,
+                            color = c.inkPrimary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
+                        )
+                        TextButton(
+                            onClick = viewModel::undoPendingDeleteContact,
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .pressScale()
+                                .testTag("undo_delete_contact_button")
+                        ) {
+                            Text(
+                                text = stringResource(R.string.action_undo),
+                                style = t.buttonMd,
+                                color = c.mint
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
         // Snackbar Host
         SnackbarHost(
             hostState = snackbarHostState,
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .navigationBarsPadding()
-                .padding(bottom = 12.dp)
+                .padding(bottom = if (uiState.undoDeleteContact != null) 76.dp else 12.dp)
         )
     }
 }

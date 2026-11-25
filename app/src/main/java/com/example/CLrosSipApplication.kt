@@ -11,6 +11,7 @@ import com.example.data.SecureSessionStore
 import com.example.data.local.CallDirection
 import com.example.sip.CallOverlayController
 import com.example.sip.SipManager
+import com.example.telecom.MissedCallNotifier
 import com.example.telecom.SimCallBridge
 import com.example.ui.theme.ThemePreferenceController
 import kotlinx.coroutines.CoroutineScope
@@ -66,6 +67,14 @@ class CLrosSipApplication : Application() {
                     statusLabel = statusLabel,
                     accountSlot = event.accountSlot
                 )
+                if (direction == CallDirection.MISSED) {
+                    MissedCallNotifier.recordAndShowSipMissedCall(
+                        context = applicationContext,
+                        number = event.number,
+                        displayName = event.displayName,
+                        accountSlot = event.accountSlot
+                    )
+                }
             }
         }
 

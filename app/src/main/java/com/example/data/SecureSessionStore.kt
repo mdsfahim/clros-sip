@@ -160,6 +160,35 @@ class SecureSessionStore(context: Context) {
         prefs.edit().putString(KEY_PAUSED_SIP_ACCOUNT_IDS, arr.toString()).apply()
     }
 
+    fun getBlockedNumbers(): Set<String> {
+        val raw = prefs.getString(KEY_BLOCKED_NUMBERS, null) ?: return emptySet()
+        return runCatching {
+            val arr = JSONArray(raw)
+            buildSet {
+                for (i in 0 until arr.length()) {
+                    val key = arr.optString(i, "").trim()
+                    if (key.isNotEmpty()) add(key)
+                }
+            }
+        }.getOrDefault(emptySet())
+    }
+
+    fun addBlockedNumber(rawNumber: String) {
+        val key = BangladeshNumberUtils.canonicalKey(rawNumber).ifBlank { rawNumber.trim() }
+        if (key.isBlank()) return
+        val updated = getBlockedNumbers().toMutableSet()
+        updated.add(key)
+        val arr = JSONArray()
+        updated.forEach { arr.put(it) }
+        prefs.edit().putString(KEY_BLOCKED_NUMBERS, arr.toString()).apply()
+    }
+
+    fun isNumberBlocked(rawNumber: String): Boolean {
+        val key = BangladeshNumberUtils.canonicalKey(rawNumber).ifBlank { rawNumber.trim() }
+        if (key.isBlank()) return false
+        return getBlockedNumbers().contains(key)
+    }
+
     fun isAutoRecordEnabled(): Boolean = prefs.getBoolean(KEY_AUTO_RECORD, false)
 
     fun setAutoRecordEnabled(enabled: Boolean) {
@@ -170,6 +199,16 @@ class SecureSessionStore(context: Context) {
 
     fun markOverlayPromptShown() {
         prefs.edit().putBoolean(KEY_OVERLAY_PROMPT_SHOWN, true).apply()
+    }
+
+    fun hasBeenDefaultDialerOnce(): Boolean = prefs.getBoolean(KEY_WAS_EVER_DEFAULT_DIALER, false)
+
+    fun markWasDefaultDialer() {
+        prefs.edit().putBoolean(KEY_WAS_EVER_DEFAULT_DIALER, true).apply()
+    }
+
+    fun clearWasDefaultDialer() {
+        prefs.edit().putBoolean(KEY_WAS_EVER_DEFAULT_DIALER, false).apply()
     }
 
     /**
@@ -304,6 +343,7 @@ class SecureSessionStore(context: Context) {
         private const val KEY_IS_LOGGED_IN = "sip_is_logged_in"
         private const val KEY_AUTO_RECORD = "pref_auto_record_calls"
         private const val KEY_OVERLAY_PROMPT_SHOWN = "pref_overlay_prompt_shown"
+        private const val KEY_WAS_EVER_DEFAULT_DIALER = "pref_was_ever_default_dialer_v1"
         private const val KEY_FLOATING_OVERLAY_ENABLED = "pref_floating_overlay_enabled"
         private const val KEY_SIM_SPEAKER_ASSIST = "pref_sim_speaker_assist"
         private const val KEY_SIM_RECORD_SOURCE = "pref_sim_record_audio_source"
@@ -311,6 +351,7 @@ class SecureSessionStore(context: Context) {
         private const val KEY_APP_THEME_MODE = "pref_app_theme_mode_v1"
         private const val KEY_SIM_MISSED_RING_CACHE = "pref_sim_missed_ring_cache_v1"
         private const val KEY_PAUSED_SIP_ACCOUNT_IDS = "pref_paused_sip_account_ids_v1"
+        private const val KEY_BLOCKED_NUMBERS = "pref_blocked_sip_numbers_v1"
 
         private const val LEGACY_KEY_USERNAME = "sip_username"
         private const val LEGACY_KEY_PASSWORD = "sip_password"

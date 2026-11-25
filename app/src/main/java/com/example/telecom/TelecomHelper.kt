@@ -4,11 +4,13 @@ import android.Manifest
 import android.annotation.SuppressLint
 import android.app.role.RoleManager
 import android.content.ComponentName
+import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Bundle
+import android.provider.BlockedNumberContract
 import android.provider.CallLog
 import android.telecom.PhoneAccountHandle
 import android.telecom.TelecomManager
@@ -301,5 +303,76 @@ object TelecomHelper {
             }
         }
         return result
+    }
+
+    /**
+     * Deletes system Android SIM call log rows corresponding to CLros Sip's negative call log IDs
+     * (`id = -1_000_000L - sysId`). Requires [Manifest.permission.WRITE_CALL_LOG].
+     */
+    fun deleteDeviceCallLogs(context: Context, negativeIds: List<Long>): Int {
+        if (negativeIds.isEmpty()) return 0
+        val hasPermission = ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.WRITE_CALL_LOG
+        ) == PackageManager.PERMISSION_GRANTED
+        if (!hasPermission) return 0
+
+        val sysIds = negativeIds
+            .filter { it < -1_000_000L }
+            .map { -1_000_000L - it }
+            .filter { it > 0L }
+            .distinct()
+        if (sysIds.isEmpty()) return 0
+
+        var deletedTotal = 0
+        runCatching {
+            val placeholders = sysIds.joinToString(",") { "?" }
+            val args = sysIds.map { it.toString() }.toTypedArray()
+            deletedTotal = context.contentResolver.delete(
+                CallLog.Calls.CONTENT_URI,
+                "${CallLog.Calls._ID} IN ($placeholders)",
+                args
+            )
+        }
+        return deletedTotal
+    }
+
+    /**
+     * Inserts [number] into Android's native system blocklist ([BlockedNumberContract]) when
+     * CLros Sip is permitted to write blocked numbers (i.e. holds Default Phone App role).
+     */
+    fun addNumberToSystemBlocklist(context: Context, number: String): Boolean {
+        val cleaned = number.trim()
+        if (cleaned.isEmpty()) return false
+        return runCatching {
+            if (!BlockedNumberContract.canCurrentUserBlockNumbers(context)) return@runCatching false
+            if (BlockedNumberContract.isBlocked(context, cleaned)) return@runCatching true
+            val values = ContentValues().apply {
+                put(BlockedNumberContract.BlockedNumbers.COLUMN_ORIGINAL_NUMBER, cleaned)
+            }
+            context.contentResolver.insert(
+                BlockedNumberContract.BlockedNumbers.CONTENT_URI,
+                values
+            ) != null
+        }.getOrDefault(false)
+    }
+
+    fun isNumberSystemBlocked(context: Context, number: String): Boolean {
+        val cleaned = number.trim()
+        if (cleaned.isEmpty()) return false
+        return runCatching {
+            BlockedNumberContract.canCurrentUserBlockNumbers(context) &&
+                BlockedNumberContract.isBlocked(context, cleaned)
+        }.getOrDefault(false)
+    }
+
+    /**
+     * Returns Android's native system Blocked Numbers filter management screen intent.
+     */
+    fun createSystemBlocklistIntent(context: Context): Intent? {
+        val telecomManager = context.getSystemService(TelecomManager::class.java) ?: return null
+        return runCatching {
+            telecomManager.createManageBlockedNumbersIntent()
+        }.getOrNull()
     }
 }

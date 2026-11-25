@@ -108,6 +108,7 @@ fun SettingsScreen(
     onOpenCallRecording: () -> Unit,
     onToggleFloatingOverlay: (Boolean) -> Unit,
     onOpenOverlaySettings: () -> Unit,
+    onOpenBlocklist: () -> Unit,
     onSpamShieldClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -382,7 +383,26 @@ fun SettingsScreen(
                     }
                 }
 
-                // 4. Spam and caller ID shield
+                // 4. Blocklist (redirects to Android system blocked numbers manager)
+                SettingsRowCard(
+                    icon = PhosphorIcons.Prohibit,
+                    iconBg = c.destructiveSoft,
+                    iconTint = c.destructive,
+                    title = stringResource(R.string.settings_blocklist),
+                    subtitle = stringResource(R.string.settings_blocklist_desc),
+                    onClick = onOpenBlocklist,
+                    testTag = "settings_blocklist_row",
+                    trailing = {
+                        Icon(
+                            imageVector = PhosphorIcons.CaretRight,
+                            contentDescription = null,
+                            tint = c.inkTertiary,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                )
+
+                // 5. Spam and caller ID shield
                 SettingsRowCard(
                     icon = PhosphorIcons.ShieldCheck,
                     iconBg = c.warningSoft,
@@ -1519,21 +1539,28 @@ fun AccountPickerBottomSheet(
             modifier = Modifier
                 .fillMaxWidth()
                 .navigationBarsPadding()
-                .padding(horizontal = AppSpacing.s300, vertical = AppSpacing.s75),
-            verticalArrangement = Arrangement.spacedBy(AppSpacing.s100)
+                .padding(horizontal = AppSpacing.s200, vertical = AppSpacing.s50),
+            verticalArrangement = Arrangement.spacedBy(AppSpacing.s75)
         ) {
-            Text(
-                text = "Select calling account",
-                style = t.heading6,
-                color = c.inkPrimary
-            )
-            Text(
-                text = "Calling ${target.displayName?.takeIf { it.isNotBlank() } ?: target.number}",
-                style = if (target.displayName.isNullOrBlank()) t.monoCaption else t.caption5,
-                color = c.inkSecondary
-            )
-
-            Spacer(modifier = Modifier.height(AppSpacing.s50))
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = AppSpacing.s50),
+                verticalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                Text(
+                    text = "Select calling account",
+                    style = t.body1,
+                    color = c.inkPrimary
+                )
+                Text(
+                    text = "Calling ${target.displayName?.takeIf { it.isNotBlank() } ?: target.number}",
+                    style = if (target.displayName.isNullOrBlank()) t.monoCaption else t.caption5,
+                    color = c.inkSecondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
 
             // Native SIM options
             if (target.includeSimOptions && activeSims.isNotEmpty()) {
@@ -1541,23 +1568,24 @@ fun AccountPickerBottomSheet(
                     Surface(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(AppRadius.xl))
+                            .clip(RoundedCornerShape(AppRadius.lg))
                             .pressScale()
                             .clickable { onSelectSim(sim) }
                             .testTag("sim_picker_option_${sim.slotIndex}"),
-                        shape = RoundedCornerShape(AppRadius.xl),
+                        shape = RoundedCornerShape(AppRadius.lg),
                         color = c.surfaceMuted,
                         border = BorderStroke(1.dp, c.outline)
                     ) {
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = AppSpacing.s200, vertical = AppSpacing.s200),
+                                .heightIn(min = 52.dp)
+                                .padding(horizontal = 12.dp, vertical = 9.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Box(
                                 modifier = Modifier
-                                    .size(36.dp)
+                                    .size(32.dp)
                                     .clip(CircleShape)
                                     .background(c.surfaceRaised),
                                 contentAlignment = Alignment.Center
@@ -1566,10 +1594,10 @@ fun AccountPickerBottomSheet(
                                     imageVector = PhosphorIcons.SimCard,
                                     contentDescription = null,
                                     tint = c.inkPrimary,
-                                    modifier = Modifier.size(18.dp)
+                                    modifier = Modifier.size(16.dp)
                                 )
                             }
-                            Spacer(modifier = Modifier.width(AppSpacing.s100))
+                            Spacer(modifier = Modifier.width(10.dp))
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
                                     text = "CALL WITH \"${sim.displayName.uppercase()}\"",
@@ -1581,14 +1609,16 @@ fun AccountPickerBottomSheet(
                                 Text(
                                     text = "SIM ${sim.slotIndex} • Cellular",
                                     style = t.monoCaption,
-                                    color = c.inkSecondary
+                                    color = c.inkSecondary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
                                 )
                             }
                             Icon(
                                 imageVector = PhosphorIcons.Phone,
                                 contentDescription = "Call with ${sim.displayName}",
                                 tint = c.mint,
-                                modifier = Modifier.size(20.dp)
+                                modifier = Modifier.size(18.dp)
                             )
                         }
                     }
@@ -1608,23 +1638,24 @@ fun AccountPickerBottomSheet(
                 Surface(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(AppRadius.xl))
+                        .clip(RoundedCornerShape(AppRadius.lg))
                         .pressScale()
                         .clickable { onSelectAccount(idx) }
                         .testTag("account_picker_option_${idx + 1}"),
-                    shape = RoundedCornerShape(AppRadius.xl),
+                    shape = RoundedCornerShape(AppRadius.lg),
                     color = c.surfaceMuted,
                     border = BorderStroke(1.dp, c.outline)
                 ) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = AppSpacing.s200, vertical = AppSpacing.s200),
+                            .heightIn(min = 52.dp)
+                            .padding(horizontal = 12.dp, vertical = 9.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Box(
                             modifier = Modifier
-                                .size(36.dp)
+                                .size(32.dp)
                                 .clip(CircleShape)
                                 .background(c.mint),
                             contentAlignment = Alignment.Center
@@ -1635,7 +1666,7 @@ fun AccountPickerBottomSheet(
                                 color = c.onAccent
                             )
                         }
-                        Spacer(modifier = Modifier.width(AppSpacing.s100))
+                        Spacer(modifier = Modifier.width(10.dp))
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
                                 text = "CALL WITH \"${acc.displayName.uppercase()}\" ($last3)",
@@ -1644,14 +1675,13 @@ fun AccountPickerBottomSheet(
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
-                            Spacer(modifier = Modifier.height(AppSpacing.s25))
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(AppSpacing.s75)
+                                horizontalArrangement = Arrangement.spacedBy(AppSpacing.s50)
                             ) {
                                 Box(
                                     modifier = Modifier
-                                        .size(7.dp)
+                                        .size(6.dp)
                                         .clip(CircleShape)
                                         .background(dotColor)
                                 )
@@ -1668,7 +1698,7 @@ fun AccountPickerBottomSheet(
                             imageVector = PhosphorIcons.Phone,
                             contentDescription = "Call with ${acc.displayName}",
                             tint = c.mint,
-                            modifier = Modifier.size(20.dp)
+                            modifier = Modifier.size(18.dp)
                         )
                     }
                 }
@@ -1676,12 +1706,12 @@ fun AccountPickerBottomSheet(
 
             HorizontalDivider(
                 color = c.outline,
-                modifier = Modifier.padding(top = AppSpacing.s50)
+                modifier = Modifier.padding(top = AppSpacing.s25)
             )
 
             TextButton(
                 onClick = onDismiss,
-                contentPadding = PaddingValues(horizontal = AppSpacing.s100, vertical = AppSpacing.s75),
+                contentPadding = PaddingValues(horizontal = AppSpacing.s100, vertical = AppSpacing.s50),
                 modifier = Modifier
                     .fillMaxWidth()
                     .heightIn(min = 48.dp)

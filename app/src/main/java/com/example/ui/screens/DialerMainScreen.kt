@@ -3,9 +3,11 @@ package com.example.ui.screens
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -46,8 +48,10 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
+import android.view.Gravity
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -56,13 +60,24 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.window.DialogWindowProvider
 import com.example.R
 import com.example.data.BangladeshNumberUtils
 import com.example.data.ContactItem
@@ -133,6 +148,13 @@ fun DialerMainScreen(
     onToggleAccountPaused: (String) -> Unit,
     onOpenCallingAccounts: () -> Unit,
     onOpenSettings: () -> Unit,
+    onRequestSetDefaultDialer: () -> Unit,
+    onEditBeforeCalling: (String) -> Unit,
+    onAddToExistingContact: (String) -> Unit,
+    onToggleContactFavorite: (ContactItem) -> Unit,
+    onAddToBlocklist: (String, String?) -> Unit,
+    onDeleteCallLogGroup: (Set<Long>) -> Unit,
+    onNotify: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val c = LocalAppColors.current
@@ -273,148 +295,216 @@ fun DialerMainScreen(
                                 }
                             }
                         } else {
-                            Box {
-                                SipStatusPill(
-                                    state = accountStatus.state,
-                                    onClick = { accountPopupExpanded = true }
-                                )
+                            SipStatusPill(
+                                state = accountStatus.state,
+                                onClick = { accountPopupExpanded = true }
+                            )
 
-                                val runtimeById = remember(accountStates) { accountStates.associateBy { it.id } }
-
-                                DropdownMenu(
-                                    expanded = accountPopupExpanded,
+                            if (accountPopupExpanded) {
+                                val runtimeById = remember(accountStates) {
+                                    accountStates.associateBy { it.id }
+                                }
+                                Dialog(
                                     onDismissRequest = { accountPopupExpanded = false },
-                                    containerColor = c.surface,
-                                    shape = RoundedCornerShape(AppRadius.xl),
-                                    border = BorderStroke(1.dp, c.outline)
+                                    properties = DialogProperties(usePlatformDefaultWidth = false)
                                 ) {
-                                    Row(
-                                        modifier = Modifier
-                                            .width(276.dp)
-                                            .padding(horizontal = AppSpacing.s200, vertical = AppSpacing.s100),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.SpaceBetween
-                                    ) {
-                                        Text(
-                                            text = "SIP accounts",
-                                            style = t.body1,
-                                            color = c.inkPrimary
-                                        )
-                                        Surface(
-                                            shape = CircleShape,
-                                            color = c.surfaceMuted,
-                                            border = BorderStroke(1.dp, c.outline)
-                                        ) {
-                                            Text(
-                                                text = "${accountStatus.registeredCount}/${accounts.size} online",
-                                                style = t.monoCaption,
-                                                color = c.inkSecondary,
-                                                modifier = Modifier.padding(
-                                                    horizontal = AppSpacing.s75,
-                                                    vertical = AppSpacing.s25
-                                                )
-                                            )
+                                    val dialogWindow = (LocalView.current.parent as? DialogWindowProvider)?.window
+                                    SideEffect {
+                                        dialogWindow?.apply {
+                                            setGravity(Gravity.TOP or Gravity.CENTER_HORIZONTAL)
+                                            setDimAmount(0.24f)
                                         }
                                     }
-                                    HorizontalDivider(color = c.outline)
-
-                                    accounts.forEachIndexed { idx, acc ->
-                                        val runtime = runtimeById[acc.id]
-                                        val isPaused = runtime?.isPaused == true
-                                        val accState = runtime?.state ?: SipConnectionState.OFFLINE
-                                        val dotColor = when {
-                                            isPaused -> c.inkTertiary
-                                            accState == SipConnectionState.REGISTERED -> c.mint
-                                            accState == SipConnectionState.CONNECTING -> c.warning
-                                            else -> c.destructive
-                                        }
-                                        val lineTitle = acc.callLineLabel(idx + 1)
-                                        val lineSubtitle = when {
-                                            isPaused -> "${acc.username} · Paused"
-                                            accState == SipConnectionState.REGISTERED -> "${acc.username} · Online"
-                                            accState == SipConnectionState.CONNECTING -> "${acc.username} · Connecting…"
-                                            accState == SipConnectionState.ERROR -> "${acc.username} · Failed"
-                                            else -> "${acc.username} · Offline"
-                                        }
-
-                                        Row(
-                                            modifier = Modifier
-                                                .width(276.dp)
-                                                .padding(
-                                                    start = AppSpacing.s200,
-                                                    end = AppSpacing.s75,
-                                                    top = AppSpacing.s50,
-                                                    bottom = AppSpacing.s50
-                                                )
-                                                .testTag("popup_sip_account_${idx + 1}"),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(AppSpacing.s100)
-                                        ) {
-                                            Box(
-                                                modifier = Modifier
-                                                    .size(9.dp)
-                                                    .clip(CircleShape)
-                                                    .background(dotColor)
+                                    Surface(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(
+                                                top = 56.dp,
+                                                start = AppSpacing.s200,
+                                                end = AppSpacing.s200
                                             )
-                                            Column(modifier = Modifier.weight(1f)) {
-                                                Text(
-                                                    text = lineTitle,
-                                                    style = t.body3,
-                                                    color = if (isPaused) c.inkSecondary else c.inkPrimary,
-                                                    maxLines = 1,
-                                                    overflow = TextOverflow.Ellipsis
-                                                )
-                                                Text(
-                                                    text = lineSubtitle,
-                                                    style = t.monoCaption,
-                                                    color = c.inkSecondary,
-                                                    maxLines = 1,
-                                                    overflow = TextOverflow.Ellipsis
-                                                )
-                                            }
-                                            IconButton(
-                                                onClick = { onToggleAccountPaused(acc.id) },
+                                            .widthIn(max = 340.dp)
+                                            .testTag("sip_status_dialog"),
+                                        shape = RoundedCornerShape(AppRadius.xxl),
+                                        color = c.surface,
+                                        border = BorderStroke(1.dp, c.outline)
+                                    ) {
+                                        Column(modifier = Modifier.fillMaxWidth()) {
+                                            Row(
                                                 modifier = Modifier
-                                                    .size(44.dp)
-                                                    .pressScale()
-                                                    .testTag("popup_toggle_pause_${idx + 1}")
+                                                    .fillMaxWidth()
+                                                    .padding(
+                                                        start = AppSpacing.s200,
+                                                        end = AppSpacing.s75,
+                                                        top = AppSpacing.s100,
+                                                        bottom = AppSpacing.s100
+                                                    ),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(AppSpacing.s75)
                                             ) {
-                                                Box(
+                                                Text(
+                                                    text = "SIP accounts",
+                                                    style = t.heading6,
+                                                    color = c.inkPrimary,
+                                                    modifier = Modifier.weight(1f),
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                                Surface(
+                                                    shape = CircleShape,
+                                                    color = c.surfaceMuted,
+                                                    border = BorderStroke(1.dp, c.outline)
+                                                ) {
+                                                    Text(
+                                                        text = "${accountStatus.registeredCount}/${accounts.size} online",
+                                                        style = t.monoCaption,
+                                                        color = c.inkSecondary,
+                                                        modifier = Modifier.padding(
+                                                            horizontal = AppSpacing.s75,
+                                                            vertical = AppSpacing.s25
+                                                        )
+                                                    )
+                                                }
+                                                IconButton(
+                                                    onClick = { accountPopupExpanded = false },
                                                     modifier = Modifier
-                                                        .size(34.dp)
-                                                        .clip(CircleShape)
-                                                        .background(if (isPaused) c.mintSoft else c.surfaceMuted)
-                                                        .border(
-                                                            width = 1.dp,
-                                                            color = if (isPaused) c.mint.copy(alpha = 0.45f) else c.outline,
-                                                            shape = CircleShape
-                                                        ),
-                                                    contentAlignment = Alignment.Center
+                                                        .size(48.dp)
+                                                        .pressScale()
+                                                        .testTag("sip_status_dialog_close")
                                                 ) {
                                                     Icon(
-                                                        imageVector = if (isPaused) PhosphorIcons.Play else PhosphorIcons.Pause,
-                                                        contentDescription = if (isPaused) "Resume $lineTitle" else "Pause $lineTitle",
-                                                        tint = if (isPaused) c.mintOnSoft else c.inkPrimary,
-                                                        modifier = Modifier.size(16.dp)
+                                                        imageVector = PhosphorIcons.X,
+                                                        contentDescription = "Close SIP accounts popup",
+                                                        tint = c.inkSecondary,
+                                                        modifier = Modifier.size(18.dp)
                                                     )
                                                 }
                                             }
-                                        }
-                                    }
 
-                                    HorizontalDivider(color = c.outline)
+                                            HorizontalDivider(color = c.outline)
 
-                                    DropdownMenuItem(
-                                        text = {
-                                            Row(
-                                                modifier = Modifier.fillMaxWidth(),
-                                                verticalAlignment = Alignment.CenterVertically,
-                                                horizontalArrangement = Arrangement.SpaceBetween
+                                            Column(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .padding(vertical = AppSpacing.s50)
                                             ) {
+                                                accounts.forEachIndexed { idx, acc ->
+                                                    val runtime = runtimeById[acc.id]
+                                                    val isPaused = runtime?.isPaused == true
+                                                    val accState = runtime?.state ?: SipConnectionState.OFFLINE
+                                                    val dotColor = when {
+                                                        isPaused -> c.inkTertiary
+                                                        accState == SipConnectionState.REGISTERED -> c.mint
+                                                        accState == SipConnectionState.CONNECTING -> c.warning
+                                                        else -> c.destructive
+                                                    }
+                                                    val lineTitle = acc.callLineLabel(idx + 1)
+                                                    val lineSubtitle = when {
+                                                        isPaused -> "${acc.username} · Paused"
+                                                        accState == SipConnectionState.REGISTERED -> "${acc.username} · Online"
+                                                        accState == SipConnectionState.CONNECTING -> "${acc.username} · Connecting…"
+                                                        accState == SipConnectionState.ERROR -> "${acc.username} · Failed"
+                                                        else -> "${acc.username} · Offline"
+                                                    }
+
+                                                    Row(
+                                                        modifier = Modifier
+                                                            .fillMaxWidth()
+                                                            .padding(
+                                                                start = AppSpacing.s200,
+                                                                end = AppSpacing.s75,
+                                                                top = AppSpacing.s25,
+                                                                bottom = AppSpacing.s25
+                                                            )
+                                                            .testTag("popup_sip_account_${idx + 1}"),
+                                                        verticalAlignment = Alignment.CenterVertically,
+                                                        horizontalArrangement = Arrangement.spacedBy(AppSpacing.s100)
+                                                    ) {
+                                                        Box(
+                                                            modifier = Modifier
+                                                                .size(9.dp)
+                                                                .clip(CircleShape)
+                                                                .background(dotColor)
+                                                        )
+                                                        Column(modifier = Modifier.weight(1f)) {
+                                                            Text(
+                                                                text = lineTitle,
+                                                                style = t.body3,
+                                                                color = if (isPaused) c.inkSecondary else c.inkPrimary,
+                                                                maxLines = 1,
+                                                                overflow = TextOverflow.Ellipsis
+                                                            )
+                                                            Text(
+                                                                text = lineSubtitle,
+                                                                style = t.monoCaption,
+                                                                color = c.inkSecondary,
+                                                                maxLines = 1,
+                                                                overflow = TextOverflow.Ellipsis
+                                                            )
+                                                        }
+                                                        IconButton(
+                                                            onClick = { onToggleAccountPaused(acc.id) },
+                                                            modifier = Modifier
+                                                                .size(48.dp)
+                                                                .pressScale()
+                                                                .testTag("popup_toggle_pause_${idx + 1}")
+                                                        ) {
+                                                            Box(
+                                                                modifier = Modifier
+                                                                    .size(36.dp)
+                                                                    .clip(CircleShape)
+                                                                    .background(if (isPaused) c.mintSoft else c.surfaceMuted)
+                                                                    .border(
+                                                                        width = 1.dp,
+                                                                        color = if (isPaused) c.mint.copy(alpha = 0.45f) else c.outline,
+                                                                        shape = CircleShape
+                                                                    ),
+                                                                contentAlignment = Alignment.Center
+                                                            ) {
+                                                                Icon(
+                                                                    imageVector = if (isPaused) PhosphorIcons.Play else PhosphorIcons.Pause,
+                                                                    contentDescription = if (isPaused) "Resume $lineTitle" else "Pause $lineTitle",
+                                                                    tint = if (isPaused) c.mintOnSoft else c.inkPrimary,
+                                                                    modifier = Modifier.size(16.dp)
+                                                                )
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+
+                                            HorizontalDivider(color = c.outline)
+
+                                            Row(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .heightIn(min = 52.dp)
+                                                    .pressScale()
+                                                    .clickable {
+                                                        accountPopupExpanded = false
+                                                        onOpenCallingAccounts()
+                                                    }
+                                                    .padding(
+                                                        horizontal = AppSpacing.s200,
+                                                        vertical = AppSpacing.s100
+                                                    )
+                                                    .testTag("popup_account_settings"),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(AppSpacing.s100)
+                                            ) {
+                                                Icon(
+                                                    imageVector = PhosphorIcons.UserGear,
+                                                    contentDescription = null,
+                                                    tint = c.inkPrimary,
+                                                    modifier = Modifier.size(20.dp)
+                                                )
                                                 Text(
                                                     text = stringResource(R.string.popup_account_settings),
                                                     style = t.body5,
-                                                    color = c.inkPrimary
+                                                    color = c.inkPrimary,
+                                                    modifier = Modifier.weight(1f),
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
                                                 )
                                                 Surface(
                                                     shape = CircleShape,
@@ -430,22 +520,15 @@ fun DialerMainScreen(
                                                         )
                                                     )
                                                 }
+                                                Icon(
+                                                    imageVector = PhosphorIcons.CaretRight,
+                                                    contentDescription = null,
+                                                    tint = c.inkTertiary,
+                                                    modifier = Modifier.size(16.dp)
+                                                )
                                             }
-                                        },
-                                        leadingIcon = {
-                                            Icon(
-                                                imageVector = PhosphorIcons.UserGear,
-                                                contentDescription = null,
-                                                tint = c.inkPrimary,
-                                                modifier = Modifier.size(20.dp)
-                                            )
-                                        },
-                                        onClick = {
-                                            accountPopupExpanded = false
-                                            onOpenCallingAccounts()
-                                        },
-                                        modifier = Modifier.testTag("popup_account_settings")
-                                    )
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -494,6 +577,75 @@ fun DialerMainScreen(
                     )
                 }
 
+                // Default Phone App change detector banner (shown only when Default mode lost role)
+                AnimatedVisibility(visible = uiState.showSetDefaultDialerBanner) {
+                    Surface(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(
+                                start = AppSpacing.s200,
+                                end = AppSpacing.s200,
+                                top = AppSpacing.s75
+                            )
+                            .testTag("default_dialer_restore_banner"),
+                        shape = RoundedCornerShape(AppRadius.lg),
+                        color = c.surfaceMuted,
+                        border = BorderStroke(1.dp, c.warning.copy(alpha = 0.55f))
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(
+                                    start = AppSpacing.s100,
+                                    end = AppSpacing.s75,
+                                    top = AppSpacing.s50,
+                                    bottom = AppSpacing.s50
+                                ),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(AppSpacing.s75)
+                        ) {
+                            Icon(
+                                imageVector = PhosphorIcons.Phone,
+                                contentDescription = null,
+                                tint = c.warning,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Text(
+                                text = stringResource(R.string.default_dialer_restore_banner_message),
+                                style = t.body4,
+                                color = c.inkPrimary,
+                                modifier = Modifier.weight(1f),
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Box(
+                                modifier = Modifier
+                                    .heightIn(min = 48.dp)
+                                    .widthIn(min = 48.dp)
+                                    .pressScale()
+                                    .clickable(onClick = onRequestSetDefaultDialer)
+                                    .testTag("default_dialer_banner_ok"),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Surface(
+                                    shape = CircleShape,
+                                    color = c.mint
+                                ) {
+                                    Text(
+                                        text = stringResource(R.string.action_ok),
+                                        style = t.buttonSm,
+                                        color = c.onAccent,
+                                        modifier = Modifier.padding(
+                                            horizontal = AppSpacing.s100,
+                                            vertical = 6.dp
+                                        )
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
                 Spacer(modifier = Modifier.height(AppSpacing.s75))
 
                 HorizontalPager(
@@ -517,7 +669,8 @@ fun DialerMainScreen(
                                         onCallClick(number, name)
                                     },
                                     onFillNumber = onFillDialpadNumber,
-                                    onAddNewContact = onOpenAddContact
+                                    onAddNewContact = onOpenAddContact,
+                                    onScrollToCollapseDialpad = onCloseDialpad
                                 )
                             } else {
                                 PhoneRecentsTabContent(
@@ -529,6 +682,7 @@ fun DialerMainScreen(
                                     isEditMode = uiState.isEditMode,
                                     selectedIds = uiState.selectedLogIds,
                                     isDialpadOpen = uiState.isDialpadOpen,
+                                    onCloseDialpad = onCloseDialpad,
                                     onSelectFilter = onSelectCallHistoryFilter,
                                     onClearDialFilter = onDialClear,
                                     onToggleSelectAll = {
@@ -537,7 +691,14 @@ fun DialerMainScreen(
                                     onDeleteSelected = onDeleteSelectedLogs,
                                     onToggleSelectLogGroup = onToggleLogGroupSelection,
                                     onCallLogClick = onCallClick,
-                                    onCallLogInfoClick = onOpenCallDetails
+                                    onCallLogInfoClick = onOpenCallDetails,
+                                    onEditBeforeCalling = onEditBeforeCalling,
+                                    onNewContact = onOpenAddContact,
+                                    onExistingContact = onAddToExistingContact,
+                                    onToggleContactFavorite = onToggleContactFavorite,
+                                    onAddToBlocklist = onAddToBlocklist,
+                                    onDeleteCallLogGroup = onDeleteCallLogGroup,
+                                    onNotify = onNotify
                                 )
                             }
                         }
@@ -750,6 +911,7 @@ private data class DailyCallGroup(
     val allLogIds: Set<Long>
 )
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun PhoneRecentsTabContent(
     logs: List<CallLogEntity>,
@@ -760,19 +922,39 @@ private fun PhoneRecentsTabContent(
     isEditMode: Boolean,
     selectedIds: Set<Long>,
     isDialpadOpen: Boolean,
+    onCloseDialpad: () -> Unit,
     onSelectFilter: (CallHistoryFilter) -> Unit,
     onClearDialFilter: () -> Unit,
     onToggleSelectAll: () -> Unit,
     onDeleteSelected: () -> Unit,
     onToggleSelectLogGroup: (Set<Long>) -> Unit,
     onCallLogClick: (String, String?) -> Unit,
-    onCallLogInfoClick: (String) -> Unit
+    onCallLogInfoClick: (String) -> Unit,
+    onEditBeforeCalling: (String) -> Unit,
+    onNewContact: (String) -> Unit,
+    onExistingContact: (String) -> Unit,
+    onToggleContactFavorite: (ContactItem) -> Unit,
+    onAddToBlocklist: (String, String?) -> Unit,
+    onDeleteCallLogGroup: (Set<Long>) -> Unit,
+    onNotify: (String) -> Unit
 ) {
     val c = LocalAppColors.current
     val t = LocalAppTextStyles.current
+    val context = LocalContext.current
+    val haptic = LocalHapticFeedback.current
     val metrics = LocalAppDisplayMetrics.current
     val timeFormatter = remember { SimpleDateFormat("h:mm a", Locale.getDefault()) }
     val dateHeaderFormatter = remember { SimpleDateFormat("MMM dd, yyyy", Locale.getDefault()) }
+    val collapseDialpadOnScroll = remember(isDialpadOpen, onCloseDialpad) {
+        object : NestedScrollConnection {
+            override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
+                if (isDialpadOpen && source == NestedScrollSource.UserInput && kotlin.math.abs(available.y) > 0.5f) {
+                    onCloseDialpad()
+                }
+                return Offset.Zero
+            }
+        }
+    }
 
     val contactByCanonicalKey = remember(contacts) {
         val lookup = HashMap<String, ContactItem>(contacts.size * 2)
@@ -842,13 +1024,14 @@ private fun PhoneRecentsTabContent(
     }
 
     Column(modifier = Modifier.fillMaxSize()) {
-        // Call History Filter Tabs
+        // Mini Pill Call History Filter Tabs
         LazyRow(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(vertical = AppSpacing.s75),
+                .padding(vertical = AppSpacing.s50),
             contentPadding = PaddingValues(horizontal = metrics.horizontalGutter),
-            horizontalArrangement = Arrangement.spacedBy(AppSpacing.s75)
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically
         ) {
             items(CallHistoryFilter.entries) { filter ->
                 val selected = filter == activeFilter
@@ -864,7 +1047,7 @@ private fun PhoneRecentsTabContent(
                 }
                 Surface(
                     modifier = Modifier
-                        .heightIn(min = AppSpacing.s500)
+                        .height(30.dp)
                         .pressScale()
                         .clip(CircleShape)
                         .clickable { onSelectFilter(filter) }
@@ -885,17 +1068,19 @@ private fun PhoneRecentsTabContent(
                     )
                 ) {
                     Box(
-                        modifier = Modifier.padding(horizontal = AppSpacing.s100, vertical = AppSpacing.s75),
+                        modifier = Modifier.padding(horizontal = 11.dp),
                         contentAlignment = Alignment.Center
                     ) {
                         Text(
                             text = label,
-                            style = if (selected) t.caption3 else t.caption4,
+                            style = if (selected) t.caption4 else t.caption5,
                             color = when {
                                 selected && filter == CallHistoryFilter.MISSED -> c.destructive
                                 selected -> c.mintOnSoft
                                 else -> c.inkSecondary
-                            }
+                            },
+                            maxLines = 1,
+                            softWrap = false
                         )
                     }
                 }
@@ -1017,7 +1202,9 @@ private fun PhoneRecentsTabContent(
             }
         } else {
             LazyColumn(
-                modifier = Modifier.fillMaxSize(),
+                modifier = Modifier
+                    .fillMaxSize()
+                    .nestedScroll(collapseDialpadOnScroll),
                 contentPadding = PaddingValues(
                     top = AppSpacing.s25,
                     bottom = if (isDialpadOpen) 380.dp else 112.dp
@@ -1034,8 +1221,8 @@ private fun PhoneRecentsTabContent(
                                 .padding(
                                     start = metrics.horizontalGutter,
                                     end = metrics.horizontalGutter,
-                                    top = AppSpacing.s75,
-                                    bottom = AppSpacing.s25
+                                    top = 6.dp,
+                                    bottom = 2.dp
                                 )
                                 .testTag("call_history_date_header_$dateHeader")
                         )
@@ -1047,26 +1234,40 @@ private fun PhoneRecentsTabContent(
                             ?: log.displayName?.takeIf { it.isNotBlank() }
                         val hasDisplayName = !resolvedName.isNullOrBlank()
                         val title = resolvedName ?: log.number
-                        val displayStatus = remember(log) { BangladeshNumberUtils.displayStatusLabel(log) }
-                        val carrierBadge = remember(log.number) { BangladeshNumberUtils.detectOperatorBadge(log.number) }
-                        val subtitle = if (hasDisplayName) log.number else displayStatus
+                        val shortDirection = remember(log.callDirection) {
+                            BangladeshNumberUtils.shortDirectionLabel(log.callDirection)
+                        }
+                        val carrierOrCountry = remember(log.number) {
+                            BangladeshNumberUtils.detectOperatorBadge(log.number)
+                        }
                         val isMissed = log.callDirection == CallDirection.MISSED
+                        val isIncoming = log.callDirection == CallDirection.INCOMING
+                        var rowMenuExpanded by remember(group.groupKey) { mutableStateOf(false) }
 
+                        Box(modifier = Modifier.fillMaxWidth()) {
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clickable {
-                                    if (isEditMode) {
-                                        onToggleSelectLogGroup(group.allLogIds)
-                                    } else {
-                                        onCallLogClick(log.number, resolvedName)
+                                .combinedClickable(
+                                    onClick = {
+                                        if (isEditMode) {
+                                            onToggleSelectLogGroup(group.allLogIds)
+                                        } else {
+                                            onCallLogClick(log.number, resolvedName)
+                                        }
+                                    },
+                                    onLongClick = {
+                                        if (!isEditMode) {
+                                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                            rowMenuExpanded = true
+                                        }
                                     }
-                                }
+                                )
                                 .padding(
                                     start = metrics.horizontalGutter,
                                     end = AppSpacing.s75,
-                                    top = 6.dp,
-                                    bottom = 6.dp
+                                    top = 5.dp,
+                                    bottom = 5.dp
                                 )
                                 .testTag("call_log_row_${log.id}"),
                             verticalAlignment = Alignment.CenterVertically
@@ -1132,14 +1333,14 @@ private fun PhoneRecentsTabContent(
                                         )
                                     }
                                 }
-                                Spacer(modifier = Modifier.height(2.dp))
+                                Spacer(modifier = Modifier.height(3.dp))
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(AppSpacing.s50)
+                                    horizontalArrangement = Arrangement.spacedBy(5.dp)
                                 ) {
                                     val isSimLog = log.id < 0L
                                     Surface(
-                                        shape = RoundedCornerShape(AppRadius.sm),
+                                        shape = CircleShape,
                                         color = if (isSimLog) c.surfaceMuted else c.mintSoft
                                     ) {
                                         Text(
@@ -1148,43 +1349,84 @@ private fun PhoneRecentsTabContent(
                                             color = if (isSimLog) c.inkSecondary else c.mintOnSoft,
                                             maxLines = 1,
                                             softWrap = false,
-                                            modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
+                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
                                         )
                                     }
-                                    if (carrierBadge != null) {
-                                        Surface(
-                                            shape = RoundedCornerShape(AppRadius.sm),
-                                            color = c.surfaceMuted,
-                                            border = BorderStroke(1.dp, c.outline)
+
+                                    // Uniform fixed-width direction pill: In | Out | Miss
+                                    Surface(
+                                        modifier = Modifier.width(38.dp),
+                                        shape = CircleShape,
+                                        color = when {
+                                            isMissed -> c.destructiveSoft
+                                            isIncoming -> c.mintSoft
+                                            else -> c.surfaceMuted
+                                        },
+                                        border = BorderStroke(
+                                            width = 0.75.dp,
+                                            color = when {
+                                                isMissed -> c.destructive.copy(alpha = 0.35f)
+                                                isIncoming -> c.mint.copy(alpha = 0.35f)
+                                                else -> c.outline
+                                            }
+                                        )
+                                    ) {
+                                        Box(
+                                            modifier = Modifier.padding(vertical = 1.dp),
+                                            contentAlignment = Alignment.Center
                                         ) {
                                             Text(
-                                                text = carrierBadge,
+                                                text = shortDirection,
                                                 style = t.caption5,
-                                                color = c.inkSecondary,
+                                                color = when {
+                                                    isMissed -> c.destructive
+                                                    isIncoming -> c.mintOnSoft
+                                                    else -> c.inkSecondary
+                                                },
                                                 maxLines = 1,
-                                                softWrap = false,
-                                                modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
+                                                softWrap = false
                                             )
                                         }
                                     }
-                                    Text(
-                                        text = subtitle,
-                                        style = if (hasDisplayName) t.monoCaption else t.caption5,
-                                        color = if (!hasDisplayName && isMissed) c.destructive else c.inkSecondary,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier.weight(1f, fill = false)
-                                    )
+
+                                    if (hasDisplayName) {
+                                        Text(
+                                            text = log.number,
+                                            style = t.monoCaption,
+                                            color = c.inkSecondary,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f, fill = false)
+                                        )
+                                    }
                                 }
                             }
 
-                            Spacer(modifier = Modifier.width(AppSpacing.s50))
+                            Spacer(modifier = Modifier.width(6.dp))
 
-                            Text(
-                                text = timeFormatter.format(Date(log.timestampMillis)),
-                                style = t.monoCaption,
-                                color = c.inkTertiary
-                            )
+                            // Right stack: Time on top, short BD carrier or international country directly below
+                            Column(
+                                horizontalAlignment = Alignment.End,
+                                verticalArrangement = Arrangement.Center
+                            ) {
+                                Text(
+                                    text = timeFormatter.format(Date(log.timestampMillis)),
+                                    style = t.monoCaption,
+                                    color = c.inkTertiary,
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
+                                if (carrierOrCountry != null) {
+                                    Spacer(modifier = Modifier.height(2.dp))
+                                    Text(
+                                        text = carrierOrCountry,
+                                        style = t.caption5.copy(fontSize = 10.sp),
+                                        color = c.inkSecondary,
+                                        maxLines = 1,
+                                        softWrap = false
+                                    )
+                                }
+                            }
 
                             if (!isEditMode) {
                                 IconButton(
@@ -1202,6 +1444,201 @@ private fun PhoneRecentsTabContent(
                                     )
                                 }
                             }
+                        }
+
+                        DropdownMenu(
+                            expanded = rowMenuExpanded,
+                            onDismissRequest = { rowMenuExpanded = false },
+                            containerColor = c.surface,
+                            shape = RoundedCornerShape(AppRadius.xl),
+                            border = BorderStroke(1.dp, c.outline),
+                            modifier = Modifier.testTag("call_log_context_menu_${log.id}")
+                        ) {
+                            DropdownMenuItem(
+                                text = {
+                                    Text(
+                                        text = stringResource(R.string.action_copy_number),
+                                        style = t.body5,
+                                        color = c.inkPrimary
+                                    )
+                                },
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = PhosphorIcons.Copy,
+                                        contentDescription = null,
+                                        tint = c.inkPrimary,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                },
+                                onClick = {
+                                    rowMenuExpanded = false
+                                    copyTextToClipboard(context, log.number, "Phone number")
+                                    onNotify("Number copied to clipboard")
+                                },
+                                modifier = Modifier.testTag("recent_menu_copy")
+                            )
+                            DropdownMenuItem(
+                                text = {
+                                    Text(
+                                        text = stringResource(R.string.action_send_sms),
+                                        style = t.body5,
+                                        color = c.inkPrimary
+                                    )
+                                },
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = PhosphorIcons.ChatCircleText,
+                                        contentDescription = null,
+                                        tint = c.inkPrimary,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                },
+                                onClick = {
+                                    rowMenuExpanded = false
+                                    launchNativeSms(context, log.number, onNotify)
+                                },
+                                modifier = Modifier.testTag("recent_menu_sms")
+                            )
+                            DropdownMenuItem(
+                                text = {
+                                    Text(
+                                        text = stringResource(R.string.action_edit_before_calling),
+                                        style = t.body5,
+                                        color = c.inkPrimary
+                                    )
+                                },
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = PhosphorIcons.Keypad,
+                                        contentDescription = null,
+                                        tint = c.inkPrimary,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                },
+                                onClick = {
+                                    rowMenuExpanded = false
+                                    onEditBeforeCalling(log.number)
+                                },
+                                modifier = Modifier.testTag("recent_menu_edit_before_call")
+                            )
+                            val savedContact = group.matchedContact
+                            if (savedContact == null) {
+                                DropdownMenuItem(
+                                    text = {
+                                        Text(
+                                            text = stringResource(R.string.action_new_contact),
+                                            style = t.body5,
+                                            color = c.inkPrimary
+                                        )
+                                    },
+                                    leadingIcon = {
+                                        Icon(
+                                            imageVector = PhosphorIcons.UserPlus,
+                                            contentDescription = null,
+                                            tint = c.inkPrimary,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    },
+                                    onClick = {
+                                        rowMenuExpanded = false
+                                        onNewContact(log.number)
+                                    },
+                                    modifier = Modifier.testTag("recent_menu_new_contact")
+                                )
+                                DropdownMenuItem(
+                                    text = {
+                                        Text(
+                                            text = stringResource(R.string.action_existing_contact),
+                                            style = t.body5,
+                                            color = c.inkPrimary
+                                        )
+                                    },
+                                    leadingIcon = {
+                                        Icon(
+                                            imageVector = PhosphorIcons.AddressBook,
+                                            contentDescription = null,
+                                            tint = c.inkPrimary,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    },
+                                    onClick = {
+                                        rowMenuExpanded = false
+                                        onExistingContact(log.number)
+                                    },
+                                    modifier = Modifier.testTag("recent_menu_existing_contact")
+                                )
+                            } else {
+                                DropdownMenuItem(
+                                    text = {
+                                        Text(
+                                            text = stringResource(
+                                                if (savedContact.isFavorite) R.string.action_remove_from_star
+                                                else R.string.action_add_to_star
+                                            ),
+                                            style = t.body5,
+                                            color = c.inkPrimary
+                                        )
+                                    },
+                                    leadingIcon = {
+                                        Icon(
+                                            imageVector = if (savedContact.isFavorite) PhosphorIcons.StarFill else PhosphorIcons.Star,
+                                            contentDescription = null,
+                                            tint = if (savedContact.isFavorite) c.favoriteGold else c.inkPrimary,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    },
+                                    onClick = {
+                                        rowMenuExpanded = false
+                                        onToggleContactFavorite(savedContact)
+                                    },
+                                    modifier = Modifier.testTag("recent_menu_star_contact")
+                                )
+                            }
+                            DropdownMenuItem(
+                                text = {
+                                    Text(
+                                        text = stringResource(R.string.action_add_to_blocklist),
+                                        style = t.body5,
+                                        color = c.inkPrimary
+                                    )
+                                },
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = PhosphorIcons.Prohibit,
+                                        contentDescription = null,
+                                        tint = c.inkPrimary,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                },
+                                onClick = {
+                                    rowMenuExpanded = false
+                                    onAddToBlocklist(log.number, resolvedName)
+                                },
+                                modifier = Modifier.testTag("recent_menu_blocklist")
+                            )
+                            DropdownMenuItem(
+                                text = {
+                                    Text(
+                                        text = stringResource(R.string.action_delete),
+                                        style = t.body5,
+                                        color = c.destructive
+                                    )
+                                },
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = PhosphorIcons.Trash,
+                                        contentDescription = null,
+                                        tint = c.destructive,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                },
+                                onClick = {
+                                    rowMenuExpanded = false
+                                    onDeleteCallLogGroup(group.allLogIds)
+                                },
+                                modifier = Modifier.testTag("recent_menu_delete_log")
+                            )
+                        }
                         }
                     }
                 }
@@ -1246,10 +1683,13 @@ private fun ContactsTabContent(
     }
 
     val grouped = remember(filtered) {
-        filtered.groupBy { item ->
-            val first = item.name.trim().firstOrNull()?.uppercaseChar() ?: '#'
-            if (first in 'A'..'Z') first.toString() else "#"
-        }.toSortedMap()
+        val rawMap = filtered.groupBy { item -> contactSectionKey(item.name) }
+        val sortedKeys = rawMap.keys.sortedWith(ContactSectionKeyComparator)
+        LinkedHashMap<String, List<ContactItem>>(sortedKeys.size).apply {
+            sortedKeys.forEach { key ->
+                put(key, rawMap[key].orEmpty())
+            }
+        }
     }
 
     val sectionPositions = remember(grouped) {
@@ -1262,13 +1702,20 @@ private fun ContactsTabContent(
         map
     }
 
+    val hasBanglaContacts = remember(grouped) {
+        grouped.keys.any { key ->
+            val ch = key.firstOrNull() ?: return@any false
+            isBanglaChar(ch)
+        }
+    }
+
     Column(modifier = Modifier.fillMaxSize()) {
         OutlinedTextField(
             value = searchQuery,
             onValueChange = onSearchChange,
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = metrics.horizontalGutter, vertical = AppSpacing.s75)
+                .padding(horizontal = metrics.horizontalGutter, vertical = 4.dp)
                 .testTag("contacts_search_input"),
             textStyle = t.body6,
             placeholder = {
@@ -1403,8 +1850,8 @@ private fun ContactsTabContent(
                     state = listState,
                     modifier = Modifier
                         .fillMaxSize()
-                        .padding(end = AppSpacing.s300),
-                    contentPadding = PaddingValues(top = AppSpacing.s50, bottom = 112.dp)
+                        .padding(end = 26.dp),
+                    contentPadding = PaddingValues(top = 2.dp, bottom = 104.dp)
                 ) {
                     grouped.forEach { (letter, sectionContacts) ->
                         item(key = "header_$letter") {
@@ -1414,8 +1861,8 @@ private fun ContactsTabContent(
                                 color = c.inkSecondary,
                                 modifier = Modifier.padding(
                                     start = metrics.horizontalGutter,
-                                    top = AppSpacing.s100,
-                                    bottom = AppSpacing.s50
+                                    top = 6.dp,
+                                    bottom = 2.dp
                                 )
                             )
                         }
@@ -1430,35 +1877,35 @@ private fun ContactsTabContent(
                                     .clickable { onContactClick(contact.id) }
                                     .padding(
                                         start = metrics.horizontalGutter,
-                                        end = AppSpacing.s100,
-                                        top = AppSpacing.s100,
-                                        bottom = AppSpacing.s100
+                                        end = 4.dp,
+                                        top = 3.dp,
+                                        bottom = 3.dp
                                     )
                                     .testTag("contact_row_${contact.id}"),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Box(
                                     modifier = Modifier
-                                        .size(metrics.listAvatarSize)
+                                        .size(36.dp)
                                         .clip(CircleShape)
                                         .background(avatarColor),
                                     contentAlignment = Alignment.Center
                                 ) {
                                     Text(
                                         text = initial,
-                                        style = t.title2,
+                                        style = t.title3,
                                         color = c.onAccent
                                     )
                                 }
-                                Spacer(modifier = Modifier.width(AppSpacing.s100))
+                                Spacer(modifier = Modifier.width(10.dp))
                                 Column(modifier = Modifier.weight(1f)) {
                                     Row(
                                         verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(AppSpacing.s75)
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
                                     ) {
                                         Text(
                                             text = contact.name,
-                                            style = t.body2,
+                                            style = t.body3,
                                             color = c.inkPrimary,
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis,
@@ -1473,14 +1920,14 @@ private fun ContactsTabContent(
                                                     text = "SIP",
                                                     style = t.monoCaption,
                                                     color = c.mintOnSoft,
-                                                    modifier = Modifier.padding(horizontal = AppSpacing.s50, vertical = AppSpacing.s25)
+                                                    modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
                                                 )
                                             }
                                         }
                                     }
                                     val extraCount = (contact.phoneNumbers.size - 1).coerceAtLeast(0)
                                     Text(
-                                        text = if (extraCount > 0) "${contact.phoneNumber}  +$extraCount more" else contact.phoneNumber,
+                                        text = if (extraCount > 0) "${contact.phoneNumber}  +$extraCount" else contact.phoneNumber,
                                         style = t.monoCaption,
                                         color = c.inkSecondary,
                                         maxLines = 1,
@@ -1492,17 +1939,16 @@ private fun ContactsTabContent(
                                         imageVector = PhosphorIcons.StarFill,
                                         contentDescription = "Favorite",
                                         tint = c.favoriteGold,
-                                        modifier = Modifier.size(18.dp)
+                                        modifier = Modifier.size(15.dp)
                                     )
-                                    Spacer(modifier = Modifier.width(AppSpacing.s75))
+                                    Spacer(modifier = Modifier.width(2.dp))
                                 }
 
                                 Box(
                                     modifier = Modifier
-                                        .size(AppSpacing.s600)
-                                        .pressScale()
+                                        .size(48.dp)
                                         .clip(CircleShape)
-                                        .background(c.mintSoft)
+                                        .pressScale()
                                         .clickable {
                                             if (contact.phoneNumbers.size > 1) {
                                                 multiNumberPickerContact = contact
@@ -1513,12 +1959,20 @@ private fun ContactsTabContent(
                                         .testTag("contact_call_${contact.id}"),
                                     contentAlignment = Alignment.Center
                                 ) {
-                                    Icon(
-                                        imageVector = PhosphorIcons.PhoneFilled,
-                                        contentDescription = "Quick call ${contact.name}",
-                                        tint = c.mintOnSoft,
-                                        modifier = Modifier.size(20.dp)
-                                    )
+                                    Box(
+                                        modifier = Modifier
+                                            .size(34.dp)
+                                            .clip(CircleShape)
+                                            .background(c.mintSoft),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(
+                                            imageVector = PhosphorIcons.PhoneFilled,
+                                            contentDescription = "Quick call ${contact.name}",
+                                            tint = c.mintOnSoft,
+                                            modifier = Modifier.size(17.dp)
+                                        )
+                                    }
                                 }
 
                                 if (!contact.isDeviceContact) {
@@ -1526,7 +1980,7 @@ private fun ContactsTabContent(
                                         IconButton(
                                             onClick = { cardMenuExpanded = true },
                                             modifier = Modifier
-                                                .size(AppSpacing.s600)
+                                                .size(44.dp)
                                                 .pressScale()
                                                 .testTag("contact_menu_${contact.id}")
                                         ) {
@@ -1534,7 +1988,7 @@ private fun ContactsTabContent(
                                                 imageVector = PhosphorIcons.DotsThreeVertical,
                                                 contentDescription = "More actions for ${contact.name}",
                                                 tint = c.inkSecondary,
-                                                modifier = Modifier.size(20.dp)
+                                                modifier = Modifier.size(18.dp)
                                             )
                                         }
                                         DropdownMenu(
@@ -1596,22 +2050,28 @@ private fun ContactsTabContent(
                     }
                 }
 
-                // Vertical Alphabet Quick-Jump Rail
-                val letters = remember(grouped) { grouped.keys.toList() }
-                if (letters.size > 1) {
+                // Vertical Alphabet Quick-Jump Rail (A–Z + Grouped Bangla Okkhor below when Bangla contacts exist)
+                val latinAndHashLetters = remember(grouped) {
+                    grouped.keys.filter { key ->
+                        val ch = key.firstOrNull() ?: return@filter false
+                        !isBanglaChar(ch)
+                    }
+                }
+                if (latinAndHashLetters.size > 1 || hasBanglaContacts) {
                     Column(
                         modifier = Modifier
                             .align(Alignment.CenterEnd)
                             .fillMaxHeight()
-                            .padding(end = AppSpacing.s50, top = AppSpacing.s200, bottom = 100.dp),
+                            .padding(end = 2.dp, top = 8.dp, bottom = 92.dp)
+                            .testTag("contacts_alphabet_rail"),
                         verticalArrangement = Arrangement.Center,
                         horizontalAlignment = Alignment.CenterHorizontally
                     ) {
-                        letters.forEach { letter ->
+                        latinAndHashLetters.forEach { letter ->
                             Text(
                                 text = letter,
-                                style = t.caption5,
-                                color = c.inkTertiary,
+                                style = t.caption5.copy(fontSize = 10.sp, lineHeight = 12.sp),
+                                color = c.inkSecondary,
                                 modifier = Modifier
                                     .clip(CircleShape)
                                     .clickable {
@@ -1620,8 +2080,45 @@ private fun ContactsTabContent(
                                             listState.animateScrollToItem(targetIdx)
                                         }
                                     }
-                                    .padding(horizontal = AppSpacing.s50, vertical = 1.dp)
+                                    .padding(horizontal = 5.dp, vertical = 1.dp)
                             )
+                        }
+
+                        if (hasBanglaContacts) {
+                            if (latinAndHashLetters.isNotEmpty()) {
+                                Box(
+                                    modifier = Modifier
+                                        .padding(vertical = 3.dp)
+                                        .width(10.dp)
+                                        .height(1.dp)
+                                        .background(c.outline)
+                                )
+                            }
+                            BanglaOkkhorGroups.forEach { group ->
+                                val targetSection = remember(grouped, group) {
+                                    findFirstBanglaSectionForGroup(grouped.keys, group)
+                                }
+                                val hasMatchInGroup = targetSection != null &&
+                                    (targetSection.firstOrNull()?.let { it in group.range } == true)
+                                Text(
+                                    text = group.label,
+                                    style = t.caption5.copy(fontSize = 10.sp, lineHeight = 12.sp),
+                                    color = if (hasMatchInGroup) c.mintOnSoft else c.inkTertiary.copy(alpha = 0.55f),
+                                    modifier = Modifier
+                                        .clip(CircleShape)
+                                        .clickable {
+                                            val resolvedKey = targetSection ?: grouped.keys.firstOrNull { key ->
+                                                key.firstOrNull()?.let(::isBanglaChar) == true
+                                            }
+                                            val targetIdx = resolvedKey?.let { sectionPositions[it] } ?: return@clickable
+                                            coroutineScope.launch {
+                                                listState.animateScrollToItem(targetIdx)
+                                            }
+                                        }
+                                        .padding(horizontal = 5.dp, vertical = 1.dp)
+                                        .testTag("contacts_bangla_rail_${group.label}")
+                                )
+                            }
                         }
                     }
                 }
@@ -1721,4 +2218,62 @@ private fun ContactsTabContent(
             }
         }
     }
+}
+
+private data class BanglaOkkhorGroup(
+    val label: String,
+    val range: CharRange
+)
+
+private val BanglaOkkhorGroups = listOf(
+    BanglaOkkhorGroup("অ", '\u0980'..'\u0994'),
+    BanglaOkkhorGroup("ক", '\u0995'..'\u0999'),
+    BanglaOkkhorGroup("চ", '\u099A'..'\u099E'),
+    BanglaOkkhorGroup("ট", '\u099F'..'\u09A3'),
+    BanglaOkkhorGroup("ত", '\u09A4'..'\u09A8'),
+    BanglaOkkhorGroup("প", '\u09AA'..'\u09AE'),
+    BanglaOkkhorGroup("য", '\u09AF'..'\u09B2'),
+    BanglaOkkhorGroup("শ", '\u09B6'..'\u09FF')
+)
+
+private fun isBanglaChar(ch: Char): Boolean = ch in '\u0980'..'\u09FF'
+
+private fun contactSectionKey(name: String): String {
+    val first = name.trim().firstOrNull() ?: return "#"
+    val upper = first.uppercaseChar()
+    return when {
+        upper in 'A'..'Z' -> upper.toString()
+        isBanglaChar(first) -> first.toString()
+        else -> "#"
+    }
+}
+
+private val ContactSectionKeyComparator = Comparator<String> { a, b ->
+    val charA = a.firstOrNull() ?: '#'
+    val charB = b.firstOrNull() ?: '#'
+    val rankA = when {
+        charA in 'A'..'Z' -> 0
+        isBanglaChar(charA) -> 1
+        else -> 2
+    }
+    val rankB = when {
+        charB in 'A'..'Z' -> 0
+        isBanglaChar(charB) -> 1
+        else -> 2
+    }
+    if (rankA != rankB) rankA.compareTo(rankB) else charA.compareTo(charB)
+}
+
+private fun findFirstBanglaSectionForGroup(
+    sectionKeys: Set<String>,
+    group: BanglaOkkhorGroup
+): String? {
+    val banglaKeys = sectionKeys.filter { it.firstOrNull()?.let(::isBanglaChar) == true }
+    if (banglaKeys.isEmpty()) return null
+    return banglaKeys.firstOrNull { key ->
+        val ch = key.first()
+        ch in group.range
+    } ?: banglaKeys.firstOrNull { key ->
+        key.first() >= group.range.first
+    } ?: banglaKeys.last()
 }

@@ -16,14 +16,18 @@ android {
     applicationId = "com.aistudio.msf.clrossip"
     minSdk = 29
     targetSdk = 36
-    versionCode = 9
-    versionName = "1.0.9"
+    versionCode = 10
+    versionName = "1.1.0"
 
     buildConfigField("String", "SIP_PROVIDER_NAME", "\"CLros Sip\"")
     buildConfigField("String", "SIP_DEFAULT_DOMAIN", "\"sip.example.com\"")
     buildConfigField("int", "SIP_DEFAULT_PORT", "5060")
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+  }
+
+  androidResources {
+    localeFilters += listOf("en")
   }
 
   // Do not remove or modify these signingConfigs. They are necessary for building, installing,
@@ -49,6 +53,9 @@ android {
       isCrunchPngs = false
       isMinifyEnabled = true
       isShrinkResources = true
+      ndk {
+        abiFilters += listOf("arm64-v8a", "armeabi-v7a")
+      }
       proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
       // Do not remove or modify this signingConfig assignment. It is necessary for Android apps in
       // AI Studio.
@@ -70,14 +77,18 @@ android {
   }
   packaging {
     jniLibs {
-      useLegacyPackaging = false
+      useLegacyPackaging = true
     }
     resources {
       excludes += setOf(
         "/META-INF/{AL2.0,LGPL2.1}",
         "/META-INF/DEPENDENCIES",
         "/META-INF/LICENSE*",
-        "/META-INF/NOTICE*"
+        "/META-INF/NOTICE*",
+        "/META-INF/*.version",
+        "/META-INF/proguard/*",
+        "DebugProbesKt.bin",
+        "kotlin-tooling-metadata.json"
       )
     }
   }
@@ -114,8 +125,8 @@ dependencies {
   // implementation(libs.androidx.camera.core)
   // implementation(libs.androidx.camera.lifecycle)
   // implementation(libs.androidx.camera.view)
-  implementation(libs.androidx.compose.material.icons.core)
-  implementation(libs.androidx.compose.material.icons.extended)
+  // implementation(libs.androidx.compose.material.icons.core)
+  // implementation(libs.androidx.compose.material.icons.extended)
   implementation(libs.androidx.compose.material3)
   implementation(libs.androidx.compose.ui)
   implementation(libs.androidx.compose.ui.graphics)

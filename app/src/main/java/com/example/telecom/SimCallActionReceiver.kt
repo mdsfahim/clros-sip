@@ -14,6 +14,10 @@ class SimCallActionReceiver : BroadcastReceiver() {
         when (intent?.action) {
             ACTION_SIM_ANSWER -> SimCallBridge.answer()
             ACTION_SIM_DECLINE, ACTION_SIM_HANGUP -> SimCallBridge.hangup()
+            ACTION_DISMISS_SIM_MISSED ->
+                MissedCallNotifier.clearSimMissedNotification(context, cancelTelecomCounter = true)
+            ACTION_DISMISS_SIP_MISSED ->
+                MissedCallNotifier.clearSipMissedNotification(context)
         }
     }
 
@@ -21,5 +25,7 @@ class SimCallActionReceiver : BroadcastReceiver() {
         const val ACTION_SIM_ANSWER = "com.example.telecom.ACTION_SIM_ANSWER"
         const val ACTION_SIM_DECLINE = "com.example.telecom.ACTION_SIM_DECLINE"
         const val ACTION_SIM_HANGUP = "com.example.telecom.ACTION_SIM_HANGUP"
+        const val ACTION_DISMISS_SIM_MISSED = "com.example.telecom.ACTION_DISMISS_SIM_MISSED"
+        const val ACTION_DISMISS_SIP_MISSED = "com.example.telecom.ACTION_DISMISS_SIP_MISSED"
     }
 }

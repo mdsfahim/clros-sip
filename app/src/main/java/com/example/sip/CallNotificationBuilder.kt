@@ -36,6 +36,7 @@ object CallNotificationBuilder {
     const val CHANNEL_SIM_INCOMING_BANNER_ID = "clros_sim_incoming_banner"
     const val CHANNEL_INCOMING_SHADE_ID = "clros_call_incoming_shade"
     const val CHANNEL_ONGOING_CALL_ID = "clros_call_ongoing_v2"
+    const val CHANNEL_MISSED_CALL_ID = "clros_call_missed"
 
     fun ensureChannels(context: Context, notificationManager: NotificationManager) {
         val serviceChannel = NotificationChannel(
@@ -102,11 +103,22 @@ object CallNotificationBuilder {
             setSound(null, null)
         }
 
+        val missedCallChannel = NotificationChannel(
+            CHANNEL_MISSED_CALL_ID,
+            context.getString(R.string.notification_channel_missed_name),
+            NotificationManager.IMPORTANCE_DEFAULT
+        ).apply {
+            description = context.getString(R.string.notification_channel_missed_desc)
+            lockscreenVisibility = Notification.VISIBILITY_PUBLIC
+            setShowBadge(true)
+        }
+
         notificationManager.createNotificationChannel(serviceChannel)
         notificationManager.createNotificationChannel(incomingBannerChannel)
         notificationManager.createNotificationChannel(simIncomingBannerChannel)
         notificationManager.createNotificationChannel(incomingShadeChannel)
         notificationManager.createNotificationChannel(ongoingCallChannel)
+        notificationManager.createNotificationChannel(missedCallChannel)
     }
 
     fun isDeviceLockedOrScreenOff(context: Context): Boolean {

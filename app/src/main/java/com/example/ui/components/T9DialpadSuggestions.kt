@@ -30,7 +30,11 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.AnnotatedString
@@ -68,12 +72,23 @@ fun T9DialpadSuggestionsContent(
     onCallSuggestion: (number: String, displayName: String?) -> Unit,
     onFillNumber: (String) -> Unit,
     onAddNewContact: (String) -> Unit,
+    onScrollToCollapseDialpad: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val c = LocalAppColors.current
     val t = LocalAppTextStyles.current
     val metrics = LocalAppDisplayMetrics.current
     val normalizedQuery = remember(dialedNumber) { DialerRepository.normalizeDigits(dialedNumber) }
+    val collapseOnScrollConnection = remember(onScrollToCollapseDialpad) {
+        object : NestedScrollConnection {
+            override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
+                if (source == NestedScrollSource.UserInput && kotlin.math.abs(available.y) > 0.5f) {
+                    onScrollToCollapseDialpad()
+                }
+                return Offset.Zero
+            }
+        }
+    }
 
     val extraRecentMatches = remember(matchingLogs, matches) {
         val coveredNumbers = matches
@@ -134,7 +149,9 @@ fun T9DialpadSuggestionsContent(
         }
 
         LazyColumn(
-            modifier = Modifier.fillMaxSize(),
+            modifier = Modifier
+                .fillMaxSize()
+                .nestedScroll(collapseOnScrollConnection),
             contentPadding = PaddingValues(top = AppSpacing.s25, bottom = 410.dp)
         ) {
             items(matches, key = { "t9_${it.contact.id}_${it.matchedPhoneNumber}" }) { match ->
