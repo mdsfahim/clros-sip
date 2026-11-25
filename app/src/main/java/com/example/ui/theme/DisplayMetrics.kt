@@ -18,12 +18,10 @@ enum class DisplayDensityTier {
 }
 
 /**
- * Reactive layout spacing and component sizing tokens derived directly from Android's live
- * Display Size (`screenWidthDp`, `screenHeightDp`, `densityDpi`) and Font Size (`fontScale`).
+ * Reactive layout spacing and sizing tokens derived from Android's live Display Size and Font Size,
+ * snapped strictly to the B2 spacing scale (0, 2, 4, 8, 12, 16, 24, 32, 40, 48, 64, 80, 96 dp).
  *
- * Never overrides [androidx.compose.ui.platform.LocalDensity] — allows every `sp` font size to
- * scale natively while adapting gutters, avatars, dialpad key geometry, and minimum heights so
- * no screen clips or overflows when Android's Display Size or Font Size changes.
+ * Never overrides LocalDensity so every sp font size scales natively with Android Font Size.
  */
 @Immutable
 data class AppDisplayMetrics(
@@ -31,20 +29,20 @@ data class AppDisplayMetrics(
     val screenWidthDp: Int = 390,
     val screenHeightDp: Int = 844,
     val fontScale: Float = 1f,
-    val horizontalGutter: Dp = 20.dp,
-    val cardPaddingHorizontal: Dp = 16.dp,
-    val cardPaddingVertical: Dp = 14.dp,
-    val sectionSpacing: Dp = 12.dp,
-    val listAvatarSize: Dp = 44.dp,
-    val detailAvatarSize: Dp = 96.dp,
-    val callAvatarSize: Dp = 104.dp,
-    val dialpadKeyMinHeight: Dp = 56.dp,
-    val dialpadRowSpacing: Dp = 4.dp,
-    val dialpadPillMinHeight: Dp = 52.dp,
-    val callControlTileSize: Dp = 64.dp,
-    val callControlIconSize: Dp = 26.dp,
-    val primaryButtonMinHeight: Dp = 52.dp,
-    val quickActionCircleSize: Dp = 48.dp,
+    val horizontalGutter: Dp = AppSpacing.s200,
+    val cardPaddingHorizontal: Dp = AppSpacing.s200,
+    val cardPaddingVertical: Dp = AppSpacing.s200,
+    val sectionSpacing: Dp = AppSpacing.s100,
+    val listAvatarSize: Dp = AppSpacing.s500,
+    val detailAvatarSize: Dp = AppSpacing.s900,
+    val callAvatarSize: Dp = AppSpacing.s900,
+    val dialpadKeyMinHeight: Dp = AppSpacing.s600,
+    val dialpadRowSpacing: Dp = AppSpacing.s50,
+    val dialpadPillMinHeight: Dp = AppSpacing.s600,
+    val callControlTileSize: Dp = AppSpacing.s700,
+    val callControlIconSize: Dp = AppSpacing.s300,
+    val primaryButtonMinHeight: Dp = AppSpacing.s600,
+    val quickActionCircleSize: Dp = AppSpacing.s600,
     val isShortViewport: Boolean = false
 )
 
@@ -65,46 +63,59 @@ fun rememberAppDisplayMetrics(): AppDisplayMetrics {
             else -> DisplayDensityTier.STANDARD
         }
 
-        // Scale non-text layout anchors smoothly with Android Display Size so elements grow/shrink
-        // proportionally with the user's chosen Display Size while preserving comfortable breathing room.
-        val widthFactor = (widthDp / 390f).coerceIn(0.84f, 1.15f)
-        val fontBreathFactor = (1f + (fontScale - 1f).coerceAtLeast(0f) * 0.25f).coerceIn(1f, 1.22f)
-
         AppDisplayMetrics(
             tier = tier,
             screenWidthDp = widthDp,
             screenHeightDp = heightDp,
             fontScale = fontScale,
             horizontalGutter = when (tier) {
-                DisplayDensityTier.COMPACT_LARGE_DISPLAY -> 14.dp
-                DisplayDensityTier.STANDARD -> 20.dp
-                DisplayDensityTier.SPACIOUS -> 24.dp
+                DisplayDensityTier.COMPACT_LARGE_DISPLAY -> AppSpacing.s100 // 12dp
+                DisplayDensityTier.STANDARD -> AppSpacing.s200 // 16dp
+                DisplayDensityTier.SPACIOUS -> AppSpacing.s300 // 24dp
             },
             cardPaddingHorizontal = when (tier) {
-                DisplayDensityTier.COMPACT_LARGE_DISPLAY -> 12.dp
-                DisplayDensityTier.STANDARD -> 16.dp
-                DisplayDensityTier.SPACIOUS -> 18.dp
+                DisplayDensityTier.COMPACT_LARGE_DISPLAY -> AppSpacing.s100 // 12dp
+                DisplayDensityTier.STANDARD -> AppSpacing.s200 // 16dp
+                DisplayDensityTier.SPACIOUS -> AppSpacing.s200 // 16dp
             },
             cardPaddingVertical = when (tier) {
-                DisplayDensityTier.COMPACT_LARGE_DISPLAY -> 11.dp
-                DisplayDensityTier.STANDARD -> 14.dp
-                DisplayDensityTier.SPACIOUS -> 16.dp
+                DisplayDensityTier.COMPACT_LARGE_DISPLAY -> AppSpacing.s100 // 12dp
+                DisplayDensityTier.STANDARD -> AppSpacing.s200 // 16dp
+                DisplayDensityTier.SPACIOUS -> AppSpacing.s200 // 16dp
             },
             sectionSpacing = when (tier) {
-                DisplayDensityTier.COMPACT_LARGE_DISPLAY -> 10.dp
-                DisplayDensityTier.STANDARD -> 12.dp
-                DisplayDensityTier.SPACIOUS -> 14.dp
+                DisplayDensityTier.COMPACT_LARGE_DISPLAY -> AppSpacing.s75 // 8dp
+                DisplayDensityTier.STANDARD -> AppSpacing.s100 // 12dp
+                DisplayDensityTier.SPACIOUS -> AppSpacing.s200 // 16dp
             },
-            listAvatarSize = (42f * widthFactor).dp.coerceIn(38.dp, 48.dp),
-            detailAvatarSize = (94f * widthFactor).dp.coerceIn(76.dp, 108.dp),
-            callAvatarSize = (if (isShort) 82f else 102f * widthFactor).dp.coerceIn(76.dp, 114.dp),
-            dialpadKeyMinHeight = (if (isShort) 48f else 56f * widthFactor).dp.coerceIn(48.dp, 64.dp),
-            dialpadRowSpacing = if (isShort || tier == DisplayDensityTier.COMPACT_LARGE_DISPLAY) 2.dp else 4.dp,
-            dialpadPillMinHeight = (52f * fontBreathFactor).dp.coerceIn(50.dp, 62.dp),
-            callControlTileSize = (if (isShort) 56f else 64f * widthFactor).dp.coerceIn(54.dp, 72.dp),
-            callControlIconSize = (25f * widthFactor).dp.coerceIn(22.dp, 28.dp),
-            primaryButtonMinHeight = (50f * fontBreathFactor).dp.coerceIn(48.dp, 62.dp),
-            quickActionCircleSize = (48f * widthFactor).dp.coerceIn(48.dp, 54.dp),
+            listAvatarSize = when (tier) {
+                DisplayDensityTier.COMPACT_LARGE_DISPLAY -> AppSpacing.s500 // 40dp
+                DisplayDensityTier.STANDARD -> AppSpacing.s500 // 40dp
+                DisplayDensityTier.SPACIOUS -> AppSpacing.s600 // 48dp
+            },
+            detailAvatarSize = when {
+                isShort || tier == DisplayDensityTier.COMPACT_LARGE_DISPLAY -> AppSpacing.s800 // 80dp
+                else -> AppSpacing.s900 // 96dp
+            },
+            callAvatarSize = when {
+                isShort || tier == DisplayDensityTier.COMPACT_LARGE_DISPLAY -> AppSpacing.s800 // 80dp
+                else -> AppSpacing.s900 // 96dp
+            },
+            dialpadKeyMinHeight = if (isShort || tier == DisplayDensityTier.COMPACT_LARGE_DISPLAY) {
+                AppSpacing.s600 // 48dp
+            } else {
+                AppSpacing.s700 // 64dp (or 48dp on compact)
+            },
+            dialpadRowSpacing = if (isShort || tier == DisplayDensityTier.COMPACT_LARGE_DISPLAY) {
+                AppSpacing.s25 // 2dp
+            } else {
+                AppSpacing.s50 // 4dp
+            },
+            dialpadPillMinHeight = AppSpacing.s600, // 48dp min, expands cleanly with font scale
+            callControlTileSize = if (isShort) AppSpacing.s600 else AppSpacing.s700, // 48dp / 64dp
+            callControlIconSize = AppSpacing.s300, // 24dp
+            primaryButtonMinHeight = AppSpacing.s600, // 48dp min accessible target
+            quickActionCircleSize = AppSpacing.s600, // 48dp
             isShortViewport = isShort
         )
     }

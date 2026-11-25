@@ -2,7 +2,6 @@ package com.example.ui.screens
 
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloat
@@ -26,7 +25,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -34,12 +32,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Call
-import androidx.compose.material.icons.rounded.CallEnd
-import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material3.Icon
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -53,7 +46,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
@@ -65,42 +57,32 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.util.VelocityTracker
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.example.R
 import com.example.sip.CallUiState
+import com.example.ui.theme.AppMotion
+import com.example.ui.theme.AppRadius
+import com.example.ui.theme.AppSpacing
+import com.example.ui.theme.LocalAppColors
 import com.example.ui.theme.LocalAppDisplayMetrics
-import com.example.ui.theme.PlusJakartaSansFamily
+import com.example.ui.theme.LocalAppTextStyles
+import com.example.ui.theme.PhosphorIcons
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
-private val IncomingBgColor = Color(0xFFF5F5F5)
-private val IncomingAvatarBg = Color(0xFFCCCCCC)
-private val IncomingPrimaryText = Color(0xFF111111)
-private val IncomingSecondaryText = Color(0xFF666666)
-private val IncomingSimBadgeColor = Color(0xFF444444)
-private val IncomingChevronColor = Color(0xFF666666)
-private val IncomingDeclineBorder = Color(0xFFCCCCCC)
-private val IncomingDeclineRed = Color(0xFFD93025)
-private val IncomingReceiveGreen = Color(0xFF1E8E3E)
-private val IncomingLabelColor = Color(0xFF222222)
-
 /**
- * Full-screen minimalist light Incoming Call screen matching the HTML specification.
- * Shown automatically when an incoming call arrives on a locked / screen-off device, or when
- * the user taps the floating call overlay pill while unlocked.
- *
- * Both Decline and Receive require an upward swipe gesture (releasing past the threshold or a
- * fast upward flick) with subtle scale lift and chevron fade while dragging. The idle vertical
- * bounce animation runs exclusively on the green Receive button.
+ * Full screen minimalist Incoming Call screen adapting automatically to system Light and Dark themes.
+ * Both Decline and Receive require an upward swipe gesture (releasing past the threshold or a fast
+ * upward flick) with subtle scale lift and chevron fade while dragging. The idle vertical bounce
+ * runs exclusively on the mint Receive button and respects reduced motion.
  */
 @Composable
 fun IncomingCallScreen(
@@ -109,8 +91,12 @@ fun IncomingCallScreen(
     onSwipeDecline: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    var showSwipeHint by remember { mutableStateOf(false) }
+    val context = LocalContext.current
+    val c = LocalAppColors.current
+    val t = LocalAppTextStyles.current
     val metrics = LocalAppDisplayMetrics.current
+    val reducedMotion = remember(context) { AppMotion.isReducedMotion(context) }
+    var showSwipeHint by remember { mutableStateOf(false) }
 
     LaunchedEffect(showSwipeHint) {
         if (showSwipeHint) {
@@ -122,7 +108,7 @@ fun IncomingCallScreen(
     Box(
         modifier = modifier
             .fillMaxSize()
-            .background(IncomingBgColor)
+            .background(c.background)
             .statusBarsPadding()
             .navigationBarsPadding(),
         contentAlignment = Alignment.TopCenter
@@ -132,13 +118,13 @@ fun IncomingCallScreen(
                 .fillMaxSize()
                 .widthIn(max = 430.dp)
                 .padding(
-                    top = if (metrics.isShortViewport) 28.dp else 48.dp,
-                    bottom = if (metrics.isShortViewport) 28.dp else 48.dp
+                    top = if (metrics.isShortViewport) AppSpacing.s400 else AppSpacing.s600,
+                    bottom = if (metrics.isShortViewport) AppSpacing.s400 else AppSpacing.s600
                 ),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.SpaceBetween
         ) {
-            // Top Caller Header (Avatar + Caller Name/Number + SIM/SIP Slot Badge)
+            // Top caller header (avatar + caller name/number + SIM/SIP slot badge)
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -149,28 +135,24 @@ fun IncomingCallScreen(
                     modifier = Modifier
                         .size(metrics.callAvatarSize)
                         .clip(CircleShape)
-                        .background(IncomingAvatarBg),
+                        .background(c.surfaceRaised)
+                        .border(1.dp, c.outline, CircleShape),
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
-                        imageVector = Icons.Rounded.Person,
+                        imageVector = PhosphorIcons.User,
                         contentDescription = "Caller avatar",
-                        tint = Color.White,
-                        modifier = Modifier
-                            .size(metrics.callAvatarSize * 0.69f)
-                            .offset(y = 8.dp)
+                        tint = c.inkSecondary,
+                        modifier = Modifier.size(metrics.callAvatarSize * 0.54f)
                     )
                 }
 
-                Spacer(modifier = Modifier.height(20.dp))
+                Spacer(modifier = Modifier.height(AppSpacing.s300))
 
                 Text(
                     text = state.title,
-                    fontFamily = PlusJakartaSansFamily,
-                    fontSize = 23.5.sp,
-                    lineHeight = 30.sp,
-                    fontWeight = FontWeight.Normal,
-                    color = IncomingPrimaryText,
+                    style = if (state.displayName.isBlank()) t.monoHeading else t.heading5,
+                    color = c.inkPrimary,
                     textAlign = TextAlign.Center,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -178,40 +160,36 @@ fun IncomingCallScreen(
                 )
 
                 if (state.displayName.isNotBlank() && state.remoteNumber.isNotBlank()) {
-                    Spacer(modifier = Modifier.height(4.dp))
+                    Spacer(modifier = Modifier.height(AppSpacing.s50))
                     Text(
                         text = state.remoteNumber,
-                        fontFamily = PlusJakartaSansFamily,
-                        fontSize = 15.sp,
-                        fontWeight = FontWeight.Normal,
-                        color = IncomingSecondaryText,
+                        style = t.monoBodySm,
+                        color = c.inkSecondary,
                         textAlign = TextAlign.Center,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
                 }
 
-                Spacer(modifier = Modifier.height(8.dp))
+                Spacer(modifier = Modifier.height(AppSpacing.s75))
 
-                // Outlined SIM / SIP Slot Badge (16dp x 20dp, 1.5dp #444444 border)
+                // Outlined SIM / SIP slot badge
                 Box(
                     modifier = Modifier
-                        .width(16.dp)
-                        .height(20.dp)
+                        .width(20.dp)
+                        .height(22.dp)
                         .border(
-                            width = 1.5.dp,
-                            color = IncomingSimBadgeColor,
-                            shape = RoundedCornerShape(2.dp)
+                            width = 1.dp,
+                            color = c.outline,
+                            shape = RoundedCornerShape(AppRadius.sm)
                         )
                         .testTag("incoming_slot_badge"),
                     contentAlignment = Alignment.Center
                 ) {
                     Text(
                         text = "${state.accountSlot.coerceIn(1, 3)}",
-                        fontSize = 10.sp,
-                        lineHeight = 11.sp,
-                        fontWeight = FontWeight.Medium,
-                        color = IncomingSimBadgeColor
+                        style = t.monoCaption,
+                        color = c.inkSecondary
                     )
                 }
             }
@@ -219,50 +197,56 @@ fun IncomingCallScreen(
             // Transient helper feedback if the user taps or releases short without swiping up
             AnimatedVisibility(
                 visible = showSwipeHint,
-                enter = fadeIn(tween(180)),
-                exit = fadeOut(tween(260))
+                enter = fadeIn(AppMotion.stateSpec()),
+                exit = fadeOut(AppMotion.stateSpec())
             ) {
                 Text(
                     text = "Swipe up to decline or receive",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = IncomingSecondaryText,
+                    style = t.caption2,
+                    color = c.inkSecondary,
                     textAlign = TextAlign.Center
                 )
             }
 
-            // Bottom Two-Column Swipe-Up Controls
+            // Bottom two column swipe up controls
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = if (metrics.screenWidthDp <= 360) 24.dp else 44.dp),
+                    .padding(horizontal = if (metrics.screenWidthDp <= 360) AppSpacing.s300 else AppSpacing.s500),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.Bottom
             ) {
-                // Decline (Swipe Up Only — NO bounce animation)
+                // Decline (swipe up only, no bounce animation)
                 SwipeUpCallActionButton(
-                    icon = Icons.Rounded.CallEnd,
+                    icon = PhosphorIcons.PhoneDisconnect,
                     label = stringResource(R.string.action_decline),
                     buttonSize = 68.dp,
-                    iconSize = 28.dp,
-                    containerColor = Color.White,
-                    borderColor = IncomingDeclineBorder,
-                    iconTint = IncomingDeclineRed,
+                    iconSize = 26.dp,
+                    containerColor = c.surface,
+                    borderColor = c.outline,
+                    iconTint = c.destructive,
+                    chevronColor = c.inkTertiary,
+                    labelColor = c.inkPrimary,
                     enableBounceAnimation = false,
+                    reducedMotion = reducedMotion,
                     testTag = "incoming_swipe_decline_button",
                     onSwipeUpCommitted = onSwipeDecline,
                     onTapWithoutSwipe = { showSwipeHint = true }
                 )
 
-                // Receive (Swipe Up Only — Idle Bounce-Up Animation Applied Exclusively Here)
+                // Receive (swipe up only, subtle idle bounce animation exclusively here)
                 SwipeUpCallActionButton(
-                    icon = Icons.Rounded.Call,
+                    icon = PhosphorIcons.PhoneFilled,
                     label = stringResource(R.string.action_receive),
                     buttonSize = 72.dp,
-                    iconSize = 30.dp,
-                    containerColor = IncomingReceiveGreen,
+                    iconSize = 28.dp,
+                    containerColor = c.mint,
                     borderColor = null,
-                    iconTint = Color.White,
+                    iconTint = c.onAccent,
+                    chevronColor = c.mint,
+                    labelColor = c.inkPrimary,
                     enableBounceAnimation = true,
+                    reducedMotion = reducedMotion,
                     testTag = "incoming_swipe_receive_button",
                     onSwipeUpCommitted = onSwipeReceive,
                     onTapWithoutSwipe = { showSwipeHint = true }
@@ -281,11 +265,15 @@ private fun SwipeUpCallActionButton(
     containerColor: Color,
     borderColor: Color?,
     iconTint: Color,
+    chevronColor: Color,
+    labelColor: Color,
     enableBounceAnimation: Boolean,
+    reducedMotion: Boolean,
     testTag: String,
     onSwipeUpCommitted: () -> Unit,
     onTapWithoutSwipe: () -> Unit
 ) {
+    val t = LocalAppTextStyles.current
     val density = LocalDensity.current
     val haptic = LocalHapticFeedback.current
     val coroutineScope = rememberCoroutineScope()
@@ -303,14 +291,14 @@ private fun SwipeUpCallActionButton(
     var crossedThreshold by remember { mutableStateOf(false) }
     var hasCommitted by remember { mutableStateOf(false) }
 
-    // Continuous bounceUp animation (0dp -> -6dp, 1.5s ease-in-out infinite) ONLY on Receive button
-    val bounceOffsetPx = if (enableBounceAnimation) {
+    // Continuous subtle bounce animation exclusively on Receive button when motion is enabled
+    val bounceOffsetPx = if (enableBounceAnimation && !reducedMotion) {
         val bounceTransition = rememberInfiniteTransition(label = "receive_bounce_up")
         val bounceDp by bounceTransition.animateFloat(
             initialValue = 0f,
             targetValue = -6f,
             animationSpec = infiniteRepeatable(
-                animation = tween(durationMillis = 750, easing = FastOutSlowInEasing),
+                animation = tween(durationMillis = 800, easing = AppMotion.EaseOutExpo),
                 repeatMode = RepeatMode.Reverse
             ),
             label = "receive_bounce_dp"
@@ -321,29 +309,28 @@ private fun SwipeUpCallActionButton(
     }
 
     val dragProgress = ((-dragOffsetPx.value) / commitThresholdPx).coerceIn(0f, 1f)
-    val dragScale = 1f + (0.08f * dragProgress)
+    val dragScale = 1f + (0.06f * dragProgress)
     val chevronAlpha = (1f - (dragProgress * 0.85f)).coerceIn(0.15f, 1f)
 
     Column(
         modifier = Modifier.widthIn(min = 92.dp, max = 128.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        // Two stacked upward chevrons (^ ^) fading smoothly as the user drags upward
         Column(
             modifier = Modifier
-                .padding(bottom = 14.dp)
+                .padding(bottom = AppSpacing.s100)
                 .alpha(chevronAlpha),
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(2.dp)
+            verticalArrangement = Arrangement.spacedBy(AppSpacing.s25)
         ) {
-            UpwardChevron(color = IncomingChevronColor)
-            UpwardChevron(color = IncomingChevronColor)
+            UpwardChevron(color = chevronColor)
+            UpwardChevron(color = chevronColor)
         }
 
-        // Stationary gesture capture box (never moves while dragging -> zero coordinate jitter)
+        // Stationary gesture capture box (zero coordinate jitter while dragging)
         Box(
             modifier = Modifier
-                .size(buttonSize + 12.dp)
+                .size(buttonSize + AppSpacing.s100)
                 .pointerInput(Unit) {
                     awaitEachGesture {
                         val down = awaitFirstDown(requireUnconsumed = false)
@@ -407,7 +394,7 @@ private fun SwipeUpCallActionButton(
                             coroutineScope.launch {
                                 dragOffsetPx.animateTo(
                                     targetValue = -maxDragPx,
-                                    animationSpec = tween(durationMillis = 120, easing = FastOutSlowInEasing)
+                                    animationSpec = AppMotion.stateSpec()
                                 )
                             }
                             currentOnCommit()
@@ -430,7 +417,6 @@ private fun SwipeUpCallActionButton(
                 .testTag(testTag),
             contentAlignment = Alignment.Center
         ) {
-            // GPU-accelerated translating & scaling visual button inside the stationary hitbox
             Box(
                 modifier = Modifier
                     .graphicsLayer {
@@ -439,16 +425,6 @@ private fun SwipeUpCallActionButton(
                         scaleY = dragScale
                     }
                     .size(buttonSize)
-                    .shadow(
-                        elevation = when {
-                            crossedThreshold -> 12.dp
-                            isDragging -> 8.dp
-                            borderColor == null -> 4.dp
-                            else -> 1.dp
-                        },
-                        shape = CircleShape,
-                        clip = false
-                    )
                     .clip(CircleShape)
                     .background(containerColor)
                     .then(
@@ -473,13 +449,12 @@ private fun SwipeUpCallActionButton(
             }
         }
 
-        Spacer(modifier = Modifier.height(6.dp))
+        Spacer(modifier = Modifier.height(AppSpacing.s75))
 
         Text(
             text = label,
-            fontSize = 13.5.sp,
-            lineHeight = 17.sp,
-            color = IncomingLabelColor,
+            style = t.caption1,
+            color = labelColor,
             textAlign = TextAlign.Center
         )
     }

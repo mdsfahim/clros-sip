@@ -1,5 +1,6 @@
 package com.example.ui.components
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -18,14 +19,9 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.History
-import androidx.compose.material.icons.rounded.NorthWest
-import androidx.compose.material.icons.rounded.PersonAdd
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -44,25 +40,24 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.example.R
+import com.example.data.BangladeshNumberUtils
 import com.example.data.DialerRepository
 import com.example.data.T9ContactMatch
+import com.example.data.local.CallDirection
 import com.example.data.local.CallLogEntity
-import com.example.ui.theme.BrandMint
-import com.example.ui.theme.BrandMintOnSoft
-import com.example.ui.theme.BrandMintSoft
-import com.example.ui.theme.InkPrimary
-import com.example.ui.theme.InkSecondary
-import com.example.ui.theme.InkTertiary
-import com.example.ui.theme.SurfaceDivider
-import com.example.ui.theme.SurfaceMuted
+import com.example.ui.theme.AppRadius
+import com.example.ui.theme.AppSpacing
+import com.example.ui.theme.LocalAppColors
+import com.example.ui.theme.LocalAppDisplayMetrics
+import com.example.ui.theme.LocalAppTextStyles
+import com.example.ui.theme.PhosphorIcons
 import com.example.ui.theme.avatarColorForName
+import com.example.ui.theme.pressScale
 
 /**
  * Live scrollable T9 contact suggestions list displayed directly above the docked DialpadSheet
- * as the user types digits. Supports highlighted T9 letter and phone digit matches, one-tap
- * calling on the row, and inserting the contact's number into the dialpad via the trailing arrow.
+ * as the user types digits. Styled with Manrope + Geist Mono, Phosphor icons, and theme-aware tokens.
  */
 @Composable
 fun T9DialpadSuggestionsContent(
@@ -75,24 +70,26 @@ fun T9DialpadSuggestionsContent(
     onAddNewContact: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val c = LocalAppColors.current
+    val t = LocalAppTextStyles.current
+    val metrics = LocalAppDisplayMetrics.current
     val normalizedQuery = remember(dialedNumber) { DialerRepository.normalizeDigits(dialedNumber) }
 
-    // Deduplicate recent call log matches against already-listed contact suggestions
     val extraRecentMatches = remember(matchingLogs, matches) {
         val coveredNumbers = matches
-            .map { DialerRepository.normalizeDigits(it.matchedPhoneNumber) }
+            .map { DialerRepository.canonicalNumberKey(it.matchedPhoneNumber) }
             .filter { it.isNotEmpty() }
             .toSet()
         val seenLogNumbers = HashSet<String>()
         matchingLogs.filter { log ->
-            val norm = DialerRepository.normalizeDigits(log.number)
-            norm.isNotEmpty() && !coveredNumbers.contains(norm) && seenLogNumbers.add(norm)
+            val key = DialerRepository.canonicalNumberKey(log.number)
+            key.isNotEmpty() && !coveredNumbers.contains(key) && seenLogNumbers.add(key)
         }.take(6)
     }
 
-    val hasExactNumberMatch = remember(normalizedQuery, matches) {
-        normalizedQuery.isNotEmpty() && matches.any {
-            DialerRepository.normalizeDigits(it.matchedPhoneNumber) == normalizedQuery
+    val hasExactNumberMatch = remember(dialedNumber, matches) {
+        dialedNumber.isNotBlank() && matches.any {
+            DialerRepository.numbersMatch(it.matchedPhoneNumber, dialedNumber)
         }
     }
 
@@ -101,11 +98,15 @@ fun T9DialpadSuggestionsContent(
             .fillMaxSize()
             .testTag("t9_suggestions_container")
     ) {
-        // Compact Section Header + Clear Action
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(start = 20.dp, end = 10.dp, top = 2.dp, bottom = 2.dp),
+                .padding(
+                    start = metrics.horizontalGutter,
+                    end = AppSpacing.s100,
+                    top = AppSpacing.s25,
+                    bottom = AppSpacing.s25
+                ),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
@@ -115,28 +116,27 @@ fun T9DialpadSuggestionsContent(
                 } else {
                     stringResource(R.string.t9_matching_contacts)
                 },
-                style = MaterialTheme.typography.labelLarge,
-                fontWeight = FontWeight.SemiBold,
-                color = InkSecondary
+                style = t.title4,
+                color = c.inkSecondary
             )
             TextButton(
                 onClick = onClearDial,
-                modifier = Modifier.testTag("t9_clear_dial_button")
+                modifier = Modifier
+                    .pressScale()
+                    .testTag("t9_clear_dial_button")
             ) {
                 Text(
                     text = "Clear",
-                    style = MaterialTheme.typography.labelLarge,
-                    color = BrandMintOnSoft,
-                    fontWeight = FontWeight.SemiBold
+                    style = t.buttonSm,
+                    color = c.mintOnSoft
                 )
             }
         }
 
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(top = 2.dp, bottom = 410.dp)
+            contentPadding = PaddingValues(top = AppSpacing.s25, bottom = 410.dp)
         ) {
-            // Ranked T9 Contact Suggestions
             items(matches, key = { "t9_${it.contact.id}_${it.matchedPhoneNumber}" }) { match ->
                 T9ContactSuggestionRow(
                     match = match,
@@ -144,20 +144,23 @@ fun T9DialpadSuggestionsContent(
                     onFillClick = { onFillNumber(match.matchedPhoneNumber) }
                 )
                 HorizontalDivider(
-                    color = SurfaceDivider.copy(alpha = 0.65f),
-                    modifier = Modifier.padding(start = 74.dp, end = 18.dp)
+                    color = c.outline.copy(alpha = 0.65f),
+                    modifier = Modifier.padding(start = AppSpacing.s700 + AppSpacing.s75, end = metrics.horizontalGutter)
                 )
             }
 
-            // Additional matching unknown recent call log numbers
             if (extraRecentMatches.isNotEmpty()) {
                 item(key = "t9_recent_header") {
                     Text(
                         text = stringResource(R.string.t9_recent_matches),
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = FontWeight.SemiBold,
-                        color = InkTertiary,
-                        modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 12.dp, bottom = 4.dp)
+                        style = t.caption3,
+                        color = c.inkTertiary,
+                        modifier = Modifier.padding(
+                            start = metrics.horizontalGutter,
+                            end = metrics.horizontalGutter,
+                            top = AppSpacing.s100,
+                            bottom = AppSpacing.s50
+                        )
                     )
                 }
                 items(extraRecentMatches, key = { "t9_log_${it.id}" }) { log ->
@@ -168,44 +171,42 @@ fun T9DialpadSuggestionsContent(
                         onFillClick = { onFillNumber(log.number) }
                     )
                     HorizontalDivider(
-                        color = SurfaceDivider.copy(alpha = 0.65f),
-                        modifier = Modifier.padding(start = 74.dp, end = 18.dp)
+                        color = c.outline.copy(alpha = 0.65f),
+                        modifier = Modifier.padding(start = AppSpacing.s700 + AppSpacing.s75, end = metrics.horizontalGutter)
                     )
                 }
             }
 
-            // Quick "Add <number> to Contacts" Action Row
             if (dialedNumber.length >= 3 && !hasExactNumberMatch) {
                 item(key = "t9_add_new_contact") {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
+                            .pressScale()
                             .clickable { onAddNewContact(dialedNumber) }
-                            .padding(horizontal = 20.dp, vertical = 14.dp)
+                            .padding(horizontal = metrics.horizontalGutter, vertical = AppSpacing.s100)
                             .testTag("t9_create_new_contact_row"),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Box(
                             modifier = Modifier
-                                .size(40.dp)
+                                .size(AppSpacing.s500)
                                 .clip(CircleShape)
-                                .background(BrandMintSoft),
+                                .background(c.mintSoft),
                             contentAlignment = Alignment.Center
                         ) {
                             Icon(
-                                imageVector = Icons.Rounded.PersonAdd,
+                                imageVector = PhosphorIcons.UserPlus,
                                 contentDescription = null,
-                                tint = BrandMintOnSoft,
+                                tint = c.mintOnSoft,
                                 modifier = Modifier.size(20.dp)
                             )
                         }
-                        Spacer(modifier = Modifier.width(14.dp))
+                        Spacer(modifier = Modifier.width(AppSpacing.s100))
                         Text(
                             text = stringResource(R.string.t9_create_new_contact, dialedNumber),
-                            style = MaterialTheme.typography.titleMedium,
-                            fontSize = 15.5.sp,
-                            fontWeight = FontWeight.Medium,
-                            color = BrandMintOnSoft,
+                            style = t.body2,
+                            color = c.mintOnSoft,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
@@ -213,14 +214,13 @@ fun T9DialpadSuggestionsContent(
                 }
             }
 
-            // Friendly Empty Hint when 1-2 digits match no contacts yet
             if (matches.isEmpty() && extraRecentMatches.isEmpty() && dialedNumber.length < 3) {
                 item(key = "t9_empty_short_hint") {
                     Text(
-                        text = "Keep typing digits or T9 letters (e.g. 5646 for John)",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = InkTertiary,
-                        modifier = Modifier.padding(horizontal = 20.dp, vertical = 18.dp)
+                        text = "Keep typing digits or T9 letters (for example 5646 for John)",
+                        style = t.caption2,
+                        color = c.inkTertiary,
+                        modifier = Modifier.padding(horizontal = metrics.horizontalGutter, vertical = AppSpacing.s200)
                     )
                 }
             }
@@ -234,72 +234,94 @@ private fun T9ContactSuggestionRow(
     onCallClick: () -> Unit,
     onFillClick: () -> Unit
 ) {
+    val c = LocalAppColors.current
+    val t = LocalAppTextStyles.current
+    val metrics = LocalAppDisplayMetrics.current
     val avatarColor = remember(match.contact.name) { avatarColorForName(match.contact.name) }
-    val highlightedName = remember(match.contact.name, match.nameHighlightIndices) {
-        buildT9HighlightedText(match.contact.name, match.nameHighlightIndices)
+    val highlightedName = remember(match.contact.name, match.nameHighlightIndices, c.mintOnSoft, c.mintSoft) {
+        buildT9HighlightedText(match.contact.name, match.nameHighlightIndices, c.mintOnSoft, c.mintSoft)
     }
-    val highlightedNumber = remember(match.matchedPhoneNumber, match.numberHighlightIndices) {
-        buildT9HighlightedText(match.matchedPhoneNumber, match.numberHighlightIndices)
+    val highlightedNumber = remember(match.matchedPhoneNumber, match.numberHighlightIndices, c.mintOnSoft, c.mintSoft) {
+        buildT9HighlightedText(match.matchedPhoneNumber, match.numberHighlightIndices, c.mintOnSoft, c.mintSoft)
     }
 
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .clickable(onClick = onCallClick)
-            .padding(start = 20.dp, end = 8.dp, top = 10.dp, bottom = 10.dp)
+            .padding(start = metrics.horizontalGutter, end = AppSpacing.s75, top = AppSpacing.s100, bottom = AppSpacing.s100)
             .testTag("t9_suggestion_row_${match.contact.id}"),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Box(
             modifier = Modifier
-                .size(40.dp)
+                .size(AppSpacing.s500)
                 .clip(CircleShape)
                 .background(avatarColor),
             contentAlignment = Alignment.Center
         ) {
             Text(
                 text = match.contact.name.trim().firstOrNull()?.uppercase() ?: "#",
-                color = Color.White,
-                fontSize = 16.sp,
-                fontWeight = FontWeight.SemiBold
+                style = t.body1,
+                color = c.onAccent
             )
         }
 
-        Spacer(modifier = Modifier.width(14.dp))
+        Spacer(modifier = Modifier.width(AppSpacing.s100))
 
+        val carrierBadge = remember(match.matchedPhoneNumber) {
+            BangladeshNumberUtils.detectOperatorBadge(match.matchedPhoneNumber)
+        }
         Column(modifier = Modifier.weight(1f)) {
             Text(
                 text = highlightedName,
-                style = MaterialTheme.typography.titleMedium,
-                fontSize = 16.sp,
-                fontWeight = FontWeight.Normal,
-                color = InkPrimary,
+                style = t.body2,
+                color = c.inkPrimary,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
-            Spacer(modifier = Modifier.height(2.dp))
+            Spacer(modifier = Modifier.height(AppSpacing.s25))
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                horizontalArrangement = Arrangement.spacedBy(AppSpacing.s50)
             ) {
                 Text(
                     text = highlightedNumber,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = InkSecondary,
+                    style = t.monoBodySm,
+                    color = c.inkSecondary,
                     maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false)
                 )
+                if (carrierBadge != null) {
+                    Surface(
+                        shape = RoundedCornerShape(AppRadius.sm),
+                        color = c.surfaceMuted,
+                        border = BorderStroke(1.dp, c.outline)
+                    ) {
+                        Text(
+                            text = carrierBadge,
+                            style = t.caption5,
+                            color = c.inkSecondary,
+                            maxLines = 1,
+                            softWrap = false,
+                            modifier = Modifier.padding(horizontal = AppSpacing.s50, vertical = AppSpacing.s25)
+                        )
+                    }
+                }
                 if (match.phoneLabel.isNotBlank() && match.contact.phoneNumbers.size > 1) {
                     Surface(
-                        shape = RoundedCornerShape(4.dp),
-                        color = SurfaceMuted
+                        shape = RoundedCornerShape(AppRadius.sm),
+                        color = c.surfaceMuted,
+                        border = BorderStroke(1.dp, c.outline)
                     ) {
                         Text(
                             text = match.phoneLabel,
-                            style = MaterialTheme.typography.labelSmall,
-                            fontSize = 10.sp,
-                            color = InkSecondary,
-                            modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
+                            style = t.caption5,
+                            color = c.inkSecondary,
+                            maxLines = 1,
+                            softWrap = false,
+                            modifier = Modifier.padding(horizontal = AppSpacing.s50, vertical = AppSpacing.s25)
                         )
                     }
                 }
@@ -309,13 +331,14 @@ private fun T9ContactSuggestionRow(
         IconButton(
             onClick = onFillClick,
             modifier = Modifier
-                .size(48.dp)
+                .size(AppSpacing.s600)
+                .pressScale()
                 .testTag("t9_fill_number_${match.contact.id}")
         ) {
             Icon(
-                imageVector = Icons.Rounded.NorthWest,
+                imageVector = PhosphorIcons.ArrowUpLeft,
                 contentDescription = stringResource(R.string.t9_insert_number_desc),
-                tint = InkTertiary,
+                tint = c.inkTertiary,
                 modifier = Modifier.size(20.dp)
             )
         }
@@ -329,86 +352,140 @@ private fun T9RecentLogSuggestionRow(
     onCallClick: () -> Unit,
     onFillClick: () -> Unit
 ) {
+    val c = LocalAppColors.current
+    val t = LocalAppTextStyles.current
+    val metrics = LocalAppDisplayMetrics.current
     val numberIndices = remember(log.number, queryDigits) {
         findPhoneDigitHighlightIndices(log.number, queryDigits)
     }
-    val highlightedNumber = remember(log.number, numberIndices) {
-        buildT9HighlightedText(log.number, numberIndices)
+    val highlightedNumber = remember(log.number, numberIndices, c.mintOnSoft, c.mintSoft) {
+        buildT9HighlightedText(log.number, numberIndices, c.mintOnSoft, c.mintSoft)
     }
 
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .clickable(onClick = onCallClick)
-            .padding(start = 20.dp, end = 8.dp, top = 10.dp, bottom = 10.dp)
+            .padding(start = metrics.horizontalGutter, end = AppSpacing.s75, top = AppSpacing.s100, bottom = AppSpacing.s100)
             .testTag("t9_recent_suggestion_${log.id}"),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Box(
             modifier = Modifier
-                .size(40.dp)
+                .size(AppSpacing.s500)
                 .clip(CircleShape)
-                .background(SurfaceMuted),
+                .background(c.surfaceMuted),
             contentAlignment = Alignment.Center
         ) {
             Icon(
-                imageVector = Icons.Rounded.History,
+                imageVector = PhosphorIcons.ClockCounterClockwise,
                 contentDescription = null,
-                tint = InkSecondary,
+                tint = c.inkSecondary,
                 modifier = Modifier.size(20.dp)
             )
         }
 
-        Spacer(modifier = Modifier.width(14.dp))
+        Spacer(modifier = Modifier.width(AppSpacing.s100))
+
+        val carrierBadge = remember(log.number) {
+            BangladeshNumberUtils.detectOperatorBadge(log.number)
+        }
+        val displayStatus = remember(log) {
+            BangladeshNumberUtils.displayStatusLabel(log)
+        }
+        val isMissed = log.callDirection == CallDirection.MISSED
 
         Column(modifier = Modifier.weight(1f)) {
             if (!log.displayName.isNullOrBlank()) {
                 Text(
                     text = log.displayName,
-                    style = MaterialTheme.typography.titleMedium,
-                    fontSize = 16.sp,
-                    color = InkPrimary,
+                    style = t.body2,
+                    color = c.inkPrimary,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
-                Spacer(modifier = Modifier.height(2.dp))
-                Text(
-                    text = highlightedNumber,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = InkSecondary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
+                Spacer(modifier = Modifier.height(AppSpacing.s25))
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(AppSpacing.s50)
+                ) {
+                    Text(
+                        text = highlightedNumber,
+                        style = t.monoBodySm,
+                        color = c.inkSecondary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false)
+                    )
+                    if (carrierBadge != null) {
+                        Surface(
+                            shape = RoundedCornerShape(AppRadius.sm),
+                            color = c.surfaceMuted,
+                            border = BorderStroke(1.dp, c.outline)
+                        ) {
+                            Text(
+                                text = carrierBadge,
+                                style = t.caption5,
+                                color = c.inkSecondary,
+                                maxLines = 1,
+                                softWrap = false,
+                                modifier = Modifier.padding(horizontal = AppSpacing.s50, vertical = AppSpacing.s25)
+                            )
+                        }
+                    }
+                }
             } else {
                 Text(
                     text = highlightedNumber,
-                    style = MaterialTheme.typography.titleMedium,
-                    fontSize = 16.sp,
-                    color = InkPrimary,
+                    style = t.monoBody,
+                    color = c.inkPrimary,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
-                Spacer(modifier = Modifier.height(2.dp))
-                Text(
-                    text = log.statusLabel,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = InkSecondary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
+                Spacer(modifier = Modifier.height(AppSpacing.s25))
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(AppSpacing.s50)
+                ) {
+                    if (carrierBadge != null) {
+                        Surface(
+                            shape = RoundedCornerShape(AppRadius.sm),
+                            color = c.surfaceMuted,
+                            border = BorderStroke(1.dp, c.outline)
+                        ) {
+                            Text(
+                                text = carrierBadge,
+                                style = t.caption5,
+                                color = c.inkSecondary,
+                                maxLines = 1,
+                                softWrap = false,
+                                modifier = Modifier.padding(horizontal = AppSpacing.s50, vertical = AppSpacing.s25)
+                            )
+                        }
+                    }
+                    Text(
+                        text = displayStatus,
+                        style = t.caption2,
+                        color = if (isMissed) c.destructive else c.inkSecondary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false)
+                    )
+                }
             }
         }
 
         IconButton(
             onClick = onFillClick,
             modifier = Modifier
-                .size(48.dp)
+                .size(AppSpacing.s600)
+                .pressScale()
                 .testTag("t9_fill_recent_${log.id}")
         ) {
             Icon(
-                imageVector = Icons.Rounded.NorthWest,
+                imageVector = PhosphorIcons.ArrowUpLeft,
                 contentDescription = stringResource(R.string.t9_insert_number_desc),
-                tint = InkTertiary,
+                tint = c.inkTertiary,
                 modifier = Modifier.size(20.dp)
             )
         }
@@ -432,16 +509,21 @@ private fun findPhoneDigitHighlightIndices(number: String, queryDigits: String):
     return (start until start + queryDigits.length).map { indexMap[it] }.toSet()
 }
 
-private fun buildT9HighlightedText(text: String, highlightIndices: Set<Int>): AnnotatedString {
+private fun buildT9HighlightedText(
+    text: String,
+    highlightIndices: Set<Int>,
+    highlightFg: Color,
+    highlightBg: Color
+): AnnotatedString {
     if (highlightIndices.isEmpty()) return AnnotatedString(text)
     return buildAnnotatedString {
         text.forEachIndexed { idx, ch ->
             if (highlightIndices.contains(idx)) {
                 withStyle(
                     SpanStyle(
-                        color = BrandMintOnSoft,
-                        fontWeight = FontWeight.Bold,
-                        background = BrandMintSoft
+                        color = highlightFg,
+                        fontWeight = FontWeight.SemiBold,
+                        background = highlightBg
                     )
                 ) {
                     append(ch)

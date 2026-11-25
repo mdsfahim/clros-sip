@@ -2,12 +2,9 @@ package com.example.ui.screens
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -29,29 +26,10 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.ArrowBack
-import androidx.compose.material.icons.automirrored.rounded.CallMade
-import androidx.compose.material.icons.automirrored.rounded.CallReceived
-import androidx.compose.material.icons.automirrored.rounded.VolumeUp
-import androidx.compose.material.icons.rounded.CheckCircle
-import androidx.compose.material.icons.rounded.DeleteOutline
-import androidx.compose.material.icons.rounded.FiberManualRecord
-import androidx.compose.material.icons.rounded.FolderOpen
-import androidx.compose.material.icons.rounded.GraphicEq
-import androidx.compose.material.icons.rounded.Hearing
-import androidx.compose.material.icons.rounded.Mic
-import androidx.compose.material.icons.rounded.Pause
-import androidx.compose.material.icons.rounded.PhoneAndroid
-import androidx.compose.material.icons.rounded.PlayArrow
-import androidx.compose.material.icons.rounded.Refresh
-import androidx.compose.material.icons.rounded.SettingsSuggest
-import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.RadioButton
@@ -71,36 +49,26 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.example.R
 import com.example.data.RecordingPlaybackState
 import com.example.data.local.CallDirection
 import com.example.data.local.CallRecordingEntity
 import com.example.telecom.OemRecordingReadiness
 import com.example.telecom.SimRecordAudioSource
-import com.example.ui.theme.BrandMint
-import com.example.ui.theme.BrandMintOnSoft
-import com.example.ui.theme.BrandMintSoft
-import com.example.ui.theme.CallHangupRed
-import com.example.ui.theme.InkPrimary
-import com.example.ui.theme.InkSecondary
-import com.example.ui.theme.InkTertiary
+import com.example.ui.theme.AppMotion
+import com.example.ui.theme.AppRadius
+import com.example.ui.theme.AppSpacing
+import com.example.ui.theme.LocalAppColors
 import com.example.ui.theme.LocalAppDisplayMetrics
-import com.example.ui.theme.StatusAmber
-import com.example.ui.theme.StatusAmberBg
-import com.example.ui.theme.StatusGreen
-import com.example.ui.theme.StatusGreenBg
-import com.example.ui.theme.StatusRedBg
-import com.example.ui.theme.SurfaceDivider
-import com.example.ui.theme.SurfaceLight
-import com.example.ui.theme.SurfaceMuted
-import com.example.ui.theme.SurfaceWhite
+import com.example.ui.theme.LocalAppTextStyles
+import com.example.ui.theme.PhosphorIcons
+import com.example.ui.theme.pressScale
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -131,14 +99,21 @@ fun CallRecordingScreen(
     modifier: Modifier = Modifier
 ) {
     BackHandler(onBack = onBack)
+    val context = LocalContext.current
+    val c = LocalAppColors.current
+    val t = LocalAppTextStyles.current
     val metrics = LocalAppDisplayMetrics.current
+    val reducedMotion = remember(context) { AppMotion.isReducedMotion(context) }
     val dateFormatter = remember { SimpleDateFormat("MMM dd, h:mm a", Locale.getDefault()) }
     var showSourcePickerSheet by remember { mutableStateOf(false) }
+
+    val cardRadius = AppRadius.xxl
+    val nestedIconRadius = AppRadius.nested(cardRadius, metrics.cardPaddingHorizontal)
 
     Box(
         modifier = modifier
             .fillMaxSize()
-            .background(SurfaceLight)
+            .background(c.background)
             .statusBarsPadding()
             .navigationBarsPadding(),
         contentAlignment = Alignment.TopCenter
@@ -148,11 +123,11 @@ fun CallRecordingScreen(
                 .fillMaxSize()
                 .widthIn(max = 600.dp)
         ) {
-            // Top Bar
+            // Top bar
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 8.dp, vertical = 8.dp),
+                    .padding(horizontal = AppSpacing.s75, vertical = AppSpacing.s75),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
@@ -164,20 +139,21 @@ fun CallRecordingScreen(
                         onClick = onBack,
                         modifier = Modifier
                             .size(48.dp)
+                            .pressScale()
                             .testTag("call_recording_back_button")
                     ) {
                         Icon(
-                            imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                            imageVector = PhosphorIcons.ArrowLeft,
                             contentDescription = "Back",
-                            tint = InkPrimary
+                            tint = c.inkPrimary,
+                            modifier = Modifier.size(22.dp)
                         )
                     }
-                    Spacer(modifier = Modifier.width(4.dp))
+                    Spacer(modifier = Modifier.width(AppSpacing.s50))
                     Text(
                         text = stringResource(R.string.settings_call_recording),
-                        style = MaterialTheme.typography.titleLarge,
-                        fontWeight = FontWeight.SemiBold,
-                        color = InkPrimary,
+                        style = t.heading6,
+                        color = c.inkPrimary,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
@@ -185,15 +161,15 @@ fun CallRecordingScreen(
 
                 Surface(
                     shape = CircleShape,
-                    color = StatusRedBg,
-                    modifier = Modifier.padding(end = 10.dp)
+                    color = c.destructiveSoft,
+                    border = BorderStroke(1.dp, c.destructive.copy(alpha = 0.28f)),
+                    modifier = Modifier.padding(end = AppSpacing.s100)
                 ) {
                     Text(
                         text = "${recordings.size} saved",
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = FontWeight.SemiBold,
-                        color = CallHangupRed,
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                        style = t.monoCaption,
+                        color = c.destructive,
+                        modifier = Modifier.padding(horizontal = AppSpacing.s100, vertical = AppSpacing.s50)
                     )
                 }
             }
@@ -203,19 +179,18 @@ fun CallRecordingScreen(
                 contentPadding = PaddingValues(
                     start = metrics.horizontalGutter,
                     end = metrics.horizontalGutter,
-                    top = 4.dp,
-                    bottom = if (playbackState.showReceiverModeTip) 112.dp else 28.dp
+                    top = AppSpacing.s50,
+                    bottom = if (playbackState.showReceiverModeTip) 112.dp else AppSpacing.s400
                 ),
                 verticalArrangement = Arrangement.spacedBy(metrics.sectionSpacing)
             ) {
-                // 1. Auto-Record Master Switch Card (SIM & SIP)
+                // 1. Auto record master switch card (SIM and SIP)
                 item(key = "auto_record_card") {
                     Surface(
                         modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(22.dp),
-                        color = SurfaceWhite,
-                        shadowElevation = 1.dp,
-                        border = BorderStroke(1.dp, SurfaceDivider)
+                        shape = RoundedCornerShape(cardRadius),
+                        color = c.surface,
+                        border = BorderStroke(1.dp, c.outline)
                     ) {
                         Row(
                             modifier = Modifier
@@ -233,58 +208,56 @@ fun CallRecordingScreen(
                             ) {
                                 Box(
                                     modifier = Modifier
-                                        .size(42.dp)
-                                        .clip(RoundedCornerShape(14.dp))
-                                        .background(StatusRedBg),
+                                        .size(44.dp)
+                                        .clip(RoundedCornerShape(nestedIconRadius.coerceAtLeast(AppRadius.md)))
+                                        .background(c.destructiveSoft),
                                     contentAlignment = Alignment.Center
                                 ) {
                                     Icon(
-                                        imageVector = Icons.Rounded.FiberManualRecord,
+                                        imageVector = PhosphorIcons.Record,
                                         contentDescription = null,
-                                        tint = CallHangupRed,
+                                        tint = c.destructive,
                                         modifier = Modifier.size(20.dp)
                                     )
                                 }
-                                Spacer(modifier = Modifier.width(12.dp))
-                                Column {
+                                Spacer(modifier = Modifier.width(AppSpacing.s100))
+                                Column(verticalArrangement = Arrangement.spacedBy(AppSpacing.s25)) {
                                     Text(
-                                        text = "Auto-Record All Calls",
-                                        style = MaterialTheme.typography.titleMedium,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = InkPrimary
+                                        text = "Auto record all calls",
+                                        style = t.body1,
+                                        color = c.inkPrimary
                                     )
                                     Text(
-                                        text = "Automatically record incoming & outgoing SIM and SIP calls",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = InkSecondary
+                                        text = "Automatically record incoming and outgoing SIM and SIP calls",
+                                        style = t.caption5,
+                                        color = c.inkSecondary
                                     )
                                 }
                             }
-                            Spacer(modifier = Modifier.width(8.dp))
+                            Spacer(modifier = Modifier.width(AppSpacing.s75))
                             Switch(
                                 checked = autoRecordEnabled,
                                 onCheckedChange = onToggleAutoRecord,
                                 modifier = Modifier.testTag("auto_record_switch"),
                                 colors = SwitchDefaults.colors(
-                                    checkedThumbColor = Color.White,
-                                    checkedTrackColor = BrandMint,
-                                    uncheckedThumbColor = Color.White,
-                                    uncheckedTrackColor = Color(0xFFD6D8DE),
-                                    uncheckedBorderColor = Color.Transparent
+                                    checkedThumbColor = c.onAccent,
+                                    checkedTrackColor = c.mint,
+                                    uncheckedThumbColor = c.surface,
+                                    uncheckedTrackColor = c.surfaceRaised,
+                                    uncheckedBorderColor = c.outline
                                 )
                             )
                         }
                     }
                 }
 
-                // 2. OEM Recording Compatibility & Built-In Permission Checklist (ColorOS / Realme UI / HyperOS / One UI)
+                // 2. OEM recording compatibility and permission checklist
                 item(key = "oem_setup_card") {
                     Surface(
                         modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(22.dp),
-                        color = SurfaceWhite,
-                        shadowElevation = 1.dp,
-                        border = BorderStroke(1.dp, SurfaceDivider)
+                        shape = RoundedCornerShape(cardRadius),
+                        color = c.surface,
+                        border = BorderStroke(1.dp, c.outline)
                     ) {
                         Column(
                             modifier = Modifier
@@ -293,7 +266,7 @@ fun CallRecordingScreen(
                                     horizontal = metrics.cardPaddingHorizontal,
                                     vertical = metrics.cardPaddingVertical
                                 ),
-                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                            verticalArrangement = Arrangement.spacedBy(AppSpacing.s100)
                         ) {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
@@ -302,61 +275,59 @@ fun CallRecordingScreen(
                             ) {
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(AppSpacing.s100),
                                     modifier = Modifier.weight(1f)
                                 ) {
                                     Box(
                                         modifier = Modifier
-                                            .size(38.dp)
-                                            .clip(RoundedCornerShape(12.dp))
-                                            .background(BrandMintSoft),
+                                            .size(40.dp)
+                                            .clip(RoundedCornerShape(nestedIconRadius.coerceAtLeast(AppRadius.md)))
+                                            .background(c.mintSoft),
                                         contentAlignment = Alignment.Center
                                     ) {
                                         Icon(
-                                            imageVector = Icons.Rounded.PhoneAndroid,
+                                            imageVector = PhosphorIcons.DeviceMobile,
                                             contentDescription = null,
-                                            tint = BrandMintOnSoft,
+                                            tint = c.mintOnSoft,
                                             modifier = Modifier.size(20.dp)
                                         )
                                     }
-                                    Column {
+                                    Column(verticalArrangement = Arrangement.spacedBy(AppSpacing.s25)) {
                                         Text(
-                                            text = "${oemReadiness.oemFamily.displayName} Setup",
-                                            style = MaterialTheme.typography.titleMedium,
-                                            fontWeight = FontWeight.SemiBold,
-                                            color = InkPrimary
+                                            text = "${oemReadiness.oemFamily.displayName} setup",
+                                            style = t.body1,
+                                            color = c.inkPrimary
                                         )
                                         Text(
                                             text = if (oemReadiness.hasPrivilegedVoiceCallGrant) {
                                                 "Direct system VOICE_CALL line capture active"
                                             } else {
-                                                "Foreground microphone + OEM-tuned voice capture"
+                                                "Foreground microphone and OEM tuned voice capture"
                                             },
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = InkSecondary
+                                            style = t.caption5,
+                                            color = c.inkSecondary
                                         )
                                     }
                                 }
 
                                 Surface(
                                     shape = CircleShape,
-                                    color = if (oemReadiness.allUserPermissionsReady) StatusGreenBg else StatusAmberBg
+                                    color = if (oemReadiness.allUserPermissionsReady) c.mintSoft else c.warningSoft
                                 ) {
                                     Text(
                                         text = if (oemReadiness.allUserPermissionsReady) "Ready" else "Setup",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        fontWeight = FontWeight.Bold,
-                                        color = if (oemReadiness.allUserPermissionsReady) StatusGreen else StatusAmber,
-                                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp)
+                                        style = t.caption3,
+                                        color = if (oemReadiness.allUserPermissionsReady) c.mintOnSoft else c.warning,
+                                        modifier = Modifier.padding(horizontal = AppSpacing.s100, vertical = AppSpacing.s50)
                                     )
                                 }
                             }
 
-                            HorizontalDivider(color = SurfaceDivider)
+                            HorizontalDivider(color = c.outline)
 
                             OemPermissionCheckRow(
-                                title = "Default Phone App",
-                                subtitle = "Required for native SIM InCallService & Record button",
+                                title = "Default phone app",
+                                subtitle = "Required for native SIM InCallService and record button",
                                 granted = oemReadiness.isDefaultDialer,
                                 actionLabel = "Set",
                                 onAction = onRequestDefaultDialer,
@@ -364,7 +335,7 @@ fun CallRecordingScreen(
                             )
 
                             OemPermissionCheckRow(
-                                title = "Microphone Permission",
+                                title = "Microphone permission",
                                 subtitle = "Foreground call audio capture while recording",
                                 granted = oemReadiness.hasMicPermission,
                                 actionLabel = "Allow",
@@ -373,7 +344,7 @@ fun CallRecordingScreen(
                             )
 
                             OemPermissionCheckRow(
-                                title = "${oemReadiness.oemFamily.displayName} Background",
+                                title = "${oemReadiness.oemFamily.displayName} background",
                                 subtitle = oemReadiness.oemFamily.backgroundPermissionLabel,
                                 granted = oemReadiness.isBatteryUnrestricted,
                                 actionLabel = "Open",
@@ -381,55 +352,54 @@ fun CallRecordingScreen(
                                 testTag = "oem_perm_background"
                             )
 
-                            HorizontalDivider(color = SurfaceDivider)
+                            HorizontalDivider(color = c.outline)
 
-                            // SIM Audio Source Selector Row
+                            // SIM audio source selector row
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .clip(RoundedCornerShape(14.dp))
+                                    .clip(RoundedCornerShape(AppRadius.lg))
+                                    .pressScale()
                                     .clickable { showSourcePickerSheet = true }
-                                    .padding(vertical = 6.dp)
+                                    .padding(vertical = AppSpacing.s75)
                                     .testTag("sim_audio_source_row"),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.SpaceBetween
                             ) {
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(AppSpacing.s100),
                                     modifier = Modifier.weight(1f)
                                 ) {
                                     Icon(
-                                        imageVector = Icons.Rounded.Tune,
+                                        imageVector = PhosphorIcons.SlidersHorizontal,
                                         contentDescription = null,
-                                        tint = BrandMintOnSoft,
+                                        tint = c.mintOnSoft,
                                         modifier = Modifier.size(20.dp)
                                     )
-                                    Column {
+                                    Column(verticalArrangement = Arrangement.spacedBy(AppSpacing.s25)) {
                                         Text(
-                                            text = "SIM Audio Source",
-                                            style = MaterialTheme.typography.titleSmall,
-                                            fontWeight = FontWeight.SemiBold,
-                                            color = InkPrimary
+                                            text = "SIM audio source",
+                                            style = t.body4,
+                                            color = c.inkPrimary
                                         )
                                         Text(
                                             text = simRecordAudioSource.label,
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = BrandMintOnSoft,
-                                            fontWeight = FontWeight.Medium
+                                            style = t.caption4,
+                                            color = c.mintOnSoft
                                         )
                                     }
                                 }
                                 Text(
                                     text = "Change",
-                                    style = MaterialTheme.typography.labelLarge,
-                                    color = BrandMintOnSoft
+                                    style = t.buttonSm,
+                                    color = c.mintOnSoft
                                 )
                             }
 
-                            HorizontalDivider(color = SurfaceDivider)
+                            HorizontalDivider(color = c.outline)
 
-                            // Optional SIM Speaker Assist Toggle
+                            // Optional SIM speaker assist toggle
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 verticalAlignment = Alignment.CenterVertically,
@@ -437,93 +407,94 @@ fun CallRecordingScreen(
                             ) {
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(AppSpacing.s100),
                                     modifier = Modifier.weight(1f)
                                 ) {
                                     Icon(
-                                        imageVector = Icons.AutoMirrored.Rounded.VolumeUp,
+                                        imageVector = PhosphorIcons.SpeakerHigh,
                                         contentDescription = null,
-                                        tint = InkSecondary,
+                                        tint = c.inkSecondary,
                                         modifier = Modifier.size(20.dp)
                                     )
-                                    Column {
+                                    Column(verticalArrangement = Arrangement.spacedBy(AppSpacing.s25)) {
                                         Text(
-                                            text = "SIM Speaker Assist",
-                                            style = MaterialTheme.typography.titleSmall,
-                                            fontWeight = FontWeight.SemiBold,
-                                            color = InkPrimary
+                                            text = "SIM speaker assist",
+                                            style = t.body4,
+                                            color = c.inkPrimary
                                         )
                                         Text(
-                                            text = "Boost two-way voice capture if Android restricts direct internal line; restores earpiece on stop",
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = InkSecondary
+                                            text = "Boost two way voice capture if Android restricts direct internal line; restores earpiece on stop",
+                                            style = t.caption5,
+                                            color = c.inkSecondary
                                         )
                                     }
                                 }
-                                Spacer(modifier = Modifier.width(8.dp))
+                                Spacer(modifier = Modifier.width(AppSpacing.s75))
                                 Switch(
                                     checked = simSpeakerAssistEnabled,
                                     onCheckedChange = onToggleSimSpeakerAssist,
                                     modifier = Modifier.testTag("sim_speaker_assist_switch"),
                                     colors = SwitchDefaults.colors(
-                                        checkedThumbColor = Color.White,
-                                        checkedTrackColor = BrandMint,
-                                        uncheckedThumbColor = Color.White,
-                                        uncheckedTrackColor = Color(0xFFD6D8DE),
-                                        uncheckedBorderColor = Color.Transparent
+                                        checkedThumbColor = c.onAccent,
+                                        checkedTrackColor = c.mint,
+                                        uncheckedThumbColor = c.surface,
+                                        uncheckedTrackColor = c.surfaceRaised,
+                                        uncheckedBorderColor = c.outline
                                     )
                                 )
                             }
 
-                            HorizontalDivider(color = SurfaceDivider)
+                            HorizontalDivider(color = c.outline)
 
-                            // Optional Built-In OEM Recordings Folder Import (Zero Broad Storage Permissions via SAF)
-                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            // Optional built in OEM recordings folder import via SAF
+                            Column(verticalArrangement = Arrangement.spacedBy(AppSpacing.s75)) {
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    horizontalArrangement = Arrangement.spacedBy(AppSpacing.s75)
                                 ) {
                                     Icon(
-                                        imageVector = Icons.Rounded.FolderOpen,
+                                        imageVector = PhosphorIcons.FolderOpen,
                                         contentDescription = null,
-                                        tint = InkSecondary,
+                                        tint = c.inkSecondary,
                                         modifier = Modifier.size(18.dp)
                                     )
                                     Text(
-                                        text = "Import Built-In OEM Recordings",
-                                        style = MaterialTheme.typography.titleSmall,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = InkPrimary
+                                        text = "Import built in OEM recordings",
+                                        style = t.body4,
+                                        color = c.inkPrimary
                                     )
                                 }
                                 Text(
                                     text = "Suggested folder on ${oemReadiness.oemFamily.displayName}: ${oemReadiness.oemFamily.suggestedRecordingsFolderHint}",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = InkSecondary
+                                    style = t.caption5,
+                                    color = c.inkSecondary
                                 )
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    horizontalArrangement = Arrangement.spacedBy(AppSpacing.s75)
                                 ) {
                                     OutlinedButton(
                                         onClick = onPickOemRecordingsFolder,
+                                        contentPadding = PaddingValues(horizontal = AppSpacing.s100, vertical = AppSpacing.s75),
                                         modifier = Modifier
                                             .weight(1f)
-                                            .heightIn(min = 44.dp)
+                                            .heightIn(min = 48.dp)
+                                            .pressScale()
                                             .testTag("pick_oem_recordings_folder_button"),
                                         shape = CircleShape,
-                                        border = BorderStroke(1.dp, BrandMint)
+                                        border = BorderStroke(1.dp, c.mint)
                                     ) {
                                         Icon(
-                                            imageVector = Icons.Rounded.FolderOpen,
+                                            imageVector = PhosphorIcons.FolderOpen,
                                             contentDescription = null,
-                                            tint = BrandMintOnSoft,
+                                            tint = c.mintOnSoft,
                                             modifier = Modifier.size(16.dp)
                                         )
-                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Spacer(modifier = Modifier.width(AppSpacing.s75))
                                         Text(
-                                            text = if (hasLinkedOemFolder) "Change Folder" else "Select Folder",
-                                            color = BrandMintOnSoft,
+                                            text = if (hasLinkedOemFolder) "Change folder" else "Select folder",
+                                            style = t.buttonSm,
+                                            color = c.mintOnSoft,
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis
                                         )
@@ -531,20 +502,22 @@ fun CallRecordingScreen(
                                     if (hasLinkedOemFolder) {
                                         OutlinedButton(
                                             onClick = onResyncOemRecordingsFolder,
+                                            contentPadding = PaddingValues(horizontal = AppSpacing.s100, vertical = AppSpacing.s75),
                                             modifier = Modifier
-                                                .heightIn(min = 44.dp)
+                                                .heightIn(min = 48.dp)
+                                                .pressScale()
                                                 .testTag("resync_oem_recordings_folder_button"),
                                             shape = CircleShape,
-                                            border = BorderStroke(1.dp, SurfaceDivider)
+                                            border = BorderStroke(1.dp, c.outline)
                                         ) {
                                             Icon(
-                                                imageVector = Icons.Rounded.Refresh,
+                                                imageVector = PhosphorIcons.ArrowsClockwise,
                                                 contentDescription = "Resync OEM folder",
-                                                tint = InkPrimary,
+                                                tint = c.inkPrimary,
                                                 modifier = Modifier.size(16.dp)
                                             )
-                                            Spacer(modifier = Modifier.width(4.dp))
-                                            Text("Sync", color = InkPrimary)
+                                            Spacer(modifier = Modifier.width(AppSpacing.s50))
+                                            Text("Sync", style = t.buttonSm, color = c.inkPrimary)
                                         }
                                     }
                                 }
@@ -553,74 +526,85 @@ fun CallRecordingScreen(
                     }
                 }
 
-                // 3. Saved Recordings List OR Empty State
+                // 3. Saved recordings list or empty state
                 if (recordings.isEmpty()) {
                     item(key = "recordings_empty") {
                         Column(
                             horizontalAlignment = Alignment.CenterHorizontally,
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 24.dp, vertical = 28.dp)
+                                .padding(horizontal = AppSpacing.s300, vertical = AppSpacing.s400)
                         ) {
                             Box(
                                 modifier = Modifier
-                                    .size(60.dp)
+                                    .size(64.dp)
                                     .clip(CircleShape)
-                                    .background(SurfaceMuted),
+                                    .background(c.surfaceMuted)
+                                    .border(1.dp, c.outline, CircleShape),
                                 contentAlignment = Alignment.Center
                             ) {
                                 Icon(
-                                    imageVector = Icons.Rounded.GraphicEq,
+                                    imageVector = PhosphorIcons.Waveform,
                                     contentDescription = null,
-                                    tint = InkSecondary,
+                                    tint = c.inkSecondary,
                                     modifier = Modifier.size(28.dp)
                                 )
                             }
-                            Spacer(modifier = Modifier.height(12.dp))
+                            Spacer(modifier = Modifier.height(AppSpacing.s100))
                             Text(
                                 text = stringResource(R.string.empty_recordings_title),
-                                style = MaterialTheme.typography.titleMedium,
-                                color = InkPrimary
+                                style = t.title3,
+                                color = c.inkPrimary
                             )
-                            Spacer(modifier = Modifier.height(6.dp))
+                            Spacer(modifier = Modifier.height(AppSpacing.s75))
                             Text(
                                 text = stringResource(R.string.empty_recordings_subtitle),
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = InkSecondary,
+                                style = t.body6,
+                                color = c.inkSecondary,
                                 textAlign = TextAlign.Center
                             )
                         }
                     }
                 } else {
                     item(key = "recordings_section_header") {
-                        Text(
-                            text = "Saved Recordings (${recordings.size})",
-                            style = MaterialTheme.typography.labelLarge,
-                            color = InkSecondary,
-                            modifier = Modifier.padding(top = 4.dp, start = 4.dp)
-                        )
+                        Row(
+                            modifier = Modifier.padding(top = AppSpacing.s50, start = AppSpacing.s50),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(AppSpacing.s50)
+                        ) {
+                            Text(
+                                text = "Saved recordings",
+                                style = t.caption1,
+                                color = c.inkSecondary
+                            )
+                            Text(
+                                text = "(${recordings.size})",
+                                style = t.monoCaption,
+                                color = c.inkTertiary
+                            )
+                        }
                     }
 
                     items(recordings, key = { it.id }) { rec ->
                         val isActive = playbackState.activeRecordingId == rec.id
                         val isPlaying = isActive && playbackState.isPlaying
                         val title = rec.callerName?.takeIf { it.isNotBlank() } ?: rec.callerNumber
+                        val titleIsNumber = rec.callerName.isNullOrBlank()
                         val dirIcon = if (rec.callDirection == CallDirection.INCOMING) {
-                            Icons.AutoMirrored.Rounded.CallReceived
+                            PhosphorIcons.PhoneIncoming
                         } else {
-                            Icons.AutoMirrored.Rounded.CallMade
+                            PhosphorIcons.PhoneOutgoing
                         }
 
                         Surface(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .testTag("recording_card_${rec.id}"),
-                            shape = RoundedCornerShape(22.dp),
-                            color = SurfaceWhite,
-                            shadowElevation = if (isActive) 3.dp else 1.dp,
+                            shape = RoundedCornerShape(cardRadius),
+                            color = c.surface,
                             border = BorderStroke(
                                 width = if (isActive) 1.5.dp else 1.dp,
-                                color = if (isActive) BrandMint else SurfaceDivider
+                                color = if (isActive) c.mint else c.outline
                             )
                         ) {
                             Column(
@@ -639,69 +623,70 @@ fun CallRecordingScreen(
                                         modifier = Modifier
                                             .size(48.dp)
                                             .clip(CircleShape)
-                                            .background(if (isPlaying) BrandMint else BrandMintSoft)
+                                            .background(if (isPlaying) c.mint else c.mintSoft)
+                                            .pressScale()
                                             .clickable { onTogglePlay(rec) }
                                             .testTag("recording_play_${rec.id}"),
                                         contentAlignment = Alignment.Center
                                     ) {
                                         Icon(
-                                            imageVector = if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                                            imageVector = if (isPlaying) PhosphorIcons.Pause else PhosphorIcons.Play,
                                             contentDescription = if (isPlaying) "Pause recording" else "Play recording",
-                                            tint = if (isPlaying) Color.White else BrandMintOnSoft,
-                                            modifier = Modifier.size(24.dp)
+                                            tint = if (isPlaying) c.onAccent else c.mintOnSoft,
+                                            modifier = Modifier.size(22.dp)
                                         )
                                     }
 
-                                    Spacer(modifier = Modifier.width(12.dp))
+                                    Spacer(modifier = Modifier.width(AppSpacing.s100))
 
                                     Column(modifier = Modifier.weight(1f)) {
                                         Text(
                                             text = title,
-                                            style = MaterialTheme.typography.titleMedium,
-                                            fontWeight = FontWeight.SemiBold,
-                                            color = InkPrimary,
+                                            style = if (titleIsNumber) t.monoBody else t.body1,
+                                            color = c.inkPrimary,
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis
                                         )
-                                        Spacer(modifier = Modifier.height(3.dp))
+                                        Spacer(modifier = Modifier.height(AppSpacing.s25))
                                         Row(
                                             verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                            horizontalArrangement = Arrangement.spacedBy(AppSpacing.s75)
                                         ) {
                                             Icon(
                                                 imageVector = dirIcon,
                                                 contentDescription = null,
-                                                tint = InkTertiary,
+                                                tint = c.inkTertiary,
                                                 modifier = Modifier.size(13.dp)
                                             )
                                             Surface(
-                                                shape = RoundedCornerShape(4.dp),
-                                                color = BrandMintSoft
+                                                shape = RoundedCornerShape(AppRadius.sm),
+                                                color = c.mintSoft
                                             ) {
                                                 Text(
                                                     text = "${rec.accountSlot} ${rec.accountLabel}",
-                                                    style = MaterialTheme.typography.labelSmall,
-                                                    fontSize = 10.sp,
-                                                    fontWeight = FontWeight.Bold,
-                                                    color = BrandMintOnSoft,
+                                                    style = t.monoCaption,
+                                                    color = c.mintOnSoft,
                                                     maxLines = 1,
                                                     overflow = TextOverflow.Ellipsis,
-                                                    modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
+                                                    modifier = Modifier.padding(
+                                                        horizontal = AppSpacing.s50,
+                                                        vertical = AppSpacing.s25
+                                                    )
                                                 )
                                             }
                                             Text(
                                                 text = dateFormatter.format(Date(rec.createdAtMillis)),
-                                                style = MaterialTheme.typography.bodySmall,
-                                                color = InkSecondary,
+                                                style = t.caption5,
+                                                color = c.inkSecondary,
                                                 maxLines = 1,
                                                 overflow = TextOverflow.Ellipsis
                                             )
                                         }
-                                        Spacer(modifier = Modifier.height(2.dp))
+                                        Spacer(modifier = Modifier.height(AppSpacing.s25))
                                         Text(
                                             text = "${formatSeconds(rec.durationSeconds)} • ${formatFileSize(rec.fileSizeBytes)}",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = InkTertiary
+                                            style = t.monoCaption,
+                                            color = c.inkTertiary
                                         )
                                     }
 
@@ -709,41 +694,45 @@ fun CallRecordingScreen(
                                         onClick = { onDeleteRecording(rec) },
                                         modifier = Modifier
                                             .size(48.dp)
+                                            .pressScale()
                                             .testTag("recording_delete_${rec.id}")
                                     ) {
                                         Icon(
-                                            imageVector = Icons.Rounded.DeleteOutline,
+                                            imageVector = PhosphorIcons.Trash,
                                             contentDescription = "Delete recording",
-                                            tint = CallHangupRed,
-                                            modifier = Modifier.size(21.dp)
+                                            tint = c.destructive,
+                                            modifier = Modifier.size(20.dp)
                                         )
                                     }
                                 }
 
                                 if (isActive) {
-                                    Spacer(modifier = Modifier.height(8.dp))
+                                    Spacer(modifier = Modifier.height(AppSpacing.s75))
                                     if (playbackState.isEarpieceMode) {
                                         Surface(
                                             shape = CircleShape,
-                                            color = BrandMintSoft,
-                                            modifier = Modifier.padding(bottom = 6.dp)
+                                            color = c.mintSoft,
+                                            border = BorderStroke(1.dp, c.mint.copy(alpha = 0.35f)),
+                                            modifier = Modifier.padding(bottom = AppSpacing.s75)
                                         ) {
                                             Row(
-                                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                                                modifier = Modifier.padding(
+                                                    horizontal = AppSpacing.s100,
+                                                    vertical = AppSpacing.s50
+                                                ),
                                                 verticalAlignment = Alignment.CenterVertically,
-                                                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                                horizontalArrangement = Arrangement.spacedBy(AppSpacing.s50)
                                             ) {
                                                 Icon(
-                                                    imageVector = Icons.Rounded.Hearing,
+                                                    imageVector = PhosphorIcons.Ear,
                                                     contentDescription = null,
-                                                    tint = BrandMintOnSoft,
+                                                    tint = c.mintOnSoft,
                                                     modifier = Modifier.size(14.dp)
                                                 )
                                                 Text(
                                                     text = stringResource(R.string.receiver_mode_active_badge),
-                                                    style = MaterialTheme.typography.labelSmall,
-                                                    color = BrandMintOnSoft,
-                                                    fontWeight = FontWeight.SemiBold
+                                                    style = t.caption3,
+                                                    color = c.mintOnSoft
                                                 )
                                             }
                                         }
@@ -764,15 +753,15 @@ fun CallRecordingScreen(
             }
         }
 
-        // Floating Receiver Mode Tip Banner (matches HTML #2B2B2B toast)
+        // Floating receiver mode tip banner
         AnimatedVisibility(
             visible = playbackState.showReceiverModeTip,
-            enter = slideInVertically(initialOffsetY = { it }) + fadeIn(),
-            exit = slideOutVertically(targetOffsetY = { it }) + fadeOut(),
+            enter = AppMotion.bannerEnter(reducedMotion),
+            exit = AppMotion.bannerExit(reducedMotion),
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .widthIn(max = 560.dp)
-                .padding(horizontal = 14.dp, vertical = 14.dp)
+                .padding(horizontal = AppSpacing.s200, vertical = AppSpacing.s200)
         ) {
             ReceiverModeTipBanner(onDismiss = onDismissReceiverTip)
         }
@@ -783,40 +772,41 @@ fun CallRecordingScreen(
         ModalBottomSheet(
             onDismissRequest = { showSourcePickerSheet = false },
             sheetState = sheetState,
-            containerColor = SurfaceWhite,
-            shape = RoundedCornerShape(topStart = 26.dp, topEnd = 26.dp)
+            containerColor = c.surface,
+            shape = RoundedCornerShape(topStart = AppRadius.xxl, topEnd = AppRadius.xxl)
         ) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .navigationBarsPadding()
-                    .padding(horizontal = 20.dp, vertical = 8.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp)
+                    .padding(horizontal = AppSpacing.s300, vertical = AppSpacing.s75),
+                verticalArrangement = Arrangement.spacedBy(AppSpacing.s75)
             ) {
                 Text(
-                    text = "SIM Recording Audio Source",
-                    style = MaterialTheme.typography.titleLarge,
-                    fontWeight = FontWeight.SemiBold,
-                    color = InkPrimary
+                    text = "SIM recording audio source",
+                    style = t.heading6,
+                    color = c.inkPrimary
                 )
                 Text(
                     text = "CLros Sip automatically falls back if your phone restricts direct VOICE_CALL audio.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = InkSecondary
+                    style = t.caption5,
+                    color = c.inkSecondary
                 )
-                Spacer(modifier = Modifier.height(6.dp))
+                Spacer(modifier = Modifier.height(AppSpacing.s50))
 
                 SimRecordAudioSource.entries.forEach { source ->
                     val selected = source == simRecordAudioSource
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(14.dp))
+                            .clip(RoundedCornerShape(AppRadius.lg))
+                            .background(if (selected) c.mintSoft else Color.Transparent)
+                            .pressScale()
                             .clickable {
                                 onSelectSimAudioSource(source)
                                 showSourcePickerSheet = false
                             }
-                            .padding(horizontal = 8.dp, vertical = 10.dp)
+                            .padding(horizontal = AppSpacing.s75, vertical = AppSpacing.s100)
                             .testTag("sim_source_option_${source.name}"),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
@@ -826,20 +816,22 @@ fun CallRecordingScreen(
                                 onSelectSimAudioSource(source)
                                 showSourcePickerSheet = false
                             },
-                            colors = RadioButtonDefaults.colors(selectedColor = BrandMint)
+                            colors = RadioButtonDefaults.colors(
+                                selectedColor = c.mint,
+                                unselectedColor = c.inkTertiary
+                            )
                         )
-                        Spacer(modifier = Modifier.width(8.dp))
+                        Spacer(modifier = Modifier.width(AppSpacing.s75))
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
                                 text = source.label,
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.SemiBold,
-                                color = InkPrimary
+                                style = t.body4,
+                                color = c.inkPrimary
                             )
                             Text(
                                 text = source.subtitle,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = InkSecondary
+                                style = t.caption5,
+                                color = c.inkSecondary
                             )
                         }
                     }
@@ -847,11 +839,17 @@ fun CallRecordingScreen(
 
                 TextButton(
                     onClick = { showSourcePickerSheet = false },
+                    contentPadding = PaddingValues(horizontal = AppSpacing.s100, vertical = AppSpacing.s75),
                     modifier = Modifier
                         .fillMaxWidth()
                         .heightIn(min = 48.dp)
+                        .pressScale()
                 ) {
-                    Text(stringResource(R.string.action_cancel), color = InkSecondary)
+                    Text(
+                        text = stringResource(R.string.action_cancel),
+                        style = t.buttonSm,
+                        color = c.inkSecondary
+                    )
                 }
             }
         }
@@ -867,64 +865,70 @@ private fun OemPermissionCheckRow(
     onAction: () -> Unit,
     testTag: String
 ) {
+    val c = LocalAppColors.current
+    val t = LocalAppTextStyles.current
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(vertical = 2.dp),
+            .padding(vertical = AppSpacing.s25),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween
     ) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            horizontalArrangement = Arrangement.spacedBy(AppSpacing.s100),
             modifier = Modifier.weight(1f)
         ) {
             Icon(
-                imageVector = if (granted) Icons.Rounded.CheckCircle else Icons.Rounded.SettingsSuggest,
+                imageVector = if (granted) PhosphorIcons.CheckCircle else PhosphorIcons.SparkleGear,
                 contentDescription = null,
-                tint = if (granted) StatusGreen else StatusAmber,
+                tint = if (granted) c.mint else c.warning,
                 modifier = Modifier.size(20.dp)
             )
-            Column {
+            Column(verticalArrangement = Arrangement.spacedBy(AppSpacing.s25)) {
                 Text(
                     text = title,
-                    style = MaterialTheme.typography.bodyMedium,
-                    fontWeight = FontWeight.Medium,
-                    color = InkPrimary
+                    style = t.body5,
+                    color = c.inkPrimary
                 )
                 Text(
                     text = subtitle,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = InkSecondary
+                    style = t.caption5,
+                    color = c.inkSecondary
                 )
             }
         }
 
-        Spacer(modifier = Modifier.width(8.dp))
+        Spacer(modifier = Modifier.width(AppSpacing.s75))
 
         if (granted) {
             Text(
                 text = "Active",
-                style = MaterialTheme.typography.labelMedium,
-                fontWeight = FontWeight.SemiBold,
-                color = StatusGreen
+                style = t.caption3,
+                color = c.mintOnSoft
             )
         } else {
             Surface(
                 shape = CircleShape,
-                color = BrandMintSoft,
+                color = c.mintSoft,
+                border = BorderStroke(1.dp, c.mint.copy(alpha = 0.35f)),
                 modifier = Modifier
+                    .heightIn(min = 48.dp)
                     .clip(CircleShape)
+                    .pressScale()
                     .clickable(onClick = onAction)
                     .testTag(testTag)
             ) {
-                Text(
-                    text = actionLabel,
-                    style = MaterialTheme.typography.labelMedium,
-                    fontWeight = FontWeight.SemiBold,
-                    color = BrandMintOnSoft,
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
-                )
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier.padding(horizontal = AppSpacing.s200, vertical = AppSpacing.s75)
+                ) {
+                    Text(
+                        text = actionLabel,
+                        style = t.buttonXsm,
+                        color = c.mintOnSoft
+                    )
+                }
             }
         }
     }

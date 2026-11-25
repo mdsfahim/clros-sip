@@ -21,6 +21,7 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -39,6 +40,8 @@ import com.example.telecom.SimCallBridge
 import com.example.ui.screens.ActiveCallScreen
 import com.example.ui.screens.IncomingCallScreen
 import com.example.ui.theme.CLrosSipTheme
+import com.example.ui.theme.ThemePreferenceController
+import com.example.ui.theme.resolveDarkTheme
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.merge
 
@@ -71,9 +74,26 @@ class CallActivity : ComponentActivity() {
 
         val sipManager = SipManager.getInstance(applicationContext)
         setContent {
-            CLrosSipTheme {
+            val themeMode by ThemePreferenceController.themeMode.collectAsState()
+            val isDark = resolveDarkTheme(themeMode)
+            CLrosSipTheme(darkTheme = isDark) {
                 StandaloneCallScreenHost(
                     sipManager = sipManager,
+                    isAppDark = isDark,
+                    onUpdateSystemBars = { useDarkBars ->
+                        val barStyle = if (useDarkBars) {
+                            SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
+                        } else {
+                            SystemBarStyle.light(
+                                android.graphics.Color.TRANSPARENT,
+                                android.graphics.Color.TRANSPARENT
+                            )
+                        }
+                        enableEdgeToEdge(
+                            statusBarStyle = barStyle,
+                            navigationBarStyle = barStyle
+                        )
+                    },
                     onMinimizeAndFinish = { isSimCall ->
                         if (isSimCall) {
                             SimCallBridge.setMinimized(true)
@@ -85,11 +105,11 @@ class CallActivity : ComponentActivity() {
                     onCallEnded = {
                         finishAndRemoveTask()
                     },
-                    onUpdateAudioStream = { isActive ->
-                        volumeControlStream = if (isActive) {
-                            AudioManager.STREAM_VOICE_CALL
-                        } else {
-                            AudioManager.USE_DEFAULT_STREAM_TYPE
+                    onUpdateAudioStream = { phase ->
+                        volumeControlStream = when (phase) {
+                            CallPhase.INCOMING_RINGING -> AudioManager.STREAM_RING
+                            CallPhase.OUTGOING_CALLING, CallPhase.CONNECTED, CallPhase.ON_HOLD -> AudioManager.STREAM_VOICE_CALL
+                            CallPhase.IDLE -> AudioManager.USE_DEFAULT_STREAM_TYPE
                         }
                     }
                 )
@@ -125,9 +145,11 @@ class CallActivity : ComponentActivity() {
 @Composable
 private fun StandaloneCallScreenHost(
     sipManager: SipManager,
+    isAppDark: Boolean,
+    onUpdateSystemBars: (useDarkBars: Boolean) -> Unit,
     onMinimizeAndFinish: (isSimCall: Boolean) -> Unit,
     onCallEnded: () -> Unit,
-    onUpdateAudioStream: (Boolean) -> Unit
+    onUpdateAudioStream: (CallPhase) -> Unit
 ) {
     val context = LocalContext.current
     val snackbarHostState = remember { SnackbarHostState() }
@@ -144,8 +166,13 @@ private fun StandaloneCallScreenHost(
     }
     val callState by combinedCallFlow.collectAsState(initial = initialCall)
 
-    LaunchedEffect(callState.isActive) {
-        onUpdateAudioStream(callState.isActive)
+    val useDarkBars = callState.phase != CallPhase.INCOMING_RINGING || isAppDark
+    SideEffect {
+        onUpdateSystemBars(useDarkBars)
+    }
+
+    LaunchedEffect(callState.phase) {
+        onUpdateAudioStream(callState.phase)
         if (!callState.isActive) {
             onCallEnded()
         }

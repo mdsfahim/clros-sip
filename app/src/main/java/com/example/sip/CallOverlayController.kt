@@ -110,8 +110,9 @@ class CallOverlayController(
 
         val pillBackground = GradientDrawable().apply {
             shape = GradientDrawable.RECTANGLE
-            cornerRadius = dp(28).toFloat()
-            setColor(Color.parseColor("#383838"))
+            cornerRadius = dp(24).toFloat()
+            setColor(Color.parseColor("#272727"))
+            setStroke(dp(1), Color.parseColor("#313131"))
         }
 
         val pillCard = LinearLayout(context).apply {
@@ -119,7 +120,7 @@ class CallOverlayController(
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_HORIZONTAL
             background = pillBackground
-            elevation = dp(12).toFloat()
+            elevation = dp(4).toFloat()
             setPadding(dp(12), dp(10), dp(12), dp(6))
         }
 
@@ -137,7 +138,7 @@ class CallOverlayController(
         val endBtn = ImageButton(context).apply {
             filterTouchesWhenObscured = true
             layoutParams = LinearLayout.LayoutParams(dp(48), dp(48))
-            background = circleDrawable(Color.parseColor("#F04E23"))
+            background = circleDrawable(Color.parseColor("#E54835"))
             setImageResource(R.drawable.ic_overlay_call_end)
             scaleType = ImageView.ScaleType.CENTER_INSIDE
             setPadding(dp(12), dp(12), dp(12), dp(12))
@@ -158,8 +159,8 @@ class CallOverlayController(
         }
 
         val callerTv = TextView(context).apply {
-            setTextColor(Color.WHITE)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 16.5f)
+            setTextColor(Color.parseColor("#ECEEEB"))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
             typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
             maxLines = 1
             ellipsize = TextUtils.TruncateAt.END
@@ -180,15 +181,15 @@ class CallOverlayController(
         val slotBadgeBg = GradientDrawable().apply {
             shape = GradientDrawable.RECTANGLE
             cornerRadius = dp(4).toFloat()
-            setStroke(dp(1), Color.parseColor("#9E9EA4"))
+            setStroke(dp(1), Color.parseColor("#7B817E"))
             setColor(Color.TRANSPARENT)
         }
 
         val slotTv = TextView(context).apply {
             background = slotBadgeBg
-            setTextColor(Color.parseColor("#D4D4DA"))
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 9.5f)
-            typeface = Typeface.DEFAULT_BOLD
+            setTextColor(Color.parseColor("#ECEEEB"))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 10f)
+            typeface = Typeface.MONOSPACE
             gravity = Gravity.CENTER
             minWidth = dp(16)
             setPadding(dp(4), dp(1), dp(4), dp(1))
@@ -198,13 +199,14 @@ class CallOverlayController(
             layoutParams = LinearLayout.LayoutParams(dp(7), dp(7)).apply {
                 marginStart = dp(6)
             }
-            background = circleDrawable(Color.parseColor("#F04E23"))
+            background = circleDrawable(Color.parseColor("#E54835"))
             visibility = View.GONE
         }
 
         val subTv = TextView(context).apply {
-            setTextColor(Color.parseColor("#C2C2C8"))
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
+            setTextColor(Color.parseColor("#A5ABA8"))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+            typeface = Typeface.MONOSPACE
             maxLines = 1
             ellipsize = TextUtils.TruncateAt.END
             layoutParams = LinearLayout.LayoutParams(
@@ -225,7 +227,7 @@ class CallOverlayController(
         val ansBtn = ImageButton(context).apply {
             filterTouchesWhenObscured = true
             layoutParams = LinearLayout.LayoutParams(dp(48), dp(48))
-            background = circleDrawable(Color.parseColor("#2AC77A"))
+            background = circleDrawable(Color.parseColor("#2CE094"))
             setImageResource(R.drawable.ic_overlay_call)
             scaleType = ImageView.ScaleType.CENTER_INSIDE
             setPadding(dp(13), dp(13), dp(13), dp(13))
@@ -237,7 +239,7 @@ class CallOverlayController(
         val spkBtn = ImageButton(context).apply {
             filterTouchesWhenObscured = true
             layoutParams = LinearLayout.LayoutParams(dp(48), dp(48))
-            background = circleDrawable(Color.parseColor("#9E9E9E"))
+            background = circleDrawable(Color.parseColor("#313131"))
             setImageResource(R.drawable.ic_overlay_speaker)
             scaleType = ImageView.ScaleType.CENTER_INSIDE
             setPadding(dp(12), dp(12), dp(12), dp(12))
@@ -246,7 +248,7 @@ class CallOverlayController(
             setOnClickListener { onToggleSpeaker() }
         }
 
-        // Subtle centered bottom swipe-up handle bar (notification-style affordance, no drag handle)
+        // Subtle centered bottom swipe up handle bar
         val swipeHandle = View(context).apply {
             layoutParams = LinearLayout.LayoutParams(dp(34), dp(3)).apply {
                 topMargin = dp(6)
@@ -254,7 +256,7 @@ class CallOverlayController(
             background = GradientDrawable().apply {
                 shape = GradientDrawable.RECTANGLE
                 cornerRadius = dp(2).toFloat()
-                setColor(Color.parseColor("#55FFFFFF"))
+                setColor(Color.parseColor("#7B817E"))
             }
         }
 
@@ -427,7 +429,7 @@ class CallOverlayController(
             answerButton?.visibility = View.GONE
             speakerButton?.visibility = View.VISIBLE
             speakerButton?.background = circleDrawable(
-                Color.parseColor(if (call.isSpeakerOn) "#2AC77A" else "#9E9E9E")
+                Color.parseColor(if (call.isSpeakerOn) "#2CE094" else "#313131")
             )
         }
     }

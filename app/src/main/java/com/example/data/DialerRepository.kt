@@ -31,7 +31,8 @@ data class ContactItem(
     val phoneNumbers: List<ContactPhoneEntry> = listOf(ContactPhoneEntry(phoneNumber)),
     val photoUri: String? = null,
     val isFavorite: Boolean = false,
-    val isDeviceContact: Boolean = false
+    val isDeviceContact: Boolean = false,
+    val accountSourceLabel: String = if (isDeviceContact) "Device" else "CLros Sip"
 )
 
 /**
@@ -63,13 +64,14 @@ class DialerRepository(context: Context) {
                 phoneNumbers = listOf(ContactPhoneEntry(entity.phoneNumber, "SIP")),
                 photoUri = null,
                 isFavorite = entity.isFavorite,
-                isDeviceContact = false
+                isDeviceContact = false,
+                accountSourceLabel = "CLros Sip"
             )
         }
-        val existingNumbers = localMapped.map { normalizeDigits(it.phoneNumber) }.toHashSet()
+        val existingNumbers = localMapped.map { canonicalNumberKey(it.phoneNumber) }.toHashSet()
         val dedupedDevice = deviceList.filter { item ->
             item.phoneNumbers.any { entry ->
-                val key = normalizeDigits(entry.number)
+                val key = canonicalNumberKey(entry.number)
                 key.isNotEmpty() && !existingNumbers.contains(key)
             }
         }
@@ -119,6 +121,7 @@ class DialerRepository(context: Context) {
             val name: String,
             var photoUri: String?,
             var isFavorite: Boolean,
+            var accountSourceLabel: String,
             val numbers: MutableList<ContactPhoneEntry> = mutableListOf(),
             val seenDigits: MutableSet<String> = HashSet()
         )
@@ -131,7 +134,8 @@ class DialerRepository(context: Context) {
             ContactsContract.CommonDataKinds.Phone.TYPE,
             ContactsContract.CommonDataKinds.Phone.LABEL,
             ContactsContract.CommonDataKinds.Phone.PHOTO_URI,
-            ContactsContract.CommonDataKinds.Phone.STARRED
+            ContactsContract.CommonDataKinds.Phone.STARRED,
+            ContactsContract.RawContacts.ACCOUNT_TYPE
         )
 
         runCatching {
@@ -149,6 +153,7 @@ class DialerRepository(context: Context) {
                 val labelIdx = cursor.getColumnIndex(ContactsContract.CommonDataKinds.Phone.LABEL)
                 val photoIdx = cursor.getColumnIndex(ContactsContract.CommonDataKinds.Phone.PHOTO_URI)
                 val starIdx = cursor.getColumnIndex(ContactsContract.CommonDataKinds.Phone.STARRED)
+                val accTypeIdx = cursor.getColumnIndex(ContactsContract.RawContacts.ACCOUNT_TYPE)
 
                 while (cursor.moveToNext()) {
                     val contactId = if (contactIdIdx >= 0) cursor.getString(contactIdIdx) else continue
@@ -158,9 +163,15 @@ class DialerRepository(context: Context) {
                     val customLabel = if (labelIdx >= 0) cursor.getString(labelIdx) else null
                     val photoUri = if (photoIdx >= 0) cursor.getString(photoIdx)?.takeIf { it.isNotBlank() } else null
                     val starred = if (starIdx >= 0) cursor.getInt(starIdx) == 1 else false
+                    val accountType = if (accTypeIdx >= 0) cursor.getString(accTypeIdx).orEmpty() else ""
+                    val sourceLabel = when {
+                        accountType.contains("google", ignoreCase = true) -> "Google"
+                        accountType.contains("sim", ignoreCase = true) -> "SIM"
+                        else -> "Device"
+                    }
 
                     if (name.isBlank() || number.isBlank()) continue
-                    val normalized = normalizeDigits(number)
+                    val normalized = canonicalNumberKey(number)
                     if (normalized.isEmpty()) continue
 
                     val typeLabel = ContactsContract.CommonDataKinds.Phone
@@ -173,11 +184,15 @@ class DialerRepository(context: Context) {
                             contactId = contactId,
                             name = name,
                             photoUri = photoUri,
-                            isFavorite = starred
+                            isFavorite = starred,
+                            accountSourceLabel = sourceLabel
                         )
                     }
                     if (acc.photoUri.isNullOrBlank() && !photoUri.isNullOrBlank()) {
                         acc.photoUri = photoUri
+                    }
+                    if (sourceLabel == "Google") {
+                        acc.accountSourceLabel = "Google"
                     }
                     if (starred) acc.isFavorite = true
                     if (acc.seenDigits.add(normalized)) {
@@ -198,7 +213,8 @@ class DialerRepository(context: Context) {
                     phoneNumbers = acc.numbers.toList(),
                     photoUri = acc.photoUri,
                     isFavorite = acc.isFavorite,
-                    isDeviceContact = true
+                    isDeviceContact = true,
+                    accountSourceLabel = acc.accountSourceLabel
                 )
             }
         true
@@ -310,17 +326,12 @@ class DialerRepository(context: Context) {
             return input.filter { it.isDigit() }
         }
 
+        fun canonicalNumberKey(input: String): String {
+            return BangladeshNumberUtils.canonicalKey(input)
+        }
+
         fun numbersMatch(a: String, b: String): Boolean {
-            val da = normalizeDigits(a)
-            val db = normalizeDigits(b)
-            if (da.isEmpty() || db.isEmpty()) return false
-            if (da == db) return true
-            if (da.length >= 7 && db.length >= 7) {
-                val tailA = da.takeLast(10)
-                val tailB = db.takeLast(10)
-                if (tailA == tailB) return true
-            }
-            return false
+            return BangladeshNumberUtils.numbersMatch(a, b)
         }
     }
 }

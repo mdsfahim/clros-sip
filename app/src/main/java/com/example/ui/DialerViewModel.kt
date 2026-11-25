@@ -32,6 +32,8 @@ import com.example.telecom.SimCallBridge
 import com.example.telecom.SimRecordAudioSource
 import com.example.telecom.TelecomHelper
 import com.example.telecom.TelecomSimInfo
+import com.example.ui.theme.AppThemeMode
+import com.example.ui.theme.ThemePreferenceController
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -108,6 +110,7 @@ data class DialerUiState(
     val simRecordAudioSource: SimRecordAudioSource = SimRecordAudioSource.AUTO,
     val oemRecordingReadiness: OemRecordingReadiness = OemRecordingReadiness(),
     val hasLinkedOemRecordingsFolder: Boolean = false,
+    val themeMode: AppThemeMode = AppThemeMode.SYSTEM,
     val pendingAccountPickerTarget: AccountPickerTarget? = null
 )
 
@@ -177,7 +180,8 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
             simSpeakerAssistEnabled = sessionStore.isSimSpeakerAssistEnabled(),
             simRecordAudioSource = sessionStore.getSimRecordAudioSource(),
             oemRecordingReadiness = OemRecordingHelper.readReadiness(application),
-            hasLinkedOemRecordingsFolder = !sessionStore.getOemRecordingsFolderUri().isNullOrBlank()
+            hasLinkedOemRecordingsFolder = !sessionStore.getOemRecordingsFolderUri().isNullOrBlank(),
+            themeMode = sessionStore.getAppThemeMode()
         )
     )
     val uiState: StateFlow<DialerUiState> = _uiState.asStateFlow()
@@ -193,6 +197,7 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
         val autoRecord = sessionStore.isAutoRecordEnabled()
         val speakerAssist = sessionStore.isSimSpeakerAssistEnabled()
         val audioSource = sessionStore.getSimRecordAudioSource()
+        ThemePreferenceController.setThemeMode(sessionStore.getAppThemeMode())
         sipManager.setAutoRecordEnabled(autoRecord)
         SimCallBridge.init(appContext)
         SimCallBridge.setAutoRecordEnabled(autoRecord)
@@ -694,7 +699,8 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
                 hasOverlayPermission = hasOverlay,
                 isFloatingOverlayEnabled = hasOverlay && _uiState.value.isFloatingOverlayEnabled,
                 hasContactsPermission = _uiState.value.hasContactsPermission,
-                autoRecordCalls = _uiState.value.autoRecordCalls
+                autoRecordCalls = _uiState.value.autoRecordCalls,
+                themeMode = _uiState.value.themeMode
             )
         }
         _loginState.update {
@@ -733,6 +739,12 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
                 showCallRecordingScreen = false
             )
         }
+    }
+
+    fun setThemeMode(mode: AppThemeMode) {
+        sessionStore.setAppThemeMode(mode)
+        ThemePreferenceController.setThemeMode(mode)
+        _uiState.update { it.copy(themeMode = mode) }
     }
 
     fun openCallingAccountsScreen(fromSettings: Boolean = false) {
@@ -1330,7 +1342,24 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun openCallDetails(number: String) {
-        _uiState.update { it.copy(callDetailNumber = number, isDialpadOpen = false) }
+        val matchedContact = findContactByNumber(number)
+        if (matchedContact != null) {
+            _uiState.update {
+                it.copy(
+                    contactDetailId = matchedContact.id,
+                    callDetailNumber = null,
+                    isDialpadOpen = false
+                )
+            }
+        } else {
+            _uiState.update {
+                it.copy(
+                    callDetailNumber = number,
+                    contactDetailId = null,
+                    isDialpadOpen = false
+                )
+            }
+        }
     }
 
     fun closeCallDetails() {
@@ -1339,7 +1368,7 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun openContactDetails(contactId: String) {
-        _uiState.update { it.copy(contactDetailId = contactId) }
+        _uiState.update { it.copy(contactDetailId = contactId, callDetailNumber = null) }
     }
 
     fun closeContactDetails() {
@@ -1398,7 +1427,13 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun toggleLocalContactFavorite(contact: ContactItem) {
-        val localId = contact.localId ?: return
+        val localId = contact.localId
+        if (localId == null || contact.isDeviceContact) {
+            viewModelScope.launch {
+                _messages.emit("Device contact favorites are managed in your phone's Contacts app")
+            }
+            return
+        }
         viewModelScope.launch {
             repository.toggleLocalFavorite(localId, !contact.isFavorite)
         }

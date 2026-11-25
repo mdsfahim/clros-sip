@@ -281,6 +281,9 @@ object SimCallBridge {
     private var preferredAudioSource: SimRecordAudioSource = SimRecordAudioSource.AUTO
     private var speakerActivatedByAssist: Boolean = false
     private var autoRecordTriggeredForCall: Boolean = false
+    private var incomingRingStartMillis: Long = 0L
+    private var simCallWasConnected: Boolean = false
+    private var ringRecordedForCall: Boolean = false
 
     private val _callState = MutableStateFlow(CallUiState())
     val callState: StateFlow<CallUiState> = _callState.asStateFlow()
@@ -340,6 +343,9 @@ object SimCallBridge {
         currentCall?.unregisterCallback(callCallback)
         currentCall = call
         autoRecordTriggeredForCall = false
+        incomingRingStartMillis = 0L
+        simCallWasConnected = false
+        ringRecordedForCall = false
         call.registerCallback(callCallback)
         syncFromCall(call, readCallState(call), initialMinimizedOverride = startMinimized)
     }
@@ -347,10 +353,14 @@ object SimCallBridge {
     fun onCallRemoved(call: Call) {
         if (currentCall === call) {
             val snapshot = _callState.value
+            recordMissedSimRingIfNeeded(snapshot)
             finalizeSimRecordingIfNeeded(snapshot, emitToast = false)
             call.unregisterCallback(callCallback)
             currentCall = null
             autoRecordTriggeredForCall = false
+            incomingRingStartMillis = 0L
+            simCallWasConnected = false
+            ringRecordedForCall = false
             stopTimer()
             CallOverlayController.resetPopupDismissed()
             _callState.value = CallUiState()
@@ -362,6 +372,9 @@ object SimCallBridge {
         currentCall?.unregisterCallback(callCallback)
         currentCall = null
         autoRecordTriggeredForCall = false
+        incomingRingStartMillis = 0L
+        simCallWasConnected = false
+        ringRecordedForCall = false
         stopTimer()
         CallOverlayController.resetPopupDismissed()
         _callState.value = CallUiState()
@@ -601,8 +614,12 @@ object SimCallBridge {
         }
 
         if (phase == CallPhase.IDLE) {
+            recordMissedSimRingIfNeeded(current)
             finalizeSimRecordingIfNeeded(current, emitToast = false)
             autoRecordTriggeredForCall = false
+            incomingRingStartMillis = 0L
+            simCallWasConnected = false
+            ringRecordedForCall = false
             stopTimer()
             CallOverlayController.resetPopupDismissed()
             _callState.value = CallUiState()
@@ -615,6 +632,8 @@ object SimCallBridge {
         var recordingSecs = current.recordingSeconds
 
         if (phase == CallPhase.CONNECTED) {
+            simCallWasConnected = true
+            incomingRingStartMillis = 0L
             startTimer()
             if (!recordingNow && !autoRecordTriggeredForCall && (autoRecordEnabled || recordingStandby)) {
                 autoRecordTriggeredForCall = true
@@ -632,7 +651,12 @@ object SimCallBridge {
                     }
                 }
             }
-        } else if (phase == CallPhase.INCOMING_RINGING || phase == CallPhase.OUTGOING_CALLING) {
+        } else if (phase == CallPhase.INCOMING_RINGING) {
+            if (incomingRingStartMillis == 0L) {
+                incomingRingStartMillis = System.currentTimeMillis()
+            }
+            stopTimer()
+        } else if (phase == CallPhase.OUTGOING_CALLING) {
             stopTimer()
         }
 
@@ -699,6 +723,24 @@ object SimCallBridge {
                     } else s
                 }
             }
+        }
+    }
+
+    private fun recordMissedSimRingIfNeeded(snapshot: CallUiState) {
+        if (ringRecordedForCall) return
+        if (!snapshot.isIncoming || simCallWasConnected || incomingRingStartMillis <= 0L) return
+        val number = snapshot.remoteNumber.trim()
+        if (number.isEmpty()) return
+        val elapsedSec = ((System.currentTimeMillis() - incomingRingStartMillis) / 1000L)
+            .toInt()
+            .coerceAtLeast(1)
+        ringRecordedForCall = true
+        appContext?.let { ctx ->
+            SecureSessionStore(ctx).recordSimMissedRingDuration(
+                number = number,
+                callStartOrEndMillis = incomingRingStartMillis,
+                ringSeconds = elapsedSec
+            )
         }
     }
 

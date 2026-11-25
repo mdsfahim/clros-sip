@@ -158,6 +158,7 @@ data class CompletedCallEvent(
     val isIncoming: Boolean,
     val wasConnected: Boolean,
     val durationSeconds: Int,
+    val ringDurationSeconds: Int = 0,
     val endReason: String
 )
 

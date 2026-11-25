@@ -1,67 +1,140 @@
 package com.example.ui.theme
 
+import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 
-// ColorOS / Realme inspired light & mint dialer tokens
-val BrandMint = Color(0xFF25D38A)
-val BrandMintPressed = Color(0xFF1FB877)
-val BrandMintSoft = Color(0xFFE8F8F0)
-val BrandMintOnSoft = Color(0xFF168A57)
+/**
+ * Semantic light & dark color palette adhering to CLros Sip's flat, non-pure-black / non-pure-white
+ * surface architecture with signature mint accents.
+ *
+ * - Light mode uses warm off-white surfaces (#F6F7F6 / #FCFCFB / #ECEEED) — never pure #FFFFFF.
+ * - Dark mode strictly uses flat charcoal tokens (#181818 / #1F1F1F / #272727 / #313131) — never pure #000000.
+ * - Zero background gradients anywhere.
+ */
+@Immutable
+data class AppColorPalette(
+    val isDark: Boolean,
+    val background: Color,
+    val surface: Color,
+    val surfaceMuted: Color,
+    val surfaceRaised: Color,
+    val outline: Color,
+    val inkPrimary: Color,
+    val inkSecondary: Color,
+    val inkTertiary: Color,
+    val onAccent: Color,
+    val mint: Color,
+    val mintPressed: Color,
+    val mintSoft: Color,
+    val mintOnSoft: Color,
+    val destructive: Color,
+    val destructiveSoft: Color,
+    val warning: Color,
+    val warningSoft: Color,
+    val favoriteGold: Color,
+    val scrubberTrack: Color,
+    val scrubberFill: Color,
+    val scrubberThumbFill: Color,
+    val scrubberThumbBorder: Color,
+    val bannerBg: Color,
+    val bannerText: Color
+)
 
-val SurfaceLight = Color(0xFFFAFAFA)
-val SurfaceWhite = Color(0xFFFFFFFF)
-val SurfaceMuted = Color(0xFFF3F4F6)
-val SurfacePillNeutral = Color(0xFFEAEAEB)
-val SurfaceDivider = Color(0xFFE8E9EC)
+val LightAppColors = AppColorPalette(
+    isDark = false,
+    background = Color(0xFFF6F7F6),
+    surface = Color(0xFFFCFCFB),
+    surfaceMuted = Color(0xFFECEEED),
+    surfaceRaised = Color(0xFFE3E7E5),
+    outline = Color(0xFFDCE1DF),
+    inkPrimary = Color(0xFF181A19),
+    inkSecondary = Color(0xFF5E6461),
+    inkTertiary = Color(0xFF858B88),
+    onAccent = Color(0xFFF8FAF9),
+    mint = Color(0xFF25D38A),
+    mintPressed = Color(0xFF1EB877),
+    mintSoft = Color(0xFFE4F6EE),
+    mintOnSoft = Color(0xFF157A4E),
+    destructive = Color(0xFFE54835),
+    destructiveSoft = Color(0xFFFCEAE7),
+    warning = Color(0xFFD97706),
+    warningSoft = Color(0xFFFEF3DC),
+    favoriteGold = Color(0xFFE9B939),
+    scrubberTrack = Color(0xFFD8DEDC),
+    scrubberFill = Color(0xFF2F3532),
+    scrubberThumbFill = Color(0xFFFCFCFB),
+    scrubberThumbBorder = Color(0xFF3A403D),
+    bannerBg = Color(0xFF272727),
+    bannerText = Color(0xFFECEEEB)
+)
 
-val InkPrimary = Color(0xFF141414)
-val InkSecondary = Color(0xFF7A7A80)
-val InkTertiary = Color(0xFFA0A0A8)
+val DarkAppColors = AppColorPalette(
+    isDark = true,
+    background = Color(0xFF181818),
+    surface = Color(0xFF1F1F1F),
+    surfaceMuted = Color(0xFF272727),
+    surfaceRaised = Color(0xFF313131),
+    outline = Color(0xFF313131),
+    inkPrimary = Color(0xFFECEEEB),
+    inkSecondary = Color(0xFFA5ABA8),
+    inkTertiary = Color(0xFF7B817E),
+    onAccent = Color(0xFFF4F7F5),
+    mint = Color(0xFF2CE094),
+    mintPressed = Color(0xFF21C47F),
+    mintSoft = Color(0xFF1A3127),
+    mintOnSoft = Color(0xFF6AEBB3),
+    destructive = Color(0xFFF06452),
+    destructiveSoft = Color(0xFF331D1B),
+    warning = Color(0xFFF59E0B),
+    warningSoft = Color(0xFF332815),
+    favoriteGold = Color(0xFFF2C94C),
+    scrubberTrack = Color(0xFF313131),
+    scrubberFill = Color(0xFF2CE094),
+    scrubberThumbFill = Color(0xFF1F1F1F),
+    scrubberThumbBorder = Color(0xFFECEEEB),
+    bannerBg = Color(0xFF272727),
+    bannerText = Color(0xFFECEEEB)
+)
 
-val StatusGreen = Color(0xFF25D38A)
-val StatusGreenBg = Color(0xFFE8F8F0)
-val StatusAmber = Color(0xFFD97706)
-val StatusAmberBg = Color(0xFFFEF3C7)
-val StatusRed = Color(0xFFF04E23)
-val StatusRedBg = Color(0xFFFEECE7)
+val LocalAppColors = staticCompositionLocalOf { LightAppColors }
 
-// Active call clean plain dark surface (#14161A) with subtle contact picture gradient accent
-val ActiveCallPlainBase = Color(0xFF14161A)
-val ActiveCallPlainCard = Color(0xFF1E2128)
-val ActiveCallSheetBg = Color(0xFF1C2027)
-val ActiveCallBrownTop = Color(0xFF1E2128)
-val ActiveCallBrownMid = Color(0xFF14161A)
-val ActiveCallBrownDeep = Color(0xFF101216)
-val ActiveCallControlGlass = Color(0x1EFFFFFF)
-val ActiveCallControlBorder = Color(0x36FFFFFF)
+// Flat dark call screen tokens strictly from the approved non-pure-black palette
+val ActiveCallBaseBg = Color(0xFF181818)
+val ActiveCallCardBg = Color(0xFF1F1F1F)
+val ActiveCallTileBg = Color(0xFF272727)
+val ActiveCallTileRaised = Color(0xFF313131)
+val ActiveCallOutline = Color(0xFF313131)
+val ActiveCallInkPrimary = Color(0xFFECEEEB)
+val ActiveCallInkSecondary = Color(0xFFA5ABA8)
+val ActiveCallInkTertiary = Color(0xFF7B817E)
 
-// Color-coded Active Call Toggle States & VoIP Signal Quality Tiers
-val ActiveCallMuteRed = Color(0xFFEF4444)
-val ActiveCallMuteRedRing = Color(0xFFFF7B7B)
+// Semantic call states & signal quality tiers
+val ActiveCallMuteRed = Color(0xFFE54835)
+val ActiveCallMuteRedSoft = Color(0xFF331D1B)
 val ActiveCallHoldAmber = Color(0xFFF59E0B)
-val ActiveCallHoldAmberRing = Color(0xFFFCD34D)
-val SignalExcellentGreen = Color(0xFF25D38A)
-val SignalGoodMint = Color(0xFF4ADE80)
+val ActiveCallHoldAmberSoft = Color(0xFF332815)
+val ActiveCallMint = Color(0xFF2CE094)
+val ActiveCallMintSoft = Color(0xFF1A3127)
+val SignalExcellentGreen = Color(0xFF2CE094)
+val SignalGoodMint = Color(0xFF5CE8AC)
 val SignalFairAmber = Color(0xFFF59E0B)
-val SignalPoorRed = Color(0xFFFF453A)
+val SignalPoorRed = Color(0xFFF06452)
 
-// Floating call pill (#363636 core)
-val FloatingCallPillBg = Color(0xFF363636)
-val FloatingCallPillAudioIdle = Color(0xFF9E9E9E)
+// Floating call pill
+val FloatingCallPillBg = Color(0xFF272727)
+val FloatingCallPillAudioIdle = Color(0xFFA5ABA8)
 
-val CallHangupRed = Color(0xFFF04E23)
-val FavoriteGold = Color(0xFFF7C644)
-
-// Vibrant contact avatar palette matching ColorOS Contacts
+// Balanced contact avatar palette (soft high-contrast tones, never harsh neon)
 val ContactAvatarPalette = listOf(
-    Color(0xFFF7C644),
-    Color(0xFF2772D6),
-    Color(0xFF6AC238),
-    Color(0xFFF3934E),
-    Color(0xFF47BFA6),
-    Color(0xFF82C92C),
-    Color(0xFFE85D75),
-    Color(0xFF5E7CE2)
+    Color(0xFFD9A726),
+    Color(0xFF2E6FD1),
+    Color(0xFF4CA83B),
+    Color(0xFFE07D3C),
+    Color(0xFF2FA88F),
+    Color(0xFF73B02A),
+    Color(0xFFD65169),
+    Color(0xFF5671D4)
 )
 
 fun avatarColorForName(name: String): Color {

@@ -112,16 +112,15 @@
             android:theme="@style/Theme.MyApplication"
             android:turnScreenOn="true" />
 
-        <!-- Native Telecom InCallService required for Android Default Dialer role -->
+        <!-- Native Telecom InCallService required for Android Default Dialer role.
+             Do NOT declare IN_CALL_SERVICE_RINGING=true so Android Telecom plays the
+             user's native SIM 1 / SIM 2 ringtone, vibration, DND, and Bluetooth ringing. -->
         <service
             android:name=".telecom.CLrosInCallService"
             android:exported="true"
             android:permission="android.permission.BIND_INCALL_SERVICE">
             <meta-data
                 android:name="android.telecom.IN_CALL_SERVICE_UI"
-                android:value="true" />
-            <meta-data
-                android:name="android.telecom.IN_CALL_SERVICE_RINGING"
                 android:value="true" />
             <intent-filter>
                 <action android:name="android.telecom.InCallService" />

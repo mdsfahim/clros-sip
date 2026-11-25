@@ -1,0 +1,362 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Saved Contact Details</title>
+    <!-- Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Google Fonts: Inter & Plus Jakarta Sans for clean Android UI typography -->
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Plus+Jakarta+Sans:wght@400;500;600&display=swap" rel="stylesheet">
+    <script>
+        tailwind.config = {
+            theme: {
+                extend: {
+                    fontFamily: {
+                        sans: ['"Plus Jakarta Sans"', 'Inter', 'sans-serif'],
+                    },
+                    colors: {
+                        bgScreen: '#F8F9FA',
+                        btnCircle: '#EAEAEA',
+                        btnCircleHover: '#E0E0E0',
+                        textPrimary: '#1A1C1E',
+                        textSecondary: '#74777F',
+                        accentGreen: '#28A768',
+                        badgeBg: '#EAEAEA',
+                    }
+                }
+            }
+        }
+    </script>
+</head>
+<body class="bg-gray-200 min-h-screen flex justify-center items-start sm:py-6 font-sans antialiased text-textPrimary selection:bg-emerald-100">
+
+    <!-- Mobile Viewport Container -->
+    <main class="w-full max-w-[412px] bg-bgScreen min-h-screen sm:min-h-[860px] sm:rounded-[32px] sm:shadow-xl overflow-hidden flex flex-col relative pb-8">
+
+        <!-- Top Navigation Bar -->
+        <header class="flex items-center justify-between px-4 pt-5 pb-2">
+            <!-- Back Button -->
+            <button onclick="showToast('Navigating back to Contacts')" aria-label="Back" class="p-2.5 rounded-full hover:bg-gray-200/70 active:bg-gray-300/70 transition-colors">
+                <svg class="w-6 h-6 text-[#1F1F1F]" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                    <path stroke-linecap="round" stroke-linejoin="round" d="M10.5 19.5L3 12m0 0l7.5-7.5M3 12h18" />
+                </svg>
+            </button>
+
+            <!-- Right Actions: Star & More Menu -->
+            <div class="flex items-center space-x-1">
+                <button id="starBtn" onclick="toggleFavorite()" aria-label="Favorite" class="p-2.5 rounded-full hover:bg-gray-200/70 active:bg-gray-300/70 transition-colors">
+                    <svg id="starIcon" class="w-6 h-6 text-[#1F1F1F] transition-transform duration-200" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" d="M11.48 3.499a.562.562 0 011.04 0l2.125 5.111a.563.563 0 00.475.345l5.518.442c.499.04.701.663.321.988l-4.204 3.602a.563.563 0 00-.182.557l1.285 5.385a.562.562 0 01-.84.61l-4.725-2.885a.563.563 0 00-.586 0L6.982 20.54a.562.562 0 01-.84-.61l1.285-5.386a.562.562 0 00-.182-.557l-4.204-3.602a.563.563 0 01.321-.988l5.518-.442a.563.563 0 00.475-.345L11.48 3.5z" />
+                    </svg>
+                </button>
+                <button onclick="showToast('More options opened')" aria-label="More options" class="p-2.5 rounded-full hover:bg-gray-200/70 active:bg-gray-300/70 transition-colors">
+                    <svg class="w-6 h-6 text-[#1F1F1F]" fill="currentColor" viewBox="0 0 24 24">
+                        <circle cx="12" cy="5.5" r="1.6" />
+                        <circle cx="12" cy="12" r="1.6" />
+                        <circle cx="12" cy="18.5" r="1.6" />
+                    </svg>
+                </button>
+            </div>
+        </header>
+
+        <!-- Profile Header Section -->
+        <section class="flex flex-col items-center mt-2 px-6">
+            <!-- Avatar with Red Anime Style Graphic -->
+            <div class="w-[88px] h-[88px] rounded-full overflow-hidden bg-[#E61919] relative shadow-sm flex items-center justify-center ring-1 ring-black/5">
+                <!-- Custom Vector Illustration recreating Mash Burnedead eating a cream puff on red background -->
+                <svg viewBox="0 0 100 100" class="w-full h-full">
+                    <!-- Vibrant Red Backdrop -->
+                    <rect width="100" height="100" fill="#E61919" />
+                    <!-- Yellow Japanese Katakana Sound Effects ("もっ") -->
+                    <text x="8" y="34" fill="#FDE047" font-size="13" font-weight="900" transform="rotate(-15 15,30)" font-family="sans-serif">もっ</text>
+                    <text x="68" y="26" fill="#FDE047" font-size="12" font-weight="900" transform="rotate(12 72,24)" font-family="sans-serif">もっ</text>
+                    <text x="6" y="64" fill="#FDE047" font-size="12" font-weight="900" transform="rotate(-10 10,60)" font-family="sans-serif">もっ</text>
+                    <text x="72" y="62" fill="#FDE047" font-size="13" font-weight="900" transform="rotate(18 76,58)" font-family="sans-serif">もっ</text>
+
+                    <!-- Suit Shoulders & Uniform -->
+                    <path d="M22 100 C22 82, 34 76, 50 76 C66 76, 78 82, 78 100 Z" fill="#1F242D" />
+                    <!-- White Dress Shirt Collar -->
+                    <polygon points="41,76 50,92 59,76" fill="#FFFFFF" />
+                    <!-- Maroon/Red Tie -->
+                    <polygon points="47,80 53,80 51.5,95 48.5,95" fill="#991B1B" />
+                    <!-- Gold Trim Buttons -->
+                    <circle cx="38" cy="88" r="1.5" fill="#FACC15" />
+                    <circle cx="62" cy="88" r="1.5" fill="#FACC15" />
+
+                    <!-- Face Shape -->
+                    <path d="M31 44 C31 64, 38 75, 50 75 C62 75, 69 64, 69 44 C69 27, 31 27, 31 44 Z" fill="#FDE8DF" stroke="#18181B" stroke-width="1.8" />
+                    
+                    <!-- Chewing Bulge on Left Cheek -->
+                    <circle cx="36" cy="59" r="5.5" fill="#FDE8DF" />
+                    <path d="M32 54 C29 58, 30 63, 35 65" fill="none" stroke="#18181B" stroke-width="1.6" stroke-linecap="round" />
+
+                    <!-- Bowl-Cut Black Hair -->
+                    <path d="M27 48 C25 25, 34 15, 50 15 C66 15, 75 25, 73 48 C68 42, 63 45, 59 42 C55 46, 50 42, 46 45 C41 42, 35 45, 27 48 Z" fill="#111113" />
+                    <!-- Hair Highlight Strands -->
+                    <path d="M35 32 Q42 29 48 32" fill="none" stroke="#3F3F46" stroke-width="1.3" stroke-linecap="round" />
+                    <path d="M53 31 Q59 29 65 32" fill="none" stroke="#3F3F46" stroke-width="1.3" stroke-linecap="round" />
+
+                    <!-- Blank Deadpan Eyes & Eyebrows -->
+                    <line x1="36" y1="45" x2="43" y2="46" stroke="#111113" stroke-width="1.6" stroke-linecap="round" />
+                    <line x1="57" y1="46" x2="64" y2="45" stroke="#111113" stroke-width="1.6" stroke-linecap="round" />
+                    <circle cx="40" cy="50" r="2.1" fill="#111113" />
+                    <circle cx="60" cy="50" r="2.1" fill="#111113" />
+
+                    <!-- Cream Puff Pastry Held in Hands -->
+                    <circle cx="43" cy="66" r="7.5" fill="#D98A3C" stroke="#18181B" stroke-width="1.5" />
+                    <path d="M37 66 Q43 69 49 66" fill="none" stroke="#FEF08A" stroke-width="2.2" stroke-linecap="round" />
+
+                    <!-- Left & Right Hands Holding Cream Puff -->
+                    <path d="M29 88 L33 67 C34 64, 38 64, 39 68 L38 88 Z" fill="#FDE8DF" stroke="#18181B" stroke-width="1.5" />
+                    <path d="M56 88 L50 68 C49 65, 53 64, 55 67 L62 88 Z" fill="#FDE8DF" stroke="#18181B" stroke-width="1.5" />
+                </svg>
+            </div>
+
+            <!-- Contact Name -->
+            <h1 class="mt-4 text-[24px] font-normal tracking-tight text-textPrimary leading-tight">
+                Fahim R
+            </h1>
+
+            <!-- Primary Action Buttons Row (Call, Message) -->
+            <div class="grid grid-cols-2 gap-12 mt-6 mb-5">
+                <!-- Call Action -->
+                <button onclick="showToast('Calling 01877-644260...')" class="flex flex-col items-center group focus:outline-none">
+                    <div class="w-[52px] h-[52px] rounded-full bg-btnCircle group-hover:bg-btnCircleHover group-active:scale-95 transition-all flex items-center justify-center">
+                        <svg class="w-[21px] h-[21px] text-[#1F1F1F]" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24">
+                            <path stroke-linecap="round" stroke-linejoin="round" d="M2.25 6.75c0 8.284 6.716 15 15 15h2.25a2.25 2.25 0 002.25-2.25v-1.372c0-.516-.351-.966-.852-1.091l-4.423-1.106c-.44-.11-.902.055-1.173.417l-.97 1.293c-.282.376-.769.542-1.21.38a12.035 12.035 0 01-7.143-7.143c-.162-.441.004-.928.38-1.21l1.293-.97c.363-.271.527-.734.417-1.173L6.963 3.102a1.125 1.125 0 00-1.091-.852H4.5A2.25 2.25 0 002.25 4.5v2.25z" />
+                        </svg>
+                    </div>
+                    <span class="mt-2 text-[12.5px] font-normal text-textSecondary">Call</span>
+                </button>
+
+                <!-- Message Action -->
+                <button onclick="showToast('Opening Messages for Fahim R')" class="flex flex-col items-center group focus:outline-none">
+                    <div class="w-[52px] h-[52px] rounded-full bg-btnCircle group-hover:bg-btnCircleHover group-active:scale-95 transition-all flex items-center justify-center">
+                        <svg class="w-[21px] h-[21px] text-[#1F1F1F]" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24">
+                            <path stroke-linecap="round" stroke-linejoin="round" d="M7.5 8.25h9m-9 3H12m-9.75 1.51c0 1.6 1.123 2.994 2.707 3.227 1.129.166 2.27.293 3.423.379.35.026.67.21.865.501L12 21l2.755-4.133a1.14 1.14 0 01.865-.501 48.172 48.172 0 003.423-.379c1.584-.233 2.707-1.626 2.707-3.228V6.741c0-1.602-1.123-2.995-2.707-3.228A48.394 48.394 0 0012 3c-2.392 0-4.744.175-7.043.513C3.373 3.746 2.25 5.14 2.25 6.741v6.018z" />
+                        </svg>
+                    </div>
+                    <span class="mt-2 text-[12.5px] font-normal text-textSecondary">Message</span>
+                </button>
+            </div>
+        </section>
+
+        <!-- Subtle Divider -->
+        <div class="h-[1px] bg-gray-200/80 mx-4 my-1"></div>
+
+        <!-- Phone Numbers & Account List -->
+        <section class="px-5 pt-3 space-y-5">
+
+            <!-- Number 1: 01877-644260 (With Phone Icon on Left) -->
+            <div class="flex items-center justify-between">
+                <div onclick="showToast('Calling 01877-644260...')" class="flex items-start space-x-4 cursor-pointer flex-1 py-0.5 rounded-lg active:bg-gray-100 transition-colors">
+                    <div class="pt-1 text-[#1F1F1F]">
+                        <svg class="w-[21px] h-[21px]" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24">
+                            <path stroke-linecap="round" stroke-linejoin="round" d="M2.25 6.75c0 8.284 6.716 15 15 15h2.25a2.25 2.25 0 002.25-2.25v-1.372c0-.516-.351-.966-.852-1.091l-4.423-1.106c-.44-.11-.902.055-1.173.417l-.97 1.293c-.282.376-.769.542-1.21.38a12.035 12.035 0 01-7.143-7.143c-.162-.441.004-.928.38-1.21l1.293-.97c.363-.271.527-.734.417-1.173L6.963 3.102a1.125 1.125 0 00-1.091-.852H4.5A2.25 2.25 0 002.25 4.5v2.25z" />
+                        </svg>
+                    </div>
+                    <div>
+                        <div class="text-[16.5px] font-normal text-textPrimary leading-snug tracking-[0.01em]">01877-644260</div>
+                        <div class="text-[12.5px] text-textSecondary mt-0.5">Mobile | Bangladesh Robi</div>
+                    </div>
+                </div>
+                <button onclick="showToast('Messaging 01877-644260')" aria-label="Message 01877-644260" class="w-[50px] h-[50px] rounded-full bg-btnCircle hover:bg-btnCircleHover active:scale-95 transition-all flex items-center justify-center shrink-0">
+                    <svg class="w-[20px] h-[20px] text-[#1F1F1F]" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" d="M7.5 8.25h9m-9 3H12m-9.75 1.51c0 1.6 1.123 2.994 2.707 3.227 1.129.166 2.27.293 3.423.379.35.026.67.21.865.501L12 21l2.755-4.133a1.14 1.14 0 01.865-.501 48.172 48.172 0 003.423-.379c1.584-.233 2.707-1.626 2.707-3.228V6.741c0-1.602-1.123-2.995-2.707-3.228A48.394 48.394 0 0012 3c-2.392 0-4.744.175-7.043.513C3.373 3.746 2.25 5.14 2.25 6.741v6.018z" />
+                    </svg>
+                </button>
+            </div>
+
+            <!-- Number 2: 09647644260 -->
+            <div class="flex items-center justify-between">
+                <div onclick="showToast('Calling 09647644260...')" class="pl-[37px] cursor-pointer flex-1 py-0.5 rounded-lg active:bg-gray-100 transition-colors">
+                    <div class="text-[16.5px] font-normal text-textPrimary leading-snug tracking-[0.01em]">09647644260</div>
+                    <div class="text-[12.5px] text-textSecondary mt-0.5">Mobile</div>
+                </div>
+                <button onclick="showToast('Messaging 09647644260')" aria-label="Message 09647644260" class="w-[50px] h-[50px] rounded-full bg-btnCircle hover:bg-btnCircleHover active:scale-95 transition-all flex items-center justify-center shrink-0">
+                    <svg class="w-[20px] h-[20px] text-[#1F1F1F]" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" d="M7.5 8.25h9m-9 3H12m-9.75 1.51c0 1.6 1.123 2.994 2.707 3.227 1.129.166 2.27.293 3.423.379.35.026.67.21.865.501L12 21l2.755-4.133a1.14 1.14 0 01.865-.501 48.172 48.172 0 003.423-.379c1.584-.233 2.707-1.626 2.707-3.228V6.741c0-1.602-1.123-2.995-2.707-3.228A48.394 48.394 0 0012 3c-2.392 0-4.744.175-7.043.513C3.373 3.746 2.25 5.14 2.25 6.741v6.018z" />
+                    </svg>
+                </button>
+            </div>
+
+            <!-- Number 3: 09649644260 (With "Recent" Pill Badge) -->
+            <div class="flex items-center justify-between">
+                <div onclick="showToast('Calling 09649644260...')" class="pl-[37px] cursor-pointer flex-1 py-0.5 rounded-lg active:bg-gray-100 transition-colors">
+                    <div class="flex items-center space-x-2">
+                        <span class="text-[16.5px] font-normal text-textPrimary leading-snug tracking-[0.01em]">09649644260</span>
+                        <span class="bg-badgeBg text-textSecondary text-[10.5px] font-medium px-1.5 py-[1px] rounded-[4px] leading-tight">Recent</span>
+                    </div>
+                    <div class="text-[12.5px] text-textSecondary mt-0.5">Mobile</div>
+                </div>
+                <button onclick="showToast('Messaging 09649644260')" aria-label="Message 09649644260" class="w-[50px] h-[50px] rounded-full bg-btnCircle hover:bg-btnCircleHover active:scale-95 transition-all flex items-center justify-center shrink-0">
+                    <svg class="w-[20px] h-[20px] text-[#1F1F1F]" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" d="M7.5 8.25h9m-9 3H12m-9.75 1.51c0 1.6 1.123 2.994 2.707 3.227 1.129.166 2.27.293 3.423.379.35.026.67.21.865.501L12 21l2.755-4.133a1.14 1.14 0 01.865-.501 48.172 48.172 0 003.423-.379c1.584-.233 2.707-1.626 2.707-3.228V6.741c0-1.602-1.123-2.995-2.707-3.228A48.394 48.394 0 0012 3c-2.392 0-4.744.175-7.043.513C3.373 3.746 2.25 5.14 2.25 6.741v6.018z" />
+                    </svg>
+                </button>
+            </div>
+
+            <!-- Number 4: 09649311600 -->
+            <div class="flex items-center justify-between">
+                <div onclick="showToast('Calling 09649311600...')" class="pl-[37px] cursor-pointer flex-1 py-0.5 rounded-lg active:bg-gray-100 transition-colors">
+                    <div class="text-[16.5px] font-normal text-textPrimary leading-snug tracking-[0.01em]">09649311600</div>
+                    <div class="text-[12.5px] text-textSecondary mt-0.5">Mobile</div>
+                </div>
+                <button onclick="showToast('Messaging 09649311600')" aria-label="Message 09649311600" class="w-[50px] h-[50px] rounded-full bg-btnCircle hover:bg-btnCircleHover active:scale-95 transition-all flex items-center justify-center shrink-0">
+                    <svg class="w-[20px] h-[20px] text-[#1F1F1F]" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" d="M7.5 8.25h9m-9 3H12m-9.75 1.51c0 1.6 1.123 2.994 2.707 3.227 1.129.166 2.27.293 3.423.379.35.026.67.21.865.501L12 21l2.755-4.133a1.14 1.14 0 01.865-.501 48.172 48.172 0 003.423-.379c1.584-.233 2.707-1.626 2.707-3.228V6.741c0-1.602-1.123-2.995-2.707-3.228A48.394 48.394 0 0012 3c-2.392 0-4.744.175-7.043.513C3.373 3.746 2.25 5.14 2.25 6.741v6.018z" />
+                    </svg>
+                </button>
+            </div>
+
+            <!-- Google Account Storage Indicator -->
+            <div class="flex items-center space-x-4 pt-1 pb-1">
+                <div class="w-[22px] h-[22px] rounded-full bg-white shadow-xs border border-gray-100 flex items-center justify-center shrink-0">
+                    <!-- Official Multicolor Google 'G' SVG -->
+                    <svg class="w-3.5 h-3.5" viewBox="0 0 24 24">
+                        <path fill="#4285F4" d="M23.745 12.27c0-.79-.07-1.54-.19-2.27h-11.3v4.51h6.47c-.29 1.48-1.14 2.73-2.4 3.58v3h3.86c2.26-2.09 3.56-5.17 3.56-8.82z"/>
+                        <path fill="#34A853" d="M12.255 24c3.24 0 5.95-1.08 7.93-2.91l-3.86-3c-1.08.72-2.45 1.16-4.07 1.16-3.13 0-5.78-2.11-6.73-4.96h-3.98v3.09C3.515 21.3 7.565 24 12.255 24z"/>
+                        <path fill="#FBBC05" d="M5.525 14.29c-.25-.72-.38-1.49-.38-2.29s.14-1.57.38-2.29V6.62h-3.98a11.86 11.86 0 000 10.76l3.98-3.09z"/>
+                        <path fill="#EA4335" d="M12.255 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C18.205 1.19 15.495 0 12.255 0c-4.69 0-8.74 2.7-10.71 6.62l3.98 3.09c.95-2.85 3.6-4.96 6.73-4.96z"/>
+                    </svg>
+                </div>
+                <span class="text-[14.5px] font-normal text-textPrimary">Google</span>
+            </div>
+        </section>
+
+        <!-- Divider -->
+        <div class="h-[1px] bg-gray-200/80 mx-4 my-4"></div>
+
+        <!-- Call Logs Section -->
+        <section class="px-5">
+            <!-- Section Header -->
+            <div class="flex items-center justify-between mb-4">
+                <h2 class="text-[13.5px] font-normal text-textSecondary">Call logs</h2>
+                <button onclick="showToast('Viewing full call history')" class="text-[13.5px] font-medium text-accentGreen hover:opacity-80 transition-opacity">
+                    View all
+                </button>
+            </div>
+
+            <!-- Call Log Entries -->
+            <div class="space-y-5">
+
+                <!-- Log Item 1 -->
+                <div onclick="showToast('Call details: 11/24/26 12:27 PM')" class="flex items-center justify-between cursor-pointer active:bg-gray-100 rounded-lg py-0.5 transition-colors">
+                    <div>
+                        <div class="text-[16px] font-normal text-red-600 leading-snug">11/24/26 12:27 PM</div>
+                        <div class="flex items-center space-x-1.5 mt-1 text-[13px] text-textSecondary">
+                            <!-- Missed Call Arrow Icon -->
+                            <svg class="w-3.5 h-3.5 text-red-500" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24">
+                                <path stroke-linecap="round" stroke-linejoin="round" d="M19.5 4.5l-15 15m0 0h11.25m-11.25 0V8.25" />
+                            </svg>
+                            <!-- SIM 1 Badge -->
+                            <span class="inline-flex items-center justify-center w-[13px] h-[15px] border border-[#74777F] rounded-[2px] text-[9.5px] font-semibold leading-none text-[#74777F]">1</span>
+                            <span>09649644260</span>
+                        </div>
+                    </div>
+                    <div class="text-[12.5px] text-red-600 text-right">
+                        Missed (rang for 2 second)
+                    </div>
+                </div>
+
+                <!-- Log Item 2 -->
+                <div onclick="showToast('Call details: 10/14/26 12:06 AM')" class="flex items-center justify-between cursor-pointer active:bg-gray-100 rounded-lg py-0.5 transition-colors">
+                    <div>
+                        <div class="text-[16px] font-normal text-textPrimary leading-snug">10/14/26 12:06 AM</div>
+                        <div class="flex items-center space-x-1.5 mt-1 text-[13px] text-textSecondary">
+                            <svg class="w-3.5 h-3.5 text-[#74777F]" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24">
+                                <path stroke-linecap="round" stroke-linejoin="round" d="M4.5 19.5l15-15m0 0H8.25m11.25 0v11.25" />
+                            </svg>
+                            <span class="inline-flex items-center justify-center w-[13px] h-[15px] border border-[#74777F] rounded-[2px] text-[9.5px] font-semibold leading-none text-[#74777F]">1</span>
+                            <span>09649311600</span>
+                        </div>
+                    </div>
+                    <div class="text-[12.5px] text-textSecondary text-right">
+                        Outgoing (Not Connected)
+                    </div>
+                </div>
+
+                <!-- Log Item 3 -->
+                <div onclick="showToast('Call details: 10/14/26 12:04 AM')" class="flex items-center justify-between cursor-pointer active:bg-gray-100 rounded-lg py-0.5 transition-colors">
+                    <div>
+                        <div class="text-[16px] font-normal text-textPrimary leading-snug">10/14/26 12:04 AM</div>
+                        <div class="flex items-center space-x-1.5 mt-1 text-[13px] text-textSecondary">
+                            <!-- Incoming Call Arrow Icon -->
+                            <svg class="w-3.5 h-3.5 text-[#74777F]" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24">
+                                <path stroke-linecap="round" stroke-linejoin="round" d="M19.5 4.5l-15 15m0 0h11.25m-11.25 0V8.25" />
+                            </svg>
+                            <span class="inline-flex items-center justify-center w-[13px] h-[15px] border border-[#74777F] rounded-[2px] text-[9.5px] font-semibold leading-none text-[#74777F]">1</span>
+                            <span>09647644260</span>
+                        </div>
+                    </div>
+                    <div class="text-[12.5px] text-textSecondary text-right">
+                        Incoming (6 s)
+                    </div>
+                </div>
+
+                <!-- Log Item 4 -->
+                <div onclick="showToast('Call details: 10/12/26 09:42 PM')" class="flex items-center justify-between cursor-pointer active:bg-gray-100 rounded-lg py-0.5 transition-colors">
+                    <div>
+                        <div class="text-[16px] font-normal text-textPrimary leading-snug">10/12/26 09:42 PM</div>
+                        <div class="flex items-center space-x-1.5 mt-1 text-[13px] text-textSecondary">
+                            <!-- Outgoing Call Arrow Icon -->
+                            <svg class="w-3.5 h-3.5 text-[#74777F]" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24">
+                                <path stroke-linecap="round" stroke-linejoin="round" d="M4.5 19.5l15-15m0 0H8.25m11.25 0v11.25" />
+                            </svg>
+                            <span class="inline-flex items-center justify-center w-[13px] h-[15px] border border-[#74777F] rounded-[2px] text-[9.5px] font-semibold leading-none text-[#74777F]">1</span>
+                            <span>01877-644260</span>
+                        </div>
+                    </div>
+                    <div class="text-[12.5px] text-textSecondary text-right">
+                        Outgoing (8 s)
+                    </div>
+                </div>
+
+            </div>
+        </section>
+
+        <!-- Custom Android-style Snackbar / Toast Message Box -->
+        <div id="toast" class="fixed bottom-6 left-1/2 -translate-x-1/2 bg-[#2B2D30] text-white text-[13px] px-4 py-2.5 rounded-full shadow-lg opacity-0 pointer-events-none transition-all duration-200 z-50 whitespace-nowrap">
+            Action triggered
+        </div>
+
+    </main>
+
+    <script>
+        let isFavorite = false;
+        let toastTimeout;
+
+        // Toggle Favorite Star State
+        function toggleFavorite() {
+            isFavorite = !isFavorite;
+            const starIcon = document.getElementById('starIcon');
+            if (isFavorite) {
+                starIcon.setAttribute('fill', '#F59E0B');
+                starIcon.setAttribute('stroke', '#F59E0B');
+                starIcon.classList.add('scale-110');
+                setTimeout(() => starIcon.classList.remove('scale-110'), 180);
+                showToast('Added Fahim R to favorites');
+            } else {
+                starIcon.setAttribute('fill', 'none');
+                starIcon.setAttribute('stroke', 'currentColor');
+                showToast('Removed from favorites');
+            }
+        }
+
+        // Non-intrusive Toast Notification (replaces alert)
+        function showToast(message) {
+            const toast = document.getElementById('toast');
+            toast.textContent = message;
+            toast.classList.remove('opacity-0', 'translate-y-2');
+            toast.classList.add('opacity-100', 'translate-y-0');
+
+            clearTimeout(toastTimeout);
+            toastTimeout = setTimeout(() => {
+                toast.classList.remove('opacity-100', 'translate-y-0');
+                toast.classList.add('opacity-0', 'translate-y-2');
+            }, 2200);
+        }
+    </script>
+</body>
+</html>

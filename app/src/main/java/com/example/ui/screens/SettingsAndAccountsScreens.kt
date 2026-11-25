@@ -5,10 +5,10 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
-import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -23,29 +23,11 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.ArrowBack
-import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
-import androidx.compose.material.icons.rounded.Add
-import androidx.compose.material.icons.rounded.Call
-import androidx.compose.material.icons.rounded.DeleteOutline
-import androidx.compose.material.icons.rounded.DragHandle
-import androidx.compose.material.icons.rounded.Edit
-import androidx.compose.material.icons.rounded.FiberManualRecord
-import androidx.compose.material.icons.rounded.KeyboardArrowDown
-import androidx.compose.material.icons.rounded.KeyboardArrowUp
-import androidx.compose.material.icons.rounded.Layers
-import androidx.compose.material.icons.rounded.ManageAccounts
-import androidx.compose.material.icons.rounded.PhoneAndroid
-import androidx.compose.material.icons.rounded.Public
-import androidx.compose.material.icons.rounded.Shield
-import androidx.compose.material.icons.rounded.SimCard
-import androidx.compose.material.icons.rounded.Visibility
-import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -53,7 +35,6 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
@@ -82,14 +63,12 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import com.example.R
 import com.example.sip.AppCallingMode
@@ -101,28 +80,19 @@ import com.example.sip.SipAccountRuntimeState
 import com.example.sip.SipConnectionState
 import com.example.telecom.TelecomSimInfo
 import com.example.ui.AccountPickerTarget
-import com.example.ui.theme.BrandMint
-import com.example.ui.theme.BrandMintOnSoft
-import com.example.ui.theme.BrandMintSoft
-import com.example.ui.theme.CallHangupRed
-import com.example.ui.theme.InkPrimary
-import com.example.ui.theme.InkSecondary
-import com.example.ui.theme.InkTertiary
+import com.example.ui.theme.AppRadius
+import com.example.ui.theme.AppSpacing
+import com.example.ui.theme.AppThemeMode
+import com.example.ui.theme.LocalAppColors
 import com.example.ui.theme.LocalAppDisplayMetrics
-import com.example.ui.theme.StatusAmber
-import com.example.ui.theme.StatusAmberBg
-import com.example.ui.theme.StatusGreen
-import com.example.ui.theme.StatusGreenBg
-import com.example.ui.theme.StatusRed
-import com.example.ui.theme.StatusRedBg
-import com.example.ui.theme.SurfaceDivider
-import com.example.ui.theme.SurfaceLight
-import com.example.ui.theme.SurfaceMuted
-import com.example.ui.theme.SurfaceWhite
+import com.example.ui.theme.LocalAppTextStyles
+import com.example.ui.theme.PhosphorIcons
+import com.example.ui.theme.pressScale
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SettingsScreen(
+    themeMode: AppThemeMode,
     callingMode: AppCallingMode,
     isDefaultDialer: Boolean,
     configuredAccountCount: Int,
@@ -131,6 +101,7 @@ fun SettingsScreen(
     hasOverlayPermission: Boolean,
     isFloatingOverlayEnabled: Boolean,
     onBack: () -> Unit,
+    onSelectThemeMode: (AppThemeMode) -> Unit,
     onSelectCallingMode: (AppCallingMode) -> Unit,
     onRequestDefaultDialerRole: () -> Unit,
     onOpenCallingAccounts: () -> Unit,
@@ -141,13 +112,18 @@ fun SettingsScreen(
     modifier: Modifier = Modifier
 ) {
     BackHandler(onBack = onBack)
+    val c = LocalAppColors.current
+    val t = LocalAppTextStyles.current
     val metrics = LocalAppDisplayMetrics.current
     var showModeSwitcherSheet by remember { mutableStateOf(false) }
+
+    val cardRadius = AppRadius.xxl
+    val nestedIconRadius = AppRadius.nested(cardRadius, metrics.cardPaddingHorizontal)
 
     Box(
         modifier = modifier
             .fillMaxSize()
-            .background(SurfaceLight)
+            .background(c.background)
             .statusBarsPadding()
             .navigationBarsPadding(),
         contentAlignment = Alignment.TopCenter
@@ -157,31 +133,32 @@ fun SettingsScreen(
                 .fillMaxSize()
                 .widthIn(max = 600.dp)
         ) {
-            // Top App Bar
+            // Top bar
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 8.dp, vertical = 10.dp),
+                    .padding(horizontal = AppSpacing.s75, vertical = AppSpacing.s100),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 IconButton(
                     onClick = onBack,
                     modifier = Modifier
                         .size(48.dp)
+                        .pressScale()
                         .testTag("settings_back_button")
                 ) {
                     Icon(
-                        imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                        imageVector = PhosphorIcons.ArrowLeft,
                         contentDescription = "Back",
-                        tint = InkPrimary
+                        tint = c.inkPrimary,
+                        modifier = Modifier.size(22.dp)
                     )
                 }
-                Spacer(modifier = Modifier.width(4.dp))
+                Spacer(modifier = Modifier.width(AppSpacing.s50))
                 Text(
                     text = stringResource(R.string.settings_title),
-                    style = MaterialTheme.typography.titleLarge,
-                    fontWeight = FontWeight.SemiBold,
-                    color = InkPrimary
+                    style = t.heading6,
+                    color = c.inkPrimary
                 )
             }
 
@@ -189,21 +166,27 @@ fun SettingsScreen(
                 modifier = Modifier
                     .fillMaxSize()
                     .verticalScroll(rememberScrollState())
-                    .padding(horizontal = metrics.horizontalGutter, vertical = 8.dp),
+                    .padding(horizontal = metrics.horizontalGutter, vertical = AppSpacing.s75),
                 verticalArrangement = Arrangement.spacedBy(metrics.sectionSpacing)
             ) {
-                // 0. Calling Mode (Switch anytime between Default Dialer + SIP and Only SIP)
+                // Theme selector card (Light / Dark / System)
+                SettingsThemeSelectorCard(
+                    selectedMode = themeMode,
+                    onSelectMode = onSelectThemeMode
+                )
+
+                // 0. Calling mode
                 val isDefaultMode = callingMode == AppCallingMode.DEFAULT_DIALER_PLUS_SIP
                 SettingsRowCard(
-                    icon = if (isDefaultMode) Icons.Rounded.PhoneAndroid else Icons.Rounded.Public,
-                    iconBg = BrandMintSoft,
-                    iconTint = BrandMintOnSoft,
+                    icon = if (isDefaultMode) PhosphorIcons.DeviceMobile else PhosphorIcons.Globe,
+                    iconBg = c.mintSoft,
+                    iconTint = c.mintOnSoft,
                     title = stringResource(R.string.settings_calling_mode),
                     subtitle = if (isDefaultMode) {
-                        if (isDefaultDialer) "Default Dialer + SIP • SIM & SIP calling active"
-                        else "Default Dialer + SIP • Tap to switch or set default"
+                        if (isDefaultDialer) "Default dialer + SIP • SIM and SIP calling active"
+                        else "Default dialer + SIP • Tap to switch or set default"
                     } else {
-                        "Only SIP Account • SIM calling turned off"
+                        "Only SIP account • SIM calling turned off"
                     },
                     onClick = { showModeSwitcherSheet = true },
                     testTag = "settings_calling_mode_row",
@@ -211,25 +194,25 @@ fun SettingsScreen(
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Surface(
                                 shape = CircleShape,
-                                color = if (isDefaultMode && !isDefaultDialer) StatusAmberBg else BrandMintSoft
+                                color = if (isDefaultMode && !isDefaultDialer) c.warningSoft else c.mintSoft
                             ) {
                                 Text(
                                     text = when {
                                         isDefaultMode && isDefaultDialer -> "SIM + SIP"
-                                        isDefaultMode -> "Set Default"
-                                        else -> "SIP Only"
+                                        isDefaultMode -> "Set default"
+                                        else -> "SIP only"
                                     },
-                                    style = MaterialTheme.typography.labelSmall,
-                                    fontWeight = FontWeight.Bold,
-                                    color = if (isDefaultMode && !isDefaultDialer) StatusAmber else BrandMintOnSoft,
-                                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp)
+                                    style = t.caption3,
+                                    color = if (isDefaultMode && !isDefaultDialer) c.warning else c.mintOnSoft,
+                                    modifier = Modifier.padding(horizontal = AppSpacing.s100, vertical = AppSpacing.s50)
                                 )
                             }
-                            Spacer(modifier = Modifier.width(6.dp))
+                            Spacer(modifier = Modifier.width(AppSpacing.s75))
                             Icon(
-                                imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                                imageVector = PhosphorIcons.CaretRight,
                                 contentDescription = null,
-                                tint = InkTertiary
+                                tint = c.inkTertiary,
+                                modifier = Modifier.size(18.dp)
                             )
                         }
                     }
@@ -237,42 +220,42 @@ fun SettingsScreen(
 
                 // 1. Calling accounts
                 SettingsRowCard(
-                    icon = Icons.Rounded.ManageAccounts,
-                    iconBg = BrandMintSoft,
-                    iconTint = BrandMintOnSoft,
+                    icon = PhosphorIcons.UserGear,
+                    iconBg = c.mintSoft,
+                    iconTint = c.mintOnSoft,
                     title = stringResource(R.string.settings_calling_accounts),
                     subtitle = "$configuredAccountCount of $MAX_SIP_ACCOUNTS SIP UDP accounts configured",
                     onClick = onOpenCallingAccounts,
                     testTag = "settings_calling_accounts_row",
                     trailing = {
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            Surface(shape = CircleShape, color = BrandMintSoft) {
+                            Surface(shape = CircleShape, color = c.mintSoft) {
                                 Text(
                                     text = "$configuredAccountCount/$MAX_SIP_ACCOUNTS",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    fontWeight = FontWeight.Bold,
-                                    color = BrandMintOnSoft,
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                    style = t.monoCaption,
+                                    color = c.mintOnSoft,
+                                    modifier = Modifier.padding(horizontal = AppSpacing.s75, vertical = AppSpacing.s50)
                                 )
                             }
-                            Spacer(modifier = Modifier.width(6.dp))
+                            Spacer(modifier = Modifier.width(AppSpacing.s75))
                             Icon(
-                                imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                                imageVector = PhosphorIcons.CaretRight,
                                 contentDescription = null,
-                                tint = InkTertiary
+                                tint = c.inkTertiary,
+                                modifier = Modifier.size(18.dp)
                             )
                         }
                     }
                 )
 
-                // 2. Call Recording
+                // 2. Call recording
                 SettingsRowCard(
-                    icon = Icons.Rounded.FiberManualRecord,
-                    iconBg = StatusRedBg,
-                    iconTint = CallHangupRed,
+                    icon = PhosphorIcons.Record,
+                    iconBg = c.destructiveSoft,
+                    iconTint = c.destructive,
                     title = stringResource(R.string.settings_call_recording),
                     subtitle = buildString {
-                        append(if (autoRecordEnabled) "Auto-Record On" else "Manual Recording")
+                        append(if (autoRecordEnabled) "Auto record on" else "Manual recording")
                         append(" • ")
                         append("$recordingsCount saved")
                     },
@@ -280,32 +263,30 @@ fun SettingsScreen(
                     testTag = "settings_call_recording_row",
                     trailing = {
                         Icon(
-                            imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                            imageVector = PhosphorIcons.CaretRight,
                             contentDescription = null,
-                            tint = InkTertiary
+                            tint = c.inkTertiary,
+                            modifier = Modifier.size(18.dp)
                         )
                     }
                 )
 
-                // 3. Floating Call Overlay (Explicit Opt-In Draw Over Other Apps)
+                // 3. Floating call overlay
                 val overlayActive = hasOverlayPermission && isFloatingOverlayEnabled
                 val overlayStatusSubtitle = when {
                     !hasOverlayPermission -> "System permission off • Using system call notifications"
-                    overlayActive -> "Enabled • Top black call popup active (swipe up to hide)"
+                    overlayActive -> "Enabled • Top dark call popup active (swipe up to hide)"
                     else -> "Disabled • Using system call notifications"
                 }
                 Surface(
                     modifier = Modifier
                         .fillMaxWidth()
                         .testTag("settings_overlay_row"),
-                    shape = RoundedCornerShape(22.dp),
-                    color = SurfaceWhite,
-                    shadowElevation = 1.dp,
-                    border = BorderStroke(1.dp, SurfaceDivider.copy(alpha = 0.85f))
+                    shape = RoundedCornerShape(cardRadius),
+                    color = c.surface,
+                    border = BorderStroke(1.dp, c.outline)
                 ) {
-                    Column(
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
+                    Column(modifier = Modifier.fillMaxWidth()) {
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -314,52 +295,57 @@ fun SettingsScreen(
                                     role = Role.Switch,
                                     onValueChange = { desired -> onToggleFloatingOverlay(desired) }
                                 )
-                                .padding(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 10.dp),
+                                .padding(
+                                    start = metrics.cardPaddingHorizontal,
+                                    end = metrics.cardPaddingHorizontal,
+                                    top = metrics.cardPaddingVertical,
+                                    bottom = AppSpacing.s100
+                                ),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Box(
                                 modifier = Modifier
                                     .size(44.dp)
-                                    .clip(RoundedCornerShape(14.dp))
-                                    .background(if (overlayActive) StatusGreenBg else SurfaceMuted),
+                                    .clip(RoundedCornerShape(nestedIconRadius.coerceAtLeast(AppRadius.md)))
+                                    .background(if (overlayActive) c.mintSoft else c.surfaceMuted),
                                 contentAlignment = Alignment.Center
                             ) {
                                 Icon(
-                                    imageVector = Icons.Rounded.Layers,
+                                    imageVector = PhosphorIcons.Stack,
                                     contentDescription = null,
-                                    tint = if (overlayActive) BrandMintOnSoft else InkSecondary,
+                                    tint = if (overlayActive) c.mintOnSoft else c.inkSecondary,
                                     modifier = Modifier.size(22.dp)
                                 )
                             }
-                            Spacer(modifier = Modifier.width(14.dp))
+                            Spacer(modifier = Modifier.width(AppSpacing.s200))
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
                                     text = stringResource(R.string.settings_overlay_title),
-                                    style = MaterialTheme.typography.titleMedium,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = InkPrimary,
+                                    style = t.body1,
+                                    color = c.inkPrimary,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
-                                Spacer(modifier = Modifier.height(2.dp))
+                                Spacer(modifier = Modifier.height(AppSpacing.s25))
                                 Text(
                                     text = overlayStatusSubtitle,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = if (!hasOverlayPermission) InkTertiary else InkSecondary,
+                                    style = t.caption5,
+                                    color = if (!hasOverlayPermission) c.inkTertiary else c.inkSecondary,
                                     maxLines = 2,
                                     overflow = TextOverflow.Ellipsis
                                 )
                             }
-                            Spacer(modifier = Modifier.width(8.dp))
+                            Spacer(modifier = Modifier.width(AppSpacing.s75))
                             Switch(
                                 checked = overlayActive,
                                 onCheckedChange = null,
                                 modifier = Modifier.testTag("settings_overlay_switch"),
                                 colors = SwitchDefaults.colors(
-                                    checkedThumbColor = Color.White,
-                                    checkedTrackColor = BrandMint,
-                                    uncheckedThumbColor = Color.White,
-                                    uncheckedTrackColor = SurfaceDivider
+                                    checkedThumbColor = c.onAccent,
+                                    checkedTrackColor = c.mint,
+                                    uncheckedThumbColor = c.surface,
+                                    uncheckedTrackColor = c.surfaceRaised,
+                                    uncheckedBorderColor = c.outline
                                 )
                             )
                         }
@@ -367,36 +353,40 @@ fun SettingsScreen(
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(start = 16.dp, end = 16.dp, bottom = 12.dp),
+                                .padding(
+                                    start = metrics.cardPaddingHorizontal,
+                                    end = metrics.cardPaddingHorizontal,
+                                    bottom = AppSpacing.s100
+                                ),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.SpaceBetween
                         ) {
                             Text(
                                 text = stringResource(R.string.settings_overlay_safety_note),
-                                style = MaterialTheme.typography.labelSmall,
-                                color = InkTertiary,
+                                style = t.caption5,
+                                color = c.inkTertiary,
                                 modifier = Modifier.weight(1f)
                             )
                             Text(
                                 text = if (hasOverlayPermission) "System settings" else "Grant in Settings",
-                                style = MaterialTheme.typography.labelSmall,
-                                fontWeight = FontWeight.SemiBold,
-                                color = BrandMintOnSoft,
+                                style = t.caption3,
+                                color = c.mintOnSoft,
                                 modifier = Modifier
                                     .clip(CircleShape)
+                                    .pressScale()
                                     .clickable(onClick = onOpenOverlaySettings)
-                                    .padding(horizontal = 8.dp, vertical = 4.dp)
+                                    .padding(horizontal = AppSpacing.s75, vertical = AppSpacing.s50)
                                     .testTag("settings_overlay_system_link")
                             )
                         }
                     }
                 }
 
-                // 4. Spam & Caller ID Shield (Coming soon)
+                // 4. Spam and caller ID shield
                 SettingsRowCard(
-                    icon = Icons.Rounded.Shield,
-                    iconBg = StatusAmberBg,
-                    iconTint = StatusAmber,
+                    icon = PhosphorIcons.ShieldCheck,
+                    iconBg = c.warningSoft,
+                    iconTint = c.warning,
                     title = stringResource(R.string.settings_spam_shield),
                     subtitle = stringResource(R.string.settings_spam_shield_desc),
                     onClick = onSpamShieldClick,
@@ -404,41 +394,40 @@ fun SettingsScreen(
                     trailing = {
                         Surface(
                             shape = CircleShape,
-                            color = StatusAmberBg
+                            color = c.warningSoft
                         ) {
                             Text(
                                 text = stringResource(R.string.badge_coming_soon),
-                                style = MaterialTheme.typography.labelSmall,
-                                fontWeight = FontWeight.SemiBold,
-                                color = StatusAmber,
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                                style = t.caption3,
+                                color = c.warning,
+                                modifier = Modifier.padding(horizontal = AppSpacing.s100, vertical = AppSpacing.s50)
                             )
                         }
                     }
                 )
 
-                Spacer(modifier = Modifier.height(10.dp))
+                Spacer(modifier = Modifier.height(AppSpacing.s75))
 
-                // Protocol Footer Info Card
+                // Protocol footer info card
                 Surface(
                     modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(20.dp),
-                    color = SurfaceMuted,
-                    border = BorderStroke(1.dp, SurfaceDivider)
+                    shape = RoundedCornerShape(AppRadius.xl),
+                    color = c.surfaceMuted,
+                    border = BorderStroke(1.dp, c.outline)
                 ) {
                     Column(
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
-                        verticalArrangement = Arrangement.spacedBy(3.dp)
+                        modifier = Modifier.padding(horizontal = AppSpacing.s200, vertical = AppSpacing.s200),
+                        verticalArrangement = Arrangement.spacedBy(AppSpacing.s50)
                     ) {
                         Text(
-                            text = "CLros Sip Configuration",
-                            style = MaterialTheme.typography.labelLarge,
-                            color = InkPrimary
+                            text = "CLros Sip configuration",
+                            style = t.body4,
+                            color = c.inkPrimary
                         )
                         Text(
-                            text = "Transport: SIP over UDP $SIP_DEFAULT_PORT • Custom SIP Server Supported",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = InkSecondary
+                            text = "Transport: SIP over UDP $SIP_DEFAULT_PORT • Custom SIP server supported",
+                            style = t.monoCaption,
+                            color = c.inkSecondary
                         )
                     }
                 }
@@ -446,38 +435,37 @@ fun SettingsScreen(
         }
     }
 
-    // Calling Mode Switcher Bottom Sheet
+    // Calling mode switcher bottom sheet
     if (showModeSwitcherSheet) {
         val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
         ModalBottomSheet(
             onDismissRequest = { showModeSwitcherSheet = false },
             sheetState = sheetState,
-            containerColor = SurfaceWhite,
-            shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
+            containerColor = c.surface,
+            shape = RoundedCornerShape(topStart = AppRadius.xxl, topEnd = AppRadius.xxl)
         ) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .navigationBarsPadding()
-                    .padding(horizontal = 20.dp, vertical = 8.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
+                    .padding(horizontal = AppSpacing.s300, vertical = AppSpacing.s75),
+                verticalArrangement = Arrangement.spacedBy(AppSpacing.s100)
             ) {
                 Text(
                     text = stringResource(R.string.calling_mode_title),
-                    style = MaterialTheme.typography.titleLarge,
-                    fontWeight = FontWeight.SemiBold,
-                    color = InkPrimary
+                    style = t.heading6,
+                    color = c.inkPrimary
                 )
                 Text(
-                    text = "Switch between Default Phone Dialer (SIM + SIP) and SIP-only calling anytime.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = InkSecondary
+                    text = "Switch between default phone dialer (SIM + SIP) and SIP only calling anytime.",
+                    style = t.caption5,
+                    color = c.inkSecondary
                 )
 
                 CallingModeOptionCard(
                     title = stringResource(R.string.calling_mode_default_title),
                     subtitle = stringResource(R.string.calling_mode_default_desc),
-                    icon = Icons.Rounded.Call,
+                    icon = PhosphorIcons.Phone,
                     selected = callingMode == AppCallingMode.DEFAULT_DIALER_PLUS_SIP,
                     onClick = {
                         showModeSwitcherSheet = false
@@ -489,7 +477,7 @@ fun SettingsScreen(
                 CallingModeOptionCard(
                     title = stringResource(R.string.calling_mode_sip_only_title),
                     subtitle = stringResource(R.string.calling_mode_sip_only_desc),
-                    icon = Icons.Rounded.Public,
+                    icon = PhosphorIcons.Globe,
                     selected = callingMode == AppCallingMode.ONLY_SIP,
                     onClick = {
                         showModeSwitcherSheet = false
@@ -504,18 +492,147 @@ fun SettingsScreen(
                             showModeSwitcherSheet = false
                             onRequestDefaultDialerRole()
                         },
+                        contentPadding = PaddingValues(horizontal = AppSpacing.s100, vertical = AppSpacing.s75),
                         modifier = Modifier
                             .fillMaxWidth()
                             .heightIn(min = metrics.primaryButtonMinHeight)
+                            .pressScale()
                             .testTag("settings_request_default_role_button"),
                         shape = CircleShape,
-                        colors = ButtonDefaults.buttonColors(containerColor = BrandMint)
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = c.mint,
+                            contentColor = c.onAccent
+                        )
                     ) {
-                        Text("Set CLros Sip as Default Phone App", fontWeight = FontWeight.SemiBold)
+                        Text("Set CLros Sip as default phone app", style = t.buttonMd)
                     }
                 }
 
-                Spacer(modifier = Modifier.height(6.dp))
+                Spacer(modifier = Modifier.height(AppSpacing.s75))
+            }
+        }
+    }
+}
+
+@Composable
+private fun SettingsThemeSelectorCard(
+    selectedMode: AppThemeMode,
+    onSelectMode: (AppThemeMode) -> Unit
+) {
+    val c = LocalAppColors.current
+    val t = LocalAppTextStyles.current
+    val metrics = LocalAppDisplayMetrics.current
+    val cardRadius = AppRadius.xxl
+    val nestedIconRadius = AppRadius.nested(cardRadius, metrics.cardPaddingHorizontal)
+
+    val activeIcon = when (selectedMode) {
+        AppThemeMode.LIGHT -> PhosphorIcons.Sun
+        AppThemeMode.DARK -> PhosphorIcons.Moon
+        AppThemeMode.SYSTEM -> PhosphorIcons.CircleHalf
+    }
+
+    val options = listOf(
+        Triple(AppThemeMode.LIGHT, stringResource(R.string.settings_theme_light), PhosphorIcons.Sun),
+        Triple(AppThemeMode.DARK, stringResource(R.string.settings_theme_dark), PhosphorIcons.Moon),
+        Triple(AppThemeMode.SYSTEM, stringResource(R.string.settings_theme_system), PhosphorIcons.CircleHalf)
+    )
+
+    Surface(
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("settings_theme_card"),
+        shape = RoundedCornerShape(cardRadius),
+        color = c.surface,
+        border = BorderStroke(1.dp, c.outline)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = metrics.cardPaddingHorizontal, vertical = metrics.cardPaddingVertical),
+            verticalArrangement = Arrangement.spacedBy(AppSpacing.s200)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(44.dp)
+                        .clip(RoundedCornerShape(nestedIconRadius.coerceAtLeast(AppRadius.md)))
+                        .background(c.mintSoft),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = activeIcon,
+                        contentDescription = null,
+                        tint = c.mintOnSoft,
+                        modifier = Modifier.size(22.dp)
+                    )
+                }
+                Spacer(modifier = Modifier.width(AppSpacing.s200))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = stringResource(R.string.settings_theme_title),
+                        style = t.body1,
+                        color = c.inkPrimary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Spacer(modifier = Modifier.height(AppSpacing.s25))
+                    Text(
+                        text = stringResource(R.string.settings_theme_desc),
+                        style = t.caption5,
+                        color = c.inkSecondary,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(AppRadius.xl))
+                    .background(c.surfaceMuted)
+                    .padding(AppSpacing.s50),
+                horizontalArrangement = Arrangement.spacedBy(AppSpacing.s50)
+            ) {
+                options.forEach { (mode, label, icon) ->
+                    val isSelected = selectedMode == mode
+                    Surface(
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 44.dp)
+                            .clip(RoundedCornerShape(AppRadius.lg))
+                            .pressScale()
+                            .clickable { onSelectMode(mode) }
+                            .testTag("settings_theme_option_${mode.name.lowercase()}"),
+                        shape = RoundedCornerShape(AppRadius.lg),
+                        color = if (isSelected) c.mintSoft else Color.Transparent,
+                        border = if (isSelected) BorderStroke(1.dp, c.mint.copy(alpha = 0.45f)) else null
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = AppSpacing.s75, vertical = AppSpacing.s75),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.Center
+                        ) {
+                            Icon(
+                                imageVector = icon,
+                                contentDescription = null,
+                                tint = if (isSelected) c.mintOnSoft else c.inkSecondary,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(modifier = Modifier.width(AppSpacing.s50))
+                            Text(
+                                text = label,
+                                style = if (isSelected) t.caption3 else t.caption4,
+                                color = if (isSelected) c.mintOnSoft else c.inkSecondary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                }
             }
         }
     }
@@ -532,17 +649,22 @@ private fun SettingsRowCard(
     testTag: String,
     trailing: @Composable () -> Unit
 ) {
+    val c = LocalAppColors.current
+    val t = LocalAppTextStyles.current
     val metrics = LocalAppDisplayMetrics.current
+    val cardRadius = AppRadius.xxl
+    val nestedIconRadius = AppRadius.nested(cardRadius, metrics.cardPaddingHorizontal)
+
     Surface(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(22.dp))
+            .clip(RoundedCornerShape(cardRadius))
+            .pressScale()
             .clickable(onClick = onClick)
             .testTag(testTag),
-        shape = RoundedCornerShape(22.dp),
-        color = SurfaceWhite,
-        shadowElevation = 1.dp,
-        border = BorderStroke(1.dp, SurfaceDivider.copy(alpha = 0.85f))
+        shape = RoundedCornerShape(cardRadius),
+        color = c.surface,
+        border = BorderStroke(1.dp, c.outline)
     ) {
         Row(
             modifier = Modifier
@@ -553,7 +675,7 @@ private fun SettingsRowCard(
             Box(
                 modifier = Modifier
                     .size(44.dp)
-                    .clip(RoundedCornerShape(14.dp))
+                    .clip(RoundedCornerShape(nestedIconRadius.coerceAtLeast(AppRadius.md)))
                     .background(iconBg),
                 contentAlignment = Alignment.Center
             ) {
@@ -564,26 +686,25 @@ private fun SettingsRowCard(
                     modifier = Modifier.size(22.dp)
                 )
             }
-            Spacer(modifier = Modifier.width(14.dp))
+            Spacer(modifier = Modifier.width(AppSpacing.s200))
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = title,
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.SemiBold,
-                    color = InkPrimary,
+                    style = t.body1,
+                    color = c.inkPrimary,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
-                Spacer(modifier = Modifier.height(2.dp))
+                Spacer(modifier = Modifier.height(AppSpacing.s25))
                 Text(
                     text = subtitle,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = InkSecondary,
+                    style = t.caption5,
+                    color = c.inkSecondary,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis
                 )
             }
-            Spacer(modifier = Modifier.width(8.dp))
+            Spacer(modifier = Modifier.width(AppSpacing.s75))
             trailing()
         }
     }
@@ -602,6 +723,9 @@ fun CallingAccountsScreen(
     modifier: Modifier = Modifier
 ) {
     BackHandler(onBack = onBack)
+    val c = LocalAppColors.current
+    val t = LocalAppTextStyles.current
+    val metrics = LocalAppDisplayMetrics.current
 
     var newServer by remember { mutableStateOf(SIP_DEFAULT_DOMAIN) }
     var newName by remember { mutableStateOf("") }
@@ -623,7 +747,7 @@ fun CallingAccountsScreen(
     Box(
         modifier = modifier
             .fillMaxSize()
-            .background(SurfaceLight)
+            .background(c.background)
             .statusBarsPadding()
             .navigationBarsPadding()
             .imePadding(),
@@ -634,11 +758,11 @@ fun CallingAccountsScreen(
                 .fillMaxSize()
                 .widthIn(max = 600.dp)
         ) {
-            // Top Bar with X/3 Counter Pill
+            // Top bar with X/3 counter pill
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 8.dp, vertical = 10.dp),
+                    .padding(horizontal = AppSpacing.s75, vertical = AppSpacing.s100),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
@@ -647,70 +771,69 @@ fun CallingAccountsScreen(
                         onClick = onBack,
                         modifier = Modifier
                             .size(48.dp)
+                            .pressScale()
                             .testTag("calling_accounts_back_button")
                     ) {
                         Icon(
-                            imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                            imageVector = PhosphorIcons.ArrowLeft,
                             contentDescription = "Back",
-                            tint = InkPrimary
+                            tint = c.inkPrimary,
+                            modifier = Modifier.size(22.dp)
                         )
                     }
-                    Spacer(modifier = Modifier.width(4.dp))
+                    Spacer(modifier = Modifier.width(AppSpacing.s50))
                     Text(
                         text = stringResource(R.string.settings_calling_accounts),
-                        style = MaterialTheme.typography.titleLarge,
-                        fontWeight = FontWeight.SemiBold,
-                        color = InkPrimary
+                        style = t.heading6,
+                        color = c.inkPrimary
                     )
                 }
 
                 Surface(
                     shape = CircleShape,
-                    color = BrandMintSoft,
-                    modifier = Modifier.padding(end = 12.dp)
+                    color = c.mintSoft,
+                    modifier = Modifier.padding(end = AppSpacing.s100)
                 ) {
                     Text(
                         text = "${accounts.size} / $MAX_SIP_ACCOUNTS",
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = FontWeight.Bold,
-                        color = BrandMintOnSoft,
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp)
+                        style = t.monoCaption,
+                        color = c.mintOnSoft,
+                        modifier = Modifier.padding(horizontal = AppSpacing.s100, vertical = AppSpacing.s50)
                     )
                 }
             }
 
-            val metrics = LocalAppDisplayMetrics.current
             Column(
                 modifier = Modifier
                     .fillMaxSize()
                     .verticalScroll(rememberScrollState())
-                    .padding(horizontal = metrics.horizontalGutter, vertical = 6.dp),
+                    .padding(horizontal = metrics.horizontalGutter, vertical = AppSpacing.s75),
                 verticalArrangement = Arrangement.spacedBy(metrics.sectionSpacing)
             ) {
                 Text(
                     text = if (accounts.isEmpty()) {
-                        "Add a SIP account below to enable SIP calling from the swipe-up call button."
+                        "Add a SIP account below to enable SIP calling from the swipe up call button."
                     } else {
                         stringResource(R.string.calling_accounts_subtitle)
                     },
-                    style = MaterialTheme.typography.bodySmall,
-                    color = InkSecondary,
-                    modifier = Modifier.padding(horizontal = 4.dp)
+                    style = t.caption5,
+                    color = c.inkSecondary,
+                    modifier = Modifier.padding(horizontal = AppSpacing.s50)
                 )
 
-                // Reorderable SIP Account Cards
+                // Reorderable SIP account cards
                 if (accounts.isNotEmpty()) {
-                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Column(verticalArrangement = Arrangement.spacedBy(AppSpacing.s100)) {
                         accounts.forEachIndexed { index, account ->
                             key(account.id) {
                                 val runtime = stateById[account.id]
                                 val isDragging = draggingAccountId == account.id
                                 val statusState = runtime?.state ?: SipConnectionState.OFFLINE
                                 val (badgeBg, badgeText, badgeLabel) = when (statusState) {
-                                    SipConnectionState.REGISTERED -> Triple(StatusGreenBg, BrandMintOnSoft, "UDP Registered")
-                                    SipConnectionState.CONNECTING -> Triple(StatusAmberBg, StatusAmber, "Connecting…")
-                                    SipConnectionState.ERROR -> Triple(StatusRedBg, StatusRed, "Failed")
-                                    SipConnectionState.OFFLINE -> Triple(SurfaceMuted, InkSecondary, "Offline")
+                                    SipConnectionState.REGISTERED -> Triple(c.mintSoft, c.mintOnSoft, "UDP registered")
+                                    SipConnectionState.CONNECTING -> Triple(c.warningSoft, c.warning, "Connecting…")
+                                    SipConnectionState.ERROR -> Triple(c.destructiveSoft, c.destructive, "Failed")
+                                    SipConnectionState.OFFLINE -> Triple(c.surfaceMuted, c.inkSecondary, "Offline")
                                 }
 
                                 Surface(
@@ -723,25 +846,24 @@ fun CallingAccountsScreen(
                                             scaleY = if (isDragging) 1.02f else 1f
                                         }
                                         .testTag("sip_account_card_${index + 1}"),
-                                    shape = RoundedCornerShape(22.dp),
-                                    color = SurfaceWhite,
-                                    shadowElevation = if (isDragging) 10.dp else 1.dp,
+                                    shape = RoundedCornerShape(AppRadius.xxl),
+                                    color = c.surface,
                                     border = BorderStroke(
                                         width = if (isDragging) 1.5.dp else 1.dp,
-                                        color = if (isDragging) BrandMint else SurfaceDivider
+                                        color = if (isDragging) c.mint else c.outline
                                     )
                                 ) {
                                     Row(
                                         modifier = Modifier
                                             .fillMaxWidth()
-                                            .padding(horizontal = 12.dp, vertical = 12.dp),
+                                            .padding(horizontal = AppSpacing.s100, vertical = AppSpacing.s100),
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
-                                        // Drag Handle
+                                        // Drag handle
                                         Box(
                                             modifier = Modifier
                                                 .size(44.dp)
-                                                .clip(RoundedCornerShape(12.dp))
+                                                .clip(RoundedCornerShape(AppRadius.lg))
                                                 .pointerInput(account.id) {
                                                     detectDragGestures(
                                                         onDragStart = {
@@ -776,77 +898,77 @@ fun CallingAccountsScreen(
                                             contentAlignment = Alignment.Center
                                         ) {
                                             Icon(
-                                                imageVector = Icons.Rounded.DragHandle,
+                                                imageVector = PhosphorIcons.DotsSixVertical,
                                                 contentDescription = "Drag to reorder ${account.displayName}",
-                                                tint = if (isDragging) BrandMint else InkTertiary,
-                                                modifier = Modifier.size(22.dp)
+                                                tint = if (isDragging) c.mint else c.inkTertiary,
+                                                modifier = Modifier.size(20.dp)
                                             )
                                         }
 
-                                        // Slot Priority Badge (1, 2, 3)
+                                        // Slot priority badge (1, 2, 3)
                                         Box(
                                             modifier = Modifier
                                                 .size(32.dp)
                                                 .clip(CircleShape)
-                                                .background(if (index == 0) BrandMint else BrandMintSoft),
+                                                .background(if (index == 0) c.mint else c.mintSoft),
                                             contentAlignment = Alignment.Center
                                         ) {
                                             Text(
                                                 text = "${index + 1}",
-                                                style = MaterialTheme.typography.labelLarge,
-                                                fontWeight = FontWeight.Bold,
-                                                color = if (index == 0) Color.White else BrandMintOnSoft
+                                                style = t.monoBodySm,
+                                                color = if (index == 0) c.onAccent else c.mintOnSoft
                                             )
                                         }
 
-                                        Spacer(modifier = Modifier.width(12.dp))
+                                        Spacer(modifier = Modifier.width(AppSpacing.s100))
 
                                         Column(modifier = Modifier.weight(1f)) {
                                             Row(
                                                 verticalAlignment = Alignment.CenterVertically,
-                                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                                horizontalArrangement = Arrangement.spacedBy(AppSpacing.s75)
                                             ) {
                                                 Text(
                                                     text = account.displayName,
-                                                    style = MaterialTheme.typography.titleMedium,
-                                                    fontWeight = FontWeight.SemiBold,
-                                                    color = InkPrimary,
+                                                    style = t.body1,
+                                                    color = c.inkPrimary,
                                                     maxLines = 1,
-                                                    overflow = TextOverflow.Ellipsis
+                                                    overflow = TextOverflow.Ellipsis,
+                                                    modifier = Modifier.weight(1f, fill = false)
                                                 )
                                                 Surface(shape = CircleShape, color = badgeBg) {
                                                     Text(
                                                         text = badgeLabel,
-                                                        style = MaterialTheme.typography.labelSmall,
-                                                        fontSize = 10.sp,
-                                                        fontWeight = FontWeight.SemiBold,
+                                                        style = t.caption3,
                                                         color = badgeText,
-                                                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                                                        modifier = Modifier.padding(
+                                                            horizontal = AppSpacing.s75,
+                                                            vertical = AppSpacing.s25
+                                                        )
                                                     )
                                                 }
                                             }
-                                            Spacer(modifier = Modifier.height(2.dp))
+                                            Spacer(modifier = Modifier.height(AppSpacing.s25))
                                             Text(
-                                                text = "${account.username} • ${account.serverDomain} (UDP)",
-                                                style = MaterialTheme.typography.bodySmall,
-                                                color = InkSecondary,
+                                                text = "${account.username} • ${account.serverDomain}",
+                                                style = t.monoCaption,
+                                                color = c.inkSecondary,
                                                 maxLines = 1,
                                                 overflow = TextOverflow.Ellipsis
                                             )
                                         }
 
-                                        // Edit Saved Account Button
                                         IconButton(
                                             onClick = { editingAccount = account },
                                             modifier = Modifier
                                                 .size(40.dp)
+                                                .pressScale()
                                                 .testTag("edit_account_${index + 1}")
                                         ) {
                                             Icon(
-                                                imageVector = Icons.Rounded.Edit,
+                                                imageVector = PhosphorIcons.PencilSimple,
                                                 contentDescription = "Edit ${account.displayName}",
-                                                tint = BrandMintOnSoft,
-                                                modifier = Modifier.size(19.dp)
+                                                tint = c.mintOnSoft,
+                                                modifier = Modifier.size(18.dp)
                                             )
                                         }
 
@@ -860,10 +982,10 @@ fun CallingAccountsScreen(
                                                         .testTag("move_up_account_${index + 1}")
                                                 ) {
                                                     Icon(
-                                                        imageVector = Icons.Rounded.KeyboardArrowUp,
+                                                        imageVector = PhosphorIcons.CaretUp,
                                                         contentDescription = "Move up",
-                                                        tint = if (index > 0) InkSecondary else Color(0xFFD6D6DC),
-                                                        modifier = Modifier.size(18.dp)
+                                                        tint = if (index > 0) c.inkSecondary else c.outline,
+                                                        modifier = Modifier.size(16.dp)
                                                     )
                                                 }
                                                 IconButton(
@@ -874,10 +996,10 @@ fun CallingAccountsScreen(
                                                         .testTag("move_down_account_${index + 1}")
                                                 ) {
                                                     Icon(
-                                                        imageVector = Icons.Rounded.KeyboardArrowDown,
+                                                        imageVector = PhosphorIcons.CaretDown,
                                                         contentDescription = "Move down",
-                                                        tint = if (index < accounts.lastIndex) InkSecondary else Color(0xFFD6D6DC),
-                                                        modifier = Modifier.size(18.dp)
+                                                        tint = if (index < accounts.lastIndex) c.inkSecondary else c.outline,
+                                                        modifier = Modifier.size(16.dp)
                                                     )
                                                 }
                                             }
@@ -888,13 +1010,14 @@ fun CallingAccountsScreen(
                                                 onClick = { onRemoveAccount(account.id) },
                                                 modifier = Modifier
                                                     .size(40.dp)
+                                                    .pressScale()
                                                     .testTag("remove_account_${index + 1}")
                                             ) {
                                                 Icon(
-                                                    imageVector = Icons.Rounded.DeleteOutline,
+                                                    imageVector = PhosphorIcons.Trash,
                                                     contentDescription = "Remove ${account.displayName}",
-                                                    tint = CallHangupRed,
-                                                    modifier = Modifier.size(20.dp)
+                                                    tint = c.destructive,
+                                                    modifier = Modifier.size(19.dp)
                                                 )
                                             }
                                         }
@@ -905,20 +1028,29 @@ fun CallingAccountsScreen(
                     }
                 }
 
-                // Inline Add SIP Account Card (when < 3 accounts)
+                // Inline add SIP account card (when < 3 accounts)
                 if (accounts.size < MAX_SIP_ACCOUNTS) {
+                    val fieldColors = OutlinedTextFieldDefaults.colors(
+                        focusedBorderColor = c.mint,
+                        unfocusedBorderColor = c.outline,
+                        focusedLabelColor = c.mintOnSoft,
+                        unfocusedLabelColor = c.inkSecondary,
+                        focusedContainerColor = c.surface,
+                        unfocusedContainerColor = c.surfaceMuted,
+                        cursorColor = c.mint
+                    )
+
                     Surface(
                         modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(24.dp),
-                        color = SurfaceWhite,
-                        shadowElevation = 1.dp,
-                        border = BorderStroke(1.dp, SurfaceDivider)
+                        shape = RoundedCornerShape(AppRadius.xxl),
+                        color = c.surface,
+                        border = BorderStroke(1.dp, c.outline)
                     ) {
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(18.dp),
-                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                                .padding(AppSpacing.s200),
+                            verticalArrangement = Arrangement.spacedBy(AppSpacing.s100)
                         ) {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
@@ -927,17 +1059,15 @@ fun CallingAccountsScreen(
                             ) {
                                 Text(
                                     text = stringResource(R.string.add_sip_account_title),
-                                    style = MaterialTheme.typography.titleMedium,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = InkPrimary
+                                    style = t.body1,
+                                    color = c.inkPrimary
                                 )
-                                Surface(shape = CircleShape, color = BrandMintSoft) {
+                                Surface(shape = CircleShape, color = c.mintSoft) {
                                     Text(
-                                        text = "UDP $SIP_DEFAULT_PORT Only",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = BrandMintOnSoft,
-                                        fontWeight = FontWeight.SemiBold,
-                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                        text = "UDP $SIP_DEFAULT_PORT only",
+                                        style = t.monoCaption,
+                                        color = c.mintOnSoft,
+                                        modifier = Modifier.padding(horizontal = AppSpacing.s75, vertical = AppSpacing.s50)
                                     )
                                 }
                             }
@@ -948,21 +1078,16 @@ fun CallingAccountsScreen(
                                     newServer = it.trim()
                                     formError = null
                                 },
-                                label = { Text("SIP Server") },
-                                placeholder = { Text(SIP_DEFAULT_DOMAIN) },
+                                label = { Text("SIP server", style = t.caption1) },
+                                placeholder = { Text(SIP_DEFAULT_DOMAIN, style = t.monoBodySm, color = c.inkTertiary) },
+                                textStyle = t.monoBodySm.copy(color = c.inkPrimary),
                                 singleLine = true,
                                 keyboardOptions = KeyboardOptions(
                                     keyboardType = KeyboardType.Uri,
                                     imeAction = ImeAction.Next
                                 ),
-                                shape = RoundedCornerShape(14.dp),
-                                colors = OutlinedTextFieldDefaults.colors(
-                                    focusedBorderColor = BrandMint,
-                                    focusedLabelColor = BrandMintOnSoft,
-                                    unfocusedContainerColor = SurfaceMuted,
-                                    focusedContainerColor = SurfaceWhite,
-                                    unfocusedBorderColor = Color.Transparent
-                                ),
+                                shape = RoundedCornerShape(AppRadius.nested(AppRadius.xxl, AppSpacing.s200).coerceAtLeast(AppRadius.md)),
+                                colors = fieldColors,
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .testTag("add_account_server_input")
@@ -971,21 +1096,16 @@ fun CallingAccountsScreen(
                             OutlinedTextField(
                                 value = newName,
                                 onValueChange = { newName = it.take(24) },
-                                label = { Text("Account Name (Optional)") },
-                                placeholder = { Text("Default: last 3 digits") },
+                                label = { Text("Account name (optional)", style = t.caption1) },
+                                placeholder = { Text("Default: last 3 digits", style = t.body6, color = c.inkTertiary) },
+                                textStyle = t.body3.copy(color = c.inkPrimary),
                                 singleLine = true,
                                 keyboardOptions = KeyboardOptions(
                                     keyboardType = KeyboardType.Text,
                                     imeAction = ImeAction.Next
                                 ),
-                                shape = RoundedCornerShape(14.dp),
-                                colors = OutlinedTextFieldDefaults.colors(
-                                    focusedBorderColor = BrandMint,
-                                    focusedLabelColor = BrandMintOnSoft,
-                                    unfocusedContainerColor = SurfaceMuted,
-                                    focusedContainerColor = SurfaceWhite,
-                                    unfocusedBorderColor = Color.Transparent
-                                ),
+                                shape = RoundedCornerShape(AppRadius.nested(AppRadius.xxl, AppSpacing.s200).coerceAtLeast(AppRadius.md)),
+                                colors = fieldColors,
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .testTag("add_account_name_input")
@@ -997,21 +1117,16 @@ fun CallingAccountsScreen(
                                     newUsername = raw.filter { !it.isWhitespace() }.take(24)
                                     formError = null
                                 },
-                                label = { Text("Username") },
-                                placeholder = { Text("096********") },
+                                label = { Text("Username", style = t.caption1) },
+                                placeholder = { Text("096********", style = t.monoBodySm, color = c.inkTertiary) },
+                                textStyle = t.monoBody.copy(color = c.inkPrimary),
                                 singleLine = true,
                                 keyboardOptions = KeyboardOptions(
                                     keyboardType = KeyboardType.Phone,
                                     imeAction = ImeAction.Next
                                 ),
-                                shape = RoundedCornerShape(14.dp),
-                                colors = OutlinedTextFieldDefaults.colors(
-                                    focusedBorderColor = BrandMint,
-                                    focusedLabelColor = BrandMintOnSoft,
-                                    unfocusedContainerColor = SurfaceMuted,
-                                    focusedContainerColor = SurfaceWhite,
-                                    unfocusedBorderColor = Color.Transparent
-                                ),
+                                shape = RoundedCornerShape(AppRadius.nested(AppRadius.xxl, AppSpacing.s200).coerceAtLeast(AppRadius.md)),
+                                colors = fieldColors,
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .testTag("add_account_username_input")
@@ -1023,7 +1138,8 @@ fun CallingAccountsScreen(
                                     newPassword = it
                                     formError = null
                                 },
-                                label = { Text("Auth Secret") },
+                                label = { Text("Auth secret", style = t.caption1) },
+                                textStyle = t.body3.copy(color = c.inkPrimary),
                                 singleLine = true,
                                 visualTransformation = if (passwordVisible) {
                                     VisualTransformation.None
@@ -1033,9 +1149,10 @@ fun CallingAccountsScreen(
                                 trailingIcon = {
                                     IconButton(onClick = { passwordVisible = !passwordVisible }) {
                                         Icon(
-                                            imageVector = if (passwordVisible) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
+                                            imageVector = if (passwordVisible) PhosphorIcons.EyeSlash else PhosphorIcons.Eye,
                                             contentDescription = "Toggle auth secret",
-                                            tint = InkSecondary
+                                            tint = c.inkSecondary,
+                                            modifier = Modifier.size(20.dp)
                                         )
                                     }
                                 },
@@ -1043,14 +1160,8 @@ fun CallingAccountsScreen(
                                     keyboardType = KeyboardType.Password,
                                     imeAction = ImeAction.Done
                                 ),
-                                shape = RoundedCornerShape(14.dp),
-                                colors = OutlinedTextFieldDefaults.colors(
-                                    focusedBorderColor = BrandMint,
-                                    focusedLabelColor = BrandMintOnSoft,
-                                    unfocusedContainerColor = SurfaceMuted,
-                                    focusedContainerColor = SurfaceWhite,
-                                    unfocusedBorderColor = Color.Transparent
-                                ),
+                                shape = RoundedCornerShape(AppRadius.nested(AppRadius.xxl, AppSpacing.s200).coerceAtLeast(AppRadius.md)),
+                                colors = fieldColors,
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .testTag("add_account_password_input")
@@ -1059,8 +1170,8 @@ fun CallingAccountsScreen(
                             if (!formError.isNullOrBlank()) {
                                 Text(
                                     text = formError.orEmpty(),
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = CallHangupRed
+                                    style = t.caption5,
+                                    color = c.destructive
                                 )
                             }
 
@@ -1076,48 +1187,55 @@ fun CallingAccountsScreen(
                                         formError = err
                                     }
                                 },
+                                contentPadding = PaddingValues(horizontal = AppSpacing.s100, vertical = AppSpacing.s75),
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .heightIn(min = metrics.primaryButtonMinHeight)
+                                    .pressScale()
                                     .testTag("add_account_submit_button"),
                                 shape = CircleShape,
                                 colors = ButtonDefaults.buttonColors(
-                                    containerColor = BrandMint,
-                                    contentColor = Color.White
+                                    containerColor = c.mint,
+                                    contentColor = c.onAccent
                                 )
                             ) {
-                                Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text("Save & Register UDP", fontWeight = FontWeight.SemiBold)
+                                Icon(
+                                    imageVector = PhosphorIcons.Plus,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(modifier = Modifier.width(AppSpacing.s75))
+                                Text("Save and register UDP", style = t.buttonMd)
                             }
                         }
                     }
                 }
 
-                // Dialpad Multi-Account Hint Card
+                // Dialpad multi account hint card
                 Surface(
                     modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(18.dp),
-                    color = SurfaceMuted
+                    shape = RoundedCornerShape(AppRadius.xl),
+                    color = c.surfaceMuted,
+                    border = BorderStroke(1.dp, c.outline)
                 ) {
                     Text(
                         text = if (callingMode == AppCallingMode.DEFAULT_DIALER_PLUS_SIP) {
-                            "Swipe up on the dialpad call button to access SIP calling: 1 account shows 1 Call button • 2 accounts show 2 side-by-side buttons • 3 accounts open the SIP Options picker."
+                            "Swipe up on the dialpad call button to access SIP calling: 1 account shows 1 call button • 2 accounts show 2 side by side buttons • 3 accounts open the SIP options picker."
                         } else {
-                            "Dialpad behavior: 1 account shows 1 Call button • 2 accounts show 2 side-by-side buttons • 3 accounts open the Select Calling Account picker. Drag handles up/down to set Slot 1 priority."
+                            "Dialpad behavior: 1 account shows 1 call button • 2 accounts show 2 side by side buttons • 3 accounts open the calling account picker. Drag handles up or down to set Slot 1 priority."
                         },
-                        style = MaterialTheme.typography.bodySmall,
-                        color = InkSecondary,
-                        modifier = Modifier.padding(14.dp)
+                        style = t.caption5,
+                        color = c.inkSecondary,
+                        modifier = Modifier.padding(AppSpacing.s200)
                     )
                 }
 
-                Spacer(modifier = Modifier.height(16.dp))
+                Spacer(modifier = Modifier.height(AppSpacing.s200))
             }
         }
     }
 
-    // Edit Saved Account Dialog
+    // Edit saved account dialog
     editingAccount?.let { account ->
         EditSipAccountDialog(
             account = account,
@@ -1139,6 +1257,8 @@ private fun EditSipAccountDialog(
     onDismiss: () -> Unit,
     onSave: (server: String, name: String, username: String, password: String) -> String?
 ) {
+    val c = LocalAppColors.current
+    val t = LocalAppTextStyles.current
     var server by remember(account.id) { mutableStateOf(account.serverDomain) }
     var name by remember(account.id) { mutableStateOf(account.displayName) }
     var username by remember(account.id) { mutableStateOf(account.username) }
@@ -1146,23 +1266,33 @@ private fun EditSipAccountDialog(
     var passwordVisible by remember { mutableStateOf(false) }
     var errorText by remember { mutableStateOf<String?>(null) }
 
+    val fieldColors = OutlinedTextFieldDefaults.colors(
+        focusedBorderColor = c.mint,
+        unfocusedBorderColor = c.outline,
+        focusedLabelColor = c.mintOnSoft,
+        unfocusedLabelColor = c.inkSecondary,
+        focusedContainerColor = c.surface,
+        unfocusedContainerColor = c.surfaceMuted,
+        cursorColor = c.mint
+    )
+
     AlertDialog(
         onDismissRequest = onDismiss,
-        containerColor = SurfaceWhite,
-        shape = RoundedCornerShape(26.dp),
+        containerColor = c.surface,
+        shape = RoundedCornerShape(AppRadius.xxl),
         title = {
             Text(
-                text = "Edit SIP Account",
-                style = MaterialTheme.typography.titleLarge,
-                color = InkPrimary
+                text = "Edit SIP account",
+                style = t.heading6,
+                color = c.inkPrimary
             )
         },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(AppSpacing.s100)) {
                 Text(
-                    text = "Transport: UDP $SIP_DEFAULT_PORT Only",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = InkSecondary
+                    text = "Transport: UDP $SIP_DEFAULT_PORT only",
+                    style = t.monoCaption,
+                    color = c.inkSecondary
                 )
 
                 OutlinedTextField(
@@ -1171,14 +1301,12 @@ private fun EditSipAccountDialog(
                         server = it.trim()
                         errorText = null
                     },
-                    label = { Text("SIP Server") },
-                    placeholder = { Text(SIP_DEFAULT_DOMAIN) },
+                    label = { Text("SIP server", style = t.caption1) },
+                    placeholder = { Text(SIP_DEFAULT_DOMAIN, style = t.monoBodySm, color = c.inkTertiary) },
+                    textStyle = t.monoBodySm.copy(color = c.inkPrimary),
                     singleLine = true,
-                    shape = RoundedCornerShape(14.dp),
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedBorderColor = BrandMint,
-                        focusedLabelColor = BrandMintOnSoft
-                    ),
+                    shape = RoundedCornerShape(AppRadius.lg),
+                    colors = fieldColors,
                     modifier = Modifier
                         .fillMaxWidth()
                         .testTag("edit_account_server_input")
@@ -1187,14 +1315,12 @@ private fun EditSipAccountDialog(
                 OutlinedTextField(
                     value = name,
                     onValueChange = { name = it.take(24) },
-                    label = { Text("Account Name (Optional)") },
-                    placeholder = { Text("Default: last 3 digits") },
+                    label = { Text("Account name (optional)", style = t.caption1) },
+                    placeholder = { Text("Default: last 3 digits", style = t.body6, color = c.inkTertiary) },
+                    textStyle = t.body3.copy(color = c.inkPrimary),
                     singleLine = true,
-                    shape = RoundedCornerShape(14.dp),
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedBorderColor = BrandMint,
-                        focusedLabelColor = BrandMintOnSoft
-                    ),
+                    shape = RoundedCornerShape(AppRadius.lg),
+                    colors = fieldColors,
                     modifier = Modifier
                         .fillMaxWidth()
                         .testTag("edit_account_name_input")
@@ -1206,17 +1332,15 @@ private fun EditSipAccountDialog(
                         username = raw.filter { !it.isWhitespace() }.take(24)
                         errorText = null
                     },
-                    label = { Text("Username") },
+                    label = { Text("Username", style = t.caption1) },
+                    textStyle = t.monoBody.copy(color = c.inkPrimary),
                     singleLine = true,
                     keyboardOptions = KeyboardOptions(
                         keyboardType = KeyboardType.Phone,
                         imeAction = ImeAction.Next
                     ),
-                    shape = RoundedCornerShape(14.dp),
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedBorderColor = BrandMint,
-                        focusedLabelColor = BrandMintOnSoft
-                    ),
+                    shape = RoundedCornerShape(AppRadius.lg),
+                    colors = fieldColors,
                     modifier = Modifier
                         .fillMaxWidth()
                         .testTag("edit_account_username_input")
@@ -1228,7 +1352,8 @@ private fun EditSipAccountDialog(
                         password = it
                         errorText = null
                     },
-                    label = { Text("Auth Secret") },
+                    label = { Text("Auth secret", style = t.caption1) },
+                    textStyle = t.body3.copy(color = c.inkPrimary),
                     singleLine = true,
                     visualTransformation = if (passwordVisible) {
                         VisualTransformation.None
@@ -1238,9 +1363,10 @@ private fun EditSipAccountDialog(
                     trailingIcon = {
                         IconButton(onClick = { passwordVisible = !passwordVisible }) {
                             Icon(
-                                imageVector = if (passwordVisible) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
+                                imageVector = if (passwordVisible) PhosphorIcons.EyeSlash else PhosphorIcons.Eye,
                                 contentDescription = "Toggle auth secret",
-                                tint = InkSecondary
+                                tint = c.inkSecondary,
+                                modifier = Modifier.size(20.dp)
                             )
                         }
                     },
@@ -1248,11 +1374,8 @@ private fun EditSipAccountDialog(
                         keyboardType = KeyboardType.Password,
                         imeAction = ImeAction.Done
                     ),
-                    shape = RoundedCornerShape(14.dp),
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedBorderColor = BrandMint,
-                        focusedLabelColor = BrandMintOnSoft
-                    ),
+                    shape = RoundedCornerShape(AppRadius.lg),
+                    colors = fieldColors,
                     modifier = Modifier
                         .fillMaxWidth()
                         .testTag("edit_account_password_input")
@@ -1261,8 +1384,8 @@ private fun EditSipAccountDialog(
                 if (!errorText.isNullOrBlank()) {
                     Text(
                         text = errorText.orEmpty(),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = CallHangupRed
+                        style = t.caption5,
+                        color = c.destructive
                     )
                 }
             }
@@ -1275,16 +1398,29 @@ private fun EditSipAccountDialog(
                         errorText = err
                     }
                 },
+                contentPadding = PaddingValues(horizontal = AppSpacing.s100, vertical = AppSpacing.s75),
                 shape = CircleShape,
-                colors = ButtonDefaults.buttonColors(containerColor = BrandMint),
-                modifier = Modifier.testTag("edit_account_save_button")
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = c.mint,
+                    contentColor = c.onAccent
+                ),
+                modifier = Modifier
+                    .heightIn(min = 48.dp)
+                    .pressScale()
+                    .testTag("edit_account_save_button")
             ) {
-                Text("Save Changes")
+                Text("Save changes", style = t.buttonSm)
             }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) {
-                Text("Cancel", color = InkSecondary)
+            TextButton(
+                onClick = onDismiss,
+                contentPadding = PaddingValues(horizontal = AppSpacing.s100, vertical = AppSpacing.s75),
+                modifier = Modifier
+                    .heightIn(min = 48.dp)
+                    .pressScale()
+            ) {
+                Text("Cancel", style = t.buttonSm, color = c.inkSecondary)
             }
         }
     )
@@ -1301,90 +1437,91 @@ fun AccountPickerBottomSheet(
     onSelectAccount: (Int) -> Unit,
     onDismiss: () -> Unit
 ) {
+    val c = LocalAppColors.current
+    val t = LocalAppTextStyles.current
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val stateById = remember(accountStates) { accountStates.associateBy { it.id } }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        containerColor = SurfaceWhite,
-        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
+        containerColor = c.surface,
+        shape = RoundedCornerShape(topStart = AppRadius.xxl, topEnd = AppRadius.xxl)
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .navigationBarsPadding()
-                .padding(horizontal = 20.dp, vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+                .padding(horizontal = AppSpacing.s300, vertical = AppSpacing.s75),
+            verticalArrangement = Arrangement.spacedBy(AppSpacing.s100)
         ) {
             Text(
-                text = "Select Calling Account",
-                style = MaterialTheme.typography.titleLarge,
-                fontWeight = FontWeight.SemiBold,
-                color = InkPrimary
+                text = "Select calling account",
+                style = t.heading6,
+                color = c.inkPrimary
             )
             Text(
                 text = "Calling ${target.displayName?.takeIf { it.isNotBlank() } ?: target.number}",
-                style = MaterialTheme.typography.bodySmall,
-                color = InkSecondary
+                style = if (target.displayName.isNullOrBlank()) t.monoCaption else t.caption5,
+                color = c.inkSecondary
             )
 
-            Spacer(modifier = Modifier.height(4.dp))
+            Spacer(modifier = Modifier.height(AppSpacing.s50))
 
-            // Native SIM options when calling from Default Dialer + SIP mode
+            // Native SIM options
             if (target.includeSimOptions && activeSims.isNotEmpty()) {
                 activeSims.forEach { sim ->
                     Surface(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(18.dp))
+                            .clip(RoundedCornerShape(AppRadius.xl))
+                            .pressScale()
                             .clickable { onSelectSim(sim) }
                             .testTag("sim_picker_option_${sim.slotIndex}"),
-                        shape = RoundedCornerShape(18.dp),
-                        color = SurfaceMuted,
-                        border = BorderStroke(1.dp, SurfaceDivider)
+                        shape = RoundedCornerShape(AppRadius.xl),
+                        color = c.surfaceMuted,
+                        border = BorderStroke(1.dp, c.outline)
                     ) {
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 14.dp, vertical = 14.dp),
+                                .padding(horizontal = AppSpacing.s200, vertical = AppSpacing.s200),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Box(
                                 modifier = Modifier
                                     .size(36.dp)
                                     .clip(CircleShape)
-                                    .background(Color(0xFF1F2937)),
+                                    .background(c.surfaceRaised),
                                 contentAlignment = Alignment.Center
                             ) {
                                 Icon(
-                                    imageVector = Icons.Rounded.SimCard,
+                                    imageVector = PhosphorIcons.SimCard,
                                     contentDescription = null,
-                                    tint = Color.White,
+                                    tint = c.inkPrimary,
                                     modifier = Modifier.size(18.dp)
                                 )
                             }
-                            Spacer(modifier = Modifier.width(12.dp))
+                            Spacer(modifier = Modifier.width(AppSpacing.s100))
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
                                     text = "CALL WITH \"${sim.displayName.uppercase()}\"",
-                                    style = MaterialTheme.typography.labelLarge,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = InkPrimary,
+                                    style = t.buttonSm,
+                                    color = c.inkPrimary,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
                                 Text(
                                     text = "SIM ${sim.slotIndex} • Cellular",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = InkSecondary
+                                    style = t.monoCaption,
+                                    color = c.inkSecondary
                                 )
                             }
                             Icon(
-                                imageVector = Icons.Rounded.Call,
+                                imageVector = PhosphorIcons.Phone,
                                 contentDescription = "Call with ${sim.displayName}",
-                                tint = BrandMint,
-                                modifier = Modifier.size(22.dp)
+                                tint = c.mint,
+                                modifier = Modifier.size(20.dp)
                             )
                         }
                     }
@@ -1396,55 +1533,54 @@ fun AccountPickerBottomSheet(
                 val last3 = acc.username.takeLast(3)
                 val runtimeState = stateById[acc.id]?.state ?: SipConnectionState.OFFLINE
                 val dotColor = when (runtimeState) {
-                    SipConnectionState.REGISTERED -> StatusGreen
-                    SipConnectionState.CONNECTING -> StatusAmber
-                    else -> StatusRed
+                    SipConnectionState.REGISTERED -> c.mint
+                    SipConnectionState.CONNECTING -> c.warning
+                    else -> c.destructive
                 }
 
                 Surface(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(18.dp))
+                        .clip(RoundedCornerShape(AppRadius.xl))
+                        .pressScale()
                         .clickable { onSelectAccount(idx) }
                         .testTag("account_picker_option_${idx + 1}"),
-                    shape = RoundedCornerShape(18.dp),
-                    color = SurfaceMuted,
-                    border = BorderStroke(1.dp, SurfaceDivider)
+                    shape = RoundedCornerShape(AppRadius.xl),
+                    color = c.surfaceMuted,
+                    border = BorderStroke(1.dp, c.outline)
                 ) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 14.dp, vertical = 14.dp),
+                            .padding(horizontal = AppSpacing.s200, vertical = AppSpacing.s200),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Box(
                             modifier = Modifier
                                 .size(36.dp)
                                 .clip(CircleShape)
-                                .background(BrandMint),
+                                .background(c.mint),
                             contentAlignment = Alignment.Center
                         ) {
                             Text(
                                 text = "${idx + 1}",
-                                color = Color.White,
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 14.sp
+                                style = t.monoBodySm,
+                                color = c.onAccent
                             )
                         }
-                        Spacer(modifier = Modifier.width(12.dp))
+                        Spacer(modifier = Modifier.width(AppSpacing.s100))
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
                                 text = "CALL WITH \"${acc.displayName.uppercase()}\" ($last3)",
-                                style = MaterialTheme.typography.labelLarge,
-                                fontWeight = FontWeight.SemiBold,
-                                color = InkPrimary,
+                                style = t.buttonSm,
+                                color = c.inkPrimary,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
-                            Spacer(modifier = Modifier.height(2.dp))
+                            Spacer(modifier = Modifier.height(AppSpacing.s25))
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                horizontalArrangement = Arrangement.spacedBy(AppSpacing.s75)
                             ) {
                                 Box(
                                     modifier = Modifier
@@ -1454,47 +1590,47 @@ fun AccountPickerBottomSheet(
                                 )
                                 Text(
                                     text = "${acc.username} • ${acc.serverDomain}",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = InkSecondary
+                                    style = t.monoCaption,
+                                    color = c.inkSecondary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
                                 )
                             }
                         }
                         Icon(
-                            imageVector = Icons.Rounded.Call,
+                            imageVector = PhosphorIcons.Phone,
                             contentDescription = "Call with ${acc.displayName}",
-                            tint = BrandMint,
-                            modifier = Modifier.size(22.dp)
+                            tint = c.mint,
+                            modifier = Modifier.size(20.dp)
                         )
                     }
                 }
             }
 
             HorizontalDivider(
-                color = SurfaceDivider,
-                modifier = Modifier.padding(top = 4.dp)
+                color = c.outline,
+                modifier = Modifier.padding(top = AppSpacing.s50)
             )
 
             TextButton(
                 onClick = onDismiss,
+                contentPadding = PaddingValues(horizontal = AppSpacing.s100, vertical = AppSpacing.s75),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(48.dp)
+                    .heightIn(min = 48.dp)
+                    .pressScale()
                     .testTag("account_picker_cancel")
             ) {
                 Text(
                     text = "CANCEL",
-                    style = MaterialTheme.typography.labelLarge,
-                    color = InkSecondary
+                    style = t.buttonSm,
+                    color = c.inkSecondary
                 )
             }
         }
     }
 }
 
-/**
- * Centered Material 3 Dial Popup triggered when tapping the single 3-account SIP block on the dialpad.
- * Lists all configured SIP accounts with live registration indicators and a clear Cancel button.
- */
 @Composable
 fun SipAccountDialDialog(
     target: AccountPickerTarget,
@@ -1503,20 +1639,21 @@ fun SipAccountDialDialog(
     onSelectAccount: (Int) -> Unit,
     onDismiss: () -> Unit
 ) {
+    val c = LocalAppColors.current
+    val t = LocalAppTextStyles.current
     val stateById = remember(accountStates) { accountStates.associateBy { it.id } }
     val calleeHeadline = target.displayName?.takeIf { it.isNotBlank() } ?: target.number
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        containerColor = SurfaceWhite,
-        shape = RoundedCornerShape(28.dp),
+        containerColor = c.surface,
+        shape = RoundedCornerShape(AppRadius.xxl),
         title = {
-            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(AppSpacing.s25)) {
                 Text(
                     text = stringResource(R.string.dial_popup_title),
-                    style = MaterialTheme.typography.titleLarge,
-                    fontWeight = FontWeight.SemiBold,
-                    color = InkPrimary
+                    style = t.heading6,
+                    color = c.inkPrimary
                 )
                 Text(
                     text = if (!target.displayName.isNullOrBlank()) {
@@ -1524,8 +1661,8 @@ fun SipAccountDialDialog(
                     } else {
                         "Dialing ${target.number}"
                     },
-                    style = MaterialTheme.typography.bodySmall,
-                    color = InkSecondary,
+                    style = t.monoCaption,
+                    color = c.inkSecondary,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
@@ -1534,60 +1671,59 @@ fun SipAccountDialDialog(
         text = {
             Column(
                 modifier = Modifier.fillMaxWidth(),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
+                verticalArrangement = Arrangement.spacedBy(AppSpacing.s100)
             ) {
                 accounts.forEachIndexed { idx, acc ->
                     val runtimeState = stateById[acc.id]?.state ?: SipConnectionState.OFFLINE
                     val (dotColor, statusText) = when (runtimeState) {
-                        SipConnectionState.REGISTERED -> StatusGreen to "Online"
-                        SipConnectionState.CONNECTING -> StatusAmber to "Connecting"
-                        else -> StatusRed to "Offline"
+                        SipConnectionState.REGISTERED -> c.mint to "Online"
+                        SipConnectionState.CONNECTING -> c.warning to "Connecting"
+                        else -> c.destructive to "Offline"
                     }
 
                     Surface(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(18.dp))
+                            .clip(RoundedCornerShape(AppRadius.xl))
+                            .pressScale()
                             .clickable { onSelectAccount(idx) }
                             .testTag("sip_dial_dialog_account_${idx + 1}"),
-                        shape = RoundedCornerShape(18.dp),
-                        color = SurfaceMuted,
-                        border = BorderStroke(1.dp, SurfaceDivider)
+                        shape = RoundedCornerShape(AppRadius.xl),
+                        color = c.surfaceMuted,
+                        border = BorderStroke(1.dp, c.outline)
                     ) {
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 12.dp, vertical = 12.dp),
+                                .padding(horizontal = AppSpacing.s100, vertical = AppSpacing.s100),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Box(
                                 modifier = Modifier
                                     .size(34.dp)
                                     .clip(CircleShape)
-                                    .background(BrandMint),
+                                    .background(c.mint),
                                 contentAlignment = Alignment.Center
                             ) {
                                 Text(
                                     text = "${idx + 1}",
-                                    color = Color.White,
-                                    fontWeight = FontWeight.Bold,
-                                    fontSize = 14.sp
+                                    style = t.monoBodySm,
+                                    color = c.onAccent
                                 )
                             }
-                            Spacer(modifier = Modifier.width(12.dp))
+                            Spacer(modifier = Modifier.width(AppSpacing.s100))
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
                                     text = acc.displayName,
-                                    style = MaterialTheme.typography.titleSmall,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = InkPrimary,
+                                    style = t.body4,
+                                    color = c.inkPrimary,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
-                                Spacer(modifier = Modifier.height(2.dp))
+                                Spacer(modifier = Modifier.height(AppSpacing.s25))
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                    horizontalArrangement = Arrangement.spacedBy(AppSpacing.s50)
                                 ) {
                                     Box(
                                         modifier = Modifier
@@ -1597,25 +1733,25 @@ fun SipAccountDialDialog(
                                     )
                                     Text(
                                         text = "${acc.username} • $statusText",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = InkSecondary,
+                                        style = t.monoCaption,
+                                        color = c.inkSecondary,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis
                                     )
                                 }
                             }
-                            Spacer(modifier = Modifier.width(8.dp))
+                            Spacer(modifier = Modifier.width(AppSpacing.s75))
                             Box(
                                 modifier = Modifier
                                     .size(36.dp)
                                     .clip(CircleShape)
-                                    .background(BrandMintSoft),
+                                    .background(c.mintSoft),
                                 contentAlignment = Alignment.Center
                             ) {
                                 Icon(
-                                    imageVector = Icons.Rounded.Call,
+                                    imageVector = PhosphorIcons.Phone,
                                     contentDescription = "Call with ${acc.displayName}",
-                                    tint = BrandMintOnSoft,
+                                    tint = c.mintOnSoft,
                                     modifier = Modifier.size(18.dp)
                                 )
                             }
@@ -1628,16 +1764,17 @@ fun SipAccountDialDialog(
         dismissButton = {
             TextButton(
                 onClick = onDismiss,
+                contentPadding = PaddingValues(horizontal = AppSpacing.s100, vertical = AppSpacing.s75),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(48.dp)
+                    .heightIn(min = 48.dp)
+                    .pressScale()
                     .testTag("sip_dial_dialog_cancel")
             ) {
                 Text(
                     text = stringResource(R.string.action_cancel),
-                    style = MaterialTheme.typography.labelLarge,
-                    fontWeight = FontWeight.SemiBold,
-                    color = InkSecondary
+                    style = t.buttonSm,
+                    color = c.inkSecondary
                 )
             }
         }
@@ -1649,56 +1786,69 @@ fun OverlayPermissionDialog(
     onEnableOverlay: () -> Unit,
     onDismiss: () -> Unit
 ) {
+    val c = LocalAppColors.current
+    val t = LocalAppTextStyles.current
     AlertDialog(
         onDismissRequest = onDismiss,
-        containerColor = SurfaceWhite,
-        shape = RoundedCornerShape(26.dp),
+        containerColor = c.surface,
+        shape = RoundedCornerShape(AppRadius.xxl),
         icon = {
             Box(
                 modifier = Modifier
                     .size(52.dp)
                     .clip(CircleShape)
-                    .background(BrandMintSoft),
+                    .background(c.mintSoft),
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
-                    imageVector = Icons.Rounded.Layers,
+                    imageVector = PhosphorIcons.Stack,
                     contentDescription = null,
-                    tint = BrandMintOnSoft,
-                    modifier = Modifier.size(26.dp)
+                    tint = c.mintOnSoft,
+                    modifier = Modifier.size(24.dp)
                 )
             }
         },
         title = {
             Text(
-                text = "Enable Floating Call Overlay",
-                style = MaterialTheme.typography.titleLarge,
-                color = InkPrimary
+                text = "Enable floating call overlay",
+                style = t.heading6,
+                color = c.inkPrimary
             )
         },
         text = {
             Text(
-                text = "Allow CLros Sip to display a fixed black call popup at the top when calls arrive or are minimized (swipe up to hide into the notification shade with no duplicate banner). If you keep it off, Android's standard call notification banner will be used instead.",
-                style = MaterialTheme.typography.bodyMedium,
-                color = InkSecondary
+                text = "Allow CLros Sip to display a fixed dark call popup at the top when calls arrive or are minimized. Swipe up to hide it into the notification shade with no duplicate banner. If you keep it off, Android uses the standard call notification banner instead.",
+                style = t.body6,
+                color = c.inkSecondary
             )
         },
         confirmButton = {
             Button(
                 onClick = onEnableOverlay,
+                contentPadding = PaddingValues(horizontal = AppSpacing.s100, vertical = AppSpacing.s75),
                 shape = CircleShape,
-                colors = ButtonDefaults.buttonColors(containerColor = BrandMint),
-                modifier = Modifier.testTag("overlay_dialog_enable_button")
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = c.mint,
+                    contentColor = c.onAccent
+                ),
+                modifier = Modifier
+                    .heightIn(min = 48.dp)
+                    .pressScale()
+                    .testTag("overlay_dialog_enable_button")
             ) {
-                Text("Allow in Settings")
+                Text("Allow in Settings", style = t.buttonSm)
             }
         },
         dismissButton = {
             TextButton(
                 onClick = onDismiss,
-                modifier = Modifier.testTag("overlay_dialog_later_button")
+                contentPadding = PaddingValues(horizontal = AppSpacing.s100, vertical = AppSpacing.s75),
+                modifier = Modifier
+                    .heightIn(min = 48.dp)
+                    .pressScale()
+                    .testTag("overlay_dialog_later_button")
             ) {
-                Text("Keep Off", color = InkSecondary)
+                Text("Keep off", style = t.buttonSm, color = c.inkSecondary)
             }
         }
     )

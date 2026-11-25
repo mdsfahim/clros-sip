@@ -70,11 +70,12 @@ class SipManager private constructor(context: Context) {
     private val linphoneAccountsById = LinkedHashMap<String, Account>()
     private var isManuallyOffline: Boolean = false
 
-    // Active call recording tracking
+    // Active call recording & ring duration tracking
     private var autoRecordEnabled: Boolean = SecureSessionStore(appContext).isAutoRecordEnabled()
     private var preparedRecordingFile: File? = null
     private var recordingCapturedAudio: Boolean = false
     private var recordingFinalizedForCall: Boolean = false
+    private var incomingRingStartMillis: Long = 0L
 
     private val _connectionState = MutableStateFlow(SipConnectionState.OFFLINE)
     val connectionState: StateFlow<SipConnectionState> = _connectionState.asStateFlow()
@@ -174,6 +175,9 @@ class SipManager private constructor(context: Context) {
                 Call.State.IncomingReceived, Call.State.IncomingEarlyMedia -> {
                     activeCall = call
                     callWasConnected = false
+                    if (incomingRingStartMillis == 0L) {
+                        incomingRingStartMillis = System.currentTimeMillis()
+                    }
                     recordingCapturedAudio = false
                     recordingFinalizedForCall = false
                     preparedRecordingFile = null
@@ -270,6 +274,7 @@ class SipManager private constructor(context: Context) {
                 Call.State.Connected, Call.State.StreamsRunning -> {
                     activeCall = call
                     callWasConnected = true
+                    incomingRingStartMillis = 0L
                     stopRingbackTone()
                     val current = _callState.value
                     audioRouter.activateCallAudio(
@@ -327,13 +332,18 @@ class SipManager private constructor(context: Context) {
                     }
 
                     if (isRealActive && state != Call.State.Released) {
+                        val ringSecs = if (!callWasConnected && snapshot.isIncoming && incomingRingStartMillis > 0L) {
+                            ((System.currentTimeMillis() - incomingRingStartMillis) / 1000L).toInt().coerceAtLeast(1)
+                        } else {
+                            0
+                        }
                         val reason = when {
                             state == Call.State.Error -> message.ifBlank { "Call failed" }
                             !callWasConnected && snapshot.isIncoming -> "Missed"
                             !callWasConnected -> "Not connected"
                             else -> "Completed"
                         }
-                        emitCompletedCall(snapshot, callWasConnected, reason)
+                        emitCompletedCall(snapshot, callWasConnected, ringSecs, reason)
                         if (state == Call.State.Error && message.isNotBlank()) {
                             _feedbackMessages.tryEmit("Call error: $message")
                         }
@@ -343,6 +353,7 @@ class SipManager private constructor(context: Context) {
                         audioRouter.releaseCallAudio()
                         activeCall = null
                         callWasConnected = false
+                        incomingRingStartMillis = 0L
                         preparedRecordingFile = null
                         recordingCapturedAudio = false
                         recordingFinalizedForCall = false
@@ -1281,6 +1292,7 @@ class SipManager private constructor(context: Context) {
     private fun emitCompletedCall(
         snapshot: CallUiState,
         wasConnected: Boolean,
+        ringDurationSeconds: Int,
         endReason: String
     ) {
         if (snapshot.remoteNumber.isBlank()) return
@@ -1293,6 +1305,7 @@ class SipManager private constructor(context: Context) {
                 isIncoming = snapshot.isIncoming,
                 wasConnected = wasConnected,
                 durationSeconds = snapshot.durationSeconds,
+                ringDurationSeconds = ringDurationSeconds,
                 endReason = endReason
             )
         )

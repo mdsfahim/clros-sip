@@ -14,10 +14,12 @@ import android.telecom.PhoneAccountHandle
 import android.telecom.TelecomManager
 import android.telephony.SubscriptionManager
 import androidx.core.content.ContextCompat
+import com.example.data.BangladeshNumberUtils
 import com.example.data.SecureSessionStore
 import com.example.data.local.CallDirection
 import com.example.data.local.CallLogEntity
 import com.example.sip.AppCallingMode
+import kotlin.math.abs
 
 data class TelecomSimInfo(
     val slotIndex: Int,
@@ -219,6 +221,7 @@ object TelecomHelper {
         if (!hasPermission) return emptyList()
 
         val result = mutableListOf<CallLogEntity>()
+        val trackedMissedRings = SecureSessionStore(context.applicationContext).getSimMissedRingEntries()
         val projection = arrayOf(
             CallLog.Calls._ID,
             CallLog.Calls.NUMBER,
@@ -262,12 +265,21 @@ object TelecomHelper {
                         else -> CallDirection.OUTGOING
                     }
 
-                    val formattedDur = "%02d:%02d".format(durationSec / 60, durationSec % 60)
-                    val statusLabel = when (direction) {
-                        CallDirection.MISSED -> "Missed (SIM)"
-                        CallDirection.INCOMING -> "Incoming • SIM ($formattedDur)"
-                        CallDirection.OUTGOING -> if (durationSec > 0) "Outgoing • SIM ($formattedDur)" else "Outgoing • SIM"
+                    val matchedRingSec = if (direction == CallDirection.MISSED && trackedMissedRings.isNotEmpty()) {
+                        val canonical = BangladeshNumberUtils.canonicalKey(number)
+                        trackedMissedRings.firstOrNull { entry ->
+                            entry.canonicalKey == canonical && abs(entry.timestampMillis - dateMs) <= 30_000L
+                        }?.ringSeconds ?: 0
+                    } else {
+                        0
                     }
+
+                    val statusLabel = BangladeshNumberUtils.formatCallStatusLabel(
+                        direction = direction,
+                        durationSeconds = durationSec,
+                        ringDurationSeconds = matchedRingSec,
+                        wasConnected = durationSec > 0
+                    )
 
                     val slot = if (phoneAccId.endsWith("2") || phoneAccId.contains("sim2", ignoreCase = true)) 2 else 1
 

@@ -2,14 +2,11 @@ package com.example.ui.components
 
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.spring
-import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -34,17 +31,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.Backspace
-import androidx.compose.material.icons.rounded.Add
-import androidx.compose.material.icons.rounded.Call
-import androidx.compose.material.icons.rounded.Dialpad
-import androidx.compose.material.icons.rounded.KeyboardArrowUp
-import androidx.compose.material.icons.rounded.PersonAdd
-import androidx.compose.material.icons.rounded.Voicemail
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -58,35 +46,31 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
-import androidx.compose.ui.draw.shadow
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
-import kotlin.math.roundToInt
 import com.example.R
+import com.example.data.BangladeshNumberUtils
 import com.example.sip.AppCallingMode
 import com.example.sip.SipAccountConfig
 import com.example.telecom.TelecomSimInfo
-import com.example.ui.theme.BrandMint
-import com.example.ui.theme.BrandMintOnSoft
-import com.example.ui.theme.BrandMintSoft
-import com.example.ui.theme.InkPrimary
-import com.example.ui.theme.InkTertiary
+import com.example.ui.theme.AppMotion
+import com.example.ui.theme.AppRadius
+import com.example.ui.theme.AppSpacing
+import com.example.ui.theme.LocalAppColors
 import com.example.ui.theme.LocalAppDisplayMetrics
-import com.example.ui.theme.PlusJakartaSansFamily
-import com.example.ui.theme.SurfaceWhite
+import com.example.ui.theme.LocalAppTextStyles
+import com.example.ui.theme.PhosphorIcons
+import com.example.ui.theme.pressScale
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-
-private val CallPillGreen = Color(0xFF26C26E)
+import kotlin.math.roundToInt
 
 private data class DialKeySpec(
     val primary: Char,
@@ -118,13 +102,8 @@ private val DialpadRows = listOf(
 )
 
 /**
- * Compact ColorOS-style Dialpad matching dialpad_design_for_default-sip_mode.html:
- * - In [AppCallingMode.DEFAULT_DIALER_PLUS_SIP], renders a vertical swipeable green Call Pill:
- *   - Page 0: Native SIM card call button(s) (SIM 1 / SIM 2)
- *   - Page 1 (swipe up): SIP call button(s) — shows "+ Add SIP Account" when no account is logged in,
- *     or 1, 2, or 3-account SIP controls once configured.
- *   - On first entry, plays a gentle peek-up discovery animation demonstrating the swipe-up gesture.
- * - In [AppCallingMode.ONLY_SIP], renders SIP account call button(s) directly.
+ * Adaptive Light/Dark Dialpad Sheet with Geist Mono keypad digits, Phosphor icons,
+ * flat non-pure surfaces, full-perimeter border, and weighted decelerating motion.
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -147,20 +126,24 @@ fun DialpadSheet(
     modifier: Modifier = Modifier
 ) {
     val isDualSimPlusSip = callingMode == AppCallingMode.DEFAULT_DIALER_PLUS_SIP
+    val c = LocalAppColors.current
+    val t = LocalAppTextStyles.current
     val metrics = LocalAppDisplayMetrics.current
 
     Surface(
-        modifier = modifier
-            .fillMaxWidth()
-            .shadow(20.dp, RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)),
-        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
-        color = SurfaceWhite
+        modifier = modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(topStart = AppRadius.xxl, topEnd = AppRadius.xxl),
+        color = c.surface,
+        border = BorderStroke(1.dp, c.outline)
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .navigationBarsPadding()
-                .padding(horizontal = metrics.horizontalGutter, vertical = if (metrics.isShortViewport) 6.dp else 10.dp),
+                .padding(
+                    horizontal = metrics.horizontalGutter,
+                    vertical = if (metrics.isShortViewport) AppSpacing.s75 else AppSpacing.s100
+                ),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             // Drag Handle Pill
@@ -168,28 +151,28 @@ fun DialpadSheet(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clickable(onClick = onCollapseClick)
-                    .padding(vertical = 5.dp),
+                    .padding(vertical = AppSpacing.s50),
                 contentAlignment = Alignment.Center
             ) {
                 Box(
                     modifier = Modifier
-                        .width(30.dp)
-                        .height(3.5.dp)
+                        .width(AppSpacing.s400)
+                        .height(AppSpacing.s50)
                         .clip(CircleShape)
-                        .background(Color(0xFFDADADA))
+                        .background(c.outline)
                 )
             }
 
             // Expandable Dialed Number Preview
             AnimatedVisibility(
                 visible = dialedNumber.isNotEmpty(),
-                enter = expandVertically() + fadeIn(),
-                exit = shrinkVertically() + fadeOut()
+                enter = expandVertically(animationSpec = AppMotion.stateSpec()) + fadeIn(animationSpec = AppMotion.stateSpec()),
+                exit = shrinkVertically(animationSpec = AppMotion.stateSpec()) + fadeOut(animationSpec = AppMotion.stateSpec())
             ) {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(top = 2.dp, bottom = 6.dp),
+                        .padding(top = AppSpacing.s25, bottom = AppSpacing.s75),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
                     Row(
@@ -199,13 +182,15 @@ fun DialpadSheet(
                         IconButton(
                             onClick = { onSaveNumberClick(dialedNumber) },
                             modifier = Modifier
-                                .size(48.dp)
+                                .size(AppSpacing.s600)
+                                .pressScale()
                                 .testTag("dialpad_add_contact_button")
                         ) {
                             Icon(
-                                imageVector = Icons.Rounded.Add,
+                                imageVector = PhosphorIcons.Plus,
                                 contentDescription = stringResource(R.string.add_contact),
-                                tint = BrandMint
+                                tint = c.mint,
+                                modifier = Modifier.size(22.dp)
                             )
                         }
 
@@ -215,25 +200,59 @@ fun DialpadSheet(
                                 .weight(1f)
                                 .testTag("dialpad_number_display"),
                             textAlign = TextAlign.Center,
-                            fontFamily = PlusJakartaSansFamily,
-                            fontSize = if (dialedNumber.length > 13) 21.sp else 27.sp,
-                            fontWeight = FontWeight.Normal,
-                            color = InkPrimary,
+                            style = if (dialedNumber.length > 13) t.monoTitle else t.monoHeading,
+                            color = c.inkPrimary,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
 
-                        Spacer(modifier = Modifier.size(48.dp))
+                        Spacer(modifier = Modifier.size(AppSpacing.s600))
                     }
 
-                    if (!matchedContactLabel.isNullOrBlank()) {
-                        Text(
-                            text = matchedContactLabel,
-                            style = MaterialTheme.typography.labelMedium,
-                            color = BrandMintOnSoft,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
+                    val carrierBadge = remember(dialedNumber) {
+                        BangladeshNumberUtils.detectOperatorBadge(dialedNumber)
+                    }
+                    if (!matchedContactLabel.isNullOrBlank() || carrierBadge != null) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = AppSpacing.s100),
+                            horizontalArrangement = Arrangement.spacedBy(
+                                AppSpacing.s75,
+                                Alignment.CenterHorizontally
+                            ),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            if (carrierBadge != null) {
+                                Surface(
+                                    shape = RoundedCornerShape(AppRadius.sm),
+                                    color = c.surfaceMuted,
+                                    border = BorderStroke(1.dp, c.outline),
+                                    modifier = Modifier.testTag("dialpad_carrier_badge")
+                                ) {
+                                    Text(
+                                        text = carrierBadge,
+                                        style = t.caption5,
+                                        color = c.inkSecondary,
+                                        maxLines = 1,
+                                        softWrap = false,
+                                        modifier = Modifier.padding(
+                                            horizontal = AppSpacing.s75,
+                                            vertical = AppSpacing.s25
+                                        )
+                                    )
+                                }
+                            }
+                            if (!matchedContactLabel.isNullOrBlank()) {
+                                Text(
+                                    text = matchedContactLabel,
+                                    style = t.caption4,
+                                    color = c.mintOnSoft,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
                     }
                 }
             }
@@ -253,8 +272,9 @@ fun DialpadSheet(
                                 modifier = Modifier
                                     .weight(1f)
                                     .heightIn(min = metrics.dialpadKeyMinHeight)
-                                    .padding(horizontal = 4.dp, vertical = 2.dp)
-                                    .clip(RoundedCornerShape(16.dp))
+                                    .padding(horizontal = AppSpacing.s50, vertical = AppSpacing.s25)
+                                    .pressScale()
+                                    .clip(RoundedCornerShape(AppRadius.xl))
                                     .combinedClickable(
                                         onClick = { onDigitPress(key.primary) },
                                         onLongClick = {
@@ -270,26 +290,21 @@ fun DialpadSheet(
                                 ) {
                                     Text(
                                         text = key.primary.toString(),
-                                        fontFamily = PlusJakartaSansFamily,
-                                        fontSize = 30.sp,
-                                        lineHeight = 32.sp,
-                                        fontWeight = FontWeight.Light,
-                                        color = InkPrimary
+                                        style = t.monoDialKey,
+                                        color = c.inkPrimary
                                     )
                                     if (key.primary == '1') {
                                         Icon(
-                                            imageVector = Icons.Rounded.Voicemail,
+                                            imageVector = PhosphorIcons.Voicemail,
                                             contentDescription = "Voicemail",
-                                            tint = InkTertiary,
-                                            modifier = Modifier.size(14.dp)
+                                            tint = c.inkTertiary,
+                                            modifier = Modifier.size(16.dp)
                                         )
                                     } else {
                                         Text(
                                             text = key.subLabel,
-                                            style = MaterialTheme.typography.labelSmall,
-                                            fontSize = 10.sp,
-                                            letterSpacing = 1.sp,
-                                            color = InkTertiary
+                                            style = t.caption5,
+                                            color = c.inkTertiary
                                         )
                                     }
                                 }
@@ -302,28 +317,30 @@ fun DialpadSheet(
             // First-launch SIP Swipe Discovery Pill Hint
             AnimatedVisibility(
                 visible = isDualSimPlusSip && showSipSwipeHint,
-                enter = fadeIn() + expandVertically(),
-                exit = fadeOut() + shrinkVertically()
+                enter = fadeIn(animationSpec = AppMotion.stateSpec()) + expandVertically(animationSpec = AppMotion.stateSpec()),
+                exit = fadeOut(animationSpec = AppMotion.stateSpec()) + shrinkVertically(animationSpec = AppMotion.stateSpec())
             ) {
                 Surface(
                     shape = CircleShape,
-                    color = BrandMintSoft,
+                    color = c.mintSoft,
+                    border = BorderStroke(1.dp, c.mint.copy(alpha = 0.35f)),
                     modifier = Modifier
-                        .padding(top = 8.dp)
+                        .padding(top = AppSpacing.s75)
+                        .pressScale()
                         .clip(CircleShape)
                         .clickable(onClick = onDismissSipSwipeHint)
                         .testTag("dialpad_sip_swipe_hint")
                 ) {
                     Row(
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
+                        modifier = Modifier.padding(horizontal = AppSpacing.s100, vertical = AppSpacing.s50),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        horizontalArrangement = Arrangement.spacedBy(AppSpacing.s50)
                     ) {
                         Icon(
-                            imageVector = Icons.Rounded.KeyboardArrowUp,
+                            imageVector = PhosphorIcons.CaretUp,
                             contentDescription = null,
-                            tint = BrandMintOnSoft,
-                            modifier = Modifier.size(16.dp)
+                            tint = c.mintOnSoft,
+                            modifier = Modifier.size(14.dp)
                         )
                         Text(
                             text = if (accounts.isEmpty()) {
@@ -331,34 +348,35 @@ fun DialpadSheet(
                             } else {
                                 "Swipe up on call button for SIP calling"
                             },
-                            style = MaterialTheme.typography.labelSmall,
-                            fontWeight = FontWeight.SemiBold,
-                            color = BrandMintOnSoft
+                            style = t.caption3,
+                            color = c.mintOnSoft
                         )
                     }
                 }
             }
 
-            Spacer(modifier = Modifier.height(12.dp))
+            Spacer(modifier = Modifier.height(AppSpacing.s100))
 
             // Bottom Action Row: Hide Dialpad | Swipeable Call Pill | Backspace
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(bottom = 6.dp),
+                    .padding(bottom = AppSpacing.s50),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                horizontalArrangement = Arrangement.spacedBy(AppSpacing.s100)
             ) {
                 IconButton(
                     onClick = onCollapseClick,
                     modifier = Modifier
-                        .size(48.dp)
+                        .size(AppSpacing.s600)
+                        .pressScale()
                         .testTag("dialpad_collapse_button")
                 ) {
                     Icon(
-                        imageVector = Icons.Rounded.Dialpad,
+                        imageVector = PhosphorIcons.Keypad,
                         contentDescription = "Hide dialpad",
-                        tint = InkPrimary
+                        tint = c.inkPrimary,
+                        modifier = Modifier.size(22.dp)
                     )
                 }
 
@@ -379,13 +397,13 @@ fun DialpadSheet(
                         modifier = Modifier
                             .weight(1f)
                             .height(metrics.dialpadPillMinHeight)
-                            .shadow(6.dp, RoundedCornerShape(16.dp), ambientColor = CallPillGreen, spotColor = CallPillGreen)
-                            .clip(RoundedCornerShape(16.dp))
-                            .background(CallPillGreen)
+                            .pressScale()
+                            .clip(RoundedCornerShape(AppRadius.xl))
+                            .background(c.mint)
                     ) {
                         SipCallPillPage(
                             accounts = accounts,
-                            endInset = 0.dp,
+                            endInset = AppSpacing.s0,
                             onCallWithAccount = onCallWithAccount,
                             onAddSipAccountClick = onAddSipAccountClick
                         )
@@ -394,7 +412,8 @@ fun DialpadSheet(
 
                 Box(
                     modifier = Modifier
-                        .size(48.dp)
+                        .size(AppSpacing.s600)
+                        .pressScale()
                         .clip(CircleShape)
                         .combinedClickable(
                             onClick = onBackspace,
@@ -404,9 +423,9 @@ fun DialpadSheet(
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
-                        imageVector = Icons.AutoMirrored.Rounded.Backspace,
+                        imageVector = PhosphorIcons.Backspace,
                         contentDescription = "Delete digit",
-                        tint = if (dialedNumber.isNotEmpty()) Color(0xFF888888) else Color(0xFFD6D6D6),
+                        tint = if (dialedNumber.isNotEmpty()) c.inkPrimary else c.inkTertiary,
                         modifier = Modifier.size(22.dp)
                     )
                 }
@@ -415,11 +434,6 @@ fun DialpadSheet(
     }
 }
 
-/**
- * Two-page vertically swipeable Call Pill for Default Dialer + SIP mode:
- * - Page 0 (default): SIM 1 / SIM 2 native cellular call buttons
- * - Page 1 (swiped up): SIP call buttons (or "+ Add SIP Account" when 0 accounts exist)
- */
 @Composable
 private fun SwipeableSimSipCallPill(
     activeSims: List<TelecomSimInfo>,
@@ -432,29 +446,29 @@ private fun SwipeableSimSipCallPill(
     onAddSipAccountClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val c = LocalAppColors.current
+    val context = LocalContext.current
+    val reducedMotion = remember(context) { AppMotion.isReducedMotion(context) }
     val pillHeightPx = with(LocalDensity.current) { pillHeightDp.toPx() }
     val coroutineScope = rememberCoroutineScope()
 
-    var currentPage by remember { mutableIntStateOf(0) } // 0 = SIM, 1 = SIP
+    var currentPage by remember { mutableIntStateOf(0) }
     val trackOffsetPx = remember { Animatable(0f) }
 
-    // First-launch subtle peek animation revealing the swiped-up SIP row
-    LaunchedEffect(showDiscoveryPeek) {
-        if (showDiscoveryPeek && currentPage == 0) {
+    // First-launch weighted decelerating peek animation revealing the swiped-up SIP row
+    LaunchedEffect(showDiscoveryPeek, reducedMotion) {
+        if (showDiscoveryPeek && currentPage == 0 && !reducedMotion) {
             delay(550L)
             repeat(2) {
                 if (currentPage != 0) return@LaunchedEffect
                 trackOffsetPx.animateTo(
                     targetValue = -pillHeightPx * 0.68f,
-                    animationSpec = tween(durationMillis = 480, easing = FastOutSlowInEasing)
+                    animationSpec = AppMotion.layoutSpec()
                 )
                 delay(650L)
                 trackOffsetPx.animateTo(
                     targetValue = 0f,
-                    animationSpec = spring(
-                        dampingRatio = Spring.DampingRatioMediumBouncy,
-                        stiffness = Spring.StiffnessLow
-                    )
+                    animationSpec = AppMotion.layoutSpec()
                 )
                 delay(650L)
             }
@@ -480,22 +494,22 @@ private fun SwipeableSimSipCallPill(
         }
         currentPage = clampedPage
         coroutineScope.launch {
-            trackOffsetPx.animateTo(
-                targetValue = -clampedPage * pillHeightPx,
-                animationSpec = spring(
-                    dampingRatio = Spring.DampingRatioNoBouncy,
-                    stiffness = Spring.StiffnessMedium
+            if (reducedMotion) {
+                trackOffsetPx.snapTo(-clampedPage * pillHeightPx)
+            } else {
+                trackOffsetPx.animateTo(
+                    targetValue = -clampedPage * pillHeightPx,
+                    animationSpec = AppMotion.layoutSpec()
                 )
-            )
+            }
         }
     }
 
     Box(
         modifier = modifier
             .height(pillHeightDp)
-            .shadow(6.dp, RoundedCornerShape(16.dp), ambientColor = CallPillGreen, spotColor = CallPillGreen)
-            .clip(RoundedCornerShape(16.dp))
-            .background(CallPillGreen)
+            .clip(RoundedCornerShape(AppRadius.xl))
+            .background(c.mint)
             .clipToBounds()
             .draggable(
                 state = dragState,
@@ -514,7 +528,6 @@ private fun SwipeableSimSipCallPill(
             )
             .testTag("swipeable_call_pill")
     ) {
-        // Page 0: Native SIM Call Buttons (full 52dp height with real layout IntOffset for accurate touch hit-testing)
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -526,7 +539,6 @@ private fun SwipeableSimSipCallPill(
             )
         }
 
-        // Page 1: Swiped-Up SIP Call Buttons / Add Account (full 52dp height positioned cleanly below Page 0)
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -534,7 +546,7 @@ private fun SwipeableSimSipCallPill(
         ) {
             SipCallPillPage(
                 accounts = accounts,
-                endInset = 18.dp,
+                endInset = 20.dp,
                 onCallWithAccount = onCallWithAccount,
                 onAddSipAccountClick = {
                     if (showDiscoveryPeek) onDismissHint()
@@ -543,31 +555,31 @@ private fun SwipeableSimSipCallPill(
             )
         }
 
-        // Tappable Vertical 2-Dot Page Indicator on right edge (SIM = top dot, SIP = bottom dot)
+        // Tappable Vertical 2-Dot Page Indicator on right edge
         Box(
             modifier = Modifier
                 .align(Alignment.CenterEnd)
                 .fillMaxHeight()
-                .width(22.dp)
+                .width(AppSpacing.s300)
                 .clickable { animateToPage(if (currentPage == 0) 1 else 0) }
                 .testTag("swipeable_call_pill_toggle"),
             contentAlignment = Alignment.Center
         ) {
             Column(
-                verticalArrangement = Arrangement.spacedBy(3.dp),
+                verticalArrangement = Arrangement.spacedBy(AppSpacing.s50),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
                 Box(
                     modifier = Modifier
-                        .size(width = 3.dp, height = if (currentPage == 0) 8.dp else 3.dp)
+                        .size(width = 3.dp, height = if (currentPage == 0) AppSpacing.s75 else 3.dp)
                         .clip(CircleShape)
-                        .background(Color.White.copy(alpha = if (currentPage == 0) 0.95f else 0.42f))
+                        .background(c.onAccent.copy(alpha = if (currentPage == 0) 0.95f else 0.42f))
                 )
                 Box(
                     modifier = Modifier
-                        .size(width = 3.dp, height = if (currentPage == 1) 8.dp else 3.dp)
+                        .size(width = 3.dp, height = if (currentPage == 1) AppSpacing.s75 else 3.dp)
                         .clip(CircleShape)
-                        .background(Color.White.copy(alpha = if (currentPage == 1) 0.95f else 0.42f))
+                        .background(c.onAccent.copy(alpha = if (currentPage == 1) 0.95f else 0.42f))
                 )
             }
         }
@@ -579,6 +591,8 @@ private fun SimCallPillPage(
     activeSims: List<TelecomSimInfo>,
     onCallWithSim: (TelecomSimInfo?) -> Unit
 ) {
+    val c = LocalAppColors.current
+    val t = LocalAppTextStyles.current
     val sims = activeSims.ifEmpty {
         listOf(TelecomSimInfo(slotIndex = 1, subscriptionId = -1, displayName = "SIM 1", carrierName = "SIM 1"))
     }
@@ -586,7 +600,7 @@ private fun SimCallPillPage(
     Row(
         modifier = Modifier
             .fillMaxSize()
-            .padding(end = 18.dp),
+            .padding(end = 20.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         sims.take(2).forEachIndexed { idx, sim ->
@@ -594,27 +608,27 @@ private fun SimCallPillPage(
                 Box(
                     modifier = Modifier
                         .width(1.dp)
-                        .height(24.dp)
-                        .background(Color.White.copy(alpha = 0.28f))
+                        .height(AppSpacing.s300)
+                        .background(c.onAccent.copy(alpha = 0.28f))
                 )
             }
             Row(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxHeight()
+                    .pressScale()
                     .clickable { onCallWithSim(sim) }
-                    .padding(horizontal = 8.dp)
+                    .padding(horizontal = AppSpacing.s75)
                     .testTag("dialpad_sim_call_${sim.slotIndex}"),
                 horizontalArrangement = Arrangement.Center,
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 SimSlotPhoneIcon(slotNumber = sim.slotIndex)
-                Spacer(modifier = Modifier.width(8.dp))
+                Spacer(modifier = Modifier.width(AppSpacing.s75))
                 Text(
                     text = sim.displayName,
-                    color = Color.White,
-                    fontSize = 14.5.sp,
-                    fontWeight = FontWeight.Medium,
+                    style = t.buttonSm,
+                    color = c.onAccent,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
@@ -625,24 +639,25 @@ private fun SimCallPillPage(
 
 @Composable
 private fun SimSlotPhoneIcon(slotNumber: Int) {
+    val c = LocalAppColors.current
+    val t = LocalAppTextStyles.current
     Box(
-        modifier = Modifier.size(21.dp),
+        modifier = Modifier.size(22.dp),
         contentAlignment = Alignment.Center
     ) {
         Icon(
-            imageVector = Icons.Rounded.Call,
+            imageVector = PhosphorIcons.PhoneFilled,
             contentDescription = null,
-            tint = Color.White,
+            tint = c.onAccent,
             modifier = Modifier.size(18.dp)
         )
         Text(
             text = "$slotNumber",
-            color = Color.White,
-            fontSize = 9.5.sp,
-            fontWeight = FontWeight.Bold,
+            style = t.monoCaption,
+            color = c.onAccent,
             modifier = Modifier
                 .align(Alignment.TopEnd)
-                .offset(x = 2.dp, y = (-2).dp)
+                .offset(x = 3.dp, y = (-3).dp)
         )
     }
 }
@@ -654,30 +669,33 @@ private fun SipCallPillPage(
     onCallWithAccount: (Int) -> Unit,
     onAddSipAccountClick: () -> Unit
 ) {
+    val c = LocalAppColors.current
+    val t = LocalAppTextStyles.current
+
     when {
         accounts.isEmpty() -> {
             Row(
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(end = endInset)
+                    .pressScale()
                     .clickable(onClick = onAddSipAccountClick)
-                    .padding(horizontal = 12.dp)
+                    .padding(horizontal = AppSpacing.s100)
                     .testTag("dialpad_add_sip_account_button"),
                 horizontalArrangement = Arrangement.Center,
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Icon(
-                    imageVector = Icons.Rounded.PersonAdd,
+                    imageVector = PhosphorIcons.UserPlus,
                     contentDescription = stringResource(R.string.dialpad_add_account),
-                    tint = Color.White,
-                    modifier = Modifier.size(19.dp)
+                    tint = c.onAccent,
+                    modifier = Modifier.size(18.dp)
                 )
-                Spacer(modifier = Modifier.width(8.dp))
+                Spacer(modifier = Modifier.width(AppSpacing.s75))
                 Text(
                     text = stringResource(R.string.dialpad_add_account),
-                    color = Color.White,
-                    fontSize = 15.sp,
-                    fontWeight = FontWeight.SemiBold,
+                    style = t.buttonSm,
+                    color = c.onAccent,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
@@ -690,24 +708,24 @@ private fun SipCallPillPage(
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(end = endInset)
+                    .pressScale()
                     .clickable { onCallWithAccount(0) }
-                    .padding(horizontal = 12.dp)
+                    .padding(horizontal = AppSpacing.s100)
                     .testTag("dialpad_call_button"),
                 horizontalArrangement = Arrangement.Center,
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Icon(
-                    imageVector = Icons.Rounded.Call,
+                    imageVector = PhosphorIcons.PhoneFilled,
                     contentDescription = "Call with ${acc.displayName}",
-                    tint = Color.White,
-                    modifier = Modifier.size(19.dp)
+                    tint = c.onAccent,
+                    modifier = Modifier.size(18.dp)
                 )
-                Spacer(modifier = Modifier.width(8.dp))
+                Spacer(modifier = Modifier.width(AppSpacing.s75))
                 Text(
                     text = acc.displayName,
-                    color = Color.White,
-                    fontSize = 15.sp,
-                    fontWeight = FontWeight.SemiBold,
+                    style = t.buttonSm,
+                    color = c.onAccent,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
@@ -726,32 +744,32 @@ private fun SipCallPillPage(
                         Box(
                             modifier = Modifier
                                 .width(1.dp)
-                                .height(26.dp)
-                                .background(Color.White.copy(alpha = 0.34f))
+                                .height(AppSpacing.s300)
+                                .background(c.onAccent.copy(alpha = 0.34f))
                         )
                     }
                     Row(
                         modifier = Modifier
                             .weight(1f)
                             .fillMaxHeight()
+                            .pressScale()
                             .clickable { onCallWithAccount(idx) }
-                            .padding(horizontal = 8.dp)
+                            .padding(horizontal = AppSpacing.s75)
                             .testTag("dialpad_call_account_${idx + 1}"),
                         horizontalArrangement = Arrangement.Center,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Icon(
-                            imageVector = Icons.Rounded.Call,
+                            imageVector = PhosphorIcons.PhoneFilled,
                             contentDescription = "Call with ${acc.displayName}",
-                            tint = Color.White,
+                            tint = c.onAccent,
                             modifier = Modifier.size(16.dp)
                         )
-                        Spacer(modifier = Modifier.width(6.dp))
+                        Spacer(modifier = Modifier.width(AppSpacing.s50))
                         Text(
                             text = acc.displayName,
-                            color = Color.White,
-                            fontSize = 13.5.sp,
-                            fontWeight = FontWeight.SemiBold,
+                            style = t.buttonSm,
+                            color = c.onAccent,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
@@ -765,38 +783,37 @@ private fun SipCallPillPage(
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(end = endInset)
+                    .pressScale()
                     .clickable { onCallWithAccount(-1) }
-                    .padding(horizontal = 12.dp)
+                    .padding(horizontal = AppSpacing.s100)
                     .testTag("dialpad_call_picker_button"),
                 horizontalArrangement = Arrangement.Center,
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Icon(
-                    imageVector = Icons.Rounded.Call,
+                    imageVector = PhosphorIcons.PhoneFilled,
                     contentDescription = stringResource(R.string.dial_popup_title),
-                    tint = Color.White,
-                    modifier = Modifier.size(19.dp)
+                    tint = c.onAccent,
+                    modifier = Modifier.size(18.dp)
                 )
-                Spacer(modifier = Modifier.width(8.dp))
+                Spacer(modifier = Modifier.width(AppSpacing.s75))
                 Text(
                     text = stringResource(R.string.dialpad_sip_call_multi),
-                    color = Color.White,
-                    fontSize = 15.sp,
-                    fontWeight = FontWeight.SemiBold,
+                    style = t.buttonSm,
+                    color = c.onAccent,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
-                Spacer(modifier = Modifier.width(8.dp))
+                Spacer(modifier = Modifier.width(AppSpacing.s75))
                 Surface(
                     shape = CircleShape,
-                    color = Color.White.copy(alpha = 0.24f)
+                    color = c.onAccent.copy(alpha = 0.22f)
                 ) {
                     Text(
                         text = "${accounts.size}",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = Color.White,
-                        fontWeight = FontWeight.Bold,
-                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                        style = t.monoCaption,
+                        color = c.onAccent,
+                        modifier = Modifier.padding(horizontal = AppSpacing.s75, vertical = AppSpacing.s25)
                     )
                 }
             }

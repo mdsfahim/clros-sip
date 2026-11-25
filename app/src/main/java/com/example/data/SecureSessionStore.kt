@@ -11,6 +11,7 @@ import com.example.sip.SIP_DEFAULT_DOMAIN
 import com.example.sip.SipAccountConfig
 import com.example.sip.resolveAccountDisplayName
 import com.example.telecom.SimRecordAudioSource
+import com.example.ui.theme.AppThemeMode
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -194,6 +195,57 @@ class SecureSessionStore(context: Context) {
         }
     }
 
+    fun getAppThemeMode(): AppThemeMode {
+        val raw = prefs.getString(KEY_APP_THEME_MODE, null) ?: return AppThemeMode.SYSTEM
+        return runCatching { AppThemeMode.valueOf(raw) }.getOrDefault(AppThemeMode.SYSTEM)
+    }
+
+    fun setAppThemeMode(mode: AppThemeMode) {
+        prefs.edit().putString(KEY_APP_THEME_MODE, mode.name).apply()
+    }
+
+    /**
+     * Records observed ring duration (in seconds) when an incoming SIM call ends unanswered while
+     * CLros Sip is active, so system SIM call logs can display `Missed (rang for X s)`.
+     */
+    fun recordSimMissedRingDuration(number: String, callStartOrEndMillis: Long, ringSeconds: Int) {
+        val key = BangladeshNumberUtils.canonicalKey(number)
+        if (key.isEmpty() || ringSeconds <= 0) return
+        val existing = readSimMissedRingEntries().toMutableList()
+        existing.add(0, SimMissedRingEntry(key, callStartOrEndMillis, ringSeconds))
+        val trimmed = existing.take(40)
+        val arr = JSONArray()
+        trimmed.forEach { entry ->
+            arr.put(
+                JSONObject()
+                    .put("k", entry.canonicalKey)
+                    .put("t", entry.timestampMillis)
+                    .put("r", entry.ringSeconds)
+            )
+        }
+        prefs.edit().putString(KEY_SIM_MISSED_RING_CACHE, arr.toString()).apply()
+    }
+
+    fun getSimMissedRingEntries(): List<SimMissedRingEntry> = readSimMissedRingEntries()
+
+    private fun readSimMissedRingEntries(): List<SimMissedRingEntry> {
+        val raw = prefs.getString(KEY_SIM_MISSED_RING_CACHE, null) ?: return emptyList()
+        return runCatching {
+            val arr = JSONArray(raw)
+            buildList {
+                for (i in 0 until arr.length()) {
+                    val obj = arr.optJSONObject(i) ?: continue
+                    val k = obj.optString("k", "")
+                    val t = obj.optLong("t", 0L)
+                    val r = obj.optInt("r", 0)
+                    if (k.isNotEmpty() && t > 0L && r > 0) {
+                        add(SimMissedRingEntry(k, t, r))
+                    }
+                }
+            }
+        }.getOrDefault(emptyList())
+    }
+
     private fun parseAccountsJson(raw: String): List<SipAccountConfig> {
         return runCatching {
             val arr = JSONArray(raw)
@@ -236,9 +288,17 @@ class SecureSessionStore(context: Context) {
         private const val KEY_SIM_SPEAKER_ASSIST = "pref_sim_speaker_assist"
         private const val KEY_SIM_RECORD_SOURCE = "pref_sim_record_audio_source"
         private const val KEY_OEM_REC_FOLDER_URI = "pref_oem_recordings_folder_uri"
+        private const val KEY_APP_THEME_MODE = "pref_app_theme_mode_v1"
+        private const val KEY_SIM_MISSED_RING_CACHE = "pref_sim_missed_ring_cache_v1"
 
         private const val LEGACY_KEY_USERNAME = "sip_username"
         private const val LEGACY_KEY_PASSWORD = "sip_password"
         private const val LEGACY_KEY_TRANSPORT = "sip_transport"
     }
 }
+
+data class SimMissedRingEntry(
+    val canonicalKey: String,
+    val timestampMillis: Long,
+    val ringSeconds: Int
+)

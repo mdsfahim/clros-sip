@@ -19,10 +19,6 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInHorizontally
-import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.navigationBarsPadding
@@ -32,6 +28,7 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -71,7 +68,10 @@ import com.example.ui.screens.LoginScreen
 import com.example.ui.screens.OverlayPermissionDialog
 import com.example.ui.screens.SettingsScreen
 import com.example.ui.screens.SipAccountDialDialog
+import com.example.ui.theme.AppMotion
 import com.example.ui.theme.CLrosSipTheme
+import com.example.ui.theme.ThemePreferenceController
+import com.example.ui.theme.resolveDarkTheme
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -86,21 +86,28 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         installSplashScreen()
         super.onCreate(savedInstanceState)
-        enableEdgeToEdge(
-            statusBarStyle = SystemBarStyle.light(
-                android.graphics.Color.TRANSPARENT,
-                android.graphics.Color.TRANSPARENT
-            ),
-            navigationBarStyle = SystemBarStyle.light(
-                android.graphics.Color.TRANSPARENT,
-                android.graphics.Color.TRANSPARENT
-            )
-        )
+        enableEdgeToEdge()
 
         handleLaunchIntent(intent)
 
         setContent {
-            CLrosSipTheme {
+            val themeMode by ThemePreferenceController.themeMode.collectAsStateWithLifecycle()
+            val isDark = resolveDarkTheme(themeMode)
+            SideEffect {
+                val barStyle = if (isDark) {
+                    SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
+                } else {
+                    SystemBarStyle.light(
+                        android.graphics.Color.TRANSPARENT,
+                        android.graphics.Color.TRANSPARENT
+                    )
+                }
+                enableEdgeToEdge(
+                    statusBarStyle = barStyle,
+                    navigationBarStyle = barStyle
+                )
+            }
+            CLrosSipTheme(darkTheme = isDark) {
                 val pendingDial by incomingDialNumber.collectAsStateWithLifecycle()
                 CLrosSipApp(
                     pendingDialIntentNumber = pendingDial,
@@ -165,6 +172,7 @@ private fun CLrosSipApp(
     viewModel: DialerViewModel = viewModel()
 ) {
     val context = LocalContext.current
+    val reducedMotion = remember(context) { AppMotion.isReducedMotion(context) }
     val lifecycleOwner = LocalLifecycleOwner.current
     val coroutineScope = rememberCoroutineScope()
 
@@ -622,8 +630,8 @@ private fun CLrosSipApp(
                 // Call Details Overlay
                 AnimatedVisibility(
                     visible = uiState.callDetailNumber != null,
-                    enter = slideInHorizontally(initialOffsetX = { it }) + fadeIn(),
-                    exit = slideOutHorizontally(targetOffsetX = { it }) + fadeOut()
+                    enter = AppMotion.screenEnter(reducedMotion),
+                    exit = AppMotion.screenExit(reducedMotion)
                 ) {
                     uiState.callDetailNumber?.let { targetNumber ->
                         CallDetailsScreen(
@@ -652,8 +660,8 @@ private fun CLrosSipApp(
                 // Contact Details Overlay
                 AnimatedVisibility(
                     visible = selectedContact != null,
-                    enter = slideInHorizontally(initialOffsetX = { it }) + fadeIn(),
-                    exit = slideOutHorizontally(targetOffsetX = { it }) + fadeOut()
+                    enter = AppMotion.screenEnter(reducedMotion),
+                    exit = AppMotion.screenExit(reducedMotion)
                 ) {
                     selectedContact?.let { contact ->
                         ContactDetailsScreen(
@@ -692,10 +700,11 @@ private fun CLrosSipApp(
                 // Settings Screen (includes Calling Mode switcher)
                 AnimatedVisibility(
                     visible = uiState.showSettingsScreen,
-                    enter = slideInHorizontally(initialOffsetX = { it }) + fadeIn(),
-                    exit = slideOutHorizontally(targetOffsetX = { it }) + fadeOut()
+                    enter = AppMotion.screenEnter(reducedMotion),
+                    exit = AppMotion.screenExit(reducedMotion)
                 ) {
                     SettingsScreen(
+                        themeMode = uiState.themeMode,
                         callingMode = uiState.callingMode,
                         isDefaultDialer = uiState.isDefaultDialer,
                         configuredAccountCount = configuredAccounts.size,
@@ -704,6 +713,7 @@ private fun CLrosSipApp(
                         hasOverlayPermission = uiState.hasOverlayPermission,
                         isFloatingOverlayEnabled = uiState.isFloatingOverlayEnabled,
                         onBack = viewModel::closeSettingsScreen,
+                        onSelectThemeMode = viewModel::setThemeMode,
                         onSelectCallingMode = { newMode ->
                             when (newMode) {
                                 AppCallingMode.DEFAULT_DIALER_PLUS_SIP -> {
@@ -736,8 +746,8 @@ private fun CLrosSipApp(
                 // Calling Accounts Screen (Multi-SIP UDP + Editable SIP Server + Drag-to-Reorder + Edit)
                 AnimatedVisibility(
                     visible = uiState.showCallingAccountsScreen,
-                    enter = slideInHorizontally(initialOffsetX = { it }) + fadeIn(),
-                    exit = slideOutHorizontally(targetOffsetX = { it }) + fadeOut()
+                    enter = AppMotion.screenEnter(reducedMotion),
+                    exit = AppMotion.screenExit(reducedMotion)
                 ) {
                     CallingAccountsScreen(
                         callingMode = uiState.callingMode,
@@ -754,8 +764,8 @@ private fun CLrosSipApp(
                 // Call Recording Screen (Auto-Record + In-App Audio Player)
                 AnimatedVisibility(
                     visible = uiState.showCallRecordingScreen,
-                    enter = slideInHorizontally(initialOffsetX = { it }) + fadeIn(),
-                    exit = slideOutHorizontally(targetOffsetX = { it }) + fadeOut()
+                    enter = AppMotion.screenEnter(reducedMotion),
+                    exit = AppMotion.screenExit(reducedMotion)
                 ) {
                     CallRecordingScreen(
                         autoRecordEnabled = uiState.autoRecordCalls,

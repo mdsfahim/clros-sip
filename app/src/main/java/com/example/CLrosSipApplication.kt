@@ -5,12 +5,14 @@ import android.provider.Settings
 import androidx.lifecycle.DefaultLifecycleObserver
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.ProcessLifecycleOwner
+import com.example.data.BangladeshNumberUtils
 import com.example.data.DialerRepository
 import com.example.data.SecureSessionStore
 import com.example.data.local.CallDirection
 import com.example.sip.CallOverlayController
 import com.example.sip.SipManager
 import com.example.telecom.SimCallBridge
+import com.example.ui.theme.ThemePreferenceController
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -28,6 +30,7 @@ class CLrosSipApplication : Application() {
     override fun onCreate() {
         super.onCreate()
         val sessionStore = SecureSessionStore(applicationContext)
+        ThemePreferenceController.setThemeMode(sessionStore.getAppThemeMode())
         val repository = DialerRepository(applicationContext)
         val sipManager = SipManager.getInstance(applicationContext)
 
@@ -49,13 +52,12 @@ class CLrosSipApplication : Application() {
                     event.isIncoming -> CallDirection.INCOMING
                     else -> CallDirection.OUTGOING
                 }
-                val formattedDur = "%02d:%02d".format(event.durationSeconds / 60, event.durationSeconds % 60)
-                val statusLabel = when {
-                    direction == CallDirection.MISSED -> event.endReason.ifBlank { "Missed" }
-                    direction == CallDirection.INCOMING -> "Incoming ($formattedDur)"
-                    event.wasConnected -> "Outgoing ($formattedDur)"
-                    else -> "Outgoing (${event.endReason})"
-                }
+                val statusLabel = BangladeshNumberUtils.formatCallStatusLabel(
+                    direction = direction,
+                    durationSeconds = event.durationSeconds,
+                    ringDurationSeconds = event.ringDurationSeconds,
+                    wasConnected = event.wasConnected
+                )
                 repository.logCall(
                     number = event.number,
                     displayName = event.displayName,
