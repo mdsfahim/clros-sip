@@ -734,8 +734,8 @@ fun CallingAccountsScreen(
     var passwordVisible by remember { mutableStateOf(false) }
     var formError by remember { mutableStateOf<String?>(null) }
     var editingAccount by remember { mutableStateOf<SipAccountConfig?>(null) }
+    var pendingDeleteAccount by remember { mutableStateOf<SipAccountConfig?>(null) }
 
-    val canRemoveLastAccount = callingMode == AppCallingMode.DEFAULT_DIALER_PLUS_SIP
     val stateById = remember(accountStates) { accountStates.associateBy { it.id } }
     val rowSwapThresholdPx = with(LocalDensity.current) { 78.dp.toPx() }
     var draggingAccountId by remember { mutableStateOf<String?>(null) }
@@ -829,11 +829,13 @@ fun CallingAccountsScreen(
                                 val runtime = stateById[account.id]
                                 val isDragging = draggingAccountId == account.id
                                 val statusState = runtime?.state ?: SipConnectionState.OFFLINE
-                                val (badgeBg, badgeText, badgeLabel) = when (statusState) {
-                                    SipConnectionState.REGISTERED -> Triple(c.mintSoft, c.mintOnSoft, "UDP registered")
-                                    SipConnectionState.CONNECTING -> Triple(c.warningSoft, c.warning, "Connecting…")
-                                    SipConnectionState.ERROR -> Triple(c.destructiveSoft, c.destructive, "Failed")
-                                    SipConnectionState.OFFLINE -> Triple(c.surfaceMuted, c.inkSecondary, "Offline")
+                                val isPaused = runtime?.isPaused == true
+                                val (badgeBg, badgeText, badgeLabel) = when {
+                                    isPaused -> Triple(c.surfaceMuted, c.inkSecondary, "Paused")
+                                    statusState == SipConnectionState.REGISTERED -> Triple(c.mintSoft, c.mintOnSoft, "UDP registered")
+                                    statusState == SipConnectionState.CONNECTING -> Triple(c.warningSoft, c.warning, "Connecting…")
+                                    statusState == SipConnectionState.ERROR -> Triple(c.destructiveSoft, c.destructive, "Failed")
+                                    else -> Triple(c.surfaceMuted, c.inkSecondary, "Offline")
                                 }
 
                                 Surface(
@@ -1005,21 +1007,19 @@ fun CallingAccountsScreen(
                                             }
                                         }
 
-                                        if (accounts.size > 1 || canRemoveLastAccount) {
-                                            IconButton(
-                                                onClick = { onRemoveAccount(account.id) },
-                                                modifier = Modifier
-                                                    .size(40.dp)
-                                                    .pressScale()
-                                                    .testTag("remove_account_${index + 1}")
-                                            ) {
-                                                Icon(
-                                                    imageVector = PhosphorIcons.Trash,
-                                                    contentDescription = "Remove ${account.displayName}",
-                                                    tint = c.destructive,
-                                                    modifier = Modifier.size(19.dp)
-                                                )
-                                            }
+                                        IconButton(
+                                            onClick = { pendingDeleteAccount = account },
+                                            modifier = Modifier
+                                                .size(40.dp)
+                                                .pressScale()
+                                                .testTag("remove_account_${index + 1}")
+                                        ) {
+                                            Icon(
+                                                imageVector = PhosphorIcons.Trash,
+                                                contentDescription = "Remove ${account.displayName}",
+                                                tint = c.destructive,
+                                                modifier = Modifier.size(19.dp)
+                                            )
                                         }
                                     }
                                 }
@@ -1246,6 +1246,73 @@ fun CallingAccountsScreen(
                     editingAccount = null
                 }
                 error
+            }
+        )
+    }
+
+    // Confirm delete SIP account dialog
+    pendingDeleteAccount?.let { accountToDelete ->
+        val slotIndex = accounts.indexOfFirst { it.id == accountToDelete.id }.coerceAtLeast(0)
+        val displayLabel = accountToDelete.callLineLabel(slotIndex)
+        val isLastOnlySipAccount =
+            callingMode == AppCallingMode.ONLY_SIP && accounts.size <= 1
+        AlertDialog(
+            onDismissRequest = { pendingDeleteAccount = null },
+            containerColor = c.surface,
+            titleContentColor = c.inkPrimary,
+            textContentColor = c.inkSecondary,
+            title = {
+                Text(
+                    text = stringResource(R.string.remove_account_dialog_title),
+                    style = t.heading6,
+                    color = c.inkPrimary
+                )
+            },
+            text = {
+                Text(
+                    text = if (isLastOnlySipAccount) {
+                        "Remove $displayLabel (${accountToDelete.username})? Since this is your only SIP account in Only SIP mode, removing it will sign out to the SIP login screen."
+                    } else {
+                        "Remove $displayLabel (${accountToDelete.username}) from your configured SIP accounts? You can add it again later."
+                    },
+                    style = t.body3,
+                    color = c.inkSecondary
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        pendingDeleteAccount = null
+                        onRemoveAccount(accountToDelete.id)
+                    },
+                    shape = CircleShape,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = c.destructive,
+                        contentColor = c.onAccent
+                    ),
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("confirm_remove_account_button")
+                ) {
+                    Text(
+                        text = stringResource(R.string.remove_account_dialog_confirm),
+                        style = t.buttonMd
+                    )
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = { pendingDeleteAccount = null },
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("cancel_remove_account_button")
+                ) {
+                    Text(
+                        text = "Cancel",
+                        style = t.buttonMd,
+                        color = c.inkSecondary
+                    )
+                }
             }
         )
     }

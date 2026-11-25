@@ -68,6 +68,9 @@ class SipManager private constructor(context: Context) {
     // Multi-account UDP state (up to 3 ordered accounts)
     private var configuredAccounts: List<SipAccountConfig> = emptyList()
     private val linphoneAccountsById = LinkedHashMap<String, Account>()
+    private val pausedAccountIds = LinkedHashSet<String>().apply {
+        addAll(SecureSessionStore(appContext).getPausedSipAccountIds())
+    }
     private var isManuallyOffline: Boolean = false
 
     // Active call recording & ring duration tracking
@@ -129,7 +132,10 @@ class SipManager private constructor(context: Context) {
                     val matches = (!accId.isNullOrBlank() && item.id == accId) ||
                         (accUser.isNotBlank() && item.username == accUser)
                     if (matches) {
-                        item.copy(state = mappedState, statusMessage = statusMsg)
+                        val pausedNow = pausedAccountIds.contains(item.id)
+                        val effectiveState = if (pausedNow) SipConnectionState.OFFLINE else mappedState
+                        val effectiveMsg = if (pausedNow) "Paused" else statusMsg
+                        item.copy(state = effectiveState, isPaused = pausedNow, statusMessage = effectiveMsg)
                     } else {
                         item
                     }
@@ -476,12 +482,28 @@ class SipManager private constructor(context: Context) {
 
     /**
      * Synchronizes and simultaneously registers 1..3 ordered CLros Sip accounts over UDP 5060.
+     * Respects individual account pause states stored in [pausedAccountIds].
      */
-    fun syncAccounts(accounts: List<SipAccountConfig>, goOnline: Boolean = !isManuallyOffline) {
+    fun syncAccounts(
+        accounts: List<SipAccountConfig>,
+        goOnline: Boolean = true,
+        pausedIds: Set<String>? = null
+    ) {
         runOnMain {
             val limited = accounts.take(MAX_SIP_ACCOUNTS)
             configuredAccounts = limited
-            isManuallyOffline = !goOnline
+
+            if (pausedIds != null) {
+                pausedAccountIds.clear()
+                pausedAccountIds.addAll(pausedIds)
+            }
+            val validIds = limited.map { it.id }.toSet()
+            pausedAccountIds.retainAll(validIds)
+            if (!goOnline) {
+                pausedAccountIds.addAll(validIds)
+            }
+            SecureSessionStore(appContext).setPausedSipAccountIds(pausedAccountIds)
+            isManuallyOffline = limited.isNotEmpty() && limited.all { pausedAccountIds.contains(it.id) }
 
             if (limited.isEmpty()) {
                 logout()
@@ -502,6 +524,7 @@ class SipManager private constructor(context: Context) {
                 limited.forEachIndexed { idx, acc ->
                     val cleanUser = acc.username.trim()
                     val domain = acc.serverDomain.trim().ifBlank { SIP_DEFAULT_DOMAIN }
+                    val isAccPaused = pausedAccountIds.contains(acc.id)
                     val authInfo = factory.createAuthInfo(
                         cleanUser,
                         null,
@@ -519,7 +542,7 @@ class SipManager private constructor(context: Context) {
                     val serverAddress = factory.createAddress("sip:$domain:$SIP_DEFAULT_PORT")
                     serverAddress?.transport = TransportType.Udp
                     accountParams.serverAddress = serverAddress
-                    accountParams.isRegisterEnabled = goOnline
+                    accountParams.isRegisterEnabled = !isAccPaused
                     accountParams.expires = 600
                     accountParams.avpfMode = AVPFMode.Disabled
                     accountParams.isRtpBundleEnabled = false
@@ -542,8 +565,9 @@ class SipManager private constructor(context: Context) {
                             displayName = acc.displayName,
                             username = cleanUser,
                             serverDomain = domain,
-                            state = if (goOnline) SipConnectionState.CONNECTING else SipConnectionState.OFFLINE,
-                            statusMessage = if (goOnline) "Registering UDP…" else "Offline"
+                            state = if (!isAccPaused) SipConnectionState.CONNECTING else SipConnectionState.OFFLINE,
+                            isPaused = isAccPaused,
+                            statusMessage = if (!isAccPaused) "Registering UDP…" else "Paused"
                         )
                     )
                 }
@@ -576,14 +600,16 @@ class SipManager private constructor(context: Context) {
 
             _accountStates.value = limited.mapIndexed { idx, acc ->
                 val existing = stateById[acc.id]
+                val pausedNow = pausedAccountIds.contains(acc.id)
                 SipAccountRuntimeState(
                     id = acc.id,
                     slotIndex = idx + 1,
                     displayName = acc.displayName,
                     username = acc.username,
                     serverDomain = acc.serverDomain,
-                    state = existing?.state ?: SipConnectionState.OFFLINE,
-                    statusMessage = existing?.statusMessage ?: "Offline"
+                    state = if (pausedNow) SipConnectionState.OFFLINE else (existing?.state ?: SipConnectionState.OFFLINE),
+                    isPaused = pausedNow,
+                    statusMessage = if (pausedNow) "Paused" else (existing?.statusMessage ?: "Offline")
                 )
             }
 
@@ -597,16 +623,77 @@ class SipManager private constructor(context: Context) {
     }
 
     /**
-     * Toggles UDP registration online/offline across all configured accounts (matching "Go offline"
-     * / "Go online" in the Account Status Popup).
+     * Pauses (takes offline) or resumes a single configured SIP account independently.
+     */
+    fun setAccountPaused(accountId: String, paused: Boolean) {
+        runOnMain {
+            if (configuredAccounts.none { it.id == accountId }) return@runOnMain
+            if (paused) {
+                pausedAccountIds.add(accountId)
+            } else {
+                pausedAccountIds.remove(accountId)
+            }
+            SecureSessionStore(appContext).setPausedSipAccountIds(pausedAccountIds)
+            isManuallyOffline = configuredAccounts.isNotEmpty() &&
+                configuredAccounts.all { pausedAccountIds.contains(it.id) }
+
+            val linphoneCore = core
+            val targetAccount = linphoneAccountsById[accountId]
+            if (linphoneCore == null || targetAccount == null) {
+                if (configuredAccounts.isNotEmpty()) {
+                    syncAccounts(configuredAccounts, goOnline = true, pausedIds = pausedAccountIds.toSet())
+                }
+                return@runOnMain
+            }
+
+            runCatching {
+                val params = targetAccount.params.clone()
+                params.isRegisterEnabled = !paused
+                targetAccount.params = params
+            }
+
+            _accountStates.update { list ->
+                list.map { item ->
+                    if (item.id == accountId) {
+                        item.copy(
+                            isPaused = paused,
+                            state = if (paused) SipConnectionState.OFFLINE else SipConnectionState.CONNECTING,
+                            statusMessage = if (paused) "Paused" else "Registering UDP…"
+                        )
+                    } else {
+                        item
+                    }
+                }
+            }
+            recomputeAggregateStatus()
+            if (!paused) {
+                runCatching { linphoneCore.refreshRegisters() }
+            }
+        }
+    }
+
+    fun toggleAccountPaused(accountId: String): Boolean {
+        val nextPaused = !pausedAccountIds.contains(accountId)
+        setAccountPaused(accountId, nextPaused)
+        return nextPaused
+    }
+
+    /**
+     * Toggles UDP registration online/offline across all configured accounts.
      */
     fun setOnline(online: Boolean) {
         runOnMain {
+            if (online) {
+                pausedAccountIds.clear()
+            } else {
+                pausedAccountIds.addAll(configuredAccounts.map { it.id })
+            }
+            SecureSessionStore(appContext).setPausedSipAccountIds(pausedAccountIds)
             isManuallyOffline = !online
             val linphoneCore = core
             if (linphoneCore == null || linphoneAccountsById.isEmpty()) {
                 if (online && configuredAccounts.isNotEmpty()) {
-                    syncAccounts(configuredAccounts, goOnline = true)
+                    syncAccounts(configuredAccounts, goOnline = true, pausedIds = emptySet())
                 }
                 return@runOnMain
             }
@@ -622,8 +709,9 @@ class SipManager private constructor(context: Context) {
             _accountStates.update { list ->
                 list.map { item ->
                     item.copy(
+                        isPaused = !online,
                         state = if (online) SipConnectionState.CONNECTING else SipConnectionState.OFFLINE,
-                        statusMessage = if (online) "Registering UDP…" else "Offline"
+                        statusMessage = if (online) "Registering UDP…" else "Paused"
                     )
                 }
             }
@@ -666,6 +754,7 @@ class SipManager private constructor(context: Context) {
             }
             configuredAccounts = emptyList()
             linphoneAccountsById.clear()
+            pausedAccountIds.clear()
             isManuallyOffline = false
             _accountStates.value = emptyList()
             _connectionState.value = SipConnectionState.OFFLINE
@@ -685,11 +774,6 @@ class SipManager private constructor(context: Context) {
                 return@runOnMain
             }
 
-            if (isManuallyOffline) {
-                _feedbackMessages.tryEmit("SIP is Offline — tap Go online in Account popup to call")
-                return@runOnMain
-            }
-
             val linphoneCore = ensureCoreInitialized()
             if (linphoneCore == null || configuredAccounts.isEmpty()) {
                 _feedbackMessages.tryEmit("Add a CLros Sip account before placing SIP calls")
@@ -703,6 +787,12 @@ class SipManager private constructor(context: Context) {
 
             val safeIndex = accountIndex.coerceIn(0, (configuredAccounts.size - 1).coerceAtLeast(0))
             val chosenConfig = configuredAccounts[safeIndex]
+            val lineLabel = chosenConfig.callLineLabel(safeIndex + 1)
+            if (pausedAccountIds.contains(chosenConfig.id)) {
+                _feedbackMessages.tryEmit("$lineLabel is paused — resume it from the SIP menu to call")
+                return@runOnMain
+            }
+
             val chosenLinphoneAccount = linphoneAccountsById[chosenConfig.id] ?: linphoneCore.defaultAccount
             if (chosenLinphoneAccount == null) {
                 _feedbackMessages.tryEmit("SIP account not ready — please wait a moment")
@@ -772,7 +862,7 @@ class SipManager private constructor(context: Context) {
                 displayName = resolvedName,
                 photoUri = resolvedPhoto,
                 accountSlot = safeIndex + 1,
-                accountLabel = "${chosenConfig.displayName} (UDP)",
+                accountLabel = lineLabel,
                 isIncoming = false,
                 isMinimized = false,
                 recordingStandby = autoRecordEnabled,
@@ -781,6 +871,78 @@ class SipManager private constructor(context: Context) {
             )
             SipForegroundService.start(appContext)
             CallActivity.launch(appContext)
+        }
+    }
+
+    /**
+     * Holds the active SIP call (if connected) and dials a second SIP destination on the current line.
+     */
+    fun placeAdditionalCall(number: String, displayName: String? = null) {
+        runOnMain {
+            val cleaned = number.trim().replace(" ", "")
+            if (cleaned.isEmpty()) {
+                _feedbackMessages.tryEmit("Enter a number to call")
+                return@runOnMain
+            }
+            val linphoneCore = core ?: return@runOnMain
+            if (configuredAccounts.isEmpty()) return@runOnMain
+
+            val currentSlot = (_callState.value.accountSlot - 1).coerceIn(0, configuredAccounts.lastIndex)
+            val chosenConfig = configuredAccounts[currentSlot]
+            val lineLabel = chosenConfig.callLineLabel(currentSlot + 1)
+            if (pausedAccountIds.contains(chosenConfig.id)) {
+                _feedbackMessages.tryEmit("$lineLabel is paused — resume it from the SIP menu")
+                return@runOnMain
+            }
+            val chosenLinphoneAccount = linphoneAccountsById[chosenConfig.id] ?: linphoneCore.defaultAccount ?: return@runOnMain
+
+            runCatching {
+                val cur = activeCall
+                if (cur != null && cur.state == Call.State.StreamsRunning) {
+                    cur.pause()
+                }
+            }
+
+            val domain = chosenConfig.serverDomain.trim().ifBlank { SIP_DEFAULT_DOMAIN }
+            val sipUri = when {
+                cleaned.startsWith("sip:", ignoreCase = true) -> cleaned
+                cleaned.contains("@") -> "sip:$cleaned"
+                else -> "sip:$cleaned@$domain"
+            }
+            val remoteAddress = linphoneCore.interpretUrl(sipUri)
+            if (remoteAddress == null) {
+                _feedbackMessages.tryEmit("Invalid SIP destination: $cleaned")
+                return@runOnMain
+            }
+            val callParams = linphoneCore.createCallParams(null) ?: return@runOnMain
+            callParams.isAudioEnabled = true
+            callParams.isVideoEnabled = false
+            callParams.mediaEncryption = MediaEncryption.None
+            callParams.account = chosenLinphoneAccount
+
+            val call = linphoneCore.inviteAddressWithParams(remoteAddress, callParams)
+            if (call == null) {
+                _feedbackMessages.tryEmit("Unable to place additional call")
+                return@runOnMain
+            }
+
+            activeCall = call
+            val resolvedName = displayName ?: resolvedNameLookup?.invoke(cleaned).orEmpty()
+            val resolvedPhoto = resolvedPhotoUriLookup?.invoke(cleaned)
+            _callState.update {
+                it.copy(
+                    phase = CallPhase.OUTGOING_CALLING,
+                    remoteNumber = cleaned,
+                    displayName = resolvedName,
+                    photoUri = resolvedPhoto,
+                    accountSlot = currentSlot + 1,
+                    accountLabel = lineLabel,
+                    isIncoming = false,
+                    isOnHold = false,
+                    durationSeconds = 0,
+                    statusDetail = "Calling…"
+                )
+            }
         }
     }
 
@@ -1045,19 +1207,22 @@ class SipManager private constructor(context: Context) {
         val matchedIdx = configuredAccounts.indexOfFirst { it.username == localUser }
         val idx = if (matchedIdx >= 0) matchedIdx else 0
         val cfg = configuredAccounts.getOrNull(idx)
-        val label = cfg?.let { "${it.displayName} (UDP)" } ?: "SIP (UDP)"
+        val label = cfg?.callLineLabel(idx + 1) ?: "SIP ${idx + 1}"
         return (idx + 1) to label
     }
 
     private fun recomputeAggregateStatus() {
         val states = _accountStates.value
         val primary = configuredAccounts.firstOrNull()
-        val registeredCount = states.count { it.state == SipConnectionState.REGISTERED }
-        val connectingCount = states.count { it.state == SipConnectionState.CONNECTING }
-        val errorCount = states.count { it.state == SipConnectionState.ERROR }
+        val activeStates = states.filter { !it.isPaused }
+        val registeredCount = activeStates.count { it.state == SipConnectionState.REGISTERED }
+        val connectingCount = activeStates.count { it.state == SipConnectionState.CONNECTING }
+        val errorCount = activeStates.count { it.state == SipConnectionState.ERROR }
+        val allPaused = configuredAccounts.isNotEmpty() && activeStates.isEmpty()
+        isManuallyOffline = allPaused
 
         val aggregate = when {
-            configuredAccounts.isEmpty() || isManuallyOffline -> SipConnectionState.OFFLINE
+            configuredAccounts.isEmpty() || allPaused -> SipConnectionState.OFFLINE
             registeredCount > 0 -> SipConnectionState.REGISTERED
             connectingCount > 0 -> SipConnectionState.CONNECTING
             errorCount > 0 -> SipConnectionState.ERROR
@@ -1074,12 +1239,12 @@ class SipManager private constructor(context: Context) {
             transport = SipTransportProtocol.UDP,
             configuredCount = configuredAccounts.size,
             registeredCount = registeredCount,
-            isManuallyOffline = isManuallyOffline,
+            isManuallyOffline = allPaused,
             statusMessage = when (aggregate) {
                 SipConnectionState.REGISTERED -> "$registeredCount/${configuredAccounts.size} UDP Registered"
                 SipConnectionState.CONNECTING -> "Registering UDP 5060…"
                 SipConnectionState.ERROR -> "UDP Registration failed"
-                SipConnectionState.OFFLINE -> "Offline • UDP 5060"
+                SipConnectionState.OFFLINE -> if (allPaused) "All SIP paused" else "Offline • UDP 5060"
             }
         )
     }

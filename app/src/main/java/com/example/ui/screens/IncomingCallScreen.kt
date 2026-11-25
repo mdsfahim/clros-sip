@@ -1,21 +1,23 @@
 package com.example.ui.screens
 
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.Animatable
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.net.Uri
 import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.gestures.awaitEachGesture
-import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -32,77 +34,140 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
-import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.input.pointer.util.VelocityTracker
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.example.R
+import com.example.data.BangladeshNumberUtils
 import com.example.sip.CallUiState
 import com.example.ui.theme.AppMotion
 import com.example.ui.theme.AppRadius
 import com.example.ui.theme.AppSpacing
 import com.example.ui.theme.LocalAppColors
-import com.example.ui.theme.LocalAppDisplayMetrics
 import com.example.ui.theme.LocalAppTextStyles
 import com.example.ui.theme.PhosphorIcons
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
+import com.example.ui.theme.avatarColorForName
+import com.example.ui.theme.pressScale
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+
+private val QuickReplyPresets = listOf(
+    "I'll call you right back.",
+    "In a meeting right now, please text me.",
+    "On my way.",
+    "Can't talk right now. What's up?"
+)
 
 /**
- * Full screen minimalist Incoming Call screen adapting automatically to system Light and Dark themes.
- * Both Decline and Receive require an upward swipe gesture (releasing past the threshold or a fast
- * upward flick) with subtle scale lift and chevron fade while dragging. The idle vertical bounce
- * runs exclusively on the mint Receive button and respects reduced motion.
+ * Full-screen Incoming Call UI following the user's clean minimalist mockup and CLros Sip flat
+ * Light/Dark surface tokens.
+ *
+ * Features:
+ * - Centered 96dp caller avatar (contact photo bitmap when available, else crisp silhouette).
+ * - Contact name + monospaced phone number + optional Bangladesh carrier pill.
+ * - Miniature notched SIM/SIP card pill showing system SIM display name or custom SIP name /
+ *   `SIP X (<last3>)` when unnamed.
+ * - 3-column swipe-up bottom deck: Decline (left), Mint Answer (center, gentle upward bounce),
+ *   Message (right, opens Quick Reply SMS sheet).
  */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun IncomingCallScreen(
     state: CallUiState,
     onSwipeReceive: () -> Unit,
     onSwipeDecline: () -> Unit,
+    onReplyWithMessage: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
     val c = LocalAppColors.current
     val t = LocalAppTextStyles.current
-    val metrics = LocalAppDisplayMetrics.current
+    val haptics = LocalHapticFeedback.current
+    val density = LocalDensity.current
     val reducedMotion = remember(context) { AppMotion.isReducedMotion(context) }
-    var showSwipeHint by remember { mutableStateOf(false) }
 
-    LaunchedEffect(showSwipeHint) {
-        if (showSwipeHint) {
-            delay(1800L)
-            showSwipeHint = false
-        }
+    var showQuickReplySheet by remember { mutableStateOf(false) }
+
+    val contactBitmap by produceState<Bitmap?>(initialValue = null, key1 = state.photoUri) {
+        value = loadIncomingContactPhoto(context, state.photoUri)
+    }
+
+    val carrierBadge = remember(state.remoteNumber) {
+        BangladeshNumberUtils.detectOperatorBadge(state.remoteNumber)
+    }
+
+    val lineName = remember(state.isSimCall, state.accountSlot, state.accountLabel) {
+        resolveCallLineDisplayName(state)
+    }
+
+    val hasContactName = state.displayName.isNotBlank()
+    val primaryTitle = if (hasContactName) state.displayName else state.remoteNumber.ifBlank { "Unknown" }
+
+    // Idle gentle upward bounce on Answer button (disabled under reduced motion)
+    val answerIdleBouncePx = if (reducedMotion) {
+        0f
+    } else {
+        val transition = rememberInfiniteTransition(label = "incoming_answer_bounce")
+        val bounce by transition.animateFloat(
+            initialValue = 0f,
+            targetValue = with(density) { -8.dp.toPx() },
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 900, easing = AppMotion.EaseOutExpo),
+                repeatMode = RepeatMode.Reverse
+            ),
+            label = "answer_bounce_y"
+        )
+        bounce
+    }
+
+    val chevronAlpha = if (reducedMotion) {
+        0.55f
+    } else {
+        val transition = rememberInfiniteTransition(label = "incoming_chevron_alpha")
+        val a by transition.animateFloat(
+            initialValue = 0.25f,
+            targetValue = 0.70f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 850, easing = AppMotion.EaseOutExpo),
+                repeatMode = RepeatMode.Reverse
+            ),
+            label = "chevron_pulse"
+        )
+        a
     }
 
     Box(
@@ -116,367 +181,540 @@ fun IncomingCallScreen(
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .widthIn(max = 430.dp)
+                .widthIn(max = 460.dp)
                 .padding(
-                    top = if (metrics.isShortViewport) AppSpacing.s400 else AppSpacing.s600,
-                    bottom = if (metrics.isShortViewport) AppSpacing.s400 else AppSpacing.s600
+                    start = AppSpacing.s300,
+                    end = AppSpacing.s300,
+                    top = AppSpacing.s600,
+                    bottom = AppSpacing.s500
                 ),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.SpaceBetween
         ) {
-            // Top caller header (avatar + caller name/number + SIM/SIP slot badge)
+            // Top section: Centered Caller Identity + SIM/SIP Pill
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = metrics.horizontalGutter),
+                    .padding(top = AppSpacing.s100),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
+                // 96dp circular avatar
+                val avatarBg = remember(state.displayName) {
+                    if (hasContactName) avatarColorForName(state.displayName) else c.surfaceMuted
+                }
                 Box(
                     modifier = Modifier
-                        .size(metrics.callAvatarSize)
+                        .size(96.dp)
                         .clip(CircleShape)
-                        .background(c.surfaceRaised)
+                        .background(if (contactBitmap != null) Color.Transparent else avatarBg)
                         .border(1.dp, c.outline, CircleShape),
                     contentAlignment = Alignment.Center
                 ) {
-                    Icon(
-                        imageVector = PhosphorIcons.User,
-                        contentDescription = "Caller avatar",
-                        tint = c.inkSecondary,
-                        modifier = Modifier.size(metrics.callAvatarSize * 0.54f)
-                    )
+                    val bmp = contactBitmap
+                    if (bmp != null) {
+                        Image(
+                            bitmap = bmp.asImageBitmap(),
+                            contentDescription = "Caller photo",
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    } else if (hasContactName) {
+                        Text(
+                            text = state.displayName.trim().first().uppercase(),
+                            style = t.heading3,
+                            color = c.onAccent
+                        )
+                    } else {
+                        Icon(
+                            imageVector = PhosphorIcons.User,
+                            contentDescription = "Caller avatar",
+                            tint = c.inkSecondary,
+                            modifier = Modifier.size(48.dp)
+                        )
+                    }
                 }
 
                 Spacer(modifier = Modifier.height(AppSpacing.s300))
 
+                // Contact Name (or Phone Number if unsaved)
                 Text(
-                    text = state.title,
-                    style = if (state.displayName.isBlank()) t.monoHeading else t.heading5,
+                    text = primaryTitle,
+                    style = if (hasContactName) t.heading4 else t.monoHeading,
                     color = c.inkPrimary,
-                    textAlign = TextAlign.Center,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.testTag("incoming_caller_title")
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.testTag("incoming_call_title")
                 )
 
-                if (state.displayName.isNotBlank() && state.remoteNumber.isNotBlank()) {
-                    Spacer(modifier = Modifier.height(AppSpacing.s50))
+                // Phone Number subtitle (shown whenever saved contact has a number, or carrier badge below)
+                if (hasContactName && state.remoteNumber.isNotBlank()) {
+                    Spacer(modifier = Modifier.height(AppSpacing.s75))
                     Text(
                         text = state.remoteNumber,
-                        style = t.monoBodySm,
+                        style = t.monoBody,
                         color = c.inkSecondary,
-                        textAlign = TextAlign.Center,
                         maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
+                        overflow = TextOverflow.Ellipsis,
+                        textAlign = TextAlign.Center
                     )
                 }
 
-                Spacer(modifier = Modifier.height(AppSpacing.s75))
-
-                // Outlined SIM / SIP slot badge
-                Box(
-                    modifier = Modifier
-                        .width(20.dp)
-                        .height(22.dp)
-                        .border(
-                            width = 1.dp,
-                            color = c.outline,
-                            shape = RoundedCornerShape(AppRadius.sm)
+                if (carrierBadge != null) {
+                    Spacer(modifier = Modifier.height(AppSpacing.s75))
+                    Surface(
+                        shape = CircleShape,
+                        color = c.surfaceMuted,
+                        border = BorderStroke(1.dp, c.outline)
+                    ) {
+                        Text(
+                            text = carrierBadge,
+                            style = t.caption4,
+                            color = c.inkSecondary,
+                            modifier = Modifier.padding(horizontal = AppSpacing.s100, vertical = AppSpacing.s25)
                         )
-                        .testTag("incoming_slot_badge"),
-                    contentAlignment = Alignment.Center
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(AppSpacing.s200))
+
+                // Miniature notched SIM/SIP pill: "via <SIM/SIP Name>"
+                Surface(
+                    shape = CircleShape,
+                    color = c.surfaceMuted,
+                    border = BorderStroke(1.dp, c.outline),
+                    modifier = Modifier.testTag("incoming_call_line_pill")
                 ) {
-                    Text(
-                        text = "${state.accountSlot.coerceIn(1, 3)}",
-                        style = t.monoCaption,
-                        color = c.inkSecondary
-                    )
+                    Row(
+                        modifier = Modifier.padding(horizontal = AppSpacing.s200, vertical = AppSpacing.s75),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(AppSpacing.s75)
+                    ) {
+                        NotchedLineCardGlyph(
+                            isSim = state.isSimCall,
+                            slot = state.accountSlot,
+                            tint = c.inkPrimary
+                        )
+                        Text(
+                            text = "via $lineName",
+                            style = t.caption2,
+                            color = c.inkPrimary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
                 }
             }
 
-            // Transient helper feedback if the user taps or releases short without swiping up
-            AnimatedVisibility(
-                visible = showSwipeHint,
-                enter = fadeIn(AppMotion.stateSpec()),
-                exit = fadeOut(AppMotion.stateSpec())
-            ) {
-                Text(
-                    text = "Swipe up to decline or receive",
-                    style = t.caption2,
-                    color = c.inkSecondary,
-                    textAlign = TextAlign.Center
-                )
-            }
-
-            // Bottom two column swipe up controls
+            // Bottom section: Centered 3-column Swipe-Up Action Deck (Decline | Answer | Message)
             Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = if (metrics.screenWidthDp <= 360) AppSpacing.s300 else AppSpacing.s500),
-                horizontalArrangement = Arrangement.SpaceBetween,
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(14.dp, Alignment.CenterHorizontally),
                 verticalAlignment = Alignment.Bottom
             ) {
-                // Decline (swipe up only, no bounce animation)
-                SwipeUpCallActionButton(
-                    icon = PhosphorIcons.PhoneDisconnect,
+                // Left Column: Decline (swipe up or tap)
+                SwipeUpSmallActionColumn(
                     label = stringResource(R.string.action_decline),
-                    buttonSize = 68.dp,
-                    iconSize = 26.dp,
-                    containerColor = c.surface,
-                    borderColor = c.outline,
+                    icon = PhosphorIcons.PhoneDisconnect,
                     iconTint = c.destructive,
-                    chevronColor = c.inkTertiary,
-                    labelColor = c.inkPrimary,
-                    enableBounceAnimation = false,
-                    reducedMotion = reducedMotion,
-                    testTag = "incoming_swipe_decline_button",
-                    onSwipeUpCommitted = onSwipeDecline,
-                    onTapWithoutSwipe = { showSwipeHint = true }
+                    chevronAlpha = chevronAlpha,
+                    testTag = "incoming_call_decline_button",
+                    onTrigger = {
+                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                        onSwipeDecline()
+                    }
                 )
 
-                // Receive (swipe up only, subtle idle bounce animation exclusively here)
-                SwipeUpCallActionButton(
-                    icon = PhosphorIcons.PhoneFilled,
-                    label = stringResource(R.string.action_receive),
-                    buttonSize = 72.dp,
-                    iconSize = 28.dp,
-                    containerColor = c.mint,
-                    borderColor = null,
-                    iconTint = c.onAccent,
-                    chevronColor = c.mint,
-                    labelColor = c.inkPrimary,
-                    enableBounceAnimation = true,
-                    reducedMotion = reducedMotion,
-                    testTag = "incoming_swipe_receive_button",
-                    onSwipeUpCommitted = onSwipeReceive,
-                    onTapWithoutSwipe = { showSwipeHint = true }
+                // Center Column: Large 78dp Mint Answer button (swipe up or tap)
+                SwipeUpAnswerColumn(
+                    label = stringResource(R.string.action_slide_up_to_answer),
+                    idleBouncePx = answerIdleBouncePx,
+                    testTag = "incoming_call_answer_button",
+                    onTrigger = {
+                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                        onSwipeReceive()
+                    }
                 )
+
+                // Right Column: Message quick-reply (swipe up or tap)
+                SwipeUpSmallActionColumn(
+                    label = stringResource(R.string.action_message),
+                    icon = PhosphorIcons.ChatCircleText,
+                    iconTint = c.inkPrimary,
+                    chevronAlpha = chevronAlpha,
+                    testTag = "incoming_call_message_button",
+                    onTrigger = {
+                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        showQuickReplySheet = true
+                    }
+                )
+            }
+        }
+    }
+
+    if (showQuickReplySheet) {
+        val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        ModalBottomSheet(
+            onDismissRequest = { showQuickReplySheet = false },
+            sheetState = sheetState,
+            containerColor = c.surface,
+            contentColor = c.inkPrimary,
+            shape = RoundedCornerShape(topStart = AppRadius.xxl, topEnd = AppRadius.xxl),
+            modifier = Modifier.testTag("incoming_quick_reply_sheet")
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .navigationBarsPadding()
+                    .padding(horizontal = AppSpacing.s300, vertical = AppSpacing.s100),
+                verticalArrangement = Arrangement.spacedBy(AppSpacing.s75)
+            ) {
+                Text(
+                    text = stringResource(R.string.incoming_quick_reply_title),
+                    style = t.heading6,
+                    color = c.inkPrimary
+                )
+                Text(
+                    text = stringResource(R.string.incoming_quick_reply_subtitle),
+                    style = t.caption5,
+                    color = c.inkSecondary
+                )
+                Spacer(modifier = Modifier.height(AppSpacing.s50))
+
+                QuickReplyPresets.forEachIndexed { idx, preset ->
+                    Surface(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(AppRadius.xl))
+                            .pressScale()
+                            .clickable {
+                                showQuickReplySheet = false
+                                onReplyWithMessage(preset)
+                            }
+                            .testTag("quick_reply_option_$idx"),
+                        shape = RoundedCornerShape(AppRadius.xl),
+                        color = c.surfaceMuted,
+                        border = BorderStroke(1.dp, c.outline)
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = AppSpacing.s200, vertical = AppSpacing.s100),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(AppSpacing.s100)
+                        ) {
+                            Icon(
+                                imageVector = PhosphorIcons.ChatCircleText,
+                                contentDescription = null,
+                                tint = c.mintOnSoft,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Text(
+                                text = preset,
+                                style = t.body5,
+                                color = c.inkPrimary
+                            )
+                        }
+                    }
+                }
+
+                HorizontalDivider(
+                    color = c.outline,
+                    modifier = Modifier.padding(vertical = AppSpacing.s50)
+                )
+
+                Surface(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(AppRadius.xl))
+                        .pressScale()
+                        .clickable {
+                            showQuickReplySheet = false
+                            onReplyWithMessage("")
+                        }
+                        .testTag("quick_reply_custom"),
+                    shape = RoundedCornerShape(AppRadius.xl),
+                    color = c.mintSoft,
+                    border = BorderStroke(1.dp, c.mint.copy(alpha = 0.35f))
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = AppSpacing.s200, vertical = AppSpacing.s100),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.Center
+                    ) {
+                        Icon(
+                            imageVector = PhosphorIcons.PencilSimple,
+                            contentDescription = null,
+                            tint = c.mintOnSoft,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(AppSpacing.s75))
+                        Text(
+                            text = stringResource(R.string.incoming_quick_reply_custom),
+                            style = t.buttonSm,
+                            color = c.mintOnSoft
+                        )
+                    }
+                }
+                Spacer(modifier = Modifier.height(AppSpacing.s200))
             }
         }
     }
 }
 
 @Composable
-private fun SwipeUpCallActionButton(
-    icon: ImageVector,
+private fun SwipeUpSmallActionColumn(
     label: String,
-    buttonSize: Dp,
-    iconSize: Dp,
-    containerColor: Color,
-    borderColor: Color?,
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
     iconTint: Color,
-    chevronColor: Color,
-    labelColor: Color,
-    enableBounceAnimation: Boolean,
-    reducedMotion: Boolean,
+    chevronAlpha: Float,
     testTag: String,
-    onSwipeUpCommitted: () -> Unit,
-    onTapWithoutSwipe: () -> Unit
+    onTrigger: () -> Unit
 ) {
+    val c = LocalAppColors.current
     val t = LocalAppTextStyles.current
     val density = LocalDensity.current
-    val haptic = LocalHapticFeedback.current
-    val coroutineScope = rememberCoroutineScope()
+    val maxUpPx = with(density) { -84.dp.toPx() }
+    val triggerPx = with(density) { -52.dp.toPx() }
 
-    val currentOnCommit by rememberUpdatedState(onSwipeUpCommitted)
-    val currentOnTapWithoutSwipe by rememberUpdatedState(onTapWithoutSwipe)
-
-    val maxDragPx = with(density) { 112.dp.toPx() }
-    val commitThresholdPx = with(density) { 64.dp.toPx() }
-    val minFlickDistancePx = with(density) { 18.dp.toPx() }
-    val flickVelocityThresholdPxPerSec = with(density) { 650.dp.toPx() }
-
-    val dragOffsetPx = remember { Animatable(0f) }
+    var rawDragY by remember { mutableFloatStateOf(0f) }
     var isDragging by remember { mutableStateOf(false) }
-    var crossedThreshold by remember { mutableStateOf(false) }
-    var hasCommitted by remember { mutableStateOf(false) }
-
-    // Continuous subtle bounce animation exclusively on Receive button when motion is enabled
-    val bounceOffsetPx = if (enableBounceAnimation && !reducedMotion) {
-        val bounceTransition = rememberInfiniteTransition(label = "receive_bounce_up")
-        val bounceDp by bounceTransition.animateFloat(
-            initialValue = 0f,
-            targetValue = -6f,
-            animationSpec = infiniteRepeatable(
-                animation = tween(durationMillis = 800, easing = AppMotion.EaseOutExpo),
-                repeatMode = RepeatMode.Reverse
-            ),
-            label = "receive_bounce_dp"
-        )
-        if (isDragging || hasCommitted) 0f else with(density) { bounceDp.dp.toPx() }
-    } else {
-        0f
-    }
-
-    val dragProgress = ((-dragOffsetPx.value) / commitThresholdPx).coerceIn(0f, 1f)
-    val dragScale = 1f + (0.06f * dragProgress)
-    val chevronAlpha = (1f - (dragProgress * 0.85f)).coerceIn(0.15f, 1f)
+    val animatedY by animateFloatAsState(
+        targetValue = if (isDragging) rawDragY else 0f,
+        animationSpec = spring(dampingRatio = 0.72f, stiffness = 420f),
+        label = "small_action_drag_y"
+    )
 
     Column(
-        modifier = Modifier.widthIn(min = 92.dp, max = 128.dp),
+        modifier = Modifier.width(72.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
+        // Double upward swipe chevrons
         Column(
-            modifier = Modifier
-                .padding(bottom = AppSpacing.s100)
-                .alpha(chevronAlpha),
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(AppSpacing.s25)
+            verticalArrangement = Arrangement.spacedBy((-4).dp),
+            modifier = Modifier
+                .height(24.dp)
+                .padding(bottom = AppSpacing.s50)
         ) {
-            UpwardChevron(color = chevronColor)
-            UpwardChevron(color = chevronColor)
+            Icon(
+                imageVector = PhosphorIcons.CaretUp,
+                contentDescription = null,
+                tint = c.inkTertiary.copy(alpha = chevronAlpha * 0.65f),
+                modifier = Modifier.size(14.dp)
+            )
+            Icon(
+                imageVector = PhosphorIcons.CaretUp,
+                contentDescription = null,
+                tint = c.inkTertiary.copy(alpha = chevronAlpha),
+                modifier = Modifier.size(14.dp)
+            )
         }
 
-        // Stationary gesture capture box (zero coordinate jitter while dragging)
+        // 52dp bordered circle button supporting swipe-up OR tap
         Box(
             modifier = Modifier
-                .size(buttonSize + AppSpacing.s100)
+                .size(52.dp)
+                .graphicsLayer { translationY = animatedY }
+                .clip(CircleShape)
+                .background(c.surface)
+                .border(1.dp, c.outline, CircleShape)
                 .pointerInput(Unit) {
-                    awaitEachGesture {
-                        val down = awaitFirstDown(requireUnconsumed = false)
-                        if (hasCommitted) return@awaitEachGesture
-
-                        val velocityTracker = VelocityTracker()
-                        velocityTracker.addPosition(down.uptimeMillis, down.position)
-
-                        isDragging = true
-                        crossedThreshold = false
-                        var totalDragY = 0f
-                        var cancelled = false
-
-                        while (true) {
-                            val event = awaitPointerEvent(PointerEventPass.Main)
-                            val change = event.changes.firstOrNull { it.id == down.id }
-                                ?: event.changes.firstOrNull()
-                                ?: break
-
-                            if (!change.pressed) {
-                                velocityTracker.addPosition(change.uptimeMillis, change.position)
-                                change.consume()
-                                break
-                            }
-
-                            if (change.isConsumed) {
-                                cancelled = true
-                                break
-                            }
-
-                            velocityTracker.addPosition(change.uptimeMillis, change.position)
-                            val rawDeltaY = change.position.y - down.position.y
-                            totalDragY = rawDeltaY.coerceIn(-maxDragPx, 0f)
-                            if (rawDeltaY < -4f) {
-                                change.consume()
-                            }
-
-                            coroutineScope.launch {
-                                dragOffsetPx.snapTo(totalDragY)
-                            }
-
-                            val nowCrossed = -totalDragY >= commitThresholdPx
-                            if (nowCrossed && !crossedThreshold) {
-                                crossedThreshold = true
-                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                            } else if (!nowCrossed && crossedThreshold) {
-                                crossedThreshold = false
-                            }
+                    detectVerticalDragGestures(
+                        onDragStart = { isDragging = true },
+                        onDragCancel = {
+                            isDragging = false
+                            rawDragY = 0f
+                        },
+                        onDragEnd = {
+                            val reached = rawDragY <= triggerPx
+                            isDragging = false
+                            rawDragY = 0f
+                            if (reached) onTrigger()
+                        },
+                        onVerticalDrag = { change, dragAmount ->
+                            change.consume()
+                            rawDragY = (rawDragY + dragAmount).coerceIn(maxUpPx, 0f)
                         }
-
-                        val velocityY = velocityTracker.calculateVelocity().y
-                        val passedDistance = -totalDragY >= commitThresholdPx
-                        val passedFastFlick = velocityY <= -flickVelocityThresholdPxPerSec &&
-                            -totalDragY >= minFlickDistancePx
-
-                        isDragging = false
-                        crossedThreshold = false
-
-                        if (!cancelled && (passedDistance || passedFastFlick) && !hasCommitted) {
-                            hasCommitted = true
-                            coroutineScope.launch {
-                                dragOffsetPx.animateTo(
-                                    targetValue = -maxDragPx,
-                                    animationSpec = AppMotion.stateSpec()
-                                )
-                            }
-                            currentOnCommit()
-                        } else {
-                            if (!cancelled) {
-                                currentOnTapWithoutSwipe()
-                            }
-                            coroutineScope.launch {
-                                dragOffsetPx.animateTo(
-                                    targetValue = 0f,
-                                    animationSpec = spring(
-                                        dampingRatio = Spring.DampingRatioMediumBouncy,
-                                        stiffness = Spring.StiffnessMedium
-                                    )
-                                )
-                            }
-                        }
-                    }
+                    )
                 }
+                .clickable(onClick = onTrigger)
                 .testTag(testTag),
             contentAlignment = Alignment.Center
         ) {
-            Box(
-                modifier = Modifier
-                    .graphicsLayer {
-                        translationY = dragOffsetPx.value + bounceOffsetPx
-                        scaleX = dragScale
-                        scaleY = dragScale
-                    }
-                    .size(buttonSize)
-                    .clip(CircleShape)
-                    .background(containerColor)
-                    .then(
-                        if (borderColor != null) {
-                            Modifier.border(
-                                width = if (crossedThreshold) 2.dp else 1.dp,
-                                color = if (crossedThreshold) iconTint else borderColor,
-                                shape = CircleShape
-                            )
-                        } else {
-                            Modifier
-                        }
-                    ),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    imageVector = icon,
-                    contentDescription = "Swipe up to $label",
-                    tint = iconTint,
-                    modifier = Modifier.size(iconSize)
-                )
-            }
+            Icon(
+                imageVector = icon,
+                contentDescription = label,
+                tint = iconTint,
+                modifier = Modifier.size(22.dp)
+            )
         }
 
-        Spacer(modifier = Modifier.height(AppSpacing.s75))
+        Spacer(modifier = Modifier.height(AppSpacing.s100))
 
-        Text(
-            text = label,
-            style = t.caption1,
-            color = labelColor,
-            textAlign = TextAlign.Center
-        )
+        Box(
+            modifier = Modifier.height(36.dp),
+            contentAlignment = Alignment.TopCenter
+        ) {
+            Text(
+                text = label,
+                style = t.caption4,
+                color = c.inkPrimary,
+                textAlign = TextAlign.Center,
+                maxLines = 2
+            )
+        }
     }
 }
 
 @Composable
-private fun UpwardChevron(color: Color) {
-    Canvas(modifier = Modifier.size(width = 15.dp, height = 9.dp)) {
-        val strokeWidth = 1.8.dp.toPx()
-        val path = Path().apply {
-            moveTo(strokeWidth, size.height - strokeWidth)
-            lineTo(size.width / 2f, strokeWidth)
-            lineTo(size.width - strokeWidth, size.height - strokeWidth)
-        }
-        drawPath(
-            path = path,
-            color = color,
-            style = Stroke(
-                width = strokeWidth,
-                cap = StrokeCap.Round,
-                join = StrokeJoin.Round
+private fun SwipeUpAnswerColumn(
+    label: String,
+    idleBouncePx: Float,
+    testTag: String,
+    onTrigger: () -> Unit
+) {
+    val c = LocalAppColors.current
+    val t = LocalAppTextStyles.current
+    val density = LocalDensity.current
+    val maxUpPx = with(density) { -104.dp.toPx() }
+    val triggerPx = with(density) { -58.dp.toPx() }
+
+    var rawDragY by remember { mutableFloatStateOf(0f) }
+    var isDragging by remember { mutableStateOf(false) }
+    val animatedY by animateFloatAsState(
+        targetValue = if (isDragging) rawDragY else 0f,
+        animationSpec = spring(dampingRatio = 0.72f, stiffness = 420f),
+        label = "answer_drag_y"
+    )
+
+    Column(
+        modifier = Modifier.width(92.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Box(
+            modifier = Modifier
+                .size(76.dp)
+                .graphicsLayer {
+                    translationY = if (isDragging) animatedY else idleBouncePx
+                }
+                .clip(CircleShape)
+                .background(c.mint)
+                .pointerInput(Unit) {
+                    detectVerticalDragGestures(
+                        onDragStart = { isDragging = true },
+                        onDragCancel = {
+                            isDragging = false
+                            rawDragY = 0f
+                        },
+                        onDragEnd = {
+                            val reached = rawDragY <= triggerPx
+                            isDragging = false
+                            rawDragY = 0f
+                            if (reached) onTrigger()
+                        },
+                        onVerticalDrag = { change, dragAmount ->
+                            change.consume()
+                            rawDragY = (rawDragY + dragAmount).coerceIn(maxUpPx, 0f)
+                        }
+                    )
+                }
+                .clickable(onClick = onTrigger)
+                .testTag(testTag),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                imageVector = PhosphorIcons.PhoneFilled,
+                contentDescription = stringResource(R.string.action_answer),
+                tint = c.onAccent,
+                modifier = Modifier.size(32.dp)
             )
+        }
+
+        Spacer(modifier = Modifier.height(AppSpacing.s100))
+
+        Box(
+            modifier = Modifier.height(36.dp),
+            contentAlignment = Alignment.TopCenter
+        ) {
+            Text(
+                text = label,
+                style = t.caption2,
+                color = c.inkPrimary,
+                textAlign = TextAlign.Center,
+                maxLines = 2
+            )
+        }
+    }
+}
+
+/**
+ * Miniature notched SIM/SIP card icon with slot number centered inside, shared by Incoming Call
+ * and Active Call screens.
+ */
+@Composable
+internal fun NotchedLineCardGlyph(
+    isSim: Boolean,
+    slot: Int,
+    tint: Color,
+    modifier: Modifier = Modifier
+) {
+    val label = if (isSim) slot.coerceAtLeast(1).toString() else "S${slot.coerceAtLeast(1)}"
+    Box(
+        modifier = modifier.size(width = 16.dp, height = 20.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            val w = size.width
+            val h = size.height
+            val notch = w * 0.28f
+            val strokePx = 1.4.dp.toPx()
+            val path = Path().apply {
+                moveTo(strokePx, strokePx)
+                lineTo(w - notch, strokePx)
+                lineTo(w - strokePx, notch)
+                lineTo(w - strokePx, h - strokePx)
+                lineTo(strokePx, h - strokePx)
+                close()
+            }
+            drawPath(
+                path = path,
+                color = tint,
+                style = Stroke(
+                    width = strokePx,
+                    cap = StrokeCap.Round,
+                    join = StrokeJoin.Round
+                )
+            )
+        }
+        Text(
+            text = label,
+            color = tint,
+            fontSize = if (isSim) 9.sp else 7.sp,
+            fontWeight = FontWeight.SemiBold,
+            lineHeight = 10.sp,
+            maxLines = 1,
+            softWrap = false,
+            modifier = Modifier.padding(top = 2.dp)
         )
     }
 }
+
+internal fun resolveCallLineDisplayName(state: CallUiState): String {
+    val label = state.accountLabel.trim()
+    if (label.isNotEmpty()) return label
+    val slot = state.accountSlot.coerceAtLeast(1)
+    return if (state.isSimCall) "SIM $slot" else "SIP $slot"
+}
+
+private suspend fun loadIncomingContactPhoto(context: Context, photoUri: String?): Bitmap? =
+    withContext(Dispatchers.IO) {
+        if (photoUri.isNullOrBlank()) return@withContext null
+        runCatching {
+            context.contentResolver.openInputStream(Uri.parse(photoUri))?.use { stream ->
+                BitmapFactory.decodeStream(stream)
+            }
+        }.getOrNull()
+    }

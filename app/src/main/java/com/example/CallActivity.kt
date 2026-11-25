@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.media.AudioManager
+import android.net.Uri
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
@@ -166,7 +167,7 @@ private fun StandaloneCallScreenHost(
     }
     val callState by combinedCallFlow.collectAsState(initial = initialCall)
 
-    val useDarkBars = callState.phase != CallPhase.INCOMING_RINGING || isAppDark
+    val useDarkBars = isAppDark
     SideEffect {
         onUpdateSystemBars(useDarkBars)
     }
@@ -239,6 +240,24 @@ private fun StandaloneCallScreenHost(
                 },
                 onSwipeDecline = {
                     if (callState.isSimCall) SimCallBridge.hangup() else sipManager.hangup()
+                },
+                onReplyWithMessage = { messageBody ->
+                    val number = callState.remoteNumber.trim()
+                    if (callState.isSimCall) SimCallBridge.hangup() else sipManager.hangup()
+                    if (number.isNotEmpty()) {
+                        runCatching {
+                            val smsIntent = Intent(
+                                Intent.ACTION_SENDTO,
+                                Uri.parse("smsto:${Uri.encode(number)}")
+                            ).apply {
+                                if (messageBody.isNotBlank()) {
+                                    putExtra("sms_body", messageBody)
+                                }
+                                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                            }
+                            context.startActivity(smsIntent)
+                        }
+                    }
                 }
             )
         } else {
@@ -259,17 +278,17 @@ private fun StandaloneCallScreenHost(
                 onToggleRecording = {
                     runWithMicPermission(PendingCallScreenMicAction.TOGGLE_RECORDING)
                 },
+                onAddCall = { targetNumber ->
+                    if (callState.isSimCall) {
+                        SimCallBridge.placeAddCall(context, targetNumber)
+                    } else {
+                        sipManager.placeAdditionalCall(targetNumber)
+                    }
+                },
                 onSendDtmf = { digit ->
                     if (callState.isSimCall) SimCallBridge.sendDtmf(digit) else sipManager.sendDtmf(digit)
                 },
                 onMinimize = { onMinimizeAndFinish(callState.isSimCall) },
-                onAnswer = {
-                    if (callState.isSimCall) {
-                        SimCallBridge.answer()
-                    } else {
-                        runWithMicPermission(PendingCallScreenMicAction.ANSWER_SIP)
-                    }
-                },
                 onHangup = {
                     if (callState.isSimCall) SimCallBridge.hangup() else sipManager.hangup()
                 }

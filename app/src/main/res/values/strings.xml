@@ -28,6 +28,7 @@
     <string name="calling_mode_cta_default">Continue as default dialer + SIP</string>
     <string name="calling_mode_cta_sip_only">Continue with only SIP account</string>
     <string name="calling_mode_footer">Change anytime in Settings</string>
+    <string name="status_sip_pill">SIP</string>
     <string name="status_registered">Registered</string>
     <string name="status_connecting">Connecting…</string>
     <string name="status_offline">Offline</string>
@@ -83,10 +84,18 @@
     <string name="action_keypad">Keypad</string>
     <string name="action_record">Record</string>
     <string name="action_recording">Recording</string>
+    <string name="action_add_call">Add call</string>
     <string name="action_end_call">End call</string>
     <string name="action_answer">Answer</string>
+    <string name="action_slide_up_to_answer">Slide up to\nanswer</string>
     <string name="action_receive">Receive</string>
     <string name="action_decline">Decline</string>
+    <string name="incoming_quick_reply_title">Quick reply</string>
+    <string name="incoming_quick_reply_subtitle">Decline this call and send a text message</string>
+    <string name="incoming_quick_reply_custom">Write custom message…</string>
+    <string name="choose_number_title">Choose number</string>
+    <string name="remove_account_dialog_title">Remove SIP account?</string>
+    <string name="remove_account_dialog_confirm">Remove</string>
     <string name="filter_all">All</string>
     <string name="filter_missed">Missed</string>
     <string name="filter_incoming">Incoming</string>

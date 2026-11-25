@@ -575,13 +575,14 @@ private fun CLrosSipApp(
                     uiState = uiState,
                     accountStatus = accountStatus,
                     accounts = configuredAccounts,
+                    accountStates = accountStates,
                     activeSims = activeSims,
                     callLogs = callLogs,
                     contacts = contacts,
                     onSelectTab = viewModel::selectTab,
                     onSelectCallHistoryFilter = viewModel::selectCallHistoryFilter,
                     onToggleEditMode = viewModel::toggleEditMode,
-                    onToggleLogSelection = viewModel::toggleLogSelection,
+                    onToggleLogGroupSelection = viewModel::toggleLogGroupSelection,
                     onToggleSelectAllLogs = viewModel::toggleSelectAllLogs,
                     onDeleteSelectedLogs = viewModel::deleteSelectedCallLogs,
                     onCallClick = { number, name ->
@@ -621,10 +622,9 @@ private fun CLrosSipApp(
                         viewModel.openCallingAccountsScreen(fromSettings = true)
                     },
                     onDismissSipSwipeHint = viewModel::dismissSipSwipeHint,
-                    onToggleSipOnline = viewModel::toggleSipOnline,
+                    onToggleAccountPaused = viewModel::toggleSipAccountPaused,
                     onOpenCallingAccounts = { viewModel.openCallingAccountsScreen(fromSettings = false) },
-                    onOpenSettings = viewModel::openSettingsScreen,
-                    onLogout = viewModel::logout
+                    onOpenSettings = viewModel::openSettingsScreen
                 )
 
                 // Call Details Overlay

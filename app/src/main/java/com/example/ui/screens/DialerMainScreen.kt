@@ -33,16 +33,19 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.FloatingActionButtonDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -70,6 +73,7 @@ import com.example.data.local.CallLogEntity
 import com.example.sip.AppCallingMode
 import com.example.sip.MAX_SIP_ACCOUNTS
 import com.example.sip.SipAccountConfig
+import com.example.sip.SipAccountRuntimeState
 import com.example.sip.SipAccountStatus
 import com.example.sip.SipConnectionState
 import com.example.telecom.TelecomSimInfo
@@ -98,13 +102,14 @@ fun DialerMainScreen(
     uiState: DialerUiState,
     accountStatus: SipAccountStatus,
     accounts: List<SipAccountConfig>,
+    accountStates: List<SipAccountRuntimeState>,
     activeSims: List<TelecomSimInfo>,
     callLogs: List<CallLogEntity>,
     contacts: List<ContactItem>,
     onSelectTab: (DialerTab) -> Unit,
     onSelectCallHistoryFilter: (CallHistoryFilter) -> Unit,
     onToggleEditMode: () -> Unit,
-    onToggleLogSelection: (Long) -> Unit,
+    onToggleLogGroupSelection: (Set<Long>) -> Unit,
     onToggleSelectAllLogs: (Set<Long>) -> Unit,
     onDeleteSelectedLogs: () -> Unit,
     onCallClick: (String, String?) -> Unit,
@@ -125,10 +130,9 @@ fun DialerMainScreen(
     onCallFromDialpad: (Int) -> Unit,
     onAddSipAccountFromDialpad: () -> Unit,
     onDismissSipSwipeHint: () -> Unit,
-    onToggleSipOnline: () -> Unit,
+    onToggleAccountPaused: (String) -> Unit,
     onOpenCallingAccounts: () -> Unit,
     onOpenSettings: () -> Unit,
-    onLogout: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val c = LocalAppColors.current
@@ -275,6 +279,8 @@ fun DialerMainScreen(
                                     onClick = { accountPopupExpanded = true }
                                 )
 
+                                val runtimeById = remember(accountStates) { accountStates.associateBy { it.id } }
+
                                 DropdownMenu(
                                     expanded = accountPopupExpanded,
                                     onDismissRequest = { accountPopupExpanded = false },
@@ -282,56 +288,121 @@ fun DialerMainScreen(
                                     shape = RoundedCornerShape(AppRadius.xl),
                                     border = BorderStroke(1.dp, c.outline)
                                 ) {
-                                    Column(
+                                    Row(
                                         modifier = Modifier
-                                            .width(248.dp)
-                                            .padding(horizontal = AppSpacing.s200, vertical = AppSpacing.s100)
+                                            .width(276.dp)
+                                            .padding(horizontal = AppSpacing.s200, vertical = AppSpacing.s100),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween
                                     ) {
                                         Text(
-                                            text = accountStatus.primaryHeaderTitle,
+                                            text = "SIP accounts",
                                             style = t.body1,
-                                            color = c.inkPrimary,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
+                                            color = c.inkPrimary
                                         )
-                                        Spacer(modifier = Modifier.height(AppSpacing.s25))
-                                        Text(
-                                            text = "${accountStatus.domain} · UDP 5060",
-                                            style = t.monoCaption,
-                                            color = c.inkSecondary
-                                        )
+                                        Surface(
+                                            shape = CircleShape,
+                                            color = c.surfaceMuted,
+                                            border = BorderStroke(1.dp, c.outline)
+                                        ) {
+                                            Text(
+                                                text = "${accountStatus.registeredCount}/${accounts.size} online",
+                                                style = t.monoCaption,
+                                                color = c.inkSecondary,
+                                                modifier = Modifier.padding(
+                                                    horizontal = AppSpacing.s75,
+                                                    vertical = AppSpacing.s25
+                                                )
+                                            )
+                                        }
                                     }
                                     HorizontalDivider(color = c.outline)
 
-                                    val isCurrentlyOffline = accountStatus.isManuallyOffline ||
-                                        accountStatus.state == SipConnectionState.OFFLINE
-                                    DropdownMenuItem(
-                                        text = {
-                                            Text(
-                                                text = stringResource(
-                                                    if (isCurrentlyOffline) R.string.popup_go_online
-                                                    else R.string.popup_go_offline
-                                                ),
-                                                style = t.body5,
-                                                color = c.inkPrimary
-                                            )
-                                        },
-                                        leadingIcon = {
+                                    accounts.forEachIndexed { idx, acc ->
+                                        val runtime = runtimeById[acc.id]
+                                        val isPaused = runtime?.isPaused == true
+                                        val accState = runtime?.state ?: SipConnectionState.OFFLINE
+                                        val dotColor = when {
+                                            isPaused -> c.inkTertiary
+                                            accState == SipConnectionState.REGISTERED -> c.mint
+                                            accState == SipConnectionState.CONNECTING -> c.warning
+                                            else -> c.destructive
+                                        }
+                                        val lineTitle = acc.callLineLabel(idx + 1)
+                                        val lineSubtitle = when {
+                                            isPaused -> "${acc.username} · Paused"
+                                            accState == SipConnectionState.REGISTERED -> "${acc.username} · Online"
+                                            accState == SipConnectionState.CONNECTING -> "${acc.username} · Connecting…"
+                                            accState == SipConnectionState.ERROR -> "${acc.username} · Failed"
+                                            else -> "${acc.username} · Offline"
+                                        }
+
+                                        Row(
+                                            modifier = Modifier
+                                                .width(276.dp)
+                                                .padding(
+                                                    start = AppSpacing.s200,
+                                                    end = AppSpacing.s75,
+                                                    top = AppSpacing.s50,
+                                                    bottom = AppSpacing.s50
+                                                )
+                                                .testTag("popup_sip_account_${idx + 1}"),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(AppSpacing.s100)
+                                        ) {
                                             Box(
                                                 modifier = Modifier
-                                                    .size(10.dp)
+                                                    .size(9.dp)
                                                     .clip(CircleShape)
-                                                    .background(
-                                                        if (isCurrentlyOffline) c.mint else c.destructive
-                                                    )
+                                                    .background(dotColor)
                                             )
-                                        },
-                                        onClick = {
-                                            accountPopupExpanded = false
-                                            onToggleSipOnline()
-                                        },
-                                        modifier = Modifier.testTag("popup_toggle_online")
-                                    )
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                Text(
+                                                    text = lineTitle,
+                                                    style = t.body3,
+                                                    color = if (isPaused) c.inkSecondary else c.inkPrimary,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                                Text(
+                                                    text = lineSubtitle,
+                                                    style = t.monoCaption,
+                                                    color = c.inkSecondary,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                            }
+                                            IconButton(
+                                                onClick = { onToggleAccountPaused(acc.id) },
+                                                modifier = Modifier
+                                                    .size(44.dp)
+                                                    .pressScale()
+                                                    .testTag("popup_toggle_pause_${idx + 1}")
+                                            ) {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .size(34.dp)
+                                                        .clip(CircleShape)
+                                                        .background(if (isPaused) c.mintSoft else c.surfaceMuted)
+                                                        .border(
+                                                            width = 1.dp,
+                                                            color = if (isPaused) c.mint.copy(alpha = 0.45f) else c.outline,
+                                                            shape = CircleShape
+                                                        ),
+                                                    contentAlignment = Alignment.Center
+                                                ) {
+                                                    Icon(
+                                                        imageVector = if (isPaused) PhosphorIcons.Play else PhosphorIcons.Pause,
+                                                        contentDescription = if (isPaused) "Resume $lineTitle" else "Pause $lineTitle",
+                                                        tint = if (isPaused) c.mintOnSoft else c.inkPrimary,
+                                                        modifier = Modifier.size(16.dp)
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+
+                                    HorizontalDivider(color = c.outline)
 
                                     DropdownMenuItem(
                                         text = {
@@ -353,7 +424,10 @@ fun DialerMainScreen(
                                                         text = "${accounts.size}/$MAX_SIP_ACCOUNTS",
                                                         style = t.monoCaption,
                                                         color = c.mintOnSoft,
-                                                        modifier = Modifier.padding(horizontal = AppSpacing.s75, vertical = AppSpacing.s25)
+                                                        modifier = Modifier.padding(
+                                                            horizontal = AppSpacing.s75,
+                                                            vertical = AppSpacing.s25
+                                                        )
                                                     )
                                                 }
                                             }
@@ -371,31 +445,6 @@ fun DialerMainScreen(
                                             onOpenCallingAccounts()
                                         },
                                         modifier = Modifier.testTag("popup_account_settings")
-                                    )
-
-                                    HorizontalDivider(color = c.outline)
-
-                                    DropdownMenuItem(
-                                        text = {
-                                            Text(
-                                                text = stringResource(R.string.menu_logout),
-                                                style = t.body5,
-                                                color = c.destructive
-                                            )
-                                        },
-                                        leadingIcon = {
-                                            Icon(
-                                                imageVector = PhosphorIcons.SignOut,
-                                                contentDescription = null,
-                                                tint = c.destructive,
-                                                modifier = Modifier.size(20.dp)
-                                            )
-                                        },
-                                        onClick = {
-                                            accountPopupExpanded = false
-                                            onLogout()
-                                        },
-                                        modifier = Modifier.testTag("menu_logout")
                                     )
                                 }
                             }
@@ -473,6 +522,7 @@ fun DialerMainScreen(
                             } else {
                                 PhoneRecentsTabContent(
                                     logs = filteredCallLogs,
+                                    contacts = contacts,
                                     missedCount = missedCount,
                                     activeFilter = uiState.callHistoryFilter,
                                     dialFilterActive = uiState.dialedNumber.isNotEmpty(),
@@ -485,7 +535,7 @@ fun DialerMainScreen(
                                         onToggleSelectAllLogs(filteredCallLogs.map { it.id }.toSet())
                                     },
                                     onDeleteSelected = onDeleteSelectedLogs,
-                                    onToggleSelectLog = onToggleLogSelection,
+                                    onToggleSelectLogGroup = onToggleLogGroupSelection,
                                     onCallLogClick = onCallClick,
                                     onCallLogInfoClick = onOpenCallDetails
                                 )
@@ -609,10 +659,10 @@ private fun SipStatusPill(
 ) {
     val c = LocalAppColors.current
     val t = LocalAppTextStyles.current
-    val (bgColor, textColor, dotColor, label) = when (state) {
-        SipConnectionState.REGISTERED -> Quad(c.mintSoft, c.mintOnSoft, c.mint, stringResource(R.string.status_registered))
-        SipConnectionState.CONNECTING -> Quad(c.warningSoft, c.warning, c.warning, stringResource(R.string.status_connecting))
-        SipConnectionState.OFFLINE, SipConnectionState.ERROR -> Quad(c.destructiveSoft, c.destructive, c.destructive, stringResource(R.string.status_offline))
+    val (bgColor, textColor, dotColor) = when (state) {
+        SipConnectionState.REGISTERED -> Triple(c.mintSoft, c.mintOnSoft, c.mint)
+        SipConnectionState.CONNECTING -> Triple(c.warningSoft, c.warning, c.warning)
+        SipConnectionState.OFFLINE, SipConnectionState.ERROR -> Triple(c.destructiveSoft, c.destructive, c.destructive)
     }
 
     Surface(
@@ -623,7 +673,7 @@ private fun SipStatusPill(
             .testTag("sip_status_pill"),
         shape = CircleShape,
         color = bgColor,
-        border = BorderStroke(1.dp, dotColor.copy(alpha = 0.28f))
+        border = BorderStroke(1.dp, dotColor.copy(alpha = 0.30f))
     ) {
         Row(
             modifier = Modifier.padding(horizontal = AppSpacing.s100, vertical = AppSpacing.s75),
@@ -637,15 +687,13 @@ private fun SipStatusPill(
                     .background(dotColor)
             )
             Text(
-                text = label,
+                text = stringResource(R.string.status_sip_pill),
                 style = t.caption3,
                 color = textColor
             )
         }
     }
 }
-
-private data class Quad<A, B, C, D>(val first: A, val second: B, val third: C, val fourth: D)
 
 @Composable
 private fun ColorOsTabButton(
@@ -694,9 +742,18 @@ private fun ColorOsTabButton(
     }
 }
 
+private data class DailyCallGroup(
+    val groupKey: String,
+    val latestLog: CallLogEntity,
+    val matchedContact: ContactItem?,
+    val callCount: Int,
+    val allLogIds: Set<Long>
+)
+
 @Composable
 private fun PhoneRecentsTabContent(
     logs: List<CallLogEntity>,
+    contacts: List<ContactItem>,
     missedCount: Int,
     activeFilter: CallHistoryFilter,
     dialFilterActive: Boolean,
@@ -707,7 +764,7 @@ private fun PhoneRecentsTabContent(
     onClearDialFilter: () -> Unit,
     onToggleSelectAll: () -> Unit,
     onDeleteSelected: () -> Unit,
-    onToggleSelectLog: (Long) -> Unit,
+    onToggleSelectLogGroup: (Set<Long>) -> Unit,
     onCallLogClick: (String, String?) -> Unit,
     onCallLogInfoClick: (String) -> Unit
 ) {
@@ -717,7 +774,22 @@ private fun PhoneRecentsTabContent(
     val timeFormatter = remember { SimpleDateFormat("h:mm a", Locale.getDefault()) }
     val dateHeaderFormatter = remember { SimpleDateFormat("MMM dd, yyyy", Locale.getDefault()) }
 
-    val groupedByDate = remember(logs) {
+    val contactByCanonicalKey = remember(contacts) {
+        val lookup = HashMap<String, ContactItem>(contacts.size * 2)
+        contacts.forEach { contact ->
+            contact.phoneNumbers.forEach { entry ->
+                val key = BangladeshNumberUtils.canonicalKey(entry.number)
+                if (key.isNotEmpty() && !lookup.containsKey(key)) {
+                    lookup[key] = contact
+                }
+            }
+        }
+        lookup
+    }
+
+    // Group by calendar day, then consolidate calls for the same saved contact (across all of
+    // its phone numbers) or same canonical phone number into 1 single row per calendar day.
+    val groupedByDate = remember(logs, contactByCanonicalKey) {
         val todayStart = Calendar.getInstance().apply {
             set(Calendar.HOUR_OF_DAY, 0)
             set(Calendar.MINUTE, 0)
@@ -726,16 +798,47 @@ private fun PhoneRecentsTabContent(
         }.timeInMillis
         val yesterdayStart = todayStart - 86_400_000L
 
-        val map = LinkedHashMap<String, MutableList<CallLogEntity>>()
+        val dayBuckets = LinkedHashMap<String, MutableList<CallLogEntity>>()
         logs.forEach { log ->
             val label = when {
                 log.timestampMillis >= todayStart -> "Today"
                 log.timestampMillis >= yesterdayStart -> "Yesterday"
                 else -> dateHeaderFormatter.format(Date(log.timestampMillis))
             }
-            map.getOrPut(label) { mutableListOf() }.add(log)
+            dayBuckets.getOrPut(label) { mutableListOf() }.add(log)
         }
-        map
+
+        val consolidated = LinkedHashMap<String, List<DailyCallGroup>>()
+        dayBuckets.forEach { (dateLabel, dayLogs) ->
+            val entityBuckets = LinkedHashMap<String, MutableList<CallLogEntity>>()
+            val matchedContactsByBucket = HashMap<String, ContactItem?>()
+
+            dayLogs.forEach { log ->
+                val canonical = BangladeshNumberUtils.canonicalKey(log.number)
+                val matchedContact = if (canonical.isNotEmpty()) contactByCanonicalKey[canonical] else null
+                val bucketKey = when {
+                    matchedContact != null -> "contact:${matchedContact.id}"
+                    canonical.isNotEmpty() -> "num:$canonical"
+                    else -> "raw:${log.number.trim()}"
+                }
+                entityBuckets.getOrPut(bucketKey) { mutableListOf() }.add(log)
+                if (!matchedContactsByBucket.containsKey(bucketKey)) {
+                    matchedContactsByBucket[bucketKey] = matchedContact
+                }
+            }
+
+            consolidated[dateLabel] = entityBuckets.map { (bucketKey, items) ->
+                val latest = items.maxByOrNull { it.timestampMillis } ?: items.first()
+                DailyCallGroup(
+                    groupKey = "$dateLabel|$bucketKey",
+                    latestLog = latest,
+                    matchedContact = matchedContactsByBucket[bucketKey],
+                    callCount = items.size,
+                    allLogIds = items.map { it.id }.toSet()
+                )
+            }
+        }
+        consolidated
     }
 
     Column(modifier = Modifier.fillMaxSize()) {
@@ -920,7 +1023,7 @@ private fun PhoneRecentsTabContent(
                     bottom = if (isDialpadOpen) 380.dp else 112.dp
                 )
             ) {
-                groupedByDate.forEach { (dateHeader, dayLogs) ->
+                groupedByDate.forEach { (dateHeader, dayGroups) ->
                     item(key = "date_header_$dateHeader") {
                         Text(
                             text = dateHeader,
@@ -931,16 +1034,19 @@ private fun PhoneRecentsTabContent(
                                 .padding(
                                     start = metrics.horizontalGutter,
                                     end = metrics.horizontalGutter,
-                                    top = AppSpacing.s100,
-                                    bottom = AppSpacing.s50
+                                    top = AppSpacing.s75,
+                                    bottom = AppSpacing.s25
                                 )
                                 .testTag("call_history_date_header_$dateHeader")
                         )
                     }
-                    items(dayLogs, key = { it.id }) { log ->
-                        val isSelected = selectedIds.contains(log.id)
-                        val hasDisplayName = !log.displayName.isNullOrBlank()
-                        val title = log.displayName?.takeIf { it.isNotBlank() } ?: log.number
+                    items(dayGroups, key = { it.groupKey }) { group ->
+                        val log = group.latestLog
+                        val isSelected = group.allLogIds.isNotEmpty() && group.allLogIds.all { selectedIds.contains(it) }
+                        val resolvedName = group.matchedContact?.name?.takeIf { it.isNotBlank() }
+                            ?: log.displayName?.takeIf { it.isNotBlank() }
+                        val hasDisplayName = !resolvedName.isNullOrBlank()
+                        val title = resolvedName ?: log.number
                         val displayStatus = remember(log) { BangladeshNumberUtils.displayStatusLabel(log) }
                         val carrierBadge = remember(log.number) { BangladeshNumberUtils.detectOperatorBadge(log.number) }
                         val subtitle = if (hasDisplayName) log.number else displayStatus
@@ -951,19 +1057,24 @@ private fun PhoneRecentsTabContent(
                                 .fillMaxWidth()
                                 .clickable {
                                     if (isEditMode) {
-                                        onToggleSelectLog(log.id)
+                                        onToggleSelectLogGroup(group.allLogIds)
                                     } else {
-                                        onCallLogClick(log.number, log.displayName)
+                                        onCallLogClick(log.number, resolvedName)
                                     }
                                 }
-                                .padding(horizontal = metrics.horizontalGutter, vertical = AppSpacing.s100)
+                                .padding(
+                                    start = metrics.horizontalGutter,
+                                    end = AppSpacing.s75,
+                                    top = 6.dp,
+                                    bottom = 6.dp
+                                )
                                 .testTag("call_log_row_${log.id}"),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             if (isEditMode) {
                                 Box(
                                     modifier = Modifier
-                                        .size(22.dp)
+                                        .size(20.dp)
                                         .clip(CircleShape)
                                         .background(if (isSelected) c.mint else Color.Transparent)
                                         .border(
@@ -978,7 +1089,7 @@ private fun PhoneRecentsTabContent(
                                             imageVector = PhosphorIcons.Check,
                                             contentDescription = "Selected",
                                             tint = c.onAccent,
-                                            modifier = Modifier.size(13.dp)
+                                            modifier = Modifier.size(12.dp)
                                         )
                                     }
                                 }
@@ -992,21 +1103,36 @@ private fun PhoneRecentsTabContent(
                                     imageVector = dirIcon,
                                     contentDescription = log.callDirection.name,
                                     tint = if (isMissed) c.destructive else c.inkTertiary,
-                                    modifier = Modifier.size(18.dp)
+                                    modifier = Modifier.size(16.dp)
                                 )
                             }
 
                             Spacer(modifier = Modifier.width(AppSpacing.s100))
 
                             Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = title,
-                                    style = if (hasDisplayName) t.body2 else t.monoBody,
-                                    color = if (isMissed) c.destructive else c.inkPrimary,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                Spacer(modifier = Modifier.height(AppSpacing.s25))
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(AppSpacing.s50)
+                                ) {
+                                    Text(
+                                        text = title,
+                                        style = if (hasDisplayName) t.body3 else t.monoBodySm,
+                                        color = if (isMissed) c.destructive else c.inkPrimary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f, fill = false)
+                                    )
+                                    if (group.callCount > 1) {
+                                        Text(
+                                            text = "(${group.callCount})",
+                                            style = t.monoCaption,
+                                            color = if (isMissed) c.destructive else c.inkSecondary,
+                                            maxLines = 1,
+                                            softWrap = false
+                                        )
+                                    }
+                                }
+                                Spacer(modifier = Modifier.height(2.dp))
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(AppSpacing.s50)
@@ -1022,7 +1148,7 @@ private fun PhoneRecentsTabContent(
                                             color = if (isSimLog) c.inkSecondary else c.mintOnSoft,
                                             maxLines = 1,
                                             softWrap = false,
-                                            modifier = Modifier.padding(horizontal = AppSpacing.s50, vertical = AppSpacing.s25)
+                                            modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
                                         )
                                     }
                                     if (carrierBadge != null) {
@@ -1037,7 +1163,7 @@ private fun PhoneRecentsTabContent(
                                                 color = c.inkSecondary,
                                                 maxLines = 1,
                                                 softWrap = false,
-                                                modifier = Modifier.padding(horizontal = AppSpacing.s50, vertical = AppSpacing.s25)
+                                                modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
                                             )
                                         }
                                     }
@@ -1052,7 +1178,7 @@ private fun PhoneRecentsTabContent(
                                 }
                             }
 
-                            Spacer(modifier = Modifier.width(AppSpacing.s75))
+                            Spacer(modifier = Modifier.width(AppSpacing.s50))
 
                             Text(
                                 text = timeFormatter.format(Date(log.timestampMillis)),
@@ -1061,7 +1187,6 @@ private fun PhoneRecentsTabContent(
                             )
 
                             if (!isEditMode) {
-                                Spacer(modifier = Modifier.width(AppSpacing.s50))
                                 IconButton(
                                     onClick = { onCallLogInfoClick(log.number) },
                                     modifier = Modifier
@@ -1073,7 +1198,7 @@ private fun PhoneRecentsTabContent(
                                         imageVector = PhosphorIcons.Info,
                                         contentDescription = "Call details for $title",
                                         tint = c.inkPrimary,
-                                        modifier = Modifier.size(20.dp)
+                                        modifier = Modifier.size(19.dp)
                                     )
                                 }
                             }
@@ -1085,6 +1210,7 @@ private fun PhoneRecentsTabContent(
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun ContactsTabContent(
     contacts: List<ContactItem>,
@@ -1102,6 +1228,7 @@ private fun ContactsTabContent(
     val listState = rememberLazyListState()
     val coroutineScope = rememberCoroutineScope()
     val metrics = LocalAppDisplayMetrics.current
+    var multiNumberPickerContact by remember { mutableStateOf<ContactItem?>(null) }
 
     val filtered = remember(contacts, searchQuery) {
         val q = searchQuery.trim().lowercase()
@@ -1377,7 +1504,11 @@ private fun ContactsTabContent(
                                         .clip(CircleShape)
                                         .background(c.mintSoft)
                                         .clickable {
-                                            onCallContactClick(contact.phoneNumber, contact.name)
+                                            if (contact.phoneNumbers.size > 1) {
+                                                multiNumberPickerContact = contact
+                                            } else {
+                                                onCallContactClick(contact.phoneNumber, contact.name)
+                                            }
                                         }
                                         .testTag("contact_call_${contact.id}"),
                                     contentAlignment = Alignment.Center
@@ -1494,6 +1625,99 @@ private fun ContactsTabContent(
                         }
                     }
                 }
+            }
+        }
+    }
+
+    multiNumberPickerContact?.let { targetContact ->
+        val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        ModalBottomSheet(
+            onDismissRequest = { multiNumberPickerContact = null },
+            sheetState = sheetState,
+            containerColor = c.surface,
+            contentColor = c.inkPrimary,
+            shape = RoundedCornerShape(topStart = AppRadius.xxl, topEnd = AppRadius.xxl),
+            modifier = Modifier.testTag("contacts_choose_number_sheet")
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .navigationBarsPadding()
+                    .padding(horizontal = AppSpacing.s300, vertical = AppSpacing.s100),
+                verticalArrangement = Arrangement.spacedBy(AppSpacing.s100)
+            ) {
+                Text(
+                    text = stringResource(R.string.choose_number_title),
+                    style = t.heading6,
+                    color = c.inkPrimary
+                )
+                Text(
+                    text = targetContact.name,
+                    style = t.caption5,
+                    color = c.inkSecondary
+                )
+                Spacer(modifier = Modifier.height(AppSpacing.s25))
+
+                targetContact.phoneNumbers.forEachIndexed { idx, entry ->
+                    val subtitle = remember(entry) {
+                        BangladeshNumberUtils.formatNumberSubtitle(entry.label, entry.number)
+                    }
+                    Surface(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(AppRadius.xl))
+                            .pressScale()
+                            .clickable {
+                                multiNumberPickerContact = null
+                                onCallContactClick(entry.number, targetContact.name)
+                            }
+                            .testTag("contacts_choose_number_option_$idx"),
+                        shape = RoundedCornerShape(AppRadius.xl),
+                        color = c.surfaceMuted,
+                        border = BorderStroke(1.dp, c.outline)
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = AppSpacing.s200, vertical = AppSpacing.s100),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = entry.number,
+                                    style = t.monoBody,
+                                    color = c.inkPrimary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Spacer(modifier = Modifier.height(2.dp))
+                                Text(
+                                    text = subtitle,
+                                    style = t.caption5,
+                                    color = c.inkSecondary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .size(40.dp)
+                                    .clip(CircleShape)
+                                    .background(c.mintSoft),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = PhosphorIcons.PhoneFilled,
+                                    contentDescription = "Call ${entry.number}",
+                                    tint = c.mintOnSoft,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+                Spacer(modifier = Modifier.height(AppSpacing.s200))
             }
         }
     }

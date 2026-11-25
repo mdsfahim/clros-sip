@@ -16,8 +16,8 @@ android {
     applicationId = "com.aistudio.msf.clrossip"
     minSdk = 29
     targetSdk = 36
-    versionCode = 8
-    versionName = "1.0.8"
+    versionCode = 9
+    versionName = "1.0.9"
 
     buildConfigField("String", "SIP_PROVIDER_NAME", "\"CLros Sip\"")
     buildConfigField("String", "SIP_DEFAULT_DOMAIN", "\"sip.example.com\"")

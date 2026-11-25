@@ -1,15 +1,21 @@
 package com.example.ui.screens
 
+import android.Manifest
+import android.annotation.SuppressLint
 import android.content.Context
+import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
 import android.net.Uri
+import android.telephony.TelephonyManager
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
@@ -38,6 +44,8 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -48,6 +56,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
@@ -59,7 +68,6 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
@@ -71,32 +79,18 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
 import com.example.R
+import com.example.data.BangladeshNumberUtils
 import com.example.sip.CallNetworkQuality
 import com.example.sip.CallPhase
 import com.example.sip.CallUiState
 import com.example.sip.NetworkQualityTier
 import com.example.sip.SIP_DEFAULT_PORT
-import com.example.ui.theme.ActiveCallBaseBg
-import com.example.ui.theme.ActiveCallCardBg
-import com.example.ui.theme.ActiveCallHoldAmber
-import com.example.ui.theme.ActiveCallHoldAmberSoft
-import com.example.ui.theme.ActiveCallInkPrimary
-import com.example.ui.theme.ActiveCallInkSecondary
-import com.example.ui.theme.ActiveCallInkTertiary
-import com.example.ui.theme.ActiveCallMint
-import com.example.ui.theme.ActiveCallMintSoft
-import com.example.ui.theme.ActiveCallMuteRed
-import com.example.ui.theme.ActiveCallMuteRedSoft
-import com.example.ui.theme.ActiveCallOutline
-import com.example.ui.theme.ActiveCallTileBg
-import com.example.ui.theme.ActiveCallTileRaised
 import com.example.ui.theme.AppMotion
 import com.example.ui.theme.AppRadius
 import com.example.ui.theme.AppSpacing
-import com.example.ui.theme.FloatingCallPillAudioIdle
-import com.example.ui.theme.FloatingCallPillBg
-import com.example.ui.theme.LocalAppDisplayMetrics
+import com.example.ui.theme.LocalAppColors
 import com.example.ui.theme.LocalAppTextStyles
 import com.example.ui.theme.PhosphorIcons
 import com.example.ui.theme.SignalExcellentGreen
@@ -116,15 +110,15 @@ private val InCallDtmfRows = listOf(
     listOf('*', '0', '#')
 )
 
-private data class ContactVisualData(
-    val bitmap: Bitmap? = null,
-    val accentColor: Color
+private data class LiveDeviceNetworkStatus(
+    val isConnected: Boolean = true,
+    val transportLabel: String = "WiFi",
+    val cellularTechLabel: String = "4G VoLTE"
 )
 
 /**
- * Full screen Active Call UI built on flat charcoal surfaces (#181818 / #1F1F1F / #272727 / #313131)
- * with zero background gradients, Manrope + Geist Mono typography, Phosphor icons, top live Muted
- * and On Hold status pills, tap to inspect VoIP signal badge, and SIM/SIP active call recording.
+ * Redesigned Active Call Screen following the user's clean minimalist mockup and CLros Sip flat
+ * theme-adaptive Light/Dark surfaces (`LocalAppColors`).
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -135,39 +129,49 @@ fun ActiveCallScreen(
     onToggleSpeaker: () -> Unit,
     onToggleKeypad: () -> Unit,
     onToggleRecording: () -> Unit,
+    onAddCall: (String) -> Unit,
     onSendDtmf: (Char) -> Unit,
     onMinimize: () -> Unit,
-    onAnswer: () -> Unit,
     onHangup: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
-    val haptics = LocalHapticFeedback.current
+    val c = LocalAppColors.current
     val t = LocalAppTextStyles.current
-    val displayMetrics = LocalAppDisplayMetrics.current
+    val haptics = LocalHapticFeedback.current
     val reducedMotion = remember(context) { AppMotion.isReducedMotion(context) }
+
     var showNetworkQualitySheet by remember { mutableStateOf(false) }
+    var showAddCallSheet by remember { mutableStateOf(false) }
 
-    val fallbackAccent = remember(state.title) {
-        if (state.displayName.isNotBlank()) avatarColorForName(state.displayName) else ActiveCallMint
+    val liveNetwork = rememberLiveDeviceNetworkStatus(context)
+
+    val contactBitmap by produceState<Bitmap?>(initialValue = null, key1 = state.photoUri) {
+        value = loadActiveContactBitmap(context, state.photoUri)
     }
 
-    val contactVisual by produceState(
-        initialValue = ContactVisualData(bitmap = null, accentColor = fallbackAccent),
-        key1 = state.photoUri,
-        key2 = fallbackAccent
-    ) {
-        value = loadContactVisual(context, state.photoUri, fallbackAccent)
+    val lineName = remember(state.isSimCall, state.accountSlot, state.accountLabel) {
+        resolveCallLineDisplayName(state)
+    }
+    val carrierBadge = remember(state.remoteNumber) {
+        BangladeshNumberUtils.detectOperatorBadge(state.remoteNumber)
+    }
+    val techBadge = remember(state.isSimCall, state.networkQuality.codecLabel, liveNetwork.cellularTechLabel) {
+        if (state.isSimCall) {
+            liveNetwork.cellularTechLabel
+        } else {
+            state.networkQuality.codecLabel.ifBlank { "UDP Audio" }
+        }
     }
 
-    val contactAccent = contactVisual.accentColor
-    val isIncomingRinging = state.phase == CallPhase.INCOMING_RINGING
     val isHoldAvailable = state.phase == CallPhase.CONNECTED || state.phase == CallPhase.ON_HOLD
+    val isOngoingTimerVisible = state.phase == CallPhase.CONNECTED || state.phase == CallPhase.ON_HOLD
+    val hasContactName = state.displayName.isNotBlank()
 
     Box(
         modifier = modifier
             .fillMaxSize()
-            .background(ActiveCallBaseBg)
+            .background(c.background)
             .statusBarsPadding()
             .navigationBarsPadding(),
         contentAlignment = Alignment.TopCenter
@@ -175,13 +179,12 @@ fun ActiveCallScreen(
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .widthIn(max = 520.dp)
+                .widthIn(max = 500.dp)
                 .padding(horizontal = AppSpacing.s300, vertical = AppSpacing.s100),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.SpaceBetween
         ) {
-            // Top section: Header bar (Minimize | Line badge + live MM:SS timer | REC) + Muted/Held pills
-            val isOngoingTimerVisible = state.phase == CallPhase.CONNECTED || state.phase == CallPhase.ON_HOLD
+            // Top bar: Minimize (left) | Live Muted / Held chips (center) | REC badge (right)
             Column(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalAlignment = Alignment.CenterHorizontally
@@ -201,155 +204,113 @@ fun ActiveCallScreen(
                         Icon(
                             imageVector = PhosphorIcons.CaretDown,
                             contentDescription = "Minimize call",
-                            tint = ActiveCallInkPrimary,
+                            tint = c.inkPrimary,
                             modifier = Modifier.size(24.dp)
                         )
                     }
 
-                    // Center header pill: line badge + real time MM:SS duration timer
+                    // Center live badges when muted or on hold
                     Row(
                         modifier = Modifier.weight(1f),
                         horizontalArrangement = Arrangement.Center,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Surface(
-                            shape = CircleShape,
-                            color = ActiveCallTileBg,
-                            border = BorderStroke(
-                                width = 1.dp,
-                                color = if (state.isOnHold) ActiveCallHoldAmber else ActiveCallOutline
-                            ),
-                            modifier = Modifier.testTag("active_call_header_timer_pill")
+                        AnimatedVisibility(
+                            visible = state.isMuted || state.isOnHold,
+                            enter = fadeIn(AppMotion.stateSpec()) + expandVertically(AppMotion.stateSpec()),
+                            exit = fadeOut(AppMotion.stateSpec()) + shrinkVertically(AppMotion.stateSpec())
                         ) {
                             Row(
-                                modifier = Modifier.padding(horizontal = AppSpacing.s200, vertical = AppSpacing.s75),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(AppSpacing.s75)
+                                horizontalArrangement = Arrangement.spacedBy(AppSpacing.s75),
+                                verticalAlignment = Alignment.CenterVertically
                             ) {
-                                val compactLineTag = when {
-                                    state.isSimCall -> "SIM ${state.accountSlot}"
-                                    state.accountLabel.isNotBlank() -> {
-                                        if (isOngoingTimerVisible) "SIP ${state.accountSlot}"
-                                        else "SIP ${state.accountSlot} • ${state.accountLabel}"
-                                    }
-                                    else -> if (isOngoingTimerVisible) "SIP" else "CLros Sip • UDP"
+                                if (state.isMuted) {
+                                    ActiveStatePill(
+                                        icon = PhosphorIcons.MicrophoneSlash,
+                                        label = stringResource(R.string.status_call_muted),
+                                        containerColor = c.destructiveSoft,
+                                        borderColor = c.destructive,
+                                        contentColor = c.destructive,
+                                        testTag = "active_call_muted_status_pill"
+                                    )
                                 }
-                                Text(
-                                    text = compactLineTag,
-                                    style = t.monoCaption,
-                                    color = ActiveCallInkSecondary,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-
-                                AnimatedVisibility(
-                                    visible = isOngoingTimerVisible,
-                                    enter = fadeIn(AppMotion.stateSpec()),
-                                    exit = fadeOut(AppMotion.stateSpec())
-                                ) {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(AppSpacing.s75)
-                                    ) {
-                                        Box(
-                                            modifier = Modifier
-                                                .width(1.dp)
-                                                .height(12.dp)
-                                                .background(ActiveCallOutline)
-                                        )
-                                        Box(
-                                            modifier = Modifier
-                                                .size(7.dp)
-                                                .clip(CircleShape)
-                                                .background(
-                                                    if (state.phase == CallPhase.ON_HOLD) ActiveCallHoldAmber
-                                                    else ActiveCallMint
-                                                )
-                                        )
-                                        Text(
-                                            text = state.formattedDurationMmSs(),
-                                            style = t.monoBodySm,
-                                            color = ActiveCallInkPrimary,
-                                            modifier = Modifier.testTag("active_call_status_timer")
-                                        )
-                                    }
+                                if (state.isOnHold) {
+                                    ActiveStatePill(
+                                        icon = PhosphorIcons.Pause,
+                                        label = stringResource(R.string.status_call_on_hold),
+                                        containerColor = c.warningSoft,
+                                        borderColor = c.warning,
+                                        contentColor = c.warning,
+                                        testTag = "active_call_hold_status_pill"
+                                    )
                                 }
                             }
                         }
                     }
 
                     Box(
-                        modifier = Modifier.width(72.dp),
+                        modifier = Modifier.width(84.dp),
                         contentAlignment = Alignment.CenterEnd
                     ) {
                         if (state.isRecording) {
                             Surface(
                                 shape = CircleShape,
-                                color = ActiveCallMuteRedSoft,
-                                border = BorderStroke(1.dp, ActiveCallMuteRed)
+                                color = c.destructiveSoft,
+                                border = BorderStroke(1.dp, c.destructive)
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = AppSpacing.s75, vertical = AppSpacing.s50),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(AppSpacing.s50)
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(6.dp)
+                                            .clip(CircleShape)
+                                            .background(c.destructive)
+                                    )
+                                    Text(
+                                        text = "REC ${state.formattedRecordingDuration()}",
+                                        style = t.monoCaption,
+                                        color = c.destructive
+                                    )
+                                }
+                            }
+                        } else if (state.recordingStandby) {
+                            Surface(
+                                shape = CircleShape,
+                                color = c.surfaceMuted,
+                                border = BorderStroke(1.dp, c.outline)
                             ) {
                                 Text(
-                                    text = "REC ${state.formattedRecordingDuration()}",
+                                    text = "REC ARM",
                                     style = t.monoCaption,
-                                    color = ActiveCallInkPrimary,
+                                    color = c.inkSecondary,
                                     modifier = Modifier.padding(horizontal = AppSpacing.s75, vertical = AppSpacing.s50)
                                 )
                             }
                         }
                     }
                 }
-
-                // Live top status pills for Muted (red) and On Hold (amber)
-                AnimatedVisibility(
-                    visible = !isIncomingRinging && (state.isMuted || state.isOnHold),
-                    enter = fadeIn(AppMotion.stateSpec()) + expandVertically(AppMotion.stateSpec()),
-                    exit = fadeOut(AppMotion.stateSpec()) + shrinkVertically(AppMotion.stateSpec())
-                ) {
-                    Row(
-                        modifier = Modifier.padding(top = AppSpacing.s75),
-                        horizontalArrangement = Arrangement.spacedBy(AppSpacing.s75),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        if (state.isMuted) {
-                            ActiveStateStatusPill(
-                                icon = PhosphorIcons.MicrophoneSlash,
-                                label = stringResource(R.string.status_call_muted),
-                                containerColor = ActiveCallMuteRedSoft,
-                                borderColor = ActiveCallMuteRed,
-                                contentColor = ActiveCallInkPrimary,
-                                testTag = "active_call_muted_status_pill"
-                            )
-                        }
-                        if (state.isOnHold) {
-                            ActiveStateStatusPill(
-                                icon = PhosphorIcons.Pause,
-                                label = stringResource(R.string.status_call_on_hold),
-                                containerColor = ActiveCallHoldAmberSoft,
-                                borderColor = ActiveCallHoldAmber,
-                                contentColor = ActiveCallHoldAmber,
-                                testTag = "active_call_hold_status_pill"
-                            )
-                        }
-                    }
-                }
             }
 
-            // Caller identity (contact picture / tinted avatar + name + status + signal quality badge)
-            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            // Caller Info Section (96dp Avatar, Name, Calling via SIM/SIP + Tech badge, Network Status Pill, Status + Timer)
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                val avatarBg = remember(state.displayName) {
+                    if (hasContactName) avatarColorForName(state.displayName) else c.surfaceMuted
+                }
                 Box(
                     modifier = Modifier
-                        .size(displayMetrics.callAvatarSize)
-                        .border(2.dp, contactAccent.copy(alpha = 0.65f), CircleShape)
-                        .padding(AppSpacing.s50)
+                        .size(96.dp)
                         .clip(CircleShape)
-                        .background(
-                            if (contactVisual.bitmap != null) Color.Transparent
-                            else if (state.displayName.isNotBlank()) contactAccent.copy(alpha = 0.85f)
-                            else ActiveCallTileBg
-                        ),
+                        .background(if (contactBitmap != null) Color.Transparent else avatarBg)
+                        .border(1.dp, c.outline, CircleShape),
                     contentAlignment = Alignment.Center
                 ) {
-                    val bmp = contactVisual.bitmap
+                    val bmp = contactBitmap
                     if (bmp != null) {
                         Image(
                             bitmap = bmp.asImageBitmap(),
@@ -357,17 +318,17 @@ fun ActiveCallScreen(
                             contentScale = ContentScale.Crop,
                             modifier = Modifier.fillMaxSize()
                         )
-                    } else if (state.displayName.isNotBlank()) {
+                    } else if (hasContactName) {
                         Text(
                             text = state.displayName.trim().first().uppercase(),
                             style = t.heading3,
-                            color = ActiveCallInkPrimary
+                            color = c.onAccent
                         )
                     } else {
                         Icon(
                             imageVector = PhosphorIcons.User,
                             contentDescription = "Caller avatar",
-                            tint = ActiveCallInkSecondary,
+                            tint = c.inkSecondary,
                             modifier = Modifier.size(48.dp)
                         )
                     }
@@ -375,281 +336,316 @@ fun ActiveCallScreen(
 
                 Spacer(modifier = Modifier.height(AppSpacing.s200))
 
+                // Caller Name / Number
                 Text(
                     text = state.title,
-                    style = if (state.displayName.isBlank()) t.monoHeading else t.heading5,
-                    color = ActiveCallInkPrimary,
+                    style = if (hasContactName) t.heading4 else t.monoHeading,
+                    color = c.inkPrimary,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     textAlign = TextAlign.Center,
                     modifier = Modifier.testTag("active_call_title")
                 )
 
-                if (state.displayName.isNotBlank() && state.remoteNumber.isNotBlank()) {
+                if (hasContactName && state.remoteNumber.isNotBlank()) {
+                    Spacer(modifier = Modifier.height(AppSpacing.s50))
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(AppSpacing.s75)
+                    ) {
+                        Text(
+                            text = state.remoteNumber,
+                            style = t.monoBodySm,
+                            color = c.inkSecondary
+                        )
+                        if (carrierBadge != null) {
+                            Text(
+                                text = carrierBadge,
+                                style = t.caption5,
+                                color = c.inkTertiary
+                            )
+                        }
+                    }
+                } else if (carrierBadge != null) {
                     Spacer(modifier = Modifier.height(AppSpacing.s50))
                     Text(
-                        text = state.remoteNumber,
-                        style = t.monoBodySm,
-                        color = ActiveCallInkSecondary
+                        text = carrierBadge,
+                        style = t.caption4,
+                        color = c.inkSecondary
                     )
                 }
 
                 Spacer(modifier = Modifier.height(AppSpacing.s100))
 
-                if (isOngoingTimerVisible) {
-                    Text(
-                        text = buildString {
-                            append(if (state.phase == CallPhase.ON_HOLD) "On hold" else "Connected")
-                            append(" • ")
-                            append(if (state.isSpeakerOn) "Speakerphone" else "Handset")
-                        },
-                        style = t.body5,
-                        color = ActiveCallInkSecondary,
-                        modifier = Modifier.testTag("active_call_audio_route_label")
+                // SIM/SIP Meta Row: Notched glyph + "Calling via <SIM/SIP Name>" + Tech Badge
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(AppSpacing.s75),
+                    modifier = Modifier.testTag("active_call_line_meta")
+                ) {
+                    NotchedLineCardGlyph(
+                        isSim = state.isSimCall,
+                        slot = state.accountSlot,
+                        tint = c.inkSecondary
                     )
-                } else {
-                    val statusText = when (state.phase) {
-                        CallPhase.OUTGOING_CALLING -> state.statusDetail.ifBlank { "Calling…" }
-                        CallPhase.INCOMING_RINGING -> if (state.isSimCall) "Incoming SIM call…" else "Incoming UDP call…"
-                        else -> ""
+                    Text(
+                        text = "Calling via $lineName",
+                        style = t.body6,
+                        color = c.inkSecondary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Surface(
+                        shape = RoundedCornerShape(AppRadius.sm),
+                        color = c.surfaceMuted,
+                        border = BorderStroke(1.dp, c.outline)
+                    ) {
+                        Text(
+                            text = techBadge,
+                            style = t.monoCaption,
+                            color = c.inkSecondary,
+                            modifier = Modifier.padding(horizontal = AppSpacing.s75, vertical = 2.dp)
+                        )
                     }
-                    Text(
-                        text = statusText,
-                        style = t.body2,
-                        color = ActiveCallInkPrimary,
-                        modifier = Modifier.testTag("active_call_phase_status")
-                    )
                 }
 
-                if (!isIncomingRinging) {
-                    Spacer(modifier = Modifier.height(AppSpacing.s100))
-                    NetworkQualityBadge(
-                        quality = state.networkQuality,
-                        reducedMotion = reducedMotion,
-                        onClick = { showNetworkQualitySheet = true }
+                Spacer(modifier = Modifier.height(AppSpacing.s100))
+
+                // Live Network Status Pill (green/red dot + Connected • WiFi / Cellular / Disconnected)
+                val pillConnected = liveNetwork.isConnected &&
+                    state.networkQuality.tier != NetworkQualityTier.DISCONNECTED
+                val networkDotColor by animateColorAsState(
+                    targetValue = if (pillConnected) c.mint else c.destructive,
+                    animationSpec = AppMotion.stateSpec(),
+                    label = "live_network_dot"
+                )
+                val networkPillLabel = if (pillConnected) {
+                    "Connected • ${liveNetwork.transportLabel}"
+                } else {
+                    "Disconnected"
+                }
+
+                Surface(
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .clip(CircleShape)
+                        .pressScale()
+                        .clickable { showNetworkQualitySheet = true }
+                        .testTag("active_call_network_quality_badge"),
+                    shape = CircleShape,
+                    color = c.surfaceMuted,
+                    border = BorderStroke(1.dp, c.outline)
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = AppSpacing.s200, vertical = AppSpacing.s75),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(AppSpacing.s75)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(8.dp)
+                                .clip(CircleShape)
+                                .background(networkDotColor)
+                        )
+                        Text(
+                            text = networkPillLabel,
+                            style = t.caption3,
+                            color = c.inkPrimary
+                        )
+                        if (!state.isSimCall) {
+                            Icon(
+                                imageVector = PhosphorIcons.Info,
+                                contentDescription = "Inspect VoIP connection stats",
+                                tint = c.inkSecondary,
+                                modifier = Modifier.size(14.dp)
+                            )
+                        }
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(AppSpacing.s200))
+
+                // Call Status & Live Timer Stack
+                val statusLabel = when (state.phase) {
+                    CallPhase.OUTGOING_CALLING -> state.statusDetail.ifBlank { "Calling…" }
+                    CallPhase.ON_HOLD -> stringResource(R.string.status_call_on_hold)
+                    CallPhase.CONNECTED -> "Connected"
+                    else -> state.statusDetail
+                }
+                Text(
+                    text = statusLabel,
+                    style = t.body5,
+                    color = if (state.phase == CallPhase.ON_HOLD) c.warning else c.inkSecondary,
+                    modifier = Modifier.testTag("active_call_phase_status")
+                )
+
+                if (isOngoingTimerVisible) {
+                    Spacer(modifier = Modifier.height(AppSpacing.s25))
+                    Text(
+                        text = state.formattedDurationMmSs(),
+                        style = t.monoBody,
+                        color = c.inkPrimary,
+                        modifier = Modifier.testTag("active_call_status_timer")
                     )
                 }
             }
 
-            // Center controls grid or in call DTMF keypad
-            if (isIncomingRinging) {
-                Text(
-                    text = "Tap Answer to accept or minimize to stay on the floating banner",
-                    style = t.body6,
-                    color = ActiveCallInkSecondary,
-                    textAlign = TextAlign.Center,
-                    modifier = Modifier.padding(horizontal = AppSpacing.s300)
-                )
-            } else {
-                AnimatedContent(
-                    targetState = state.isKeypadVisible,
-                    label = "call_controls_or_keypad"
-                ) { showKeypad ->
-                    if (showKeypad) {
-                        InCallDtmfPad(
-                            dtmfEntered = state.dtmfEntered,
-                            onDigitPress = onSendDtmf
-                        )
-                    } else {
+            // Middle Controls Area: Minimalist 3-Column Transparent Icon Grid OR In-Call DTMF Keypad
+            AnimatedContent(
+                targetState = state.isKeypadVisible,
+                label = "active_call_controls_or_keypad"
+            ) { showKeypad ->
+                if (showKeypad) {
+                    InCallDtmfPad(
+                        dtmfEntered = state.dtmfEntered,
+                        onDigitPress = onSendDtmf
+                    )
+                } else {
+                    Box(
+                        modifier = Modifier.fillMaxWidth(),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .widthIn(max = 320.dp),
+                            verticalArrangement = Arrangement.spacedBy(AppSpacing.s300)
+                        ) {
+                        // Row 1: Record | Hold | Add call
                         Row(
                             modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceEvenly
+                            horizontalArrangement = Arrangement.SpaceBetween
                         ) {
-                            CallControlTile(
-                                icon = if (state.isMuted) PhosphorIcons.MicrophoneSlash else PhosphorIcons.Microphone,
-                                label = stringResource(
-                                    if (state.isMuted) R.string.action_muted else R.string.action_mute
-                                ),
-                                active = state.isMuted,
-                                activeContainerColor = ActiveCallMuteRed,
-                                activeBorderColor = ActiveCallMuteRed,
-                                activeIconTint = ActiveCallInkPrimary,
-                                activeLabelColor = ActiveCallMuteRed,
+                            val recordLabel = when {
+                                state.isRecording -> state.formattedRecordingDuration()
+                                state.recordingStandby -> "Standby"
+                                else -> stringResource(R.string.action_record)
+                            }
+                            MinimalCallControlItem(
+                                icon = PhosphorIcons.Record,
+                                label = recordLabel,
+                                active = state.isRecording || state.recordingStandby,
+                                activeBg = c.destructiveSoft,
+                                activeTint = c.destructive,
+                                isMonoLabel = state.isRecording,
                                 onClick = {
                                     haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    onToggleMute()
+                                    onToggleRecording()
                                 },
-                                testTag = "call_mute_button"
+                                testTag = "call_record_button",
+                                modifier = Modifier.weight(1f)
                             )
 
-                            CallControlTile(
+                            MinimalCallControlItem(
                                 icon = if (state.isOnHold) PhosphorIcons.Play else PhosphorIcons.Pause,
                                 label = stringResource(
                                     if (state.isOnHold) R.string.action_resume else R.string.action_hold
                                 ),
                                 active = state.isOnHold,
                                 enabledVisual = isHoldAvailable,
-                                activeContainerColor = ActiveCallHoldAmber,
-                                activeBorderColor = ActiveCallHoldAmber,
-                                activeIconTint = ActiveCallBaseBg,
-                                activeLabelColor = ActiveCallHoldAmber,
+                                activeBg = c.warningSoft,
+                                activeTint = c.warning,
                                 onClick = {
                                     haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                     onToggleHold()
                                 },
-                                testTag = "call_hold_button"
+                                testTag = "call_hold_button",
+                                modifier = Modifier.weight(1f)
                             )
 
-                            val recordLabel = when {
-                                state.isRecording -> state.formattedRecordingDuration()
-                                state.recordingStandby -> "Standby"
-                                else -> stringResource(R.string.action_record)
-                            }
-                            CallControlTile(
-                                icon = PhosphorIcons.Record,
-                                label = recordLabel,
-                                active = state.isRecording || state.recordingStandby,
-                                activeContainerColor = ActiveCallMuteRedSoft,
-                                activeBorderColor = ActiveCallMuteRed,
-                                activeIconTint = ActiveCallMuteRed,
-                                activeLabelColor = ActiveCallInkPrimary,
-                                isNumericLabel = state.isRecording,
-                                onClick = onToggleRecording,
-                                testTag = "call_record_button"
+                            MinimalCallControlItem(
+                                icon = PhosphorIcons.Plus,
+                                label = stringResource(R.string.action_add_call),
+                                active = false,
+                                activeBg = c.mintSoft,
+                                activeTint = c.mintOnSoft,
+                                onClick = {
+                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    showAddCallSheet = true
+                                },
+                                testTag = "call_add_button",
+                                modifier = Modifier.weight(1f)
                             )
+                        }
+
+                        // Row 2: Mute (aligned under first column matching HTML 3-column grid)
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            MinimalCallControlItem(
+                                icon = if (state.isMuted) PhosphorIcons.MicrophoneSlash else PhosphorIcons.Microphone,
+                                label = stringResource(
+                                    if (state.isMuted) R.string.action_muted else R.string.action_mute
+                                ),
+                                active = state.isMuted,
+                                activeBg = c.destructiveSoft,
+                                activeTint = c.destructive,
+                                onClick = {
+                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    onToggleMute()
+                                },
+                                testTag = "call_mute_button",
+                                modifier = Modifier.weight(1f)
+                            )
+                            Spacer(modifier = Modifier.weight(1f))
+                            Spacer(modifier = Modifier.weight(1f))
+                        }
                         }
                     }
                 }
             }
 
-            // Bottom action bar: Decline / Answer (incoming) OR Speaker | End Call | Keypad (active)
-            if (isIncomingRinging) {
-                val pulseScale = if (reducedMotion) {
-                    1f
-                } else {
-                    val pulseTransition = rememberInfiniteTransition(label = "incoming_answer_pulse")
-                    val anim by pulseTransition.animateFloat(
-                        initialValue = 1f,
-                        targetValue = 1.07f,
-                        animationSpec = infiniteRepeatable(
-                            animation = tween(durationMillis = 800, easing = AppMotion.EaseOutExpo),
-                            repeatMode = RepeatMode.Reverse
-                        ),
-                        label = "incoming_pulse_scale"
-                    )
-                    anim
-                }
-                Row(
+            // Bottom Action Bar: Centered tight cluster (Speaker | 72dp End Call | Keypad)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(vertical = AppSpacing.s200),
+                horizontalArrangement = Arrangement.spacedBy(32.dp, Alignment.CenterHorizontally),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                BottomSecondaryControlButton(
+                    icon = if (state.isSpeakerOn) PhosphorIcons.SpeakerHigh else PhosphorIcons.SpeakerLow,
+                    contentDescription = if (state.isSpeakerOn) "Speaker on" else "Speaker off",
+                    active = state.isSpeakerOn,
+                    onClick = {
+                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        onToggleSpeaker()
+                    },
+                    testTag = "call_speaker_button"
+                )
+
+                Box(
                     modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(bottom = AppSpacing.s300),
-                    horizontalArrangement = Arrangement.SpaceEvenly,
-                    verticalAlignment = Alignment.CenterVertically
+                        .size(72.dp)
+                        .clip(CircleShape)
+                        .background(c.destructive)
+                        .pressScale()
+                        .clickable {
+                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                            onHangup()
+                        }
+                        .testTag("call_end_button"),
+                    contentAlignment = Alignment.Center
                 ) {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        Box(
-                            modifier = Modifier
-                                .size(72.dp)
-                                .clip(CircleShape)
-                                .background(ActiveCallMuteRed)
-                                .pressScale()
-                                .clickable(onClick = onHangup)
-                                .testTag("incoming_call_decline_button"),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                imageVector = PhosphorIcons.PhoneDisconnect,
-                                contentDescription = stringResource(R.string.action_decline),
-                                tint = ActiveCallInkPrimary,
-                                modifier = Modifier.size(30.dp)
-                            )
-                        }
-                        Spacer(modifier = Modifier.height(AppSpacing.s75))
-                        Text(
-                            text = stringResource(R.string.action_decline),
-                            style = t.caption4,
-                            color = ActiveCallInkPrimary
-                        )
-                    }
-
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        Box(
-                            modifier = Modifier
-                                .size(72.dp)
-                                .graphicsLayer {
-                                    scaleX = pulseScale
-                                    scaleY = pulseScale
-                                }
-                                .clip(CircleShape)
-                                .background(ActiveCallMint)
-                                .pressScale()
-                                .clickable(onClick = onAnswer)
-                                .testTag("incoming_call_answer_button"),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                imageVector = PhosphorIcons.PhoneFilled,
-                                contentDescription = stringResource(R.string.action_answer),
-                                tint = ActiveCallBaseBg,
-                                modifier = Modifier.size(30.dp)
-                            )
-                        }
-                        Spacer(modifier = Modifier.height(AppSpacing.s75))
-                        Text(
-                            text = stringResource(R.string.action_answer),
-                            style = t.caption4,
-                            color = ActiveCallInkPrimary
-                        )
-                    }
-                }
-            } else {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(bottom = AppSpacing.s200),
-                    horizontalArrangement = Arrangement.SpaceEvenly,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    CallControlTile(
-                        icon = if (state.isSpeakerOn) PhosphorIcons.SpeakerHigh else PhosphorIcons.SpeakerLow,
-                        label = if (state.isSpeakerOn) "Speaker" else "Handset",
-                        active = state.isSpeakerOn,
-                        activeContainerColor = ActiveCallMintSoft,
-                        activeBorderColor = ActiveCallMint,
-                        activeIconTint = ActiveCallMint,
-                        activeLabelColor = ActiveCallMint,
-                        onClick = onToggleSpeaker,
-                        testTag = "call_speaker_button"
-                    )
-
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        Box(
-                            modifier = Modifier
-                                .size(72.dp)
-                                .clip(CircleShape)
-                                .background(ActiveCallMuteRed)
-                                .pressScale()
-                                .clickable(onClick = onHangup)
-                                .testTag("call_end_button"),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                imageVector = PhosphorIcons.PhoneDisconnect,
-                                contentDescription = stringResource(R.string.action_end_call),
-                                tint = ActiveCallInkPrimary,
-                                modifier = Modifier.size(30.dp)
-                            )
-                        }
-                        Spacer(modifier = Modifier.height(AppSpacing.s75))
-                        Text(
-                            text = stringResource(R.string.action_end_call),
-                            style = t.caption4,
-                            color = ActiveCallInkPrimary
-                        )
-                    }
-
-                    CallControlTile(
-                        icon = PhosphorIcons.Keypad,
-                        label = stringResource(R.string.action_keypad),
-                        active = state.isKeypadVisible,
-                        activeContainerColor = ActiveCallMintSoft,
-                        activeBorderColor = ActiveCallMint,
-                        activeIconTint = ActiveCallMint,
-                        activeLabelColor = ActiveCallMint,
-                        onClick = onToggleKeypad,
-                        testTag = "call_keypad_button"
+                    Icon(
+                        imageVector = PhosphorIcons.PhoneDisconnect,
+                        contentDescription = stringResource(R.string.action_end_call),
+                        tint = c.onAccent,
+                        modifier = Modifier.size(30.dp)
                     )
                 }
+
+                BottomSecondaryControlButton(
+                    icon = PhosphorIcons.Keypad,
+                    contentDescription = stringResource(R.string.action_keypad),
+                    active = state.isKeypadVisible,
+                    onClick = {
+                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        onToggleKeypad()
+                    },
+                    testTag = "call_keypad_button"
+                )
             }
         }
     }
@@ -658,14 +654,126 @@ fun ActiveCallScreen(
         NetworkQualityDetailsSheet(
             quality = state.networkQuality,
             isSimCall = state.isSimCall,
+            liveNetwork = liveNetwork,
             reducedMotion = reducedMotion,
             onDismiss = { showNetworkQualitySheet = false }
+        )
+    }
+
+    if (showAddCallSheet) {
+        AddCallDialerSheet(
+            lineName = lineName,
+            onDismiss = { showAddCallSheet = false },
+            onDialNumber = { targetNumber ->
+                showAddCallSheet = false
+                onAddCall(targetNumber)
+            }
         )
     }
 }
 
 @Composable
-private fun ActiveStateStatusPill(
+private fun MinimalCallControlItem(
+    icon: ImageVector,
+    label: String,
+    active: Boolean,
+    activeBg: Color,
+    activeTint: Color,
+    onClick: () -> Unit,
+    testTag: String,
+    modifier: Modifier = Modifier,
+    enabledVisual: Boolean = true,
+    isMonoLabel: Boolean = false
+) {
+    val c = LocalAppColors.current
+    val t = LocalAppTextStyles.current
+    val bgColor by animateColorAsState(
+        targetValue = if (active) activeBg else Color.Transparent,
+        animationSpec = AppMotion.stateSpec(),
+        label = "minimal_control_bg"
+    )
+    val iconColor by animateColorAsState(
+        targetValue = if (active) activeTint else c.inkPrimary,
+        animationSpec = AppMotion.stateSpec(),
+        label = "minimal_control_icon"
+    )
+
+    Column(
+        modifier = modifier
+            .alpha(if (enabledVisual) 1f else 0.40f)
+            .clip(RoundedCornerShape(AppRadius.xl))
+            .pressScale()
+            .clickable(onClick = onClick)
+            .padding(vertical = AppSpacing.s75)
+            .testTag(testTag),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(AppSpacing.s75)
+    ) {
+        Box(
+            modifier = Modifier
+                .size(52.dp)
+                .clip(CircleShape)
+                .background(bgColor),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = label,
+                tint = iconColor,
+                modifier = Modifier.size(26.dp)
+            )
+        }
+        Text(
+            text = label,
+            style = if (isMonoLabel) t.monoCaption else t.caption4,
+            color = if (active) activeTint else c.inkPrimary,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            textAlign = TextAlign.Center
+        )
+    }
+}
+
+@Composable
+private fun BottomSecondaryControlButton(
+    icon: ImageVector,
+    contentDescription: String,
+    active: Boolean,
+    onClick: () -> Unit,
+    testTag: String
+) {
+    val c = LocalAppColors.current
+    val bg by animateColorAsState(
+        targetValue = if (active) c.mintSoft else Color.Transparent,
+        animationSpec = AppMotion.stateSpec(),
+        label = "bottom_sec_bg"
+    )
+    val tint by animateColorAsState(
+        targetValue = if (active) c.mintOnSoft else c.inkPrimary,
+        animationSpec = AppMotion.stateSpec(),
+        label = "bottom_sec_tint"
+    )
+    Box(
+        modifier = Modifier
+            .size(56.dp)
+            .clip(CircleShape)
+            .background(bg)
+            .pressScale()
+            .clickable(onClick = onClick)
+            .testTag(testTag),
+        contentAlignment = Alignment.Center
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = contentDescription,
+            tint = tint,
+            modifier = Modifier.size(28.dp)
+        )
+    }
+}
+
+@Composable
+private fun ActiveStatePill(
     icon: ImageVector,
     label: String,
     containerColor: Color,
@@ -700,87 +808,212 @@ private fun ActiveStateStatusPill(
     }
 }
 
-private fun signalTierColor(tier: NetworkQualityTier): Color = when (tier) {
+@Composable
+private fun InCallDtmfPad(
+    dtmfEntered: String,
+    onDigitPress: (Char) -> Unit
+) {
+    val c = LocalAppColors.current
+    val t = LocalAppTextStyles.current
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(AppSpacing.s100)
+    ) {
+        Text(
+            text = dtmfEntered.ifEmpty { "Enter DTMF tones" },
+            style = t.monoBody,
+            color = if (dtmfEntered.isEmpty()) c.inkTertiary else c.inkPrimary,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+        InCallDtmfRows.forEach { row ->
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceEvenly
+            ) {
+                row.forEach { digit ->
+                    Surface(
+                        modifier = Modifier
+                            .size(62.dp)
+                            .pressScale()
+                            .clip(CircleShape)
+                            .clickable { onDigitPress(digit) }
+                            .testTag("in_call_dtmf_$digit"),
+                        shape = CircleShape,
+                        color = c.surfaceMuted,
+                        border = BorderStroke(1.dp, c.outline)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Text(
+                                text = digit.toString(),
+                                style = t.monoHeading,
+                                color = c.inkPrimary
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun AddCallDialerSheet(
+    lineName: String,
+    onDismiss: () -> Unit,
+    onDialNumber: (String) -> Unit
+) {
+    val c = LocalAppColors.current
+    val t = LocalAppTextStyles.current
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    var enteredNumber by remember { mutableStateOf("") }
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = c.surface,
+        contentColor = c.inkPrimary,
+        shape = RoundedCornerShape(topStart = AppRadius.xxl, topEnd = AppRadius.xxl),
+        modifier = Modifier.testTag("add_call_dialer_sheet")
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .padding(horizontal = AppSpacing.s300, vertical = AppSpacing.s100),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(AppSpacing.s200)
+        ) {
+            Text(
+                text = stringResource(R.string.action_add_call),
+                style = t.heading6,
+                color = c.inkPrimary
+            )
+
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(AppRadius.xl),
+                color = c.surfaceMuted,
+                border = BorderStroke(1.dp, c.outline)
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = AppSpacing.s200, vertical = AppSpacing.s100),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(
+                        text = enteredNumber.ifEmpty { "Enter number" },
+                        style = t.monoHeading,
+                        color = if (enteredNumber.isEmpty()) c.inkTertiary else c.inkPrimary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
+                    if (enteredNumber.isNotEmpty()) {
+                        IconButton(
+                            onClick = { enteredNumber = enteredNumber.dropLast(1) },
+                            modifier = Modifier.size(40.dp)
+                        ) {
+                            Icon(
+                                imageVector = PhosphorIcons.Backspace,
+                                contentDescription = "Delete digit",
+                                tint = c.inkSecondary,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                    }
+                }
+            }
+
+            InCallDtmfRows.forEach { row ->
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceEvenly
+                ) {
+                    row.forEach { digit ->
+                        Surface(
+                            modifier = Modifier
+                                .size(58.dp)
+                                .pressScale()
+                                .clip(CircleShape)
+                                .clickable {
+                                    if (enteredNumber.length < 24) {
+                                        enteredNumber += digit
+                                    }
+                                },
+                            shape = CircleShape,
+                            color = c.surfaceMuted,
+                            border = BorderStroke(1.dp, c.outline)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Text(
+                                    text = digit.toString(),
+                                    style = t.monoHeading,
+                                    color = c.inkPrimary
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            Button(
+                onClick = {
+                    val cleaned = enteredNumber.trim()
+                    if (cleaned.isNotEmpty()) {
+                        onDialNumber(cleaned)
+                    }
+                },
+                enabled = enteredNumber.isNotBlank(),
+                shape = CircleShape,
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = c.mint,
+                    contentColor = c.onAccent
+                ),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(52.dp)
+                    .testTag("add_call_confirm_button")
+            ) {
+                Icon(
+                    imageVector = PhosphorIcons.PhoneFilled,
+                    contentDescription = null,
+                    modifier = Modifier.size(20.dp)
+                )
+                Spacer(modifier = Modifier.width(AppSpacing.s75))
+                Text(
+                    text = "Call via $lineName",
+                    style = t.buttonMd
+                )
+            }
+
+            Spacer(modifier = Modifier.height(AppSpacing.s100))
+        }
+    }
+}
+
+private fun signalTierColor(tier: NetworkQualityTier, fallbackInk: Color): Color = when (tier) {
     NetworkQualityTier.EXCELLENT -> SignalExcellentGreen
     NetworkQualityTier.GOOD -> SignalGoodMint
     NetworkQualityTier.FAIR -> SignalFairAmber
     NetworkQualityTier.POOR, NetworkQualityTier.DISCONNECTED -> SignalPoorRed
-    NetworkQualityTier.MEASURING -> ActiveCallInkSecondary
-}
-
-@Composable
-private fun NetworkQualityBadge(
-    quality: CallNetworkQuality,
-    reducedMotion: Boolean,
-    onClick: () -> Unit
-) {
-    val t = LocalAppTextStyles.current
-    val tierColor by animateColorAsState(
-        targetValue = signalTierColor(quality.tier),
-        animationSpec = AppMotion.stateSpec(),
-        label = "signal_tier_color"
-    )
-
-    Surface(
-        modifier = Modifier
-            .minimumInteractiveComponentSize()
-            .clip(CircleShape)
-            .pressScale()
-            .clickable(onClick = onClick)
-            .testTag("active_call_network_quality_badge"),
-        shape = CircleShape,
-        color = ActiveCallTileBg,
-        border = BorderStroke(1.dp, tierColor.copy(alpha = 0.45f))
-    ) {
-        Row(
-            modifier = Modifier.padding(horizontal = AppSpacing.s100, vertical = AppSpacing.s75),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(AppSpacing.s75)
-        ) {
-            SignalStrengthBars(
-                bars = quality.bars,
-                activeColor = tierColor,
-                isMeasuring = quality.tier == NetworkQualityTier.MEASURING,
-                reducedMotion = reducedMotion
-            )
-
-            val summaryText = buildString {
-                append(quality.tier.label)
-                if (quality.networkTransport.isNotBlank() &&
-                    quality.networkTransport != "Offline" &&
-                    quality.networkTransport != "Checking…"
-                ) {
-                    append(" • ")
-                    append(quality.networkTransport)
-                }
-            }
-            Text(
-                text = summaryText,
-                style = t.caption4,
-                color = ActiveCallInkPrimary,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-
-            Icon(
-                imageVector = PhosphorIcons.Info,
-                contentDescription = "Inspect network quality details",
-                tint = ActiveCallInkSecondary,
-                modifier = Modifier.size(14.dp)
-            )
-        }
-    }
+    NetworkQualityTier.MEASURING -> fallbackInk
 }
 
 @Composable
 private fun SignalStrengthBars(
     bars: Int,
     activeColor: Color,
+    inactiveColor: Color,
     isMeasuring: Boolean,
     reducedMotion: Boolean,
-    barWidth: Dp = 3.5.dp,
+    barWidth: Dp = 4.dp,
     barSpacing: Dp = 2.5.dp,
-    maxHeight: Dp = 14.dp
+    maxHeight: Dp = 16.dp
 ) {
     val pulseAlpha = if (isMeasuring && !reducedMotion) {
         val pulseTransition = rememberInfiniteTransition(label = "signal_measure_pulse")
@@ -816,7 +1049,7 @@ private fun SignalStrengthBars(
                 targetValue = when {
                     isMeasuring -> activeColor.copy(alpha = pulseAlpha)
                     isLit -> activeColor
-                    else -> ActiveCallTileRaised
+                    else -> inactiveColor
                 },
                 animationSpec = AppMotion.stateSpec(),
                 label = "signal_bar_$idx"
@@ -837,18 +1070,20 @@ private fun SignalStrengthBars(
 private fun NetworkQualityDetailsSheet(
     quality: CallNetworkQuality,
     isSimCall: Boolean,
+    liveNetwork: LiveDeviceNetworkStatus,
     reducedMotion: Boolean,
     onDismiss: () -> Unit
 ) {
+    val c = LocalAppColors.current
     val t = LocalAppTextStyles.current
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    val tierColor = signalTierColor(quality.tier)
+    val tierColor = signalTierColor(quality.tier, c.inkSecondary)
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        containerColor = ActiveCallCardBg,
-        contentColor = ActiveCallInkPrimary,
+        containerColor = c.surface,
+        contentColor = c.inkPrimary,
         shape = RoundedCornerShape(topStart = AppRadius.xxl, topEnd = AppRadius.xxl),
         modifier = Modifier.testTag("network_quality_details_sheet")
     ) {
@@ -868,20 +1103,20 @@ private fun NetworkQualityDetailsSheet(
                     Text(
                         text = stringResource(R.string.network_quality_title),
                         style = t.heading6,
-                        color = ActiveCallInkPrimary
+                        color = c.inkPrimary
                     )
                     Spacer(modifier = Modifier.height(AppSpacing.s25))
                     Text(
                         text = if (isSimCall) "Native cellular voice connection"
                         else stringResource(R.string.network_quality_subtitle),
                         style = t.caption5,
-                        color = ActiveCallInkSecondary
+                        color = c.inkSecondary
                     )
                 }
 
                 Surface(
                     shape = RoundedCornerShape(AppRadius.xl),
-                    color = ActiveCallTileBg,
+                    color = c.surfaceMuted,
                     border = BorderStroke(1.dp, tierColor.copy(alpha = 0.50f))
                 ) {
                     Row(
@@ -892,10 +1127,9 @@ private fun NetworkQualityDetailsSheet(
                         SignalStrengthBars(
                             bars = quality.bars,
                             activeColor = tierColor,
+                            inactiveColor = c.outline,
                             isMeasuring = quality.tier == NetworkQualityTier.MEASURING,
-                            reducedMotion = reducedMotion,
-                            barWidth = 4.dp,
-                            maxHeight = 16.dp
+                            reducedMotion = reducedMotion
                         )
                         Column {
                             Text(
@@ -907,7 +1141,7 @@ private fun NetworkQualityDetailsSheet(
                                 Text(
                                     text = String.format(Locale.US, "MOS %.1f/5", quality.mosScore),
                                     style = t.monoCaption,
-                                    color = ActiveCallInkSecondary
+                                    color = c.inkSecondary
                                 )
                             }
                         }
@@ -915,7 +1149,6 @@ private fun NetworkQualityDetailsSheet(
                 }
             }
 
-            // 2x2 real time telemetry metric grid (VoIP SIP calls)
             if (!isSimCall) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -958,12 +1191,11 @@ private fun NetworkQualityDetailsSheet(
                 }
             }
 
-            // Audio codec and network transport footer card
             Surface(
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(AppRadius.xl),
-                color = ActiveCallTileBg,
-                border = BorderStroke(1.dp, ActiveCallOutline)
+                color = c.surfaceMuted,
+                border = BorderStroke(1.dp, c.outline)
             ) {
                 Column(
                     modifier = Modifier.padding(horizontal = AppSpacing.s200, vertical = AppSpacing.s100),
@@ -977,16 +1209,15 @@ private fun NetworkQualityDetailsSheet(
                         Text(
                             text = stringResource(R.string.network_metric_codec),
                             style = t.caption5,
-                            color = ActiveCallInkSecondary
+                            color = c.inkSecondary
                         )
                         Text(
-                            text = quality.codecLabel,
-                            style = t.monoBodySm,
-                            color = ActiveCallInkPrimary,
-                            modifier = Modifier.testTag("metric_codec_value")
+                            text = if (isSimCall) liveNetwork.cellularTechLabel else quality.codecLabel,
+                            style = t.monoCaption,
+                            color = c.inkPrimary
                         )
                     }
-                    HorizontalDivider(color = ActiveCallOutline)
+                    HorizontalDivider(color = c.outline)
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -995,20 +1226,22 @@ private fun NetworkQualityDetailsSheet(
                         Text(
                             text = stringResource(R.string.network_metric_transport),
                             style = t.caption5,
-                            color = ActiveCallInkSecondary
+                            color = c.inkSecondary
                         )
                         Text(
-                            text = if (isSimCall) "${quality.networkTransport} • Native telecom"
-                            else "${quality.networkTransport} • SIP UDP $SIP_DEFAULT_PORT",
-                            style = t.monoBodySm,
-                            color = ActiveCallInkPrimary,
-                            modifier = Modifier.testTag("metric_transport_value")
+                            text = if (isSimCall) {
+                                "${liveNetwork.transportLabel} • ${liveNetwork.cellularTechLabel}"
+                            } else {
+                                "${liveNetwork.transportLabel} • UDP $SIP_DEFAULT_PORT"
+                            },
+                            style = t.monoCaption,
+                            color = c.inkPrimary
                         )
                     }
                 }
             }
 
-            Spacer(modifier = Modifier.height(AppSpacing.s75))
+            Spacer(modifier = Modifier.height(AppSpacing.s100))
         }
     }
 }
@@ -1020,12 +1253,13 @@ private fun TelemetryMetricCard(
     modifier: Modifier = Modifier,
     testTag: String
 ) {
+    val c = LocalAppColors.current
     val t = LocalAppTextStyles.current
     Surface(
         modifier = modifier,
         shape = RoundedCornerShape(AppRadius.xl),
-        color = ActiveCallTileBg,
-        border = BorderStroke(1.dp, ActiveCallOutline)
+        color = c.surfaceMuted,
+        border = BorderStroke(1.dp, c.outline)
     ) {
         Column(
             modifier = Modifier.padding(horizontal = AppSpacing.s200, vertical = AppSpacing.s100),
@@ -1034,14 +1268,14 @@ private fun TelemetryMetricCard(
             Text(
                 text = label,
                 style = t.caption5,
-                color = ActiveCallInkSecondary,
+                color = c.inkSecondary,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
             Text(
                 text = value,
-                style = t.monoTitle,
-                color = ActiveCallInkPrimary,
+                style = t.monoBody,
+                color = c.inkPrimary,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.testTag(testTag)
@@ -1050,364 +1284,87 @@ private fun TelemetryMetricCard(
     }
 }
 
-private suspend fun loadContactVisual(
-    context: Context,
-    photoUri: String?,
-    fallbackAccent: Color
-): ContactVisualData = withContext(Dispatchers.IO) {
-    if (photoUri.isNullOrBlank()) {
-        return@withContext ContactVisualData(bitmap = null, accentColor = fallbackAccent)
-    }
-    val bmp = runCatching {
-        context.contentResolver.openInputStream(Uri.parse(photoUri))?.use { stream ->
-            BitmapFactory.decodeStream(stream)
-        }
-    }.getOrNull() ?: return@withContext ContactVisualData(bitmap = null, accentColor = fallbackAccent)
-
-    val extractedAccent = extractSubtleAccentColor(bmp, fallbackAccent)
-    ContactVisualData(bitmap = bmp, accentColor = extractedAccent)
-}
-
-private fun extractSubtleAccentColor(bitmap: Bitmap, fallback: Color): Color {
-    return runCatching {
-        val tiny = Bitmap.createScaledBitmap(bitmap, 16, 16, true)
-        var rSum = 0L
-        var gSum = 0L
-        var bSum = 0L
-        var count = 0L
-        for (x in 0 until tiny.width) {
-            for (y in 0 until tiny.height) {
-                val pixel = tiny.getPixel(x, y)
-                val alpha = (pixel ushr 24) and 0xFF
-                if (alpha < 128) continue
-                rSum += (pixel ushr 16) and 0xFF
-                gSum += (pixel ushr 8) and 0xFF
-                bSum += pixel and 0xFF
-                count++
-            }
-        }
-        if (tiny !== bitmap) tiny.recycle()
-        if (count == 0L) fallback
-        else Color(
-            red = (rSum / count).toInt().coerceIn(48, 225),
-            green = (gSum / count).toInt().coerceIn(48, 225),
-            blue = (bSum / count).toInt().coerceIn(48, 225)
-        )
-    }.getOrDefault(fallback)
-}
-
 @Composable
-private fun CallControlTile(
-    icon: ImageVector,
-    label: String,
-    active: Boolean,
-    onClick: () -> Unit,
-    testTag: String,
-    enabledVisual: Boolean = true,
-    isNumericLabel: Boolean = false,
-    activeContainerColor: Color = ActiveCallInkPrimary,
-    activeBorderColor: Color = ActiveCallInkPrimary,
-    activeIconTint: Color = ActiveCallBaseBg,
-    activeLabelColor: Color = ActiveCallInkPrimary
-) {
-    val t = LocalAppTextStyles.current
-    val containerColor by animateColorAsState(
-        targetValue = if (active) activeContainerColor else ActiveCallTileBg,
-        animationSpec = AppMotion.stateSpec(),
-        label = "tile_bg_$testTag"
-    )
-    val borderColor by animateColorAsState(
-        targetValue = if (active) activeBorderColor else ActiveCallOutline,
-        animationSpec = AppMotion.stateSpec(),
-        label = "tile_border_$testTag"
-    )
-    val iconTint by animateColorAsState(
-        targetValue = if (active) activeIconTint else ActiveCallInkPrimary,
-        animationSpec = AppMotion.stateSpec(),
-        label = "tile_icon_$testTag"
-    )
-    val labelColor by animateColorAsState(
-        targetValue = if (active) activeLabelColor else ActiveCallInkSecondary,
-        animationSpec = AppMotion.stateSpec(),
-        label = "tile_label_$testTag"
-    )
-    val activeScale by animateFloatAsState(
-        targetValue = if (active) 1.03f else 1f,
-        animationSpec = AppMotion.stateSpec(),
-        label = "tile_scale_$testTag"
-    )
+private fun rememberLiveDeviceNetworkStatus(context: Context): LiveDeviceNetworkStatus {
+    var status by remember(context) { mutableStateOf(readCurrentNetworkStatus(context)) }
 
-    val metrics = LocalAppDisplayMetrics.current
-    Column(
-        horizontalAlignment = Alignment.CenterHorizontally,
-        modifier = Modifier
-            .widthIn(min = 76.dp, max = 104.dp)
-            .alpha(if (enabledVisual || active) 1f else 0.45f)
-            .clip(RoundedCornerShape(AppRadius.xl))
-            .pressScale(enabled = enabledVisual || active)
-            .clickable(onClick = onClick)
-            .padding(horizontal = AppSpacing.s50, vertical = AppSpacing.s50)
-            .testTag(testTag)
-    ) {
-        Box(
-            modifier = Modifier
-                .size(metrics.callControlTileSize)
-                .graphicsLayer {
-                    scaleX = activeScale
-                    scaleY = activeScale
-                }
-                .clip(CircleShape)
-                .background(containerColor)
-                .border(
-                    width = if (active) 1.5.dp else 1.dp,
-                    color = borderColor,
-                    shape = CircleShape
-                ),
-            contentAlignment = Alignment.Center
-        ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = label,
-                tint = iconTint,
-                modifier = Modifier.size(metrics.callControlIconSize)
-            )
+    DisposableEffect(context) {
+        val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+        if (cm == null) {
+            return@DisposableEffect onDispose {}
         }
-        Spacer(modifier = Modifier.height(AppSpacing.s75))
-        Text(
-            text = label,
-            style = if (isNumericLabel) t.monoCaption else if (active) t.caption3 else t.caption4,
-            color = labelColor,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
-        )
-    }
-}
+        val callback = object : ConnectivityManager.NetworkCallback() {
+            override fun onAvailable(network: Network) {
+                status = readCurrentNetworkStatus(context)
+            }
 
-@Composable
-private fun InCallDtmfPad(
-    dtmfEntered: String,
-    onDigitPress: (Char) -> Unit
-) {
-    val t = LocalAppTextStyles.current
-    val outerRadius = AppRadius.xxl
-    val padPadding = AppSpacing.s100
-    val keyRadius = AppRadius.nested(outerRadius, padPadding).coerceAtLeast(AppRadius.md)
+            override fun onLost(network: Network) {
+                status = readCurrentNetworkStatus(context)
+            }
 
-    Surface(
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(outerRadius),
-        color = ActiveCallCardBg,
-        border = BorderStroke(1.dp, ActiveCallOutline)
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = padPadding, vertical = padPadding),
-            horizontalAlignment = Alignment.CenterHorizontally
-        ) {
-            Text(
-                text = dtmfEntered.ifBlank { "Tap digits to send DTMF" },
-                style = if (dtmfEntered.isBlank()) t.body5 else t.monoTitle,
-                color = if (dtmfEntered.isBlank()) ActiveCallInkTertiary else ActiveCallInkPrimary,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier
-                    .padding(bottom = AppSpacing.s75)
-                    .testTag("in_call_dtmf_display")
-            )
-
-            InCallDtmfRows.forEach { row ->
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(AppSpacing.s50)
-                ) {
-                    row.forEach { digit ->
-                        Box(
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(48.dp)
-                                .padding(vertical = AppSpacing.s25)
-                                .clip(RoundedCornerShape(keyRadius))
-                                .background(ActiveCallTileBg)
-                                .border(1.dp, ActiveCallOutline, RoundedCornerShape(keyRadius))
-                                .pressScale()
-                                .clickable { onDigitPress(digit) }
-                                .testTag("in_call_dtmf_$digit"),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text(
-                                text = digit.toString(),
-                                style = t.monoTitle,
-                                color = ActiveCallInkPrimary
-                            )
-                        }
-                    }
-                }
+            override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) {
+                status = readCurrentNetworkStatus(context)
             }
         }
-    }
-}
-
-/**
- * In app fallback floating call pill shown when system overlay permission is not granted.
- * Answering stays docked on the pill; tapping the center expands the full call screen.
- */
-@Composable
-fun FloatingCallPill(
-    state: CallUiState,
-    onExpand: () -> Unit,
-    onAnswer: () -> Unit,
-    onHangup: () -> Unit,
-    onToggleSpeaker: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    val context = LocalContext.current
-    val t = LocalAppTextStyles.current
-    val reducedMotion = remember(context) { AppMotion.isReducedMotion(context) }
-    val isIncomingRinging = state.phase == CallPhase.INCOMING_RINGING
-
-    val pulseScale = if (isIncomingRinging && !reducedMotion) {
-        val pulseTransition = rememberInfiniteTransition(label = "answer_pulse")
-        val anim by pulseTransition.animateFloat(
-            initialValue = 1f,
-            targetValue = 1.08f,
-            animationSpec = infiniteRepeatable(
-                animation = tween(durationMillis = 850, easing = AppMotion.EaseOutExpo),
-                repeatMode = RepeatMode.Reverse
-            ),
-            label = "pulse_scale"
-        )
-        anim
-    } else {
-        1f
-    }
-
-    Surface(
-        modifier = modifier
-            .fillMaxWidth()
-            .widthIn(max = 520.dp)
-            .statusBarsPadding()
-            .padding(horizontal = AppSpacing.s100, vertical = AppSpacing.s75)
-            .testTag("floating_call_pill"),
-        shape = RoundedCornerShape(AppRadius.xxl),
-        color = FloatingCallPillBg,
-        border = BorderStroke(1.dp, ActiveCallOutline)
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = AppSpacing.s100, vertical = AppSpacing.s100),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
-        ) {
-            // Left: Red End / Decline button
-            Box(
-                modifier = Modifier
-                    .size(48.dp)
-                    .clip(CircleShape)
-                    .background(ActiveCallMuteRed)
-                    .pressScale()
-                    .clickable(onClick = onHangup)
-                    .testTag("floating_pill_end_button"),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    imageVector = PhosphorIcons.PhoneDisconnect,
-                    contentDescription = if (isIncomingRinging) "Decline call" else "End call",
-                    tint = ActiveCallInkPrimary,
-                    modifier = Modifier.size(20.dp)
-                )
-            }
-
-            // Center: Tappable caller info + timer / muted / held state
-            Column(
-                modifier = Modifier
-                    .weight(1f)
-                    .clip(RoundedCornerShape(AppRadius.xl))
-                    .pressScale()
-                    .clickable(onClick = onExpand)
-                    .padding(horizontal = AppSpacing.s100, vertical = AppSpacing.s50)
-                    .testTag("floating_pill_expand_area"),
-                horizontalAlignment = Alignment.CenterHorizontally
-            ) {
-                Text(
-                    text = state.title,
-                    style = if (state.displayName.isBlank()) t.monoBody else t.body1,
-                    color = ActiveCallInkPrimary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Spacer(modifier = Modifier.height(AppSpacing.s25))
-                Text(
-                    text = when (state.phase) {
-                        CallPhase.INCOMING_RINGING -> "Incoming • Tap to expand"
-                        CallPhase.OUTGOING_CALLING -> "Calling… • Tap to expand"
-                        CallPhase.ON_HOLD -> {
-                            val muteTag = if (state.isMuted) "Muted • " else ""
-                            "${muteTag}On hold • ${state.formattedDuration()}"
-                        }
-                        CallPhase.CONNECTED -> {
-                            val prefix = buildString {
-                                if (state.isRecording) append("REC • ")
-                                if (state.isMuted) append("Muted • ")
-                            }
-                            "$prefix${state.formattedDuration()} • Tap to expand"
-                        }
-                        CallPhase.IDLE -> ""
-                    },
-                    style = t.monoCaption,
-                    color = when {
-                        state.isOnHold -> ActiveCallHoldAmber
-                        state.isMuted || state.isRecording -> ActiveCallMuteRed
-                        else -> ActiveCallInkSecondary
-                    },
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-
-            // Right: Mint Answer button (incoming) OR Speaker toggle (active)
-            if (isIncomingRinging) {
-                Box(
-                    modifier = Modifier
-                        .size(48.dp)
-                        .graphicsLayer {
-                            scaleX = pulseScale
-                            scaleY = pulseScale
-                        }
-                        .clip(CircleShape)
-                        .background(ActiveCallMint)
-                        .pressScale()
-                        .clickable(onClick = onAnswer)
-                        .testTag("floating_pill_answer_button"),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = PhosphorIcons.PhoneFilled,
-                        contentDescription = "Answer call",
-                        tint = ActiveCallBaseBg,
-                        modifier = Modifier.size(20.dp)
-                    )
-                }
-            } else {
-                Box(
-                    modifier = Modifier
-                        .size(48.dp)
-                        .clip(CircleShape)
-                        .background(if (state.isSpeakerOn) ActiveCallMint else ActiveCallTileRaised)
-                        .pressScale()
-                        .clickable(onClick = onToggleSpeaker)
-                        .testTag("floating_pill_speaker_button"),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = PhosphorIcons.SpeakerHigh,
-                        contentDescription = "Toggle speaker",
-                        tint = if (state.isSpeakerOn) ActiveCallBaseBg else FloatingCallPillAudioIdle,
-                        modifier = Modifier.size(20.dp)
-                    )
-                }
-            }
+        runCatching { cm.registerDefaultNetworkCallback(callback) }
+        onDispose {
+            runCatching { cm.unregisterNetworkCallback(callback) }
         }
     }
+    return status
 }
+
+@SuppressLint("MissingPermission")
+private fun readCurrentNetworkStatus(context: Context): LiveDeviceNetworkStatus {
+    val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+    val active = cm?.activeNetwork
+    val caps = active?.let { cm.getNetworkCapabilities(it) }
+    val hasInternet = caps?.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) == true
+
+    val transport = when {
+        !hasInternet || caps == null -> "Offline"
+        caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) -> "WiFi"
+        caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) -> "Cellular"
+        caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) -> "Ethernet"
+        else -> "Network"
+    }
+
+    val cellTech = runCatching {
+        val hasPhoneState = ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.READ_PHONE_STATE
+        ) == PackageManager.PERMISSION_GRANTED
+        if (!hasPhoneState) return@runCatching "Cellular"
+        val tm = context.getSystemService(Context.TELEPHONY_SERVICE) as? TelephonyManager
+            ?: return@runCatching "Cellular"
+        when (tm.dataNetworkType) {
+            TelephonyManager.NETWORK_TYPE_NR -> "5G"
+            TelephonyManager.NETWORK_TYPE_LTE -> "4G VoLTE"
+            TelephonyManager.NETWORK_TYPE_HSPAP,
+            TelephonyManager.NETWORK_TYPE_HSPA,
+            TelephonyManager.NETWORK_TYPE_HSDPA,
+            TelephonyManager.NETWORK_TYPE_HSUPA,
+            TelephonyManager.NETWORK_TYPE_UMTS -> "3G"
+            TelephonyManager.NETWORK_TYPE_EDGE,
+            TelephonyManager.NETWORK_TYPE_GPRS,
+            TelephonyManager.NETWORK_TYPE_GSM -> "2G"
+            else -> "Cellular"
+        }
+    }.getOrDefault("Cellular")
+
+    return LiveDeviceNetworkStatus(
+        isConnected = hasInternet,
+        transportLabel = transport,
+        cellularTechLabel = cellTech
+    )
+}
+
+private suspend fun loadActiveContactBitmap(context: Context, photoUri: String?): Bitmap? =
+    withContext(Dispatchers.IO) {
+        if (photoUri.isNullOrBlank()) return@withContext null
+        runCatching {
+            context.contentResolver.openInputStream(Uri.parse(photoUri))?.use { stream ->
+                BitmapFactory.decodeStream(stream)
+            }
+        }.getOrNull()
+    }

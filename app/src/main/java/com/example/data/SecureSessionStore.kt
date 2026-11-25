@@ -133,11 +133,31 @@ class SecureSessionStore(context: Context) {
     fun clearSession() {
         prefs.edit()
             .remove(KEY_ACCOUNTS_JSON)
+            .remove(KEY_PAUSED_SIP_ACCOUNT_IDS)
             .remove(LEGACY_KEY_USERNAME)
             .remove(LEGACY_KEY_PASSWORD)
             .remove(LEGACY_KEY_TRANSPORT)
             .putBoolean(KEY_IS_LOGGED_IN, false)
             .apply()
+    }
+
+    fun getPausedSipAccountIds(): Set<String> {
+        val raw = prefs.getString(KEY_PAUSED_SIP_ACCOUNT_IDS, null) ?: return emptySet()
+        return runCatching {
+            val arr = JSONArray(raw)
+            buildSet {
+                for (i in 0 until arr.length()) {
+                    val id = arr.optString(i, "").trim()
+                    if (id.isNotEmpty()) add(id)
+                }
+            }
+        }.getOrDefault(emptySet())
+    }
+
+    fun setPausedSipAccountIds(ids: Set<String>) {
+        val arr = JSONArray()
+        ids.forEach { if (it.isNotBlank()) arr.put(it) }
+        prefs.edit().putString(KEY_PAUSED_SIP_ACCOUNT_IDS, arr.toString()).apply()
     }
 
     fun isAutoRecordEnabled(): Boolean = prefs.getBoolean(KEY_AUTO_RECORD, false)
@@ -290,6 +310,7 @@ class SecureSessionStore(context: Context) {
         private const val KEY_OEM_REC_FOLDER_URI = "pref_oem_recordings_folder_uri"
         private const val KEY_APP_THEME_MODE = "pref_app_theme_mode_v1"
         private const val KEY_SIM_MISSED_RING_CACHE = "pref_sim_missed_ring_cache_v1"
+        private const val KEY_PAUSED_SIP_ACCOUNT_IDS = "pref_paused_sip_account_ids_v1"
 
         private const val LEGACY_KEY_USERNAME = "sip_username"
         private const val LEGACY_KEY_PASSWORD = "sip_password"

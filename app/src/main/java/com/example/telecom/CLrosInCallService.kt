@@ -506,6 +506,27 @@ object SimCallBridge {
         _callState.update { if (it.isActive) it.copy(isMinimized = minimized) else it }
     }
 
+    /**
+     * Places an additional cellular call via Telecom while holding the active SIM call if needed.
+     */
+    fun placeAddCall(context: Context, number: String): Boolean {
+        val cleaned = number.trim()
+        if (cleaned.isEmpty()) return false
+        runCatching {
+            val call = currentCall
+            if (call != null && _callState.value.phase == CallPhase.CONNECTED) {
+                call.hold()
+            }
+        }
+        val activeSlot = _callState.value.accountSlot
+        val matchedSim = TelecomHelper.getActiveSims(context).firstOrNull { it.slotIndex == activeSlot }
+        val placed = TelecomHelper.placeSimCall(context, cleaned, matchedSim)
+        if (!placed) {
+            _feedbackMessages.tryEmit("Unable to place additional SIM call")
+        }
+        return placed
+    }
+
     private fun ensureRecorder(): SimCallRecorder? {
         if (simRecorder == null) {
             appContext?.let { simRecorder = SimCallRecorder(it) }
@@ -660,11 +681,32 @@ object SimCallBridge {
             stopTimer()
         }
 
-        val accountHandleLabel = runCatching {
-            val svc = serviceRef ?: return@runCatching "SIM"
+        val (resolvedSlot, accountHandleLabel) = runCatching {
+            val svc = serviceRef ?: return@runCatching (1 to "SIM 1")
+            val handle = call.details?.accountHandle
+            val activeSims = TelecomHelper.getActiveSims(svc)
+            val matchedSim = if (handle != null) {
+                activeSims.firstOrNull { sim ->
+                    sim.phoneAccountHandle == handle ||
+                        (sim.phoneAccountHandle?.id != null && sim.phoneAccountHandle.id == handle.id) ||
+                        (sim.subscriptionId > 0 && handle.id.contains(sim.subscriptionId.toString()))
+                }
+            } else {
+                null
+            } ?: activeSims.firstOrNull()
+
             val tm = svc.getSystemService(android.telecom.TelecomManager::class.java)
-            call.details?.accountHandle?.let { tm?.getPhoneAccount(it)?.label?.toString() }
-        }.getOrNull().orEmpty().ifBlank { "SIM" }
+            val phoneAccountLabel = handle?.let {
+                tm?.getPhoneAccount(it)?.label?.toString()?.trim()
+            }.orEmpty()
+
+            val slot = matchedSim?.slotIndex ?: 1
+            val systemSimName = matchedSim?.displayName?.takeIf { it.isNotBlank() }
+                ?: phoneAccountLabel.takeIf { it.isNotBlank() }
+                ?: matchedSim?.carrierName?.takeIf { it.isNotBlank() }
+                ?: "SIM $slot"
+            slot to systemSimName
+        }.getOrDefault(1 to "SIM 1")
 
         val simQualityTier = when (phase) {
             CallPhase.CONNECTED, CallPhase.ON_HOLD -> NetworkQualityTier.EXCELLENT
@@ -682,7 +724,7 @@ object SimCallBridge {
             remoteNumber = number,
             displayName = displayName,
             photoUri = photoUri,
-            accountSlot = 1,
+            accountSlot = resolvedSlot,
             accountLabel = accountHandleLabel,
             isIncoming = phase == CallPhase.INCOMING_RINGING || current.isIncoming,
             isSimCall = true,

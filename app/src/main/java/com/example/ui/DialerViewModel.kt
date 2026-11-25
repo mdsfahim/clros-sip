@@ -269,7 +269,11 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
                     rememberMe = saved.rememberMe
                 )
             }
-            sipManager.syncAccounts(savedAccounts, goOnline = true)
+            sipManager.syncAccounts(
+                accounts = savedAccounts,
+                goOnline = true,
+                pausedIds = sessionStore.getPausedSipAccountIds()
+            )
         }
 
         val resolvedMode = when {
@@ -720,6 +724,19 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
+    fun toggleSipAccountPaused(accountId: String) {
+        val idx = _configuredAccounts.value.indexOfFirst { it.id == accountId }
+        val account = _configuredAccounts.value.getOrNull(idx) ?: return
+        val label = account.callLineLabel(idx + 1)
+        val nowPaused = sipManager.toggleAccountPaused(accountId)
+        viewModelScope.launch {
+            _messages.emit(
+                if (nowPaused) "$label paused (offline)"
+                else "Resuming $label over UDP 5060…"
+            )
+        }
+    }
+
     fun openSettingsScreen() {
         _uiState.update {
             it.copy(
@@ -814,8 +831,7 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
         val updated = current + newAccount
         _configuredAccounts.value = updated
         sessionStore.saveAccounts(updated, rememberMeSession)
-        val goOnline = if (current.isEmpty()) true else !accountStatus.value.isManuallyOffline
-        sipManager.syncAccounts(updated, goOnline = goOnline)
+        sipManager.syncAccounts(updated, goOnline = true)
         viewModelScope.launch {
             _messages.emit("Added $resolvedName ($cleanUser) — SIP calling enabled")
         }
@@ -864,7 +880,7 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
         val updatedList = current.map { if (it.id == accountId) updatedAccount else it }
         _configuredAccounts.value = updatedList
         sessionStore.saveAccounts(updatedList, rememberMeSession)
-        sipManager.syncAccounts(updatedList, goOnline = !accountStatus.value.isManuallyOffline)
+        sipManager.syncAccounts(updatedList, goOnline = true)
         viewModelScope.launch {
             _messages.emit("Updated $resolvedName ($cleanUser) — re-registering UDP 5060")
         }
@@ -873,23 +889,30 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
 
     fun removeCallingAccount(accountId: String) {
         val current = _configuredAccounts.value
-        val isDefaultMode = _uiState.value.callingMode == AppCallingMode.DEFAULT_DIALER_PLUS_SIP
-        if (current.size <= 1 && !isDefaultMode) {
-            viewModelScope.launch {
-                _messages.emit("At least 1 SIP account is required in Only SIP mode. Use Logout to sign out.")
+        val removed = current.firstOrNull { it.id == accountId } ?: return
+        val updated = current.filterNot { it.id == accountId }
+        val isOnlySipMode = _uiState.value.callingMode == AppCallingMode.ONLY_SIP
+
+        if (updated.isEmpty()) {
+            if (isOnlySipMode) {
+                logout()
+                viewModelScope.launch {
+                    _messages.emit("Removed ${removed.displayName} — sign in to add a SIP account")
+                }
+            } else {
+                _configuredAccounts.value = emptyList()
+                sessionStore.clearSession()
+                sipManager.logout()
+                viewModelScope.launch {
+                    _messages.emit("Removed ${removed.displayName} (${removed.username})")
+                }
             }
             return
         }
-        val removed = current.firstOrNull { it.id == accountId } ?: return
-        val updated = current.filterNot { it.id == accountId }
+
         _configuredAccounts.value = updated
-        if (updated.isEmpty()) {
-            sessionStore.clearSession()
-            sipManager.logout()
-        } else {
-            sessionStore.saveAccounts(updated, rememberMeSession)
-            sipManager.syncAccounts(updated, goOnline = !accountStatus.value.isManuallyOffline)
-        }
+        sessionStore.saveAccounts(updated, rememberMeSession)
+        sipManager.syncAccounts(updated, goOnline = true)
         viewModelScope.launch {
             _messages.emit("Removed ${removed.displayName} (${removed.username})")
         }
@@ -1055,6 +1078,20 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
         _uiState.update { state ->
             val updated = state.selectedLogIds.toMutableSet()
             if (!updated.add(id)) updated.remove(id)
+            state.copy(selectedLogIds = updated)
+        }
+    }
+
+    fun toggleLogGroupSelection(ids: Set<Long>) {
+        if (ids.isEmpty()) return
+        _uiState.update { state ->
+            val updated = state.selectedLogIds.toMutableSet()
+            val allSelected = ids.all { updated.contains(it) }
+            if (allSelected) {
+                updated.removeAll(ids)
+            } else {
+                updated.addAll(ids)
+            }
             state.copy(selectedLogIds = updated)
         }
     }
