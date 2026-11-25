@@ -321,6 +321,8 @@ class SipManager private constructor(context: Context) {
                             isMuted = call.microphoneMuted,
                             isRecording = nowRecording,
                             recordingStandby = if (nowRecording) false else it.recordingStandby,
+                            recordingSourceLabel = if (nowRecording) "SIP Two-Way" else it.recordingSourceLabel,
+                            isRecordingSilencedByOs = false,
                             statusDetail = "UDP • HD Voice"
                         )
                     }
@@ -1129,7 +1131,10 @@ class SipManager private constructor(context: Context) {
                         it.copy(
                             isRecording = true,
                             recordingStandby = false,
-                            recordingSeconds = 0
+                            recordingSeconds = 0,
+                            recordingAudioLevel = 0f,
+                            recordingSourceLabel = "SIP Two-Way",
+                            isRecordingSilencedByOs = false
                         )
                     }
                     _feedbackMessages.tryEmit("Call recording started")
@@ -1138,7 +1143,16 @@ class SipManager private constructor(context: Context) {
                 }
             } else {
                 finalizeRecordingIfNeeded(call, current, emitToast = true)
-                _callState.update { it.copy(isRecording = false, recordingStandby = false) }
+                _callState.update {
+                    it.copy(
+                        isRecording = false,
+                        recordingStandby = false,
+                        recordingSeconds = 0,
+                        recordingAudioLevel = 0f,
+                        recordingSourceLabel = "",
+                        isRecordingSilencedByOs = false
+                    )
+                }
             }
         }
     }
@@ -1170,9 +1184,12 @@ class SipManager private constructor(context: Context) {
             recordingFinalizedForCall = true
             runCatching { call.stopRecording() }
             if (file != null && file.exists() && file.length() > 44L) {
-                val duration = snapshot.recordingSeconds.coerceAtLeast(
-                    if (snapshot.durationSeconds > 0) snapshot.durationSeconds else 1
-                )
+                val fileDuration = com.example.telecom.OemRecordingHelper.extractAudioDurationSecondsOrZero(file)
+                val duration = when {
+                    fileDuration > 0 -> fileDuration
+                    snapshot.recordingSeconds > 0 -> snapshot.recordingSeconds
+                    else -> 1
+                }
                 _completedRecordings.tryEmit(
                     CompletedRecordingEvent(
                         filePath = file.absolutePath,

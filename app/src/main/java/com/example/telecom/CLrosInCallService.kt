@@ -36,6 +36,7 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /**
  * Native Android [InCallService] required for CLros Sip to operate as the system Default Phone
@@ -275,6 +276,7 @@ object SimCallBridge {
     private var serviceRef: CLrosInCallService? = null
     private var currentCall: Call? = null
     private var timerJob: Job? = null
+    private var recordingStartJob: Job? = null
     private var contactResolver: ((String) -> Pair<String?, String?>)? = null
     private var autoRecordEnabled: Boolean = false
     private var simSpeakerAssistEnabled: Boolean = false
@@ -452,32 +454,36 @@ object SimCallBridge {
                 _feedbackMessages.tryEmit("Microphone permission is required for call recording")
                 return
             }
-            val result = startSimRecordingSession(
+            if (recordingStartJob?.isActive == true) return
+            autoRecordTriggeredForCall = true
+            _callState.update {
+                it.copy(
+                    isRecording = true,
+                    recordingStandby = false,
+                    recordingSeconds = 0,
+                    recordingAudioLevel = 0f,
+                    recordingSourceLabel = "Starting…",
+                    isRecordingSilencedByOs = false
+                )
+            }
+            launchSimRecordingSession(
                 recorder = recorder,
                 remoteNumber = current.remoteNumber,
-                callerTitle = current.title
+                callerTitle = current.title,
+                isAutoStart = false
             )
-            if (result.started) {
-                autoRecordTriggeredForCall = true
-                _callState.update {
-                    it.copy(
-                        isRecording = true,
-                        recordingStandby = false,
-                        recordingSeconds = 0
-                    )
-                }
-                val startNotice = if (result.isDirectVoiceLine) {
-                    "SIM recording started (${result.activeSourceLabel})"
-                } else {
-                    "SIM recording started (${result.activeSourceLabel})"
-                }
-                _feedbackMessages.tryEmit(startNotice)
-            } else {
-                _feedbackMessages.tryEmit("Unable to start SIM call recording on this device")
-            }
         } else {
             finalizeSimRecordingIfNeeded(current, emitToast = true)
-            _callState.update { it.copy(isRecording = false, recordingStandby = false) }
+            _callState.update {
+                it.copy(
+                    isRecording = false,
+                    recordingStandby = false,
+                    recordingSeconds = 0,
+                    recordingAudioLevel = 0f,
+                    recordingSourceLabel = "",
+                    isRecordingSilencedByOs = false
+                )
+            }
         }
     }
 
@@ -535,39 +541,96 @@ object SimCallBridge {
     }
 
     @Suppress("DEPRECATION")
-    private fun startSimRecordingSession(
+    private fun launchSimRecordingSession(
         recorder: SimCallRecorder,
         remoteNumber: String,
-        callerTitle: String
-    ): SimRecordingStartResult {
-        appContext?.let { SimRecordingForegroundService.start(it, callerTitle) }
-        val result = recorder.start(
-            remoteNumber = remoteNumber,
-            preferredSource = preferredAudioSource,
-            onFallbackFromDirectLine = { sourceLabel ->
-                scope.launch {
-                    if (simSpeakerAssistEnabled && !_callState.value.isSpeakerOn) {
-                        speakerActivatedByAssist = true
-                        runCatching { serviceRef?.setAudioRoute(CallAudioState.ROUTE_SPEAKER) }
-                        _callState.update { if (it.isActive) it.copy(isSpeakerOn = true) else it }
-                        _feedbackMessages.tryEmit("Direct line restricted by OS — switched to $sourceLabel + Speaker Assist")
-                    } else if (preferredAudioSource == SimRecordAudioSource.VOICE_CALL) {
-                        _feedbackMessages.tryEmit("OS restricted VOICE_CALL — switched to $sourceLabel")
-                    }
-                }
+        callerTitle: String,
+        isAutoStart: Boolean
+    ) {
+        val ctx = appContext ?: return
+        recordingStartJob?.cancel()
+        recordingStartJob = scope.launch {
+            val fgsContext = SimRecordingForegroundService.startAndAwaitForeground(ctx, callerTitle)
+            if (!isActive || !_callState.value.isActive || !_callState.value.isRecording) {
+                SimRecordingForegroundService.stop(ctx)
+                return@launch
             }
-        )
-        if (!result.started) {
-            appContext?.let { SimRecordingForegroundService.stop(it) }
+
+            val result = withContext(Dispatchers.IO) {
+                recorder.start(
+                    captureContext = fgsContext,
+                    remoteNumber = remoteNumber,
+                    preferredSource = preferredAudioSource,
+                    onFallbackFromDirectLine = { sourceLabel ->
+                        scope.launch {
+                            if (!_callState.value.isActive || !_callState.value.isRecording) return@launch
+                            if (simSpeakerAssistEnabled && !_callState.value.isSpeakerOn) {
+                                speakerActivatedByAssist = true
+                                runCatching { serviceRef?.setAudioRoute(CallAudioState.ROUTE_SPEAKER) }
+                                _callState.update { if (it.isActive) it.copy(isSpeakerOn = true) else it }
+                                _feedbackMessages.tryEmit("Direct line restricted by OS — switched to $sourceLabel + Speaker Assist")
+                            } else if (preferredAudioSource == SimRecordAudioSource.VOICE_CALL) {
+                                _feedbackMessages.tryEmit("OS restricted VOICE_CALL — switched to $sourceLabel")
+                            }
+                        }
+                    },
+                    onCaptureTelemetry = { level, compactSource, isSilenced ->
+                        _callState.update { state ->
+                            if (!state.isActive || !state.isRecording) {
+                                state
+                            } else {
+                                state.copy(
+                                    recordingAudioLevel = level,
+                                    recordingSourceLabel = compactSource,
+                                    isRecordingSilencedByOs = isSilenced
+                                )
+                            }
+                        }
+                    }
+                )
+            }
+
+            if (!isActive || !_callState.value.isActive || !_callState.value.isRecording) {
+                if (result.started) {
+                    withContext(Dispatchers.IO) { recorder.stop() }
+                }
+                SimRecordingForegroundService.stop(ctx)
+                return@launch
+            }
+
+            if (result.started) {
+                _callState.update { state ->
+                    if (!state.isActive || !state.isRecording) state
+                    else state.copy(recordingSourceLabel = result.compactSourceLabel)
+                }
+                if (!isAutoStart) {
+                    _feedbackMessages.tryEmit("SIM recording started (${result.activeSourceLabel})")
+                }
+            } else {
+                SimRecordingForegroundService.stop(ctx)
+                _callState.update { state ->
+                    if (!state.isActive) state else state.copy(
+                        isRecording = false,
+                        recordingStandby = false,
+                        recordingSeconds = 0,
+                        recordingAudioLevel = 0f,
+                        recordingSourceLabel = "",
+                        isRecordingSilencedByOs = false
+                    )
+                }
+                _feedbackMessages.tryEmit("Unable to start SIM call recording on this device")
+            }
         }
-        return result
     }
 
     @Suppress("DEPRECATION")
     private fun finalizeSimRecordingIfNeeded(snapshot: CallUiState, emitToast: Boolean) {
+        recordingStartJob?.cancel()
+        recordingStartJob = null
+
         val recorder = simRecorder
         val wasRecording = recorder?.isRecording == true
-        val savedFile = if (wasRecording) recorder?.stop() else null
+        val stopResult = if (wasRecording) recorder?.stop() else null
 
         appContext?.let { SimRecordingForegroundService.stop(it) }
 
@@ -579,10 +642,15 @@ object SimCallBridge {
 
         if (!wasRecording) return
 
+        val savedFile = stopResult?.file
         if (savedFile != null) {
-            val duration = snapshot.recordingSeconds.coerceAtLeast(
-                if (snapshot.durationSeconds > 0) snapshot.durationSeconds else 1
-            )
+            val fileDuration = OemRecordingHelper.extractAudioDurationSecondsOrZero(savedFile)
+            val duration = when {
+                fileDuration > 0 -> fileDuration
+                stopResult.durationSeconds > 0 -> stopResult.durationSeconds
+                snapshot.recordingSeconds > 0 -> snapshot.recordingSeconds
+                else -> 1
+            }
             _completedRecordings.tryEmit(
                 CompletedRecordingEvent(
                     filePath = savedFile.absolutePath,
@@ -595,7 +663,11 @@ object SimCallBridge {
                     fileSizeBytes = savedFile.length()
                 )
             )
-            if (emitToast) {
+            if (!stopResult.hadAudibleAudio) {
+                _feedbackMessages.tryEmit(
+                    "OS silenced SIM mic capture — enable Speaker Assist or use SIP for two-way recording"
+                )
+            } else if (emitToast) {
                 _feedbackMessages.tryEmit("Call recording saved")
             }
         } else if (emitToast) {
@@ -651,6 +723,8 @@ object SimCallBridge {
         var recordingNow = current.isRecording
         var recordingStandby = if (isFreshCall) autoRecordEnabled else current.recordingStandby
         var recordingSecs = current.recordingSeconds
+        var recordingSrcLabel = current.recordingSourceLabel
+        var autoRecordRecorder: SimCallRecorder? = null
 
         if (phase == CallPhase.CONNECTED) {
             simCallWasConnected = true
@@ -660,16 +734,11 @@ object SimCallBridge {
                 autoRecordTriggeredForCall = true
                 val recorder = ensureRecorder()
                 if (recorder != null && recorder.hasAudioPermission()) {
-                    val result = startSimRecordingSession(
-                        recorder = recorder,
-                        remoteNumber = number,
-                        callerTitle = displayName.ifBlank { number }
-                    )
-                    if (result.started) {
-                        recordingNow = true
-                        recordingStandby = false
-                        recordingSecs = 0
-                    }
+                    recordingNow = true
+                    recordingStandby = false
+                    recordingSecs = 0
+                    recordingSrcLabel = "Starting…"
+                    autoRecordRecorder = recorder
                 }
             }
         } else if (phase == CallPhase.INCOMING_RINGING) {
@@ -732,6 +801,7 @@ object SimCallBridge {
             isRecording = recordingNow,
             recordingStandby = recordingStandby,
             recordingSeconds = recordingSecs,
+            recordingSourceLabel = recordingSrcLabel,
             isMinimized = minimized,
             statusDetail = when (phase) {
                 CallPhase.INCOMING_RINGING -> "Incoming SIM call"
@@ -747,6 +817,15 @@ object SimCallBridge {
                 networkTransport = "Cellular"
             )
         )
+
+        autoRecordRecorder?.let { recorder ->
+            launchSimRecordingSession(
+                recorder = recorder,
+                remoteNumber = number,
+                callerTitle = displayName.ifBlank { number },
+                isAutoStart = true
+            )
+        }
     }
 
     private fun startTimer() {

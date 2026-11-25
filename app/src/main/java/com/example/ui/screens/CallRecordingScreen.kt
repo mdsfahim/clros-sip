@@ -302,7 +302,7 @@ fun CallRecordingScreen(
                                             text = if (oemReadiness.hasPrivilegedVoiceCallGrant) {
                                                 "Direct system VOICE_CALL line capture active"
                                             } else {
-                                                "Foreground microphone and OEM tuned voice capture"
+                                                "SIP records two-way internally · SIM uses foreground mic with auto-fallback & Speaker Assist"
                                             },
                                             style = t.caption5,
                                             color = c.inkSecondary
@@ -683,8 +683,13 @@ fun CallRecordingScreen(
                                             )
                                         }
                                         Spacer(modifier = Modifier.height(AppSpacing.s25))
+                                        val displayedDurationSec = if (isActive && playbackState.durationMs > 0) {
+                                            ((playbackState.durationMs + 500) / 1000).coerceAtLeast(1)
+                                        } else {
+                                            rec.durationSeconds
+                                        }
                                         Text(
-                                            text = "${formatSeconds(rec.durationSeconds)} • ${formatFileSize(rec.fileSizeBytes)}",
+                                            text = "${formatSeconds(displayedDurationSec)} • ${formatFileSize(rec.fileSizeBytes)}",
                                             style = t.monoCaption,
                                             color = c.inkTertiary
                                         )
@@ -740,9 +745,11 @@ fun CallRecordingScreen(
                                     SlimDarkThumbRecordingScrubber(
                                         recordingId = rec.id,
                                         positionMs = playbackState.positionMs,
-                                        durationMs = playbackState.durationMs
-                                            .coerceAtLeast(rec.durationSeconds * 1000)
-                                            .coerceAtLeast(1),
+                                        durationMs = if (playbackState.durationMs > 0) {
+                                            playbackState.durationMs
+                                        } else {
+                                            (rec.durationSeconds * 1000).coerceAtLeast(1)
+                                        },
                                         onSeek = onSeek
                                     )
                                 }

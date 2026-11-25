@@ -15,6 +15,7 @@ import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
@@ -486,6 +487,20 @@ fun ActiveCallScreen(
                         style = t.monoBody,
                         color = c.inkPrimary,
                         modifier = Modifier.testTag("active_call_status_timer")
+                    )
+                }
+
+                AnimatedVisibility(
+                    visible = state.isRecording,
+                    enter = fadeIn(AppMotion.stateSpec()) + expandVertically(AppMotion.stateSpec()),
+                    exit = fadeOut(AppMotion.stateSpec()) + shrinkVertically(AppMotion.stateSpec())
+                ) {
+                    LiveRecordingCaptureStrip(
+                        isSimCall = state.isSimCall,
+                        audioLevel = state.recordingAudioLevel,
+                        sourceLabel = state.recordingSourceLabel,
+                        isSilencedByOs = state.isRecordingSilencedByOs,
+                        modifier = Modifier.padding(top = AppSpacing.s100)
                     )
                 }
             }
@@ -1368,3 +1383,116 @@ private suspend fun loadActiveContactBitmap(context: Context, photoUri: String?)
             }
         }.getOrNull()
     }
+
+@Composable
+private fun LiveRecordingCaptureStrip(
+    isSimCall: Boolean,
+    audioLevel: Float,
+    sourceLabel: String,
+    isSilencedByOs: Boolean,
+    modifier: Modifier = Modifier
+) {
+    val c = LocalAppColors.current
+    val t = LocalAppTextStyles.current
+    val displaySource = sourceLabel.ifBlank {
+        if (isSimCall) "SIM Mic" else "SIP Two-Way"
+    }
+
+    val containerColor = if (isSilencedByOs) c.warningSoft else c.surfaceMuted
+    val borderColor = if (isSilencedByOs) c.warning.copy(alpha = 0.55f) else c.outline
+    val labelColor = if (isSilencedByOs) c.warning else c.inkSecondary
+
+    Surface(
+        modifier = modifier.testTag("active_call_recording_level_strip"),
+        shape = CircleShape,
+        color = containerColor,
+        border = BorderStroke(1.dp, borderColor)
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = AppSpacing.s100, vertical = AppSpacing.s50),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(AppSpacing.s75)
+        ) {
+            if (isSilencedByOs) {
+                Icon(
+                    imageVector = PhosphorIcons.MicrophoneSlash,
+                    contentDescription = "Recording silenced by OS",
+                    tint = c.warning,
+                    modifier = Modifier.size(14.dp)
+                )
+                Text(
+                    text = "Muted by OS · Try Speaker",
+                    style = t.caption3,
+                    color = c.warning,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            } else if (isSimCall) {
+                RecordingVoiceLevelBars(
+                    level = audioLevel,
+                    activeColor = c.destructive,
+                    inactiveColor = c.outline
+                )
+                Text(
+                    text = displaySource,
+                    style = t.monoCaption,
+                    color = labelColor,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            } else {
+                Box(
+                    modifier = Modifier
+                        .size(6.dp)
+                        .clip(CircleShape)
+                        .background(c.destructive)
+                )
+                Text(
+                    text = displaySource,
+                    style = t.monoCaption,
+                    color = labelColor,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun RecordingVoiceLevelBars(
+    level: Float,
+    activeColor: Color,
+    inactiveColor: Color
+) {
+    val reducedMotion = AppMotion.isReducedMotion(LocalContext.current)
+    val clamped = level.coerceIn(0f, 1f)
+    val barWeights = remember { listOf(0.55f, 0.85f, 1.0f, 0.8f, 0.5f) }
+    val barThresholds = remember { listOf(0.06f, 0.16f, 0.28f, 0.45f, 0.65f) }
+
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(2.dp),
+        modifier = Modifier
+            .height(14.dp)
+            .testTag("active_call_recording_level_bars")
+    ) {
+        barWeights.forEachIndexed { idx, weight ->
+            val targetHeight = (3f + (11f * clamped * weight)).coerceIn(3f, 14f).dp
+            val animatedHeight by animateDpAsState(
+                targetValue = targetHeight,
+                animationSpec = tween(durationMillis = if (reducedMotion) 0 else 95),
+                label = "rec_bar_$idx"
+            )
+            val isLit = clamped >= barThresholds[idx]
+            Box(
+                modifier = Modifier
+                    .width(2.5.dp)
+                    .height(animatedHeight)
+                    .clip(RoundedCornerShape(1.5.dp))
+                    .background(if (isLit) activeColor else inactiveColor)
+            )
+        }
+    }
+}
+

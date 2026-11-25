@@ -3,6 +3,14 @@
 All notable changes to **CLros Sip** are documented in this file.
 The GitHub Release workflow automatically pulls the matching version section below as Release Highlights and appends the git commit changelog.
 
+## [1.1.2]
+
+### Highlights
+- **Synchronized SIM Call Recording & Auto-Fallback:** Waits for the microphone foreground service to enter active foreground state and passes its attributed `Context` into `AudioRecord` / `MediaRecorder`, preventing ColorOS and Android 11–16 from silently zeroing SIM call audio.
+- **Universal OS-Silence Detection & MediaRecorder Fallback:** Monitors Android's live `isClientSilenced` state and PCM voice energy across every candidate audio source (including new `Unprocessed (Raw)` and ColorOS-tuned priority order), automatically switching sources and falling back to `MediaRecorder` AAC when needed.
+- **Live Voice Level Meter & Capture Status Strip:** Added a real-time 5-bar animated audio level meter, active capture source badge, and instant OS-silence warning indicator directly on the Active Call screen.
+- **Accurate Mid-Call Recording Duration (SIP & SIM):** Fixed recording duration saving and playback scrubbers in Contact Details and Call Recordings so clips always show their true recorded audio length instead of the full call timer, with automatic duration correction when playing older clips.
+
 ## [1.1.1]
 
 ### Highlights

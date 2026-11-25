@@ -71,11 +71,15 @@ enum class SimRecordAudioSource(
     ),
     VOICE_COMMUNICATION(
         label = "Voice Communication",
-        subtitle = "Standard VoIP/call microphone pipeline"
+        subtitle = "Standard VoIP/call microphone pipeline (reliable on ColorOS)"
     ),
     MIC(
         label = "Microphone (Raw)",
         subtitle = "Direct device microphone capture"
+    ),
+    UNPROCESSED(
+        label = "Unprocessed (Raw)",
+        subtitle = "Raw microphone input without OEM voice cancellation"
     )
 }
 
@@ -173,32 +177,36 @@ object OemRecordingHelper {
             OemRomFamily.OXYGEN_OS -> listOf(
                 MediaRecorder.AudioSource.VOICE_CALL,
                 MediaRecorder.AudioSource.VOICE_DOWNLINK,
-                MediaRecorder.AudioSource.VOICE_RECOGNITION,
+                MediaRecorder.AudioSource.VOICE_COMMUNICATION,
                 MediaRecorder.AudioSource.MIC,
-                MediaRecorder.AudioSource.VOICE_COMMUNICATION
+                MediaRecorder.AudioSource.VOICE_RECOGNITION,
+                MediaRecorder.AudioSource.UNPROCESSED
             )
 
             OemRomFamily.HYPER_OS -> listOf(
                 MediaRecorder.AudioSource.VOICE_CALL,
                 MediaRecorder.AudioSource.VOICE_DOWNLINK,
                 MediaRecorder.AudioSource.VOICE_RECOGNITION,
+                MediaRecorder.AudioSource.VOICE_COMMUNICATION,
                 MediaRecorder.AudioSource.MIC,
-                MediaRecorder.AudioSource.VOICE_COMMUNICATION
+                MediaRecorder.AudioSource.UNPROCESSED
             )
 
             OemRomFamily.ONE_UI -> listOf(
                 MediaRecorder.AudioSource.VOICE_CALL,
                 MediaRecorder.AudioSource.VOICE_RECOGNITION,
                 MediaRecorder.AudioSource.VOICE_COMMUNICATION,
-                MediaRecorder.AudioSource.MIC
+                MediaRecorder.AudioSource.MIC,
+                MediaRecorder.AudioSource.UNPROCESSED
             )
 
             OemRomFamily.STOCK -> listOf(
                 MediaRecorder.AudioSource.VOICE_CALL,
                 MediaRecorder.AudioSource.VOICE_DOWNLINK,
-                MediaRecorder.AudioSource.VOICE_RECOGNITION,
                 MediaRecorder.AudioSource.VOICE_COMMUNICATION,
-                MediaRecorder.AudioSource.MIC
+                MediaRecorder.AudioSource.VOICE_RECOGNITION,
+                MediaRecorder.AudioSource.MIC,
+                MediaRecorder.AudioSource.UNPROCESSED
             )
         }
 
@@ -208,6 +216,7 @@ object OemRecordingHelper {
             SimRecordAudioSource.VOICE_RECOGNITION -> MediaRecorder.AudioSource.VOICE_RECOGNITION
             SimRecordAudioSource.VOICE_COMMUNICATION -> MediaRecorder.AudioSource.VOICE_COMMUNICATION
             SimRecordAudioSource.MIC -> MediaRecorder.AudioSource.MIC
+            SimRecordAudioSource.UNPROCESSED -> MediaRecorder.AudioSource.UNPROCESSED
         }
 
         return (listOf(pinned) + oemAutoChain).distinct()
@@ -225,7 +234,22 @@ object OemRecordingHelper {
             MediaRecorder.AudioSource.VOICE_RECOGNITION -> "Voice Recognition (Low-AEC)"
             MediaRecorder.AudioSource.VOICE_COMMUNICATION -> "Voice Communication"
             MediaRecorder.AudioSource.MIC -> "Device Microphone"
+            MediaRecorder.AudioSource.UNPROCESSED -> "Unprocessed (Raw)"
+            MediaRecorder.AudioSource.DEFAULT -> "Default Microphone"
             else -> "Voice Source $source"
+        }
+    }
+
+    fun compactAudioSourceLabel(source: Int): String {
+        return when (source) {
+            MediaRecorder.AudioSource.VOICE_CALL -> "Direct Line"
+            MediaRecorder.AudioSource.VOICE_DOWNLINK -> "Downlink"
+            MediaRecorder.AudioSource.VOICE_COMMUNICATION -> "Voice Comm"
+            MediaRecorder.AudioSource.MIC -> "Mic"
+            MediaRecorder.AudioSource.VOICE_RECOGNITION -> "Voice Rec"
+            MediaRecorder.AudioSource.UNPROCESSED -> "Raw Mic"
+            MediaRecorder.AudioSource.DEFAULT -> "Default Mic"
+            else -> "Mic"
         }
     }
 
@@ -432,18 +456,27 @@ object OemRecordingHelper {
         return imported
     }
 
-    private fun extractAudioDurationSeconds(file: File): Int {
+    /**
+     * Reads the actual media duration in whole seconds (rounded to nearest second, minimum 1s)
+     * from a recorded audio file, or returns 0 if unavailable.
+     */
+    fun extractAudioDurationSecondsOrZero(file: File): Int {
+        if (!file.exists() || file.length() <= 44L) return 0
         val retriever = MediaMetadataRetriever()
         return try {
             retriever.setDataSource(file.absolutePath)
             val ms = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)
                 ?.toLongOrNull() ?: 0L
-            (ms / 1000L).toInt().coerceAtLeast(1)
+            if (ms > 0L) ((ms + 500L) / 1000L).toInt().coerceAtLeast(1) else 0
         } catch (_: Exception) {
-            1
+            0
         } finally {
             runCatching { retriever.release() }
         }
+    }
+
+    private fun extractAudioDurationSeconds(file: File): Int {
+        return extractAudioDurationSecondsOrZero(file).coerceAtLeast(1)
     }
 
     private fun parseCallerMetadataFromFilename(filename: String): Pair<String, String?> {

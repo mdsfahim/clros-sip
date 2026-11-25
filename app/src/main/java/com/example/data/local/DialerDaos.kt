@@ -56,6 +56,9 @@ interface CallRecordingDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertRecording(recording: CallRecordingEntity): Long
 
+    @Query("UPDATE call_recordings SET durationSeconds = :durationSeconds WHERE id = :id")
+    suspend fun updateDurationSeconds(id: Long, durationSeconds: Int)
+
     @Query("DELETE FROM call_recordings WHERE id = :id")
     suspend fun deleteById(id: Long)
 

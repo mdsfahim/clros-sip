@@ -1509,9 +1509,11 @@ private fun ContactCallLogRow(
                     SlimDarkThumbRecordingScrubber(
                         recordingId = recording.id,
                         positionMs = playbackState.positionMs,
-                        durationMs = playbackState.durationMs
-                            .coerceAtLeast(recording.durationSeconds * 1000)
-                            .coerceAtLeast(1),
+                        durationMs = if (playbackState.durationMs > 0) {
+                            playbackState.durationMs
+                        } else {
+                            (recording.durationSeconds * 1000).coerceAtLeast(1)
+                        },
                         onSeek = onSeekRecording
                     )
                 }
@@ -1604,8 +1606,13 @@ private fun StandaloneContactRecordingRow(
                     }
                 }
             }
+            val displayedDurationSec = if (isActive && playbackState.durationMs > 0) {
+                ((playbackState.durationMs + 500) / 1000).coerceAtLeast(1)
+            } else {
+                recording.durationSeconds
+            }
             Text(
-                text = formatInlineSeconds(recording.durationSeconds),
+                text = formatInlineSeconds(displayedDurationSec),
                 style = t.monoCaption,
                 color = c.inkSecondary
             )
@@ -1646,9 +1653,11 @@ private fun StandaloneContactRecordingRow(
                 SlimDarkThumbRecordingScrubber(
                     recordingId = recording.id,
                     positionMs = playbackState.positionMs,
-                    durationMs = playbackState.durationMs
-                        .coerceAtLeast(recording.durationSeconds * 1000)
-                        .coerceAtLeast(1),
+                    durationMs = if (playbackState.durationMs > 0) {
+                        playbackState.durationMs
+                    } else {
+                        (recording.durationSeconds * 1000).coerceAtLeast(1)
+                    },
                     onSeek = onSeek
                 )
             }

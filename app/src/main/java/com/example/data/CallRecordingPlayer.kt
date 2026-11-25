@@ -43,7 +43,10 @@ data class RecordingPlaybackState(
  * that automatically switches playback from loudspeaker to earpiece (with screen-off wake lock)
  * when the phone is held to the user's ear.
  */
-class CallRecordingPlayer(context: Context) {
+class CallRecordingPlayer(
+    context: Context,
+    private val onResolvedDurationSeconds: ((recordingId: Long, durationSeconds: Int) -> Unit)? = null
+) {
 
     private val appContext = context.applicationContext
     private val audioManager = appContext.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
@@ -209,11 +212,23 @@ class CallRecordingPlayer(context: Context) {
             registerProximitySensor()
             val shouldShowTip = !hasShownReceiverTipThisSession
             hasShownReceiverTipThisSession = true
+            val resolvedDurationMs = if (player.duration > 0) {
+                player.duration
+            } else {
+                (recording.durationSeconds * 1000).coerceAtLeast(1)
+            }
+            if (player.duration > 0) {
+                val resolvedSec = ((player.duration + 500) / 1000).coerceAtLeast(1)
+                if (kotlin.math.abs(resolvedSec - recording.durationSeconds) >= 2) {
+                    onResolvedDurationSeconds?.invoke(recording.id, resolvedSec)
+                }
+            }
+
             _playbackState.value = RecordingPlaybackState(
                 activeRecordingId = recording.id,
                 isPlaying = true,
-                positionMs = startPositionMs,
-                durationMs = player.duration.coerceAtLeast(recording.durationSeconds * 1000),
+                positionMs = startPositionMs.coerceIn(0, resolvedDurationMs),
+                durationMs = resolvedDurationMs,
                 isEarpieceMode = useEarpiece,
                 showReceiverModeTip = shouldShowTip || _playbackState.value.showReceiverModeTip
             )

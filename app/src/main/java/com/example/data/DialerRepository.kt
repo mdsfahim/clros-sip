@@ -303,6 +303,10 @@ class DialerRepository(context: Context) {
         )
     }
 
+    suspend fun updateRecordingDuration(id: Long, durationSeconds: Int) {
+        callRecordingDao.updateDurationSeconds(id, durationSeconds.coerceAtLeast(1))
+    }
+
     suspend fun deleteRecording(recording: CallRecordingEntity) = withContext(Dispatchers.IO) {
         runCatching {
             val file = File(recording.filePath)

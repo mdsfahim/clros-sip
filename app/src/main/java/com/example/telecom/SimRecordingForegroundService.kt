@@ -17,13 +17,17 @@ import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
 import com.example.CallActivity
 import com.example.R
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.withTimeoutOrNull
 
 /**
  * Dedicated non-exported foreground service (`foregroundServiceType="microphone"`) started ONLY
  * while actively recording a cellular SIM call and stopped immediately when recording ends.
  *
- * Prevents Android 11–16 / ColorOS / HyperOS / One UI from silently muting audio capture inside
- * an [android.telecom.InCallService].
+ * Exposes [startAndAwaitForeground] so audio capture waits until [ServiceCompat.startForeground]
+ * with [ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE] completes and receives the active service
+ * [Context] for `AudioRecord.Builder.setContext(...)` / `MediaRecorder(context)` attribution on
+ * Android 11–16 & ColorOS / Realme UI / OxygenOS / HyperOS / One UI.
  */
 class SimRecordingForegroundService : Service() {
 
@@ -31,6 +35,7 @@ class SimRecordingForegroundService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == ACTION_STOP) {
+            clearActiveAndFailWaiter(this)
             stopSelf()
             return START_NOT_STICKY
         }
@@ -40,6 +45,7 @@ class SimRecordingForegroundService : Service() {
             Manifest.permission.RECORD_AUDIO
         ) == PackageManager.PERMISSION_GRANTED
         if (!hasMic) {
+            clearActiveAndFailWaiter(this)
             stopSelf()
             return START_NOT_STICKY
         }
@@ -51,7 +57,7 @@ class SimRecordingForegroundService : Service() {
         ensureChannel()
         val notification = buildRecordingNotification(callerTitle)
 
-        runCatching {
+        val promoted = runCatching {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
                 ServiceCompat.startForeground(
                     this,
@@ -62,7 +68,13 @@ class SimRecordingForegroundService : Service() {
             } else {
                 startForeground(NOTIFICATION_ID, notification)
             }
-        }.onFailure {
+            true
+        }.getOrDefault(false)
+
+        if (promoted) {
+            markForegroundReady(this)
+        } else {
+            clearActiveAndFailWaiter(this)
             stopSelf()
         }
 
@@ -70,6 +82,7 @@ class SimRecordingForegroundService : Service() {
     }
 
     override fun onDestroy() {
+        clearActiveAndFailWaiter(this)
         runCatching {
             ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
         }
@@ -121,6 +134,31 @@ class SimRecordingForegroundService : Service() {
         private const val ACTION_STOP = "com.example.telecom.ACTION_STOP_SIM_RECORDING"
         private const val EXTRA_CALLER_TITLE = "extra_caller_title"
 
+        private val readyLock = Any()
+
+        @Volatile
+        private var activeService: SimRecordingForegroundService? = null
+
+        private var readyWaiter: CompletableDeferred<SimRecordingForegroundService?>? = null
+
+        private fun markForegroundReady(service: SimRecordingForegroundService) {
+            synchronized(readyLock) {
+                activeService = service
+                readyWaiter?.complete(service)
+                readyWaiter = null
+            }
+        }
+
+        private fun clearActiveAndFailWaiter(service: SimRecordingForegroundService?) {
+            synchronized(readyLock) {
+                if (service == null || activeService === service) {
+                    activeService = null
+                }
+                readyWaiter?.complete(null)
+                readyWaiter = null
+            }
+        }
+
         fun start(context: Context, callerTitle: String) {
             val intent = Intent(context, SimRecordingForegroundService::class.java).apply {
                 action = ACTION_START
@@ -131,7 +169,55 @@ class SimRecordingForegroundService : Service() {
             }
         }
 
+        /**
+         * Starts the microphone foreground service and suspends until `startForeground()` has
+         * completed, returning the active foreground service [Context] so `AudioRecord` and
+         * `MediaRecorder` are properly attributed to the foreground microphone service.
+         */
+        suspend fun startAndAwaitForeground(
+            context: Context,
+            callerTitle: String,
+            timeoutMs: Long = 1800L
+        ): Context {
+            val appCtx = context.applicationContext
+            val existing = activeService
+            val waiter = synchronized(readyLock) {
+                if (existing != null) {
+                    null
+                } else {
+                    readyWaiter?.complete(null)
+                    CompletableDeferred<SimRecordingForegroundService?>().also {
+                        readyWaiter = it
+                    }
+                }
+            }
+
+            val intent = Intent(appCtx, SimRecordingForegroundService::class.java).apply {
+                action = ACTION_START
+                putExtra(EXTRA_CALLER_TITLE, callerTitle)
+            }
+            val startDispatched = runCatching {
+                ContextCompat.startForegroundService(appCtx, intent)
+                true
+            }.getOrDefault(false)
+
+            if (!startDispatched) {
+                clearActiveAndFailWaiter(null)
+                return existing ?: appCtx
+            }
+
+            if (existing != null) {
+                return existing
+            }
+
+            val awaited = withTimeoutOrNull(timeoutMs) {
+                waiter?.await()
+            }
+            return awaited ?: activeService ?: appCtx
+        }
+
         fun stop(context: Context) {
+            clearActiveAndFailWaiter(null)
             runCatching {
                 context.stopService(Intent(context, SimRecordingForegroundService::class.java))
             }

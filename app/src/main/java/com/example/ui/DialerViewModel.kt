@@ -129,7 +129,11 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
     private val appContext = application.applicationContext
     private val sessionStore = SecureSessionStore(application)
     private val repository = DialerRepository(application)
-    private val recordingPlayer = CallRecordingPlayer(application)
+    private val recordingPlayer = CallRecordingPlayer(application) { recordingId, actualSeconds ->
+        viewModelScope.launch {
+            repository.updateRecordingDuration(recordingId, actualSeconds)
+        }
+    }
     val sipManager: SipManager = SipManager.getInstance(application)
 
     val connectionState: StateFlow<SipConnectionState> = sipManager.connectionState
