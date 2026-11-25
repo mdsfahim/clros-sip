@@ -3,6 +3,17 @@
 All notable changes to **CLros Sip** are documented in this file.
 The GitHub Release workflow automatically pulls the matching version section below as Release Highlights and appends the git commit changelog.
 
+## [1.1.1]
+
+### Highlights
+- **Compressed ARM Release APK (~22–28 MB):** Enabled native library compression, ARM-only (`arm64-v8a` + `armeabi-v7a`) release packaging, unused icon/locale trimming, and metadata cleanup — shrinking release APK size by ~75–80% with all features intact.
+- **Recent Calls Long-Press Quick Menu:** Press and hold any call log entry for Copy number, Send SMS, Edit before calling, New/Existing contact (unsaved) or Add/Remove star contact (saved), Add to blocklist, and Delete call log (SIM & SIP).
+- **Contact Details Enhancements:** Long-press on contact name or phone numbers to copy; expanded three-dot menu with Edit (native editor for device contacts), Share as plain text, Add/Remove star contact, Add to blocklist, and Delete with a 5-second bottom Undo bar.
+- **System Blocklist & SIP Call Filtering:** Added Blocklist shortcut in Settings opening Android's native blocked numbers manager, plus automatic incoming SIP call rejection for blocked numbers.
+- **Missed Call Notifications & Default Dialer Detector:** Native missed call notifications with Call Back / Message quick actions, plus a Default Phone App restore bar below the Recents/Contacts tabs when Default mode loses the system dialer role.
+- **SIP User-Agent & Top-Centered SIP Popup:** Sends `CLros Sip 1.1.1` as the SIP `User-Agent` header and anchors the SIP status popup top-center over a light dim backdrop.
+- **Resilient GitHub Release Pipeline:** Two-stage release publishing with automatic retries and exponential backoff to recover from transient GitHub API `HTTP 5xx` errors.
+
 ## [1.0.5]
 
 ### Highlights

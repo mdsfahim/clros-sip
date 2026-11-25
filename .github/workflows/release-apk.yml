@@ -294,32 +294,96 @@ jobs:
           IS_PRERELEASE: ${{ inputs.prerelease }}
           TARGET_SHA: ${{ github.sha }}
         run: |
+          set -euo pipefail
           RELEASE_TITLE="CLros Sip v${APP_VERSION}"
           NOTES_FILE="release-assets/RELEASE_NOTES.md"
 
-          if gh release view "$RELEASE_TAG" --repo "$REPO_SLUG" > /dev/null 2>&1; then
-            echo "Release ${RELEASE_TAG} already exists — updating release notes and APK assets."
-            gh release edit "$RELEASE_TAG" \
-              --repo "$REPO_SLUG" \
-              --title "$RELEASE_TITLE" \
-              --notes-file "$NOTES_FILE"
-            gh release upload "$RELEASE_TAG" "$APK_PATH" "$SHA_PATH" \
-              --repo "$REPO_SLUG" \
-              --clobber
-          else
-            EXTRA_ARGS=()
-            if [ "$IS_PRERELEASE" = "true" ]; then
-              EXTRA_ARGS+=(--prerelease)
-            fi
-            gh release create "$RELEASE_TAG" \
-              "$APK_PATH" \
-              "$SHA_PATH" \
-              --repo "$REPO_SLUG" \
-              --target "$TARGET_SHA" \
-              --title "$RELEASE_TITLE" \
-              --notes-file "$NOTES_FILE" \
-              "${EXTRA_ARGS[@]}"
+          # Guard against GitHub's 125,000-character release body limit
+          if [ -f "$NOTES_FILE" ] && [ "$(wc -c < "$NOTES_FILE")" -gt 110000 ]; then
+            head -c 109000 "$NOTES_FILE" > "${NOTES_FILE}.tmp"
+            printf '\n\n...(truncated for GitHub release size limit)\n' >> "${NOTES_FILE}.tmp"
+            mv "${NOTES_FILE}.tmp" "$NOTES_FILE"
           fi
+
+          release_exists() {
+            gh release view "$RELEASE_TAG" --repo "$REPO_SLUG" > /dev/null 2>&1
+          }
+
+          # Stage A: Create or update release metadata (without inline asset uploads)
+          MAX_ATTEMPTS=5
+          DELAY_SECONDS=5
+          METADATA_OK=false
+
+          for attempt in $(seq 1 "$MAX_ATTEMPTS"); do
+            echo "Release metadata sync attempt ${attempt}/${MAX_ATTEMPTS} for ${RELEASE_TAG}..."
+            if release_exists; then
+              echo "Release ${RELEASE_TAG} exists — updating title and release notes."
+              if gh release edit "$RELEASE_TAG" \
+                --repo "$REPO_SLUG" \
+                --title "$RELEASE_TITLE" \
+                --notes-file "$NOTES_FILE"; then
+                METADATA_OK=true
+                break
+              fi
+            else
+              EXTRA_ARGS=()
+              if [ "$IS_PRERELEASE" = "true" ]; then
+                EXTRA_ARGS+=(--prerelease)
+              fi
+              echo "Creating release ${RELEASE_TAG} (metadata only)..."
+              if gh release create "$RELEASE_TAG" \
+                --repo "$REPO_SLUG" \
+                --target "$TARGET_SHA" \
+                --title "$RELEASE_TITLE" \
+                --notes-file "$NOTES_FILE" \
+                "${EXTRA_ARGS[@]}"; then
+                METADATA_OK=true
+                break
+              fi
+            fi
+
+            if [ "$attempt" -lt "$MAX_ATTEMPTS" ]; then
+              echo "::warning::GitHub Release metadata API call failed (attempt ${attempt}/${MAX_ATTEMPTS}). Retrying in ${DELAY_SECONDS}s..."
+              sleep "$DELAY_SECONDS"
+              DELAY_SECONDS=$(( DELAY_SECONDS * 2 ))
+              if [ "$DELAY_SECONDS" -gt 30 ]; then
+                DELAY_SECONDS=30
+              fi
+            fi
+          done
+
+          if [ "$METADATA_OK" != "true" ]; then
+            echo "::error::Failed to create or update GitHub Release ${RELEASE_TAG} after ${MAX_ATTEMPTS} attempts."
+            exit 1
+          fi
+
+          # Stage B: Upload each release asset separately with --clobber and retries
+          upload_asset_with_retry() {
+            local asset_path="$1"
+            local delay=5
+            for attempt in $(seq 1 "$MAX_ATTEMPTS"); do
+              echo "Uploading $(basename "$asset_path") (attempt ${attempt}/${MAX_ATTEMPTS})..."
+              if gh release upload "$RELEASE_TAG" "$asset_path" \
+                --repo "$REPO_SLUG" \
+                --clobber; then
+                return 0
+              fi
+              if [ "$attempt" -lt "$MAX_ATTEMPTS" ]; then
+                echo "::warning::Upload failed for $(basename "$asset_path") (attempt ${attempt}/${MAX_ATTEMPTS}). Retrying in ${delay}s..."
+                sleep "$delay"
+                delay=$(( delay * 2 ))
+                if [ "$delay" -gt 30 ]; then
+                  delay=30
+                fi
+              fi
+            done
+            echo "::error::Failed to upload $(basename "$asset_path") to release ${RELEASE_TAG} after ${MAX_ATTEMPTS} attempts."
+            return 1
+          }
+
+          upload_asset_with_retry "$APK_PATH"
+          upload_asset_with_retry "$SHA_PATH"
+          echo "Successfully published GitHub Release ${RELEASE_TAG} with APK and SHA-256 checksum."
 
       - name: Clean up temporary keystore
         if: always()
