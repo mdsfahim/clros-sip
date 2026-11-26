@@ -349,6 +349,39 @@ object PhosphorIcons {
         }
     }
 
+    val Bell: ImageVector by lazy {
+        stroked("PhBell") {
+            moveTo(5.6f, 10.5f)
+            curveTo(5.6f, 6.9f, 8.4f, 4f, 12f, 4f)
+            curveTo(15.6f, 4f, 18.4f, 6.9f, 18.4f, 10.5f)
+            curveTo(18.4f, 14.5f, 19.6f, 16.4f, 20.4f, 17.4f)
+            lineTo(3.6f, 17.4f)
+            curveTo(4.4f, 16.4f, 5.6f, 14.5f, 5.6f, 10.5f)
+            close()
+            moveTo(9.8f, 17.6f)
+            curveTo(10.1f, 19.2f, 11f, 20f, 12f, 20f)
+            curveTo(13f, 20f, 13.9f, 19.2f, 14.2f, 17.6f)
+        }
+    }
+
+    val BellSlash: ImageVector by lazy {
+        stroked("PhBellSlash") {
+            moveTo(4f, 3.8f)
+            lineTo(20f, 20.2f)
+            moveTo(18.4f, 14.4f)
+            curveTo(18.3f, 13.2f, 18.4f, 11.8f, 18.4f, 10.5f)
+            curveTo(18.4f, 6.9f, 15.6f, 4f, 12f, 4f)
+            curveTo(10.6f, 4f, 9.4f, 4.4f, 8.4f, 5.2f)
+            moveTo(5.9f, 8.6f)
+            curveTo(5.7f, 9.2f, 5.6f, 9.8f, 5.6f, 10.5f)
+            curveTo(5.6f, 14.5f, 4.4f, 16.4f, 3.6f, 17.4f)
+            lineTo(17.2f, 17.4f)
+            moveTo(9.8f, 17.6f)
+            curveTo(10.1f, 19.2f, 11f, 20f, 12f, 20f)
+            curveTo(13f, 20f, 13.9f, 19.2f, 14.2f, 17.6f)
+        }
+    }
+
     val Play: ImageVector by lazy {
         filled("PhPlay") {
             moveTo(7.5f, 5.3f)

@@ -26,6 +26,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -108,6 +109,7 @@ private val QuickReplyPresets = listOf(
 @Composable
 fun IncomingCallScreen(
     state: CallUiState,
+    onMuteRinger: () -> Unit,
     onSwipeReceive: () -> Unit,
     onSwipeDecline: () -> Unit,
     onReplyWithMessage: (String) -> Unit,
@@ -306,48 +308,98 @@ fun IncomingCallScreen(
                 }
             }
 
-            // Bottom section: Centered 3-column Swipe-Up Action Deck (Decline | Answer | Message)
-            Row(
+            // Bottom section: Centered Mute ringtone button directly above Decline | Answer | Message
+            Column(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(14.dp, Alignment.CenterHorizontally),
-                verticalAlignment = Alignment.Bottom
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(AppSpacing.s200)
             ) {
-                // Left Column: Decline (swipe up or tap)
-                SwipeUpSmallActionColumn(
-                    label = stringResource(R.string.action_decline),
-                    icon = PhosphorIcons.PhoneDisconnect,
-                    iconTint = c.destructive,
-                    chevronAlpha = chevronAlpha,
-                    testTag = "incoming_call_decline_button",
-                    onTrigger = {
-                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                        onSwipeDecline()
+                Surface(
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .clip(CircleShape)
+                        .pressScale()
+                        .clickable {
+                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            onMuteRinger()
+                        }
+                        .testTag("incoming_call_mute_button"),
+                    shape = CircleShape,
+                    color = if (state.isRingerMuted) c.warningSoft else c.surfaceMuted,
+                    border = BorderStroke(
+                        width = 1.dp,
+                        color = if (state.isRingerMuted) c.warning.copy(alpha = 0.55f) else c.outline
+                    )
+                ) {
+                    Row(
+                        modifier = Modifier.padding(
+                            horizontal = AppSpacing.s200,
+                            vertical = AppSpacing.s100
+                        ),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(AppSpacing.s75)
+                    ) {
+                        Icon(
+                            imageVector = if (state.isRingerMuted) PhosphorIcons.BellSlash else PhosphorIcons.Bell,
+                            contentDescription = stringResource(
+                                if (state.isRingerMuted) R.string.action_muted_ringtone else R.string.action_mute_ringtone
+                            ),
+                            tint = if (state.isRingerMuted) c.warning else c.inkPrimary,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Text(
+                            text = stringResource(
+                                if (state.isRingerMuted) R.string.action_muted_ringtone else R.string.action_mute_ringtone
+                            ),
+                            style = t.buttonSm,
+                            color = if (state.isRingerMuted) c.warning else c.inkPrimary
+                        )
                     }
-                )
+                }
 
-                // Center Column: Large 78dp Mint Answer button (swipe up or tap)
-                SwipeUpAnswerColumn(
-                    label = stringResource(R.string.action_slide_up_to_answer),
-                    idleBouncePx = answerIdleBouncePx,
-                    testTag = "incoming_call_answer_button",
-                    onTrigger = {
-                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                        onSwipeReceive()
-                    }
-                )
+                // Centered 3-column Swipe-Up Action Deck (Decline | Answer | Message)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(14.dp, Alignment.CenterHorizontally),
+                    verticalAlignment = Alignment.Bottom
+                ) {
+                    // Left Column: Decline (swipe up or tap)
+                    SwipeUpSmallActionColumn(
+                        label = stringResource(R.string.action_decline),
+                        icon = PhosphorIcons.PhoneDisconnect,
+                        iconTint = c.destructive,
+                        chevronAlpha = chevronAlpha,
+                        testTag = "incoming_call_decline_button",
+                        onTrigger = {
+                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                            onSwipeDecline()
+                        }
+                    )
 
-                // Right Column: Message quick-reply (swipe up or tap)
-                SwipeUpSmallActionColumn(
-                    label = stringResource(R.string.action_message),
-                    icon = PhosphorIcons.ChatCircleText,
-                    iconTint = c.inkPrimary,
-                    chevronAlpha = chevronAlpha,
-                    testTag = "incoming_call_message_button",
-                    onTrigger = {
-                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                        showQuickReplySheet = true
-                    }
-                )
+                    // Center Column: Large 78dp Mint Answer button (swipe up or tap)
+                    SwipeUpAnswerColumn(
+                        label = stringResource(R.string.action_slide_up_to_answer),
+                        idleBouncePx = answerIdleBouncePx,
+                        testTag = "incoming_call_answer_button",
+                        onTrigger = {
+                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                            onSwipeReceive()
+                        }
+                    )
+
+                    // Right Column: Message quick-reply (swipe up or tap)
+                    SwipeUpSmallActionColumn(
+                        label = stringResource(R.string.action_message),
+                        icon = PhosphorIcons.ChatCircleText,
+                        iconTint = c.inkPrimary,
+                        chevronAlpha = chevronAlpha,
+                        testTag = "incoming_call_message_button",
+                        onTrigger = {
+                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            showQuickReplySheet = true
+                        }
+                    )
+                }
             }
         }
     }
@@ -662,8 +714,9 @@ internal fun NotchedLineCardGlyph(
     modifier: Modifier = Modifier
 ) {
     val label = if (isSim) slot.coerceAtLeast(1).toString() else "S${slot.coerceAtLeast(1)}"
+    val fontScale = androidx.compose.ui.platform.LocalConfiguration.current.fontScale.coerceIn(0.85f, 1.45f)
     Box(
-        modifier = modifier.size(width = 16.dp, height = 20.dp),
+        modifier = modifier.size(width = (16f * fontScale).dp, height = (20f * fontScale).dp),
         contentAlignment = Alignment.Center
     ) {
         Canvas(modifier = Modifier.fillMaxSize()) {

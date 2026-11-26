@@ -16,8 +16,8 @@ android {
     applicationId = "com.aistudio.msf.clrossip"
     minSdk = 29
     targetSdk = 36
-    versionCode = 12
-    versionName = "1.1.2"
+    versionCode = 13
+    versionName = "1.1.2.1-test"
 
     buildConfigField("String", "SIP_PROVIDER_NAME", "\"CLros Sip\"")
     buildConfigField("String", "SIP_DEFAULT_DOMAIN", "\"sip.example.com\"")
@@ -77,7 +77,7 @@ android {
   }
   packaging {
     jniLibs {
-      useLegacyPackaging = true
+      useLegacyPackaging = false
     }
     resources {
       excludes += setOf(

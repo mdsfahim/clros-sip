@@ -53,6 +53,7 @@ class CLrosInCallService : InCallService() {
     private lateinit var notificationManager: NotificationManager
     private lateinit var overlayController: CallOverlayController
     private var lastNotificationKey: String? = null
+    private var incomingPopupShownForCall: Boolean = false
 
     override fun onCreate() {
         super.onCreate()
@@ -158,12 +159,17 @@ class CLrosInCallService : InCallService() {
         popupDismissed: Boolean
     ) {
         if (!call.isActive || !call.isSimCall) {
+            incomingPopupShownForCall = false
             overlayController.dismiss()
             if (lastNotificationKey != null) {
                 lastNotificationKey = null
                 cancelSimCallNotification()
             }
             return
+        }
+
+        if (call.phase != CallPhase.INCOMING_RINGING) {
+            incomingPopupShownForCall = false
         }
 
         val lockedOrOff = CallNotificationBuilder.isDeviceLockedOrScreenOff(this)
@@ -175,13 +181,17 @@ class CLrosInCallService : InCallService() {
             overlayController.dismiss()
             false
         }
+        if (call.phase == CallPhase.INCOMING_RINGING && overlayActive) {
+            incomingPopupShownForCall = true
+        }
 
         when (call.phase) {
             CallPhase.INCOMING_RINGING -> {
                 val useFullScreen = lockedOrOff && !call.isMinimized
-                // When the black popup is showing on an unlocked screen, post to the quiet shade
-                // channel so Android does NOT drop a duplicate heads-up banner over the popup.
-                val useBannerChannel = !overlayActive || lockedOrOff
+                // When the black popup is showing (or was swiped up into the shade), stay on the
+                // quiet shade channel so Android does NOT drop a duplicate heads-up banner.
+                val suppressedBannerAfterSwipe = popupDismissed && incomingPopupShownForCall
+                val useBannerChannel = lockedOrOff || (!overlayActive && !suppressedBannerAfterSwipe)
                 val key = "SIM_IN|${call.remoteNumber}|${call.title}|$useBannerChannel|$useFullScreen"
                 if (key != lastNotificationKey) {
                     lastNotificationKey = key
@@ -400,6 +410,23 @@ object SimCallBridge {
                 call.reject(false, null)
             } else {
                 call.disconnect()
+            }
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    fun silenceIncomingRinger() {
+        appContext?.let { ctx ->
+            runCatching {
+                val tm = ctx.getSystemService(Context.TELECOM_SERVICE) as? android.telecom.TelecomManager
+                tm?.silenceRinger()
+            }
+        }
+        _callState.update { state ->
+            if (state.phase == CallPhase.INCOMING_RINGING && !state.isRingerMuted) {
+                state.copy(isRingerMuted = true)
+            } else {
+                state
             }
         }
     }

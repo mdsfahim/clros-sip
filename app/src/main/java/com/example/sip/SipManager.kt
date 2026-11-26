@@ -5,6 +5,7 @@ import android.content.Context
 import android.media.AudioManager
 import android.media.ToneGenerator
 import android.net.ConnectivityManager
+import android.net.Network
 import android.net.NetworkCapabilities
 import android.os.Handler
 import android.os.Looper
@@ -76,12 +77,49 @@ class SipManager private constructor(context: Context) {
     }
     private var isManuallyOffline: Boolean = false
 
+    // Network monitoring for immediate offline/reconnect transitions & battery optimization
+    private val connectivityManager: ConnectivityManager? by lazy {
+        appContext.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+    }
+    @Volatile
+    private var isNetworkAvailable: Boolean = true
+    @Volatile
+    private var lastNetworkIdentity: String? = null
+    private var networkCallbackRegistered: Boolean = false
+
     // Active call recording & ring duration tracking
     private var autoRecordEnabled: Boolean = SecureSessionStore(appContext).isAutoRecordEnabled()
     private var preparedRecordingFile: File? = null
     private var recordingCapturedAudio: Boolean = false
     private var recordingFinalizedForCall: Boolean = false
     private var incomingRingStartMillis: Long = 0L
+
+    private val networkCallback = object : ConnectivityManager.NetworkCallback() {
+        override fun onAvailable(network: Network) {
+            val caps = runCatching { connectivityManager?.getNetworkCapabilities(network) }.getOrNull()
+            val hasInternet = caps?.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) == true
+            val identity = if (hasInternet) "${network.networkHandle}|${transportTagFromCaps(caps)}" else null
+            handleNetworkStateChange(available = hasInternet, networkIdentity = identity)
+        }
+
+        override fun onCapabilitiesChanged(network: Network, networkCapabilities: NetworkCapabilities) {
+            val hasInternet = networkCapabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+            val identity = if (hasInternet) "${network.networkHandle}|${transportTagFromCaps(networkCapabilities)}" else null
+            handleNetworkStateChange(available = hasInternet, networkIdentity = identity)
+        }
+
+        override fun onLost(network: Network) {
+            val stillOnline = isNetworkCurrentlyAvailable()
+            val activeIdentity = if (stillOnline) currentNetworkIdentity() else null
+            handleNetworkStateChange(available = stillOnline, networkIdentity = activeIdentity)
+        }
+    }
+
+    init {
+        isNetworkAvailable = isNetworkCurrentlyAvailable()
+        lastNetworkIdentity = currentNetworkIdentity()
+        registerNetworkMonitoring()
+    }
 
     private val _connectionState = MutableStateFlow(SipConnectionState.OFFLINE)
     val connectionState: StateFlow<SipConnectionState> = _connectionState.asStateFlow()
@@ -119,14 +157,29 @@ class SipManager private constructor(context: Context) {
                 RegistrationState.Cleared, RegistrationState.None -> SipConnectionState.OFFLINE
             }
 
+            if (state == RegistrationState.Ok) {
+                isNetworkAvailable = true
+            }
+            val effectiveMapped = if (!isNetworkAvailable &&
+                (mappedState == SipConnectionState.ERROR || mappedState == SipConnectionState.OFFLINE)
+            ) {
+                SipConnectionState.OFFLINE
+            } else {
+                mappedState
+            }
+
             val accId = linphoneAccountsById.entries.firstOrNull { it.value == account }?.key
             val accUser = account.params.identityAddress?.username.orEmpty()
-            val statusMsg = message.ifBlank {
-                when (mappedState) {
-                    SipConnectionState.REGISTERED -> "UDP Registered"
-                    SipConnectionState.CONNECTING -> "Registering UDP…"
-                    SipConnectionState.ERROR -> "Registration failed"
-                    SipConnectionState.OFFLINE -> "Offline"
+            val statusMsg = if (!isNetworkAvailable && effectiveMapped == SipConnectionState.OFFLINE) {
+                "No internet"
+            } else {
+                message.ifBlank {
+                    when (effectiveMapped) {
+                        SipConnectionState.REGISTERED -> "UDP Registered"
+                        SipConnectionState.CONNECTING -> "Registering UDP…"
+                        SipConnectionState.ERROR -> "Registration failed"
+                        SipConnectionState.OFFLINE -> "Offline"
+                    }
                 }
             }
 
@@ -136,7 +189,7 @@ class SipManager private constructor(context: Context) {
                         (accUser.isNotBlank() && item.username == accUser)
                     if (matches) {
                         val pausedNow = pausedAccountIds.contains(item.id)
-                        val effectiveState = if (pausedNow) SipConnectionState.OFFLINE else mappedState
+                        val effectiveState = if (pausedNow) SipConnectionState.OFFLINE else effectiveMapped
                         val effectiveMsg = if (pausedNow) "Paused" else statusMsg
                         item.copy(state = effectiveState, isPaused = pausedNow, statusMessage = effectiveMsg)
                     } else {
@@ -189,6 +242,8 @@ class SipManager private constructor(context: Context) {
                         runCatching { call.decline(Reason.Declined) }
                         return
                     }
+                    val existing = _callState.value
+                    val isSameIncoming = activeCall == call && existing.phase == CallPhase.INCOMING_RINGING
                     activeCall = call
                     callWasConnected = false
                     if (incomingRingStartMillis == 0L) {
@@ -203,7 +258,9 @@ class SipManager private constructor(context: Context) {
                     val (slot, accLabel) = resolveIncomingAccountInfo(call)
                     val openFullScreenImmediately = isDeviceLockedOrScreenOff()
                     val photoUri = resolvedPhotoUriLookup?.invoke(remoteNum)
-                    CallOverlayController.resetPopupDismissed()
+                    if (!isSameIncoming) {
+                        CallOverlayController.resetPopupDismissed()
+                    }
                     _callState.value = CallUiState(
                         phase = CallPhase.INCOMING_RINGING,
                         remoteNumber = remoteNum,
@@ -212,13 +269,14 @@ class SipManager private constructor(context: Context) {
                         accountSlot = slot,
                         accountLabel = accLabel,
                         isIncoming = true,
-                        isMinimized = !openFullScreenImmediately,
-                        recordingStandby = autoRecordEnabled,
+                        isMinimized = if (isSameIncoming) existing.isMinimized else !openFullScreenImmediately,
+                        isRingerMuted = if (isSameIncoming) existing.isRingerMuted else false,
+                        recordingStandby = if (isSameIncoming) existing.recordingStandby else autoRecordEnabled,
                         statusDetail = "Incoming UDP call",
                         networkQuality = initialNetworkQuality()
                     )
                     SipForegroundService.start(appContext)
-                    if (openFullScreenImmediately) {
+                    if (!isSameIncoming && openFullScreenImmediately) {
                         CallActivity.launch(appContext)
                     }
                 }
@@ -437,6 +495,8 @@ class SipManager private constructor(context: Context) {
             config.setBool("audio", "android_disable_audio_focus_requests", true)
             config.setBool("audio", "android_pause_calls_when_audio_focus_lost", false)
             config.setInt("rtp", "audio_jitt_comp", 60)
+            config.setInt("sip", "keep_alive_period", 60000)
+            config.setBool("sip", "auto_net_state_mon", true)
 
             val created = factory.createCoreWithConfig(config, appContext)
             created.setUserAgent(
@@ -480,6 +540,7 @@ class SipManager private constructor(context: Context) {
 
             created.addListener(coreListener)
             created.start()
+            created.isNetworkReachable = isNetworkAvailable
             created.reloadSoundDevices()
             core = created
             created
@@ -507,17 +568,38 @@ class SipManager private constructor(context: Context) {
     ) {
         runOnMain {
             val limited = accounts.take(MAX_SIP_ACCOUNTS)
-            configuredAccounts = limited
-
+            val nextPaused = LinkedHashSet(pausedAccountIds)
             if (pausedIds != null) {
-                pausedAccountIds.clear()
-                pausedAccountIds.addAll(pausedIds)
+                nextPaused.clear()
+                nextPaused.addAll(pausedIds)
             }
             val validIds = limited.map { it.id }.toSet()
-            pausedAccountIds.retainAll(validIds)
+            nextPaused.retainAll(validIds)
             if (!goOnline) {
-                pausedAccountIds.addAll(validIds)
+                nextPaused.addAll(validIds)
             }
+
+            if (limited.isNotEmpty() &&
+                configuredAccounts == limited &&
+                nextPaused == pausedAccountIds &&
+                linphoneAccountsById.size == limited.size &&
+                core != null
+            ) {
+                val onlineNow = isNetworkCurrentlyAvailable()
+                isNetworkAvailable = onlineNow
+                if (onlineNow && !isManuallyOffline) {
+                    runCatching {
+                        core?.isNetworkReachable = true
+                        core?.refreshRegisters()
+                    }
+                }
+                SipForegroundService.start(appContext)
+                return@runOnMain
+            }
+
+            configuredAccounts = limited
+            pausedAccountIds.clear()
+            pausedAccountIds.addAll(nextPaused)
             SecureSessionStore(appContext).setPausedSipAccountIds(pausedAccountIds)
             isManuallyOffline = limited.isNotEmpty() && limited.all { pausedAccountIds.contains(it.id) }
 
@@ -526,7 +608,10 @@ class SipManager private constructor(context: Context) {
                 return@runOnMain
             }
 
+            val onlineNow = isNetworkCurrentlyAvailable()
+            isNetworkAvailable = onlineNow
             val linphoneCore = ensureCoreInitialized() ?: return@runOnMain
+            linphoneCore.isNetworkReachable = onlineNow
 
             try {
                 linphoneCore.clearAccounts()
@@ -559,7 +644,7 @@ class SipManager private constructor(context: Context) {
                     serverAddress?.transport = TransportType.Udp
                     accountParams.serverAddress = serverAddress
                     accountParams.isRegisterEnabled = !isAccPaused
-                    accountParams.expires = 600
+                    accountParams.expires = 900
                     accountParams.avpfMode = AVPFMode.Disabled
                     accountParams.isRtpBundleEnabled = false
 
@@ -574,6 +659,15 @@ class SipManager private constructor(context: Context) {
                     linphoneAccountsById[acc.id] = linphoneAccount
                     if (idx == 0) primaryAccount = linphoneAccount
 
+                    val initConnState = when {
+                        isAccPaused || !onlineNow -> SipConnectionState.OFFLINE
+                        else -> SipConnectionState.CONNECTING
+                    }
+                    val initStatusMsg = when {
+                        isAccPaused -> "Paused"
+                        !onlineNow -> "No internet"
+                        else -> "Registering UDP…"
+                    }
                     initialStates.add(
                         SipAccountRuntimeState(
                             id = acc.id,
@@ -581,9 +675,9 @@ class SipManager private constructor(context: Context) {
                             displayName = acc.displayName,
                             username = cleanUser,
                             serverDomain = domain,
-                            state = if (!isAccPaused) SipConnectionState.CONNECTING else SipConnectionState.OFFLINE,
+                            state = initConnState,
                             isPaused = isAccPaused,
-                            statusMessage = if (!isAccPaused) "Registering UDP…" else "Paused"
+                            statusMessage = initStatusMsg
                         )
                     )
                 }
@@ -1034,6 +1128,18 @@ class SipManager private constructor(context: Context) {
         }
     }
 
+    fun silenceIncomingRinger() {
+        runOnMain {
+            _callState.update { state ->
+                if (state.phase == CallPhase.INCOMING_RINGING && !state.isRingerMuted) {
+                    state.copy(isRingerMuted = true)
+                } else {
+                    state
+                }
+            }
+        }
+    }
+
     fun toggleMute() {
         runOnMain {
             val current = _callState.value
@@ -1254,6 +1360,7 @@ class SipManager private constructor(context: Context) {
 
         val aggregate = when {
             configuredAccounts.isEmpty() || allPaused -> SipConnectionState.OFFLINE
+            !isNetworkAvailable && registeredCount == 0 -> SipConnectionState.OFFLINE
             registeredCount > 0 -> SipConnectionState.REGISTERED
             connectingCount > 0 -> SipConnectionState.CONNECTING
             errorCount > 0 -> SipConnectionState.ERROR
@@ -1271,13 +1378,105 @@ class SipManager private constructor(context: Context) {
             configuredCount = configuredAccounts.size,
             registeredCount = registeredCount,
             isManuallyOffline = allPaused,
-            statusMessage = when (aggregate) {
-                SipConnectionState.REGISTERED -> "$registeredCount/${configuredAccounts.size} UDP Registered"
-                SipConnectionState.CONNECTING -> "Registering UDP 5060…"
-                SipConnectionState.ERROR -> "UDP Registration failed"
-                SipConnectionState.OFFLINE -> if (allPaused) "All SIP paused" else "Offline • UDP 5060"
+            isNetworkAvailable = isNetworkAvailable,
+            accounts = states,
+            statusMessage = when {
+                !isNetworkAvailable && configuredAccounts.isNotEmpty() && !allPaused -> "No internet • Offline"
+                aggregate == SipConnectionState.REGISTERED -> "$registeredCount/${configuredAccounts.size} UDP Registered"
+                aggregate == SipConnectionState.CONNECTING -> "Registering UDP 5060…"
+                aggregate == SipConnectionState.ERROR -> "UDP Registration failed"
+                else -> if (allPaused) "All SIP paused" else "Offline • UDP 5060"
             }
         )
+    }
+
+    private fun registerNetworkMonitoring() {
+        if (networkCallbackRegistered) return
+        val cm = connectivityManager ?: return
+        runCatching {
+            cm.registerDefaultNetworkCallback(networkCallback)
+            networkCallbackRegistered = true
+        }.onFailure { err ->
+            Log.w(TAG, "Unable to register default network callback", err)
+        }
+    }
+
+    private fun unregisterNetworkMonitoring() {
+        if (!networkCallbackRegistered) return
+        networkCallbackRegistered = false
+        runCatching {
+            connectivityManager?.unregisterNetworkCallback(networkCallback)
+        }
+    }
+
+    private fun isNetworkCurrentlyAvailable(): Boolean {
+        val cm = connectivityManager ?: return true
+        val active = cm.activeNetwork ?: return false
+        val caps = cm.getNetworkCapabilities(active) ?: return false
+        return caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+    }
+
+    private fun currentNetworkIdentity(): String? {
+        val cm = connectivityManager ?: return null
+        val active = cm.activeNetwork ?: return null
+        val caps = cm.getNetworkCapabilities(active) ?: return null
+        if (!caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)) return null
+        return "${active.networkHandle}|${transportTagFromCaps(caps)}"
+    }
+
+    private fun transportTagFromCaps(caps: NetworkCapabilities?): String = when {
+        caps == null -> "none"
+        caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) -> "wifi"
+        caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) -> "cell"
+        caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) -> "eth"
+        caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN) -> "vpn"
+        else -> "other"
+    }
+
+    private fun handleNetworkStateChange(available: Boolean, networkIdentity: String?) {
+        runOnMain {
+            val wasAvailable = isNetworkAvailable
+            val prevIdentity = lastNetworkIdentity
+            isNetworkAvailable = available
+            lastNetworkIdentity = networkIdentity
+
+            if (!available) {
+                val hasUnpausedNonOffline = _accountStates.value.any {
+                    !it.isPaused && it.state != SipConnectionState.OFFLINE
+                }
+                if (wasAvailable || hasUnpausedNonOffline) {
+                    runCatching { core?.isNetworkReachable = false }
+                    _accountStates.update { list ->
+                        list.map { item ->
+                            if (item.isPaused) item
+                            else item.copy(state = SipConnectionState.OFFLINE, statusMessage = "No internet")
+                        }
+                    }
+                    recomputeAggregateStatus()
+                }
+            } else {
+                val switchedOrRestored = !wasAvailable ||
+                    (networkIdentity != null && prevIdentity != null && networkIdentity != prevIdentity)
+                if (switchedOrRestored && configuredAccounts.isNotEmpty() && !isManuallyOffline) {
+                    _accountStates.update { list ->
+                        list.map { item ->
+                            if (item.isPaused) item
+                            else item.copy(state = SipConnectionState.CONNECTING, statusMessage = "Reconnecting…")
+                        }
+                    }
+                    recomputeAggregateStatus()
+                    runCatching {
+                        core?.let { linphoneCore ->
+                            linphoneCore.isNetworkReachable = true
+                            linphoneCore.refreshRegisters()
+                        }
+                    }
+                } else if (!wasAvailable) {
+                    runCatching { core?.isNetworkReachable = true }
+                    recomputeAggregateStatus()
+                }
+            }
+        }
     }
 
     fun sendDtmf(digit: Char) {
@@ -1509,6 +1708,7 @@ class SipManager private constructor(context: Context) {
 
     fun shutdown() {
         runOnMain {
+            unregisterNetworkMonitoring()
             stopCallTimer()
             stopRingbackTone()
             cancelAudioRouteReinforcement()

@@ -43,8 +43,10 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -181,7 +183,7 @@ fun ActiveCallScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .widthIn(max = 500.dp)
-                .padding(horizontal = AppSpacing.s300, vertical = AppSpacing.s100),
+                .padding(horizontal = AppSpacing.s200, vertical = AppSpacing.s75),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.SpaceBetween
         ) {
@@ -250,7 +252,7 @@ fun ActiveCallScreen(
                     }
 
                     Box(
-                        modifier = Modifier.width(84.dp),
+                        modifier = Modifier.widthIn(min = 84.dp),
                         contentAlignment = Alignment.CenterEnd
                     ) {
                         if (state.isRecording) {
@@ -295,7 +297,23 @@ fun ActiveCallScreen(
                 }
             }
 
-            // Caller Info Section (96dp Avatar, Name, Calling via SIM/SIP + Tech badge, Network Status Pill, Status + Timer)
+            // Caller Info Section (Compact Avatar, Name, Calling via SIM/SIP + Tech badge, Network Status Pill [+ Timer when keypad open], Status + Timer)
+            val avatarSize by animateDpAsState(
+                targetValue = if (state.isKeypadVisible) 50.dp else 78.dp,
+                animationSpec = tween(durationMillis = if (reducedMotion) 0 else 200),
+                label = "active_call_avatar_size"
+            )
+            val avatarIconSize by animateDpAsState(
+                targetValue = if (state.isKeypadVisible) 26.dp else 40.dp,
+                animationSpec = tween(durationMillis = if (reducedMotion) 0 else 200),
+                label = "active_call_avatar_icon_size"
+            )
+            val afterAvatarSpace by animateDpAsState(
+                targetValue = if (state.isKeypadVisible) AppSpacing.s75 else AppSpacing.s100,
+                animationSpec = tween(durationMillis = if (reducedMotion) 0 else 180),
+                label = "active_call_after_avatar_space"
+            )
+
             Column(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalAlignment = Alignment.CenterHorizontally
@@ -305,7 +323,7 @@ fun ActiveCallScreen(
                 }
                 Box(
                     modifier = Modifier
-                        .size(96.dp)
+                        .size(avatarSize)
                         .clip(CircleShape)
                         .background(if (contactBitmap != null) Color.Transparent else avatarBg)
                         .border(1.dp, c.outline, CircleShape),
@@ -322,7 +340,7 @@ fun ActiveCallScreen(
                     } else if (hasContactName) {
                         Text(
                             text = state.displayName.trim().first().uppercase(),
-                            style = t.heading3,
+                            style = if (state.isKeypadVisible) t.title1 else t.heading4,
                             color = c.onAccent
                         )
                     } else {
@@ -330,17 +348,22 @@ fun ActiveCallScreen(
                             imageVector = PhosphorIcons.User,
                             contentDescription = "Caller avatar",
                             tint = c.inkSecondary,
-                            modifier = Modifier.size(48.dp)
+                            modifier = Modifier.size(avatarIconSize)
                         )
                     }
                 }
 
-                Spacer(modifier = Modifier.height(AppSpacing.s200))
+                Spacer(modifier = Modifier.height(afterAvatarSpace))
 
                 // Caller Name / Number
                 Text(
                     text = state.title,
-                    style = if (hasContactName) t.heading4 else t.monoHeading,
+                    style = when {
+                        hasContactName && state.isKeypadVisible -> t.heading6
+                        hasContactName -> t.heading4
+                        state.isKeypadVisible -> t.title1
+                        else -> t.monoHeading
+                    },
                     color = c.inkPrimary,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -349,7 +372,7 @@ fun ActiveCallScreen(
                 )
 
                 if (hasContactName && state.remoteNumber.isNotBlank()) {
-                    Spacer(modifier = Modifier.height(AppSpacing.s50))
+                    Spacer(modifier = Modifier.height(2.dp))
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(AppSpacing.s75)
@@ -368,7 +391,7 @@ fun ActiveCallScreen(
                         }
                     }
                 } else if (carrierBadge != null) {
-                    Spacer(modifier = Modifier.height(AppSpacing.s50))
+                    Spacer(modifier = Modifier.height(2.dp))
                     Text(
                         text = carrierBadge,
                         style = t.caption4,
@@ -376,7 +399,7 @@ fun ActiveCallScreen(
                     )
                 }
 
-                Spacer(modifier = Modifier.height(AppSpacing.s100))
+                Spacer(modifier = Modifier.height(AppSpacing.s75))
 
                 // SIM/SIP Meta Row: Notched glyph + "Calling via <SIM/SIP Name>" + Tech Badge
                 Row(
@@ -410,9 +433,9 @@ fun ActiveCallScreen(
                     }
                 }
 
-                Spacer(modifier = Modifier.height(AppSpacing.s100))
+                Spacer(modifier = Modifier.height(AppSpacing.s75))
 
-                // Live Network Status Pill (green/red dot + Connected • WiFi / Cellular / Disconnected)
+                // Live Network Status Pill (moves Call Timer onto right side when dialpad opens)
                 val pillConnected = liveNetwork.isConnected &&
                     state.networkQuality.tier != NetworkQualityTier.DISCONNECTED
                 val networkDotColor by animateColorAsState(
@@ -438,7 +461,10 @@ fun ActiveCallScreen(
                     border = BorderStroke(1.dp, c.outline)
                 ) {
                     Row(
-                        modifier = Modifier.padding(horizontal = AppSpacing.s200, vertical = AppSpacing.s75),
+                        modifier = Modifier.padding(
+                            horizontal = if (state.isKeypadVisible) 12.dp else AppSpacing.s200,
+                            vertical = AppSpacing.s50
+                        ),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(AppSpacing.s75)
                     ) {
@@ -451,7 +477,9 @@ fun ActiveCallScreen(
                         Text(
                             text = networkPillLabel,
                             style = t.caption3,
-                            color = c.inkPrimary
+                            color = c.inkPrimary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                         if (!state.isSimCall) {
                             Icon(
@@ -461,33 +489,78 @@ fun ActiveCallScreen(
                                 modifier = Modifier.size(14.dp)
                             )
                         }
+                        AnimatedVisibility(
+                            visible = state.isKeypadVisible,
+                            enter = fadeIn(AppMotion.stateSpec()),
+                            exit = fadeOut(AppMotion.stateSpec())
+                        ) {
+                            val pillRightText = if (isOngoingTimerVisible) {
+                                state.formattedDurationMmSs()
+                            } else {
+                                when (state.phase) {
+                                    CallPhase.OUTGOING_CALLING -> state.statusDetail.ifBlank { "Calling…" }
+                                    CallPhase.ON_HOLD -> stringResource(R.string.status_call_on_hold)
+                                    else -> state.statusDetail
+                                }
+                            }
+                            if (pillRightText.isNotBlank()) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(AppSpacing.s75)
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .width(1.dp)
+                                            .height(12.dp)
+                                            .background(c.outline)
+                                    )
+                                    Text(
+                                        text = pillRightText,
+                                        style = if (isOngoingTimerVisible) t.monoCaption else t.caption3,
+                                        color = if (state.phase == CallPhase.ON_HOLD) c.warning else c.inkPrimary,
+                                        maxLines = 1,
+                                        modifier = Modifier.testTag("active_call_pill_timer")
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
 
-                Spacer(modifier = Modifier.height(AppSpacing.s200))
+                // Call Status & Live Timer Stack below pill (returns when dialpad closes)
+                AnimatedVisibility(
+                    visible = !state.isKeypadVisible,
+                    enter = fadeIn(AppMotion.stateSpec()) + expandVertically(AppMotion.stateSpec()),
+                    exit = fadeOut(AppMotion.stateSpec()) + shrinkVertically(AppMotion.stateSpec())
+                ) {
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        Spacer(modifier = Modifier.height(AppSpacing.s100))
 
-                // Call Status & Live Timer Stack
-                val statusLabel = when (state.phase) {
-                    CallPhase.OUTGOING_CALLING -> state.statusDetail.ifBlank { "Calling…" }
-                    CallPhase.ON_HOLD -> stringResource(R.string.status_call_on_hold)
-                    CallPhase.CONNECTED -> "Connected"
-                    else -> state.statusDetail
-                }
-                Text(
-                    text = statusLabel,
-                    style = t.body5,
-                    color = if (state.phase == CallPhase.ON_HOLD) c.warning else c.inkSecondary,
-                    modifier = Modifier.testTag("active_call_phase_status")
-                )
+                        val statusLabel = when (state.phase) {
+                            CallPhase.OUTGOING_CALLING -> state.statusDetail.ifBlank { "Calling…" }
+                            CallPhase.ON_HOLD -> stringResource(R.string.status_call_on_hold)
+                            CallPhase.CONNECTED -> "Connected"
+                            else -> state.statusDetail
+                        }
+                        Text(
+                            text = statusLabel,
+                            style = t.body5,
+                            color = if (state.phase == CallPhase.ON_HOLD) c.warning else c.inkSecondary,
+                            modifier = Modifier.testTag("active_call_phase_status")
+                        )
 
-                if (isOngoingTimerVisible) {
-                    Spacer(modifier = Modifier.height(AppSpacing.s25))
-                    Text(
-                        text = state.formattedDurationMmSs(),
-                        style = t.monoBody,
-                        color = c.inkPrimary,
-                        modifier = Modifier.testTag("active_call_status_timer")
-                    )
+                        if (isOngoingTimerVisible) {
+                            Spacer(modifier = Modifier.height(AppSpacing.s25))
+                            Text(
+                                text = state.formattedDurationMmSs(),
+                                style = t.monoBody,
+                                color = c.inkPrimary,
+                                modifier = Modifier.testTag("active_call_status_timer")
+                            )
+                        }
+                    }
                 }
 
                 AnimatedVisibility(
@@ -500,31 +573,44 @@ fun ActiveCallScreen(
                         audioLevel = state.recordingAudioLevel,
                         sourceLabel = state.recordingSourceLabel,
                         isSilencedByOs = state.isRecordingSilencedByOs,
-                        modifier = Modifier.padding(top = AppSpacing.s100)
+                        modifier = Modifier.padding(top = AppSpacing.s75)
                     )
                 }
             }
 
-            // Middle Controls Area: Minimalist 3-Column Transparent Icon Grid OR In-Call DTMF Keypad
+            // Middle Controls Area: Weighted so bottom bar is NEVER pushed off screen
             AnimatedContent(
                 targetState = state.isKeypadVisible,
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth(),
+                contentAlignment = Alignment.Center,
                 label = "active_call_controls_or_keypad"
             ) { showKeypad ->
                 if (showKeypad) {
-                    InCallDtmfPad(
-                        dtmfEntered = state.dtmfEntered,
-                        onDigitPress = onSendDtmf
-                    )
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .verticalScroll(rememberScrollState()),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        InCallDtmfPad(
+                            dtmfEntered = state.dtmfEntered,
+                            onDigitPress = onSendDtmf
+                        )
+                    }
                 } else {
                     Box(
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .verticalScroll(rememberScrollState()),
                         contentAlignment = Alignment.Center
                     ) {
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .widthIn(max = 320.dp),
-                            verticalArrangement = Arrangement.spacedBy(AppSpacing.s300)
+                                .widthIn(max = 310.dp),
+                            verticalArrangement = Arrangement.spacedBy(AppSpacing.s200)
                         ) {
                         // Row 1: Record | Hold | Add call
                         Row(
@@ -611,18 +697,46 @@ fun ActiveCallScreen(
                 }
             }
 
-            // Bottom Action Bar: Centered tight cluster (Speaker | 72dp End Call | Keypad)
+            // Bottom Action Bar: Centered tight cluster (Speaker | End Call | Keypad) — shrinks smoothly when dialpad opens
+            val secondaryButtonSize by animateDpAsState(
+                targetValue = if (state.isKeypadVisible) 44.dp else 52.dp,
+                animationSpec = tween(durationMillis = if (reducedMotion) 0 else 180),
+                label = "bottom_sec_btn_size"
+            )
+            val secondaryIconSize by animateDpAsState(
+                targetValue = if (state.isKeypadVisible) 22.dp else 26.dp,
+                animationSpec = tween(durationMillis = if (reducedMotion) 0 else 180),
+                label = "bottom_sec_icon_size"
+            )
+            val endButtonSize by animateDpAsState(
+                targetValue = if (state.isKeypadVisible) 52.dp else 64.dp,
+                animationSpec = tween(durationMillis = if (reducedMotion) 0 else 180),
+                label = "bottom_end_btn_size"
+            )
+            val endIconSize by animateDpAsState(
+                targetValue = if (state.isKeypadVisible) 24.dp else 28.dp,
+                animationSpec = tween(durationMillis = if (reducedMotion) 0 else 180),
+                label = "bottom_end_icon_size"
+            )
+            val bottomSpacing by animateDpAsState(
+                targetValue = if (state.isKeypadVisible) 24.dp else 28.dp,
+                animationSpec = tween(durationMillis = if (reducedMotion) 0 else 180),
+                label = "bottom_row_spacing"
+            )
+
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(vertical = AppSpacing.s200),
-                horizontalArrangement = Arrangement.spacedBy(32.dp, Alignment.CenterHorizontally),
+                    .padding(vertical = if (state.isKeypadVisible) AppSpacing.s75 else AppSpacing.s100),
+                horizontalArrangement = Arrangement.spacedBy(bottomSpacing, Alignment.CenterHorizontally),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 BottomSecondaryControlButton(
                     icon = if (state.isSpeakerOn) PhosphorIcons.SpeakerHigh else PhosphorIcons.SpeakerLow,
                     contentDescription = if (state.isSpeakerOn) "Speaker on" else "Speaker off",
                     active = state.isSpeakerOn,
+                    buttonSize = secondaryButtonSize,
+                    iconSize = secondaryIconSize,
                     onClick = {
                         haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                         onToggleSpeaker()
@@ -632,7 +746,7 @@ fun ActiveCallScreen(
 
                 Box(
                     modifier = Modifier
-                        .size(72.dp)
+                        .size(endButtonSize)
                         .clip(CircleShape)
                         .background(c.destructive)
                         .pressScale()
@@ -647,7 +761,7 @@ fun ActiveCallScreen(
                         imageVector = PhosphorIcons.PhoneDisconnect,
                         contentDescription = stringResource(R.string.action_end_call),
                         tint = c.onAccent,
-                        modifier = Modifier.size(30.dp)
+                        modifier = Modifier.size(endIconSize)
                     )
                 }
 
@@ -655,6 +769,8 @@ fun ActiveCallScreen(
                     icon = PhosphorIcons.Keypad,
                     contentDescription = stringResource(R.string.action_keypad),
                     active = state.isKeypadVisible,
+                    buttonSize = secondaryButtonSize,
+                    iconSize = secondaryIconSize,
                     onClick = {
                         haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                         onToggleKeypad()
@@ -754,6 +870,8 @@ private fun BottomSecondaryControlButton(
     icon: ImageVector,
     contentDescription: String,
     active: Boolean,
+    buttonSize: Dp,
+    iconSize: Dp,
     onClick: () -> Unit,
     testTag: String
 ) {
@@ -770,7 +888,8 @@ private fun BottomSecondaryControlButton(
     )
     Box(
         modifier = Modifier
-            .size(56.dp)
+            .minimumInteractiveComponentSize()
+            .size(buttonSize)
             .clip(CircleShape)
             .background(bg)
             .pressScale()
@@ -782,7 +901,7 @@ private fun BottomSecondaryControlButton(
             imageVector = icon,
             contentDescription = contentDescription,
             tint = tint,
-            modifier = Modifier.size(28.dp)
+            modifier = Modifier.size(iconSize)
         )
     }
 }
@@ -831,13 +950,16 @@ private fun InCallDtmfPad(
     val c = LocalAppColors.current
     val t = LocalAppTextStyles.current
     Column(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier
+            .fillMaxWidth()
+            .widthIn(max = 280.dp)
+            .padding(vertical = AppSpacing.s50),
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(AppSpacing.s100)
+        verticalArrangement = Arrangement.spacedBy(AppSpacing.s75)
     ) {
         Text(
             text = dtmfEntered.ifEmpty { "Enter DTMF tones" },
-            style = t.monoBody,
+            style = t.monoBodySm,
             color = if (dtmfEntered.isEmpty()) c.inkTertiary else c.inkPrimary,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
@@ -850,7 +972,7 @@ private fun InCallDtmfPad(
                 row.forEach { digit ->
                     Surface(
                         modifier = Modifier
-                            .size(62.dp)
+                            .size(52.dp)
                             .pressScale()
                             .clip(CircleShape)
                             .clickable { onDigitPress(digit) }
@@ -862,7 +984,7 @@ private fun InCallDtmfPad(
                         Box(contentAlignment = Alignment.Center) {
                             Text(
                                 text = digit.toString(),
-                                style = t.monoHeading,
+                                style = t.title1,
                                 color = c.inkPrimary
                             )
                         }

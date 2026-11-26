@@ -90,6 +90,11 @@
     <string name="action_slide_up_to_answer">Slide up to\nanswer</string>
     <string name="action_receive">Receive</string>
     <string name="action_decline">Decline</string>
+    <string name="action_mute_ringtone">Mute</string>
+    <string name="action_muted_ringtone">Muted</string>
+    <string name="status_sip_online">Online</string>
+    <string name="status_sip_failed">Failed</string>
+    <string name="status_sip_paused">Paused</string>
     <string name="incoming_quick_reply_title">Quick reply</string>
     <string name="incoming_quick_reply_subtitle">Decline this call and send a text message</string>
     <string name="incoming_quick_reply_custom">Write custom message…</string>
@@ -157,6 +162,8 @@
     <string name="action_undo">Undo</string>
     <string name="settings_blocklist">Blocklist</string>
     <string name="settings_blocklist_desc">Manage blocked numbers in system filter</string>
+    <string name="settings_additional_settings">Additional settings</string>
+    <string name="settings_additional_settings_desc">Calling accounts, forwarding, waiting &amp; system call settings</string>
     <string name="default_dialer_restore_banner_message">Set this app as default phone app</string>
     <string name="overlay_enable_later_message">You can enable it from Settings later.</string>
     <string name="receiver_mode_tip">Hold the receiver to your ear to switch to receiver mode.</string>

@@ -394,6 +394,17 @@ private fun CLrosSipApp(
         }
     }
 
+    fun openSystemCallSettings() {
+        for (intent in TelecomHelper.createSystemCallSettingsIntents()) {
+            val launched = runCatching {
+                context.startActivity(intent)
+                true
+            }.getOrDefault(false)
+            if (launched) return
+        }
+        viewModel.notifyMessage("System call settings unavailable on this device")
+    }
+
     fun openSystemContactEditor(contact: ContactItem) {
         val contactId = contact.deviceContactId ?: contact.id.removePrefix("device_").toLongOrNull()
         val lookupKey = contact.lookupKey
@@ -1132,6 +1143,7 @@ private fun CLrosSipApp(
                             launchOverlayPermissionSettings()
                         },
                         onOpenBlocklist = ::openSystemBlocklist,
+                        onOpenAdditionalSettings = ::openSystemCallSettings,
                         onSpamShieldClick = {
                             viewModel.notifyMessage("Spam & Caller ID Shield is coming soon")
                         }

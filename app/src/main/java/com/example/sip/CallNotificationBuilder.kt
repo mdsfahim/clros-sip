@@ -32,9 +32,9 @@ import com.example.R
 object CallNotificationBuilder {
 
     const val CHANNEL_SERVICE_ID = "clros_sip_service"
-    const val CHANNEL_INCOMING_BANNER_ID = "clros_call_incoming_banner"
+    const val CHANNEL_INCOMING_BANNER_ID = "clros_call_incoming_banner_v2"
     const val CHANNEL_SIM_INCOMING_BANNER_ID = "clros_sim_incoming_banner"
-    const val CHANNEL_INCOMING_SHADE_ID = "clros_call_incoming_shade"
+    const val CHANNEL_INCOMING_SHADE_ID = "clros_call_incoming_shade_v2"
     const val CHANNEL_ONGOING_CALL_ID = "clros_call_ongoing_v2"
     const val CHANNEL_MISSED_CALL_ID = "clros_call_missed"
 
@@ -49,12 +49,6 @@ object CallNotificationBuilder {
             setSound(null, null)
         }
 
-        val ringtoneUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE)
-        val ringtoneAttributes = AudioAttributes.Builder()
-            .setUsage(AudioAttributes.USAGE_NOTIFICATION_RINGTONE)
-            .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
-            .build()
-
         val incomingBannerChannel = NotificationChannel(
             CHANNEL_INCOMING_BANNER_ID,
             context.getString(R.string.notification_channel_incoming_name),
@@ -62,9 +56,8 @@ object CallNotificationBuilder {
         ).apply {
             description = context.getString(R.string.notification_channel_incoming_desc)
             lockscreenVisibility = Notification.VISIBILITY_PUBLIC
-            enableVibration(true)
-            vibrationPattern = longArrayOf(0L, 600L, 400L, 600L)
-            setSound(ringtoneUri, ringtoneAttributes)
+            enableVibration(false)
+            setSound(null, null)
         }
 
         // SIM incoming banner: IMPORTANCE_HIGH heads-up banner without duplicate sound (Telecom rings natively)
@@ -203,7 +196,8 @@ object CallNotificationBuilder {
                 if (useBannerChannel) NotificationCompat.PRIORITY_MAX
                 else NotificationCompat.PRIORITY_DEFAULT
             )
-            .setSilent(!useBannerChannel)
+            .setSilent(true)
+            .setOnlyAlertOnce(true)
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
             .setContentIntent(openCallIntent)
             .setStyle(
@@ -218,11 +212,7 @@ object CallNotificationBuilder {
             builder.setFullScreenIntent(openCallIntent, true)
         }
 
-        val notification = builder.build()
-        if (useBannerChannel && !call.isSimCall) {
-            notification.flags = notification.flags or Notification.FLAG_INSISTENT
-        }
-        return notification
+        return builder.build()
     }
 
     fun buildOngoingCallNotification(

@@ -1,0 +1,18 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="16dp"
+    android:height="16dp"
+    android:viewportWidth="16"
+    android:viewportHeight="16">
+    <!-- Red single cut (circle with single diagonal slash) for registration failure -->
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M8,2.5A5.5,5.5 0,1 1,7.99 13.5A5.5,5.5 0,0 1,8 2.5Z"
+        android:strokeColor="#EF4444"
+        android:strokeWidth="1.6" />
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M4.2,11.8L11.8,4.2"
+        android:strokeColor="#EF4444"
+        android:strokeLineCap="round"
+        android:strokeWidth="1.8" />
+</vector>

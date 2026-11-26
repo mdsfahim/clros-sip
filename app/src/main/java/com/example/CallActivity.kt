@@ -231,6 +231,13 @@ private fun StandaloneCallScreenHost(
         if (callState.phase == CallPhase.INCOMING_RINGING) {
             IncomingCallScreen(
                 state = callState,
+                onMuteRinger = {
+                    if (callState.isSimCall) {
+                        SimCallBridge.silenceIncomingRinger()
+                    } else {
+                        sipManager.silenceIncomingRinger()
+                    }
+                },
                 onSwipeReceive = {
                     if (callState.isSimCall) {
                         SimCallBridge.answer()

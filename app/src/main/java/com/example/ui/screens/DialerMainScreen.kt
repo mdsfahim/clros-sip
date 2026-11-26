@@ -97,6 +97,7 @@ import com.example.ui.DialerTab
 import com.example.ui.DialerUiState
 import com.example.ui.components.DialpadSheet
 import com.example.ui.components.T9DialpadSuggestionsContent
+import com.example.ui.theme.AppColorPalette
 import com.example.ui.theme.AppMotion
 import com.example.ui.theme.AppRadius
 import com.example.ui.theme.AppSpacing
@@ -296,7 +297,8 @@ fun DialerMainScreen(
                             }
                         } else {
                             SipStatusPill(
-                                state = accountStatus.state,
+                                accountStatus = accountStatus,
+                                accountStates = accountStates,
                                 onClick = { accountPopupExpanded = true }
                             )
 
@@ -393,7 +395,8 @@ fun DialerMainScreen(
                                                     val isPaused = runtime?.isPaused == true
                                                     val accState = runtime?.state ?: SipConnectionState.OFFLINE
                                                     val dotColor = when {
-                                                        isPaused -> c.inkTertiary
+                                                        isPaused -> c.warning
+                                                        !accountStatus.isNetworkAvailable -> c.destructive
                                                         accState == SipConnectionState.REGISTERED -> c.mint
                                                         accState == SipConnectionState.CONNECTING -> c.warning
                                                         else -> c.destructive
@@ -551,10 +554,11 @@ fun DialerMainScreen(
                 }
 
                 // Top Navigation Tabs: Recents | Contacts
+                val metrics = LocalAppDisplayMetrics.current
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = AppSpacing.s300),
+                        .padding(horizontal = metrics.horizontalGutter),
                     horizontalArrangement = Arrangement.SpaceEvenly
                 ) {
                     ColorOsTabButton(
@@ -564,7 +568,8 @@ fun DialerMainScreen(
                             onSelectTab(DialerTab.PHONE)
                             pagerScope.launch { pagerState.animateScrollToPage(0) }
                         },
-                        testTag = "tab_phone"
+                        testTag = "tab_phone",
+                        modifier = Modifier.weight(1f)
                     )
                     ColorOsTabButton(
                         title = stringResource(R.string.tab_contacts),
@@ -573,7 +578,8 @@ fun DialerMainScreen(
                             onSelectTab(DialerTab.CONTACTS)
                             pagerScope.launch { pagerState.animateScrollToPage(1) }
                         },
-                        testTag = "tab_contacts"
+                        testTag = "tab_contacts",
+                        modifier = Modifier.weight(1f)
                     )
                 }
 
@@ -815,15 +821,36 @@ fun DialerMainScreen(
 
 @Composable
 private fun SipStatusPill(
-    state: SipConnectionState,
+    accountStatus: SipAccountStatus,
+    accountStates: List<SipAccountRuntimeState>,
     onClick: () -> Unit
 ) {
     val c = LocalAppColors.current
     val t = LocalAppTextStyles.current
-    val (bgColor, textColor, dotColor) = when (state) {
-        SipConnectionState.REGISTERED -> Triple(c.mintSoft, c.mintOnSoft, c.mint)
-        SipConnectionState.CONNECTING -> Triple(c.warningSoft, c.warning, c.warning)
-        SipConnectionState.OFFLINE, SipConnectionState.ERROR -> Triple(c.destructiveSoft, c.destructive, c.destructive)
+    val effectiveStates = accountStates.ifEmpty { accountStatus.accounts }
+    val totalCount = effectiveStates.size.coerceAtLeast(accountStatus.configuredCount)
+    val networkAvailable = accountStatus.isNetworkAvailable
+
+    val onlineCount = if (effectiveStates.isNotEmpty()) {
+        effectiveStates.count { !it.isPaused && networkAvailable && it.state == SipConnectionState.REGISTERED }
+    } else if (accountStatus.state == SipConnectionState.REGISTERED && networkAvailable) {
+        accountStatus.registeredCount.coerceAtLeast(1)
+    } else {
+        0
+    }
+    val connectingCount = if (effectiveStates.isNotEmpty()) {
+        effectiveStates.count { !it.isPaused && it.state == SipConnectionState.CONNECTING }
+    } else if (accountStatus.state == SipConnectionState.CONNECTING) {
+        1
+    } else {
+        0
+    }
+
+    val (bgColor, textColor, borderAccent) = when {
+        totalCount > 0 && onlineCount == totalCount -> Triple(c.mintSoft, c.mintOnSoft, c.mint)
+        onlineCount > 0 -> Triple(c.partialGreenSoft, c.partialGreenOnSoft, c.partialGreen)
+        connectingCount > 0 -> Triple(c.warningSoft, c.warning, c.warning)
+        else -> Triple(c.destructiveSoft, c.destructive, c.destructive)
     }
 
     Surface(
@@ -834,18 +861,19 @@ private fun SipStatusPill(
             .testTag("sip_status_pill"),
         shape = CircleShape,
         color = bgColor,
-        border = BorderStroke(1.dp, dotColor.copy(alpha = 0.30f))
+        border = BorderStroke(1.dp, borderAccent.copy(alpha = 0.38f))
     ) {
         Row(
             modifier = Modifier.padding(horizontal = AppSpacing.s100, vertical = AppSpacing.s75),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(AppSpacing.s75)
         ) {
-            Box(
-                modifier = Modifier
-                    .size(AppSpacing.s75)
-                    .clip(CircleShape)
-                    .background(dotColor)
+            SipAccountIndicatorGlyph(
+                accountStates = effectiveStates,
+                totalCount = totalCount,
+                fallbackState = accountStatus.state,
+                isNetworkAvailable = networkAvailable,
+                c = c
             )
             Text(
                 text = stringResource(R.string.status_sip_pill),
@@ -857,14 +885,84 @@ private fun SipStatusPill(
 }
 
 @Composable
+private fun SipAccountIndicatorGlyph(
+    accountStates: List<SipAccountRuntimeState>,
+    totalCount: Int,
+    fallbackState: SipConnectionState,
+    isNetworkAvailable: Boolean,
+    c: AppColorPalette
+) {
+    fun colorForRuntime(acc: SipAccountRuntimeState?): Color = when {
+        acc == null -> when {
+            !isNetworkAvailable -> c.destructive
+            fallbackState == SipConnectionState.REGISTERED -> c.mint
+            fallbackState == SipConnectionState.CONNECTING -> c.warning
+            else -> c.destructive
+        }
+        acc.isPaused -> c.warning
+        !isNetworkAvailable -> c.destructive
+        acc.state == SipConnectionState.REGISTERED -> c.mint
+        acc.state == SipConnectionState.CONNECTING -> c.warning
+        else -> c.destructive
+    }
+
+    when {
+        totalCount >= 3 -> {
+            Column(
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                modifier = Modifier.testTag("sip_pill_indicator_lines")
+            ) {
+                for (i in 0 until 3) {
+                    Box(
+                        modifier = Modifier
+                            .width(11.dp)
+                            .height(2.2.dp)
+                            .clip(CircleShape)
+                            .background(colorForRuntime(accountStates.getOrNull(i)))
+                    )
+                }
+            }
+        }
+        totalCount == 2 -> {
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(3.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.testTag("sip_pill_indicator_two_dots")
+            ) {
+                for (i in 0 until 2) {
+                    Box(
+                        modifier = Modifier
+                            .size(6.dp)
+                            .clip(CircleShape)
+                            .background(colorForRuntime(accountStates.getOrNull(i)))
+                    )
+                }
+            }
+        }
+        else -> {
+            Box(
+                modifier = Modifier
+                    .size(7.dp)
+                    .clip(CircleShape)
+                    .background(colorForRuntime(accountStates.firstOrNull()))
+                    .testTag("sip_pill_indicator_single_dot")
+            )
+        }
+    }
+}
+
+@Composable
 private fun ColorOsTabButton(
     title: String,
     selected: Boolean,
     onClick: () -> Unit,
-    testTag: String
+    testTag: String,
+    modifier: Modifier = Modifier
 ) {
     val c = LocalAppColors.current
     val t = LocalAppTextStyles.current
+    val metrics = LocalAppDisplayMetrics.current
     val textColor by animateColorAsState(
         targetValue = if (selected) c.mint else c.inkSecondary,
         animationSpec = AppMotion.stateSpec(),
@@ -877,20 +975,22 @@ private fun ColorOsTabButton(
     )
 
     Column(
-        modifier = Modifier
+        modifier = modifier
             .heightIn(min = AppSpacing.s600)
             .pressScale()
             .clip(RoundedCornerShape(AppRadius.lg))
             .clickable(onClick = onClick)
-            .padding(horizontal = AppSpacing.s200, vertical = AppSpacing.s75)
+            .padding(horizontal = metrics.horizontalGutter, vertical = AppSpacing.s75)
             .testTag(testTag),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center
     ) {
         Text(
             text = title,
-            style = if (selected) t.heading6 else t.title1,
-            color = textColor
+            style = if (selected) t.heading6 else t.title2,
+            color = textColor,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
         )
         Spacer(modifier = Modifier.height(AppSpacing.s50))
         Box(
@@ -1353,9 +1453,9 @@ private fun PhoneRecentsTabContent(
                                         )
                                     }
 
-                                    // Uniform fixed-width direction pill: In | Out | Miss
+                                    // Flexible direction pill with minimum width: In | Out | Miss
                                     Surface(
-                                        modifier = Modifier.width(38.dp),
+                                        modifier = Modifier.widthIn(min = 38.dp),
                                         shape = CircleShape,
                                         color = when {
                                             isMissed -> c.destructiveSoft
@@ -1372,7 +1472,7 @@ private fun PhoneRecentsTabContent(
                                         )
                                     ) {
                                         Box(
-                                            modifier = Modifier.padding(vertical = 1.dp),
+                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp),
                                             contentAlignment = Alignment.Center
                                         ) {
                                             Text(
@@ -1420,7 +1520,7 @@ private fun PhoneRecentsTabContent(
                                     Spacer(modifier = Modifier.height(2.dp))
                                     Text(
                                         text = carrierOrCountry,
-                                        style = t.caption5.copy(fontSize = 10.sp),
+                                        style = t.caption5,
                                         color = c.inkSecondary,
                                         maxLines = 1,
                                         softWrap = false

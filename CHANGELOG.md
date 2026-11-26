@@ -3,6 +3,15 @@
 All notable changes to **CLros Sip** are documented in this file.
 The GitHub Release workflow automatically pulls the matching version section below as Release Highlights and appends the git commit changelog.
 
+## [1.1.2.1-test]
+
+### Highlights
+- **Android 10–17 & ColorOS 15 Install Fix (16 KB ELF Page Alignment):** Upgraded Linphone SDK to `5.5.42`, enabled uncompressed 16 KB-aligned `.so` packaging, and added CI `zipalign -c -P 16` + `apksigner` checks for clean installations across Android 15/ColorOS 15, realme UI, One UI, MIUI, and HyperOS.
+- **Multi-Account SIP Status Notification & Top Pill Indicator:** Replaced emoji status markers with crisp vector status icons (`Online`, `Offline`, `Failed`, `Paused`) and compact multi-account formatting in the persistent notification, plus an in-app SIP pill indicator (1 dot / 2 small dots / 3 lines) with pure-green, yellow-green partial, and red offline pill states.
+- **Incoming Call Audio Focus, Mute Button & Popup Swipe Stability:** Unified incoming SIP ringtone + vibration under `AUDIOFOCUS_GAIN_TRANSIENT_EXCLUSIVE` so notifications never duck ringtone audio, kept ringing uninterrupted when swiping up the floating popup, and added a centered **Mute** button above **Decline / Receive / Message**.
+- **Network-Aware Background SIP Registration:** Added instant `ConnectivityManager` offline/reconnect detection with 60s UDP keep-alive and 900s registration intervals so background SIP registration and notifications stay accurate with minimal battery use.
+- **Compact Active Call Dialpad Mode:** Opening the in-call dialpad now moves the call timer onto the right side of the network status pill and smoothly shrinks the **Speaker**, **End Call**, and **Keypad** buttons so they always stay visible to toggle back.
+
 ## [1.1.2]
 
 ### Highlights

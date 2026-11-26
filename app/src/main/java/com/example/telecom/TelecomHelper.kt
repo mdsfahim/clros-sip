@@ -375,4 +375,21 @@ object TelecomHelper {
             telecomManager.createManageBlockedNumbersIntent()
         }.getOrNull()
     }
+
+    /**
+     * Returns ordered intents for opening Android's native Calling Accounts / System Call Settings
+     * page (carrier call forwarding, call waiting, voicemail, and SIM call preferences).
+     */
+    fun createSystemCallSettingsIntents(): List<Intent> {
+        return listOf(
+            Intent(TelecomManager.ACTION_CHANGE_PHONE_ACCOUNTS),
+            Intent(TelecomManager.ACTION_CONFIGURE_PHONE_ACCOUNT),
+            Intent().setComponent(
+                ComponentName(
+                    "com.android.phone",
+                    "com.android.phone.CallFeaturesSetting"
+                )
+            )
+        )
+    }
 }

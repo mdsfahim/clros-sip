@@ -62,6 +62,8 @@ data class SipAccountStatus(
     val configuredCount: Int = 0,
     val registeredCount: Int = 0,
     val isManuallyOffline: Boolean = false,
+    val isNetworkAvailable: Boolean = true,
+    val accounts: List<SipAccountRuntimeState> = emptyList(),
     val statusMessage: String = "Disconnected"
 ) {
     val primaryHeaderTitle: String
@@ -123,6 +125,7 @@ data class CallUiState(
     val isRecordingSilencedByOs: Boolean = false,
     val isMinimized: Boolean = false,
     val isKeypadVisible: Boolean = false,
+    val isRingerMuted: Boolean = false,
     val dtmfEntered: String = "",
     val statusDetail: String = "",
     val networkQuality: CallNetworkQuality = CallNetworkQuality()

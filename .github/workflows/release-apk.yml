@@ -160,6 +160,19 @@ jobs:
       - name: Build Release APK
         run: gradle :app:assembleRelease --no-daemon --no-configuration-cache --stacktrace
 
+      - name: Verify 16 KB APK Alignment & Signature
+        run: |
+          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          ZIPALIGN="$(find "$SDK_ROOT/build-tools" -name zipalign -type f 2>/dev/null | sort -V | tail -n 1 || true)"
+          APKSIGNER="$(find "$SDK_ROOT/build-tools" -name apksigner -type f 2>/dev/null | sort -V | tail -n 1 || true)"
+          APK_FILE="$(find app/build/outputs/apk/release -maxdepth 2 -type f -name '*.apk' ! -name '*-unsigned.apk' | head -n 1)"
+          if [ -n "$APK_FILE" ] && [ -x "$ZIPALIGN" ]; then
+            "$ZIPALIGN" -c -P 16 -v 4 "$APK_FILE" | tail -n 5
+          fi
+          if [ -n "$APK_FILE" ] && [ -x "$APKSIGNER" ]; then
+            "$APKSIGNER" verify --verbose "$APK_FILE"
+          fi
+
       - name: Package versioned APK and SHA-256 checksum
         id: package
         env:

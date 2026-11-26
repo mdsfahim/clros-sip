@@ -161,7 +161,7 @@ class CallOverlayController(
         val callerTv = TextView(context).apply {
             setTextColor(Color.parseColor("#ECEEEB"))
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
-            typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
             maxLines = 1
             ellipsize = TextUtils.TruncateAt.END
             gravity = Gravity.CENTER
@@ -189,7 +189,8 @@ class CallOverlayController(
             background = slotBadgeBg
             setTextColor(Color.parseColor("#ECEEEB"))
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 10f)
-            typeface = Typeface.MONOSPACE
+            typeface = Typeface.DEFAULT
+            fontFeatureSettings = "tnum"
             gravity = Gravity.CENTER
             minWidth = dp(16)
             setPadding(dp(4), dp(1), dp(4), dp(1))
@@ -206,7 +207,8 @@ class CallOverlayController(
         val subTv = TextView(context).apply {
             setTextColor(Color.parseColor("#A5ABA8"))
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
-            typeface = Typeface.MONOSPACE
+            typeface = Typeface.DEFAULT
+            fontFeatureSettings = "tnum"
             maxLines = 1
             ellipsize = TextUtils.TruncateAt.END
             layoutParams = LinearLayout.LayoutParams(

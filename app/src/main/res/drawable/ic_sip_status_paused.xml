@@ -1,0 +1,13 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="16dp"
+    android:height="16dp"
+    android:viewportWidth="16"
+    android:viewportHeight="16">
+    <!-- Yellow pause badge icon for Paused SIP account -->
+    <path
+        android:fillColor="#F59E0B"
+        android:pathData="M8,2A6,6 0,1 1,7.99 14A6,6 0,0 1,8 2Z" />
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M5.7,5.2h1.5v5.6H5.7zM8.8,5.2h1.5v5.6H8.8z" />
+</vector>

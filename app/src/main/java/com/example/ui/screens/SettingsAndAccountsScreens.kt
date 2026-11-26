@@ -109,6 +109,7 @@ fun SettingsScreen(
     onToggleFloatingOverlay: (Boolean) -> Unit,
     onOpenOverlaySettings: () -> Unit,
     onOpenBlocklist: () -> Unit,
+    onOpenAdditionalSettings: () -> Unit,
     onSpamShieldClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -402,7 +403,26 @@ fun SettingsScreen(
                     }
                 )
 
-                // 5. Spam and caller ID shield
+                // 5. Additional settings (redirects to Android Calling Accounts / System Call Settings)
+                SettingsRowCard(
+                    icon = PhosphorIcons.SlidersHorizontal,
+                    iconBg = c.mintSoft,
+                    iconTint = c.mintOnSoft,
+                    title = stringResource(R.string.settings_additional_settings),
+                    subtitle = stringResource(R.string.settings_additional_settings_desc),
+                    onClick = onOpenAdditionalSettings,
+                    testTag = "settings_additional_settings_row",
+                    trailing = {
+                        Icon(
+                            imageVector = PhosphorIcons.CaretRight,
+                            contentDescription = null,
+                            tint = c.inkTertiary,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                )
+
+                // 6. Spam and caller ID shield
                 SettingsRowCard(
                     icon = PhosphorIcons.ShieldCheck,
                     iconBg = c.warningSoft,

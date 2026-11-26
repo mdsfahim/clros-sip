@@ -1431,13 +1431,14 @@ private fun ContactCallLogRow(
 
             Box(
                 modifier = Modifier
-                    .width(if (isSimLog) 16.dp else 22.dp)
-                    .height(17.dp)
+                    .widthIn(min = if (isSimLog) 18.dp else 24.dp)
+                    .heightIn(min = 17.dp)
                     .border(
                         width = 1.dp,
                         color = if (isSimLog) c.outline else c.mint.copy(alpha = 0.6f),
                         shape = RoundedCornerShape(AppRadius.sm)
-                    ),
+                    )
+                    .padding(horizontal = 4.dp, vertical = 1.dp),
                 contentAlignment = Alignment.Center
             ) {
                 Text(
@@ -1450,9 +1451,10 @@ private fun ContactCallLogRow(
             if (recording != null) {
                 Box(
                     modifier = Modifier
-                        .width(18.dp)
-                        .height(14.dp)
-                        .border(1.dp, c.outline, RoundedCornerShape(AppRadius.sm)),
+                        .widthIn(min = 18.dp)
+                        .heightIn(min = 15.dp)
+                        .border(1.dp, c.outline, RoundedCornerShape(AppRadius.sm))
+                        .padding(horizontal = 3.dp, vertical = 1.dp),
                     contentAlignment = Alignment.Center
                 ) {
                     Text(

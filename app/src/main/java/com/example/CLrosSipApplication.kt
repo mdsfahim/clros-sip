@@ -111,6 +111,15 @@ class CLrosSipApplication : Application() {
             }
         }
 
+        val saved = sessionStore.getSavedSession()
+        if (saved != null && saved.accounts.isNotEmpty() && sipManager.accountStatus.value.configuredCount == 0) {
+            sipManager.syncAccounts(
+                accounts = saved.accounts,
+                goOnline = true,
+                pausedIds = sessionStore.getPausedSipAccountIds()
+            )
+        }
+
         ProcessLifecycleOwner.get().lifecycle.addObserver(
             object : DefaultLifecycleObserver {
                 override fun onStart(owner: LifecycleOwner) {
