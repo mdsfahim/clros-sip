@@ -21,6 +21,8 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -81,6 +83,7 @@ import com.example.ui.screens.ContactDetailsScreen
 import com.example.ui.screens.DeleteContactConfirmDialog
 import com.example.ui.screens.DialerMainScreen
 import com.example.ui.screens.EditContactDialog
+import com.example.ui.screens.LaunchSplashScreen
 import com.example.ui.screens.LoginScreen
 import com.example.ui.screens.NewContactBottomSheet
 import com.example.ui.screens.OverlayPermissionDialog
@@ -109,10 +112,21 @@ class MainActivity : ComponentActivity() {
     private val _pendingMissedAction = MutableStateFlow<PendingMissedNotificationAction?>(null)
     private val pendingMissedAction = _pendingMissedAction.asStateFlow()
 
+    private val _showLaunchSplash = MutableStateFlow(false)
+    private val showLaunchSplash = _showLaunchSplash.asStateFlow()
+
     override fun onCreate(savedInstanceState: Bundle?) {
         installSplashScreen()
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+
+        val shouldPlaySplash = !hasPlayedLaunchSplash &&
+            savedInstanceState == null &&
+            !isUrgentLaunchIntent(intent)
+        if (shouldPlaySplash) {
+            hasPlayedLaunchSplash = true
+            _showLaunchSplash.value = true
+        }
 
         handleLaunchIntent(intent)
 
@@ -136,12 +150,23 @@ class MainActivity : ComponentActivity() {
             CLrosSipTheme(darkTheme = isDark) {
                 val pendingDial by incomingDialNumber.collectAsStateWithLifecycle()
                 val missedAction by pendingMissedAction.collectAsStateWithLifecycle()
-                CLrosSipApp(
-                    pendingDialIntentNumber = pendingDial,
-                    onConsumedDialIntent = { _incomingDialNumber.value = null },
-                    pendingMissedAction = missedAction,
-                    onConsumedMissedAction = { _pendingMissedAction.value = null }
-                )
+                val splashVisible by showLaunchSplash.collectAsStateWithLifecycle()
+                Box(modifier = Modifier.fillMaxSize()) {
+                    CLrosSipApp(
+                        pendingDialIntentNumber = pendingDial,
+                        onConsumedDialIntent = { _incomingDialNumber.value = null },
+                        pendingMissedAction = missedAction,
+                        onConsumedMissedAction = { _pendingMissedAction.value = null }
+                    )
+                    AnimatedVisibility(
+                        visible = splashVisible,
+                        exit = fadeOut(animationSpec = tween(durationMillis = 180))
+                    ) {
+                        LaunchSplashScreen(
+                            onFinished = { _showLaunchSplash.value = false }
+                        )
+                    }
+                }
             }
         }
     }
@@ -149,7 +174,24 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
+        if (isUrgentLaunchIntent(intent)) {
+            _showLaunchSplash.value = false
+        }
         handleLaunchIntent(intent)
+    }
+
+    private fun isUrgentLaunchIntent(intent: Intent?): Boolean {
+        if (intent == null) return false
+        if (intent.getBooleanExtra(SipForegroundService.EXTRA_OPEN_CALL_UI, false)) return true
+        if (intent.getBooleanExtra(MissedCallNotifier.EXTRA_OPEN_MISSED_CALLS, false)) return true
+        if (!intent.getStringExtra(MissedCallNotifier.EXTRA_MISSED_ACTION).isNullOrBlank()) return true
+        val action = intent.action
+        if ((action == Intent.ACTION_DIAL || action == Intent.ACTION_VIEW) &&
+            intent.data?.scheme.equals("tel", ignoreCase = true)
+        ) {
+            return true
+        }
+        return false
     }
 
     private fun handleLaunchIntent(intent: Intent?) {
@@ -220,6 +262,11 @@ class MainActivity : ComponentActivity() {
             }
         }
         super.onDestroy()
+    }
+
+    companion object {
+        @Volatile
+        private var hasPlayedLaunchSplash: Boolean = false
     }
 }
 
@@ -384,7 +431,7 @@ private fun CLrosSipApp(
     fun openSystemBlocklist() {
         val intent = TelecomHelper.createSystemBlocklistIntent(context)
         if (intent == null) {
-            viewModel.notifyMessage("Set CLros Sip as default phone app to open system blocklist")
+            viewModel.notifyMessage("Set CLros Phone as default phone app to open system blocklist")
             return
         }
         runCatching {
@@ -815,7 +862,7 @@ private fun CLrosSipApp(
         if (granted) {
             viewModel.notifyMessage("Device contacts synced")
         } else {
-            viewModel.notifyMessage("Using local CLros Sip contacts")
+            viewModel.notifyMessage("Using local CLros Phone contacts")
         }
     }
 
@@ -1143,10 +1190,7 @@ private fun CLrosSipApp(
                             launchOverlayPermissionSettings()
                         },
                         onOpenBlocklist = ::openSystemBlocklist,
-                        onOpenAdditionalSettings = ::openSystemCallSettings,
-                        onSpamShieldClick = {
-                            viewModel.notifyMessage("Spam & Caller ID Shield is coming soon")
-                        }
+                        onOpenAdditionalSettings = ::openSystemCallSettings
                     )
                 }
 

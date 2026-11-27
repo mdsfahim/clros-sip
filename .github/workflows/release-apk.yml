@@ -139,7 +139,7 @@ jobs:
             echo "Configured production release keystore from repository secrets."
           else
             echo "::warning::RELEASE_KEYSTORE_BASE64 / STORE_PASSWORD / KEY_PASSWORD secrets are not configured. Generating a temporary upload keystore so the Release APK can still be built and installed. Configure those 3 secrets in GitHub Settings -> Secrets and variables -> Actions for consistent signing across updates."
-            FALLBACK_PASS="clrossip-ci-ephemeral-key"
+            FALLBACK_PASS="clrosphone-ci-ephemeral-key"
             echo "::add-mask::$FALLBACK_PASS"
             rm -f "$KEYSTORE_FILE"
             keytool -genkeypair -v \
@@ -150,7 +150,7 @@ jobs:
               -keyalg RSA \
               -keysize 2048 \
               -validity 10000 \
-              -dname "CN=CLros Sip,O=CLros Sip,C=US"
+              -dname "CN=CLros Phone,O=CLros Phone,C=US"
             echo "KEYSTORE_PATH=$KEYSTORE_FILE" >> "$GITHUB_ENV"
             echo "STORE_PASSWORD=$FALLBACK_PASS" >> "$GITHUB_ENV"
             echo "KEY_PASSWORD=$FALLBACK_PASS" >> "$GITHUB_ENV"
@@ -234,9 +234,9 @@ jobs:
           ARM32_SOURCE="$(find app/build/outputs/apk/release -maxdepth 2 -type f -name '*armeabi-v7a*release.apk' ! -name '*-unsigned.apk' | head -n 1)"
           UNIV_SOURCE="$(find app/build/outputs/apk/release -maxdepth 2 -type f -name '*universal*release.apk' ! -name '*-unsigned.apk' | head -n 1)"
 
-          ARM64_NAME="CLros-Sip-v${APP_VERSION}-arm64-v8a-release.apk"
-          ARM32_NAME="CLros-Sip-v${APP_VERSION}-armeabi-v7a-release.apk"
-          UNIV_NAME="CLros-Sip-v${APP_VERSION}-universal-release.apk"
+          ARM64_NAME="CLros-Phone-v${APP_VERSION}-arm64-v8a-release.apk"
+          ARM32_NAME="CLros-Phone-v${APP_VERSION}-armeabi-v7a-release.apk"
+          UNIV_NAME="CLros-Phone-v${APP_VERSION}-universal-release.apk"
 
           cp "$ARM64_SOURCE" "release-assets/${ARM64_NAME}"
           cp "$ARM32_SOURCE" "release-assets/${ARM32_NAME}"
@@ -298,7 +298,7 @@ jobs:
           PREV_TAG="$(git tag --list 'v*' --sort=-v:refname | grep -Fxv "$RELEASE_TAG" | head -n 1 || true)"
 
           {
-            echo "## CLros Sip v${APP_VERSION}"
+            echo "## CLros Phone v${APP_VERSION}"
             echo ""
           } > "$NOTES_FILE"
 
@@ -347,7 +347,7 @@ jobs:
             # Section 3: APK Metadata & Verification
             echo "### APK Downloads & Verification"
             echo "- **Version:** \`${APP_VERSION}\`"
-            echo "- **Package ID:** \`com.aistudio.msf.clrossip\`"
+            echo "- **Package ID:** \`mdsfahim.app.clrosphone\`"
             echo "- **Android Support:** Android 10–17 (API 29+) • Snapdragon & MediaTek"
             echo ""
             echo "| Variant | Recommended For | Size | SHA-256 |"
@@ -365,7 +365,7 @@ jobs:
       - name: Upload Release APK workflow artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: CLros-Sip-v${{ steps.version.outputs.app_version }}-release-apks
+          name: CLros-Phone-v${{ steps.version.outputs.app_version }}-release-apks
           path: |
             ${{ steps.package.outputs.arm64_path }}
             ${{ steps.package.outputs.arm64_sha_path }}
@@ -392,7 +392,7 @@ jobs:
           TARGET_SHA: ${{ github.sha }}
         run: |
           set -euo pipefail
-          RELEASE_TITLE="CLros Sip v${APP_VERSION}"
+          RELEASE_TITLE="CLros Phone v${APP_VERSION}"
           NOTES_FILE="release-assets/RELEASE_NOTES.md"
 
           # Guard against GitHub's 125,000-character release body limit

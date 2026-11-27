@@ -216,15 +216,17 @@ class SipForegroundService : Service() {
                 sipManager.accountStatus,
                 sipManager.callState,
                 CallOverlayController.runtimeOptIn,
-                CallOverlayController.popupDismissed
-            ) { account, call, overlayOptIn, popupDismissed ->
-                SipPresentationSnapshot(account, call, overlayOptIn, popupDismissed)
+                CallOverlayController.popupDismissed,
+                SipTelecomBridge.incomingUiReadyToken
+            ) { account, call, overlayOptIn, popupDismissed, telecomReadyToken ->
+                SipPresentationSnapshot(account, call, overlayOptIn, popupDismissed, telecomReadyToken != null)
             }.collect { snap ->
                 updateOverlayAndNotifications(
                     account = snap.account,
                     call = snap.call,
                     overlayOptIn = snap.overlayOptIn,
-                    popupDismissed = snap.popupDismissed
+                    popupDismissed = snap.popupDismissed,
+                    telecomIncomingUiReady = snap.telecomIncomingUiReady
                 )
             }
         }
@@ -234,7 +236,8 @@ class SipForegroundService : Service() {
         account: SipAccountStatus,
         call: CallUiState,
         overlayOptIn: Boolean,
-        popupDismissed: Boolean
+        popupDismissed: Boolean,
+        telecomIncomingUiReady: Boolean
     ) {
         val lockedOrOff = CallNotificationBuilder.isDeviceLockedOrScreenOff(this)
 
@@ -267,7 +270,9 @@ class SipForegroundService : Service() {
                 val useBannerChannel = lockedOrOff || (!overlayActive && !suppressedBannerAfterSwipe)
 
                 if (!call.isRingerMuted) {
-                    startIncomingRinging()
+                    if (telecomIncomingUiReady) {
+                        startIncomingRinging()
+                    }
                 } else {
                     stopIncomingRinging()
                 }
@@ -352,8 +357,13 @@ class SipForegroundService : Service() {
 
         val ringerMode = runCatching { audioManager.ringerMode }.getOrDefault(AudioManager.RINGER_MODE_NORMAL)
         if (ringerMode == AudioManager.RINGER_MODE_NORMAL) {
-            // Keep AudioManager in MODE_NORMAL so Android's system Ringtone player renders at full
-            // clarity & exact STREAM_RING volume without OEM voice-ring HAL compression or UI-thread glitches.
+            // Keep AudioManager strictly in MODE_NORMAL so Android's system Ringtone player renders
+            // at full clarity & exact STREAM_RING volume without OEM voice-ring HAL compression.
+            runCatching {
+                if (audioManager.mode != AudioManager.MODE_NORMAL) {
+                    audioManager.mode = AudioManager.MODE_NORMAL
+                }
+            }
             startRingtonePlayback(sessionToken)
         }
 
@@ -863,7 +873,8 @@ class SipForegroundService : Service() {
         val account: SipAccountStatus,
         val call: CallUiState,
         val overlayOptIn: Boolean,
-        val popupDismissed: Boolean
+        val popupDismissed: Boolean,
+        val telecomIncomingUiReady: Boolean
     )
 
     companion object {

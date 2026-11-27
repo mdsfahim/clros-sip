@@ -359,13 +359,13 @@ fun IncomingCallScreen(
 
                 Spacer(modifier = Modifier.height(44.dp))
 
-                // Centered 3-column Swipe-Up Action Deck (Decline | Answer | Message)
+                // Centered 3-column Swipe-Up Action Deck (Decline | Answer | Message) — swipe-up only
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(14.dp, Alignment.CenterHorizontally),
                     verticalAlignment = Alignment.Bottom
                 ) {
-                    // Left Column: Decline (swipe up or tap)
+                    // Left Column: Decline (swipe up only)
                     SwipeUpSmallActionColumn(
                         label = stringResource(R.string.action_decline),
                         icon = PhosphorIcons.PhoneDisconnect,
@@ -378,7 +378,7 @@ fun IncomingCallScreen(
                         }
                     )
 
-                    // Center Column: Large 78dp Mint Answer button (swipe up or tap)
+                    // Center Column: Large 76dp Mint Answer button (swipe up only)
                     SwipeUpAnswerColumn(
                         label = stringResource(R.string.action_slide_up_to_answer),
                         idleBouncePx = answerIdleBouncePx,
@@ -389,7 +389,7 @@ fun IncomingCallScreen(
                         }
                     )
 
-                    // Right Column: Message quick-reply (swipe up or tap)
+                    // Right Column: Message quick-reply (swipe up only)
                     SwipeUpSmallActionColumn(
                         label = stringResource(R.string.action_message),
                         icon = PhosphorIcons.ChatCircleText,
@@ -533,8 +533,10 @@ private fun SwipeUpSmallActionColumn(
     val maxUpPx = with(density) { -84.dp.toPx() }
     val triggerPx = with(density) { -52.dp.toPx() }
 
+    val haptics = LocalHapticFeedback.current
     var rawDragY by remember { mutableFloatStateOf(0f) }
     var isDragging by remember { mutableStateOf(false) }
+    var crossedThreshold by remember { mutableStateOf(false) }
     val animatedY by animateFloatAsState(
         targetValue = if (isDragging) rawDragY else 0f,
         animationSpec = spring(dampingRatio = 0.72f, stiffness = 420f),
@@ -567,7 +569,7 @@ private fun SwipeUpSmallActionColumn(
             )
         }
 
-        // 52dp bordered circle button supporting swipe-up OR tap
+        // 52dp bordered circle button triggered strictly by swipe-up gesture (never tap/click)
         Box(
             modifier = Modifier
                 .size(52.dp)
@@ -577,24 +579,36 @@ private fun SwipeUpSmallActionColumn(
                 .border(1.dp, c.outline, CircleShape)
                 .pointerInput(Unit) {
                     detectVerticalDragGestures(
-                        onDragStart = { isDragging = true },
+                        onDragStart = {
+                            isDragging = true
+                            crossedThreshold = false
+                        },
                         onDragCancel = {
                             isDragging = false
+                            crossedThreshold = false
                             rawDragY = 0f
                         },
                         onDragEnd = {
                             val reached = rawDragY <= triggerPx
                             isDragging = false
+                            crossedThreshold = false
                             rawDragY = 0f
                             if (reached) onTrigger()
                         },
                         onVerticalDrag = { change, dragAmount ->
                             change.consume()
-                            rawDragY = (rawDragY + dragAmount).coerceIn(maxUpPx, 0f)
+                            val nextY = (rawDragY + dragAmount).coerceIn(maxUpPx, 0f)
+                            rawDragY = nextY
+                            val nowReached = nextY <= triggerPx
+                            if (nowReached && !crossedThreshold) {
+                                crossedThreshold = true
+                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            } else if (!nowReached) {
+                                crossedThreshold = false
+                            }
                         }
                     )
                 }
-                .clickable(onClick = onTrigger)
                 .testTag(testTag),
             contentAlignment = Alignment.Center
         ) {
@@ -636,8 +650,10 @@ private fun SwipeUpAnswerColumn(
     val maxUpPx = with(density) { -104.dp.toPx() }
     val triggerPx = with(density) { -58.dp.toPx() }
 
+    val haptics = LocalHapticFeedback.current
     var rawDragY by remember { mutableFloatStateOf(0f) }
     var isDragging by remember { mutableStateOf(false) }
+    var crossedThreshold by remember { mutableStateOf(false) }
     val animatedY by animateFloatAsState(
         targetValue = if (isDragging) rawDragY else 0f,
         animationSpec = spring(dampingRatio = 0.72f, stiffness = 420f),
@@ -658,24 +674,36 @@ private fun SwipeUpAnswerColumn(
                 .background(c.mint)
                 .pointerInput(Unit) {
                     detectVerticalDragGestures(
-                        onDragStart = { isDragging = true },
+                        onDragStart = {
+                            isDragging = true
+                            crossedThreshold = false
+                        },
                         onDragCancel = {
                             isDragging = false
+                            crossedThreshold = false
                             rawDragY = 0f
                         },
                         onDragEnd = {
                             val reached = rawDragY <= triggerPx
                             isDragging = false
+                            crossedThreshold = false
                             rawDragY = 0f
                             if (reached) onTrigger()
                         },
                         onVerticalDrag = { change, dragAmount ->
                             change.consume()
-                            rawDragY = (rawDragY + dragAmount).coerceIn(maxUpPx, 0f)
+                            val nextY = (rawDragY + dragAmount).coerceIn(maxUpPx, 0f)
+                            rawDragY = nextY
+                            val nowReached = nextY <= triggerPx
+                            if (nowReached && !crossedThreshold) {
+                                crossedThreshold = true
+                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            } else if (!nowReached) {
+                                crossedThreshold = false
+                            }
                         }
                     )
                 }
-                .clickable(onClick = onTrigger)
                 .testTag(testTag),
             contentAlignment = Alignment.Center
         ) {

@@ -59,7 +59,7 @@ enum class SimRecordAudioSource(
 ) {
     AUTO(
         label = "Auto (OEM Tuned)",
-        subtitle = "Tries native VOICE_CALL first, then best OEM un-cancelled voice path"
+        subtitle = "Uses VOICE_CALL if system-permitted; otherwise selects best non-silenced path"
     ),
     VOICE_CALL(
         label = "Voice Call (Direct)",
@@ -147,10 +147,7 @@ object OemRecordingHelper {
         val batteryUnrestricted = runCatching {
             powerManager?.isIgnoringBatteryOptimizations(appContext.packageName) == true
         }.getOrDefault(false)
-        val privilegedAudio = ContextCompat.checkSelfPermission(
-            appContext,
-            PERMISSION_CAPTURE_AUDIO_OUTPUT
-        ) == PackageManager.PERMISSION_GRANTED
+        val privilegedAudio = hasPrivilegedVoiceCallGrant(appContext)
 
         return OemRecordingReadiness(
             oemFamily = rom,
@@ -161,31 +158,35 @@ object OemRecordingHelper {
         )
     }
 
+    fun hasPrivilegedVoiceCallGrant(context: Context): Boolean {
+        return ContextCompat.checkSelfPermission(
+            context.applicationContext,
+            PERMISSION_CAPTURE_AUDIO_OUTPUT
+        ) == PackageManager.PERMISSION_GRANTED
+    }
+
     /**
      * Returns the manufacturer-tuned prioritized list of [MediaRecorder.AudioSource] values.
-     * Always tries native [MediaRecorder.AudioSource.VOICE_CALL] first in AUTO mode so any
-     * privileged/OEM/custom ROM permitting direct two-way capture uses it immediately, then
-     * falls back cleanly to un-echo-cancelled VOICE_RECOGNITION on ColorOS/Realme UI/One UI.
+     * In [SimRecordAudioSource.AUTO] mode, privileged sources (`VOICE_CALL`, `VOICE_DOWNLINK`)
+     * are only included when [hasPrivilegedVoiceCallGrant] is true, eliminating multi-second
+     * dead-air probing on standard retail Android 10–16 devices.
      */
     fun preferredAudioSources(
         romFamily: OemRomFamily,
-        selectedSource: SimRecordAudioSource
+        selectedSource: SimRecordAudioSource,
+        hasPrivilegedVoiceCallGrant: Boolean = false
     ): List<Int> {
-        val oemAutoChain = when (romFamily) {
+        val unprivilegedChain = when (romFamily) {
             OemRomFamily.COLOR_OS,
             OemRomFamily.REALME_UI,
             OemRomFamily.OXYGEN_OS -> listOf(
-                MediaRecorder.AudioSource.VOICE_CALL,
-                MediaRecorder.AudioSource.VOICE_DOWNLINK,
                 MediaRecorder.AudioSource.VOICE_COMMUNICATION,
-                MediaRecorder.AudioSource.MIC,
                 MediaRecorder.AudioSource.VOICE_RECOGNITION,
+                MediaRecorder.AudioSource.MIC,
                 MediaRecorder.AudioSource.UNPROCESSED
             )
 
             OemRomFamily.HYPER_OS -> listOf(
-                MediaRecorder.AudioSource.VOICE_CALL,
-                MediaRecorder.AudioSource.VOICE_DOWNLINK,
                 MediaRecorder.AudioSource.VOICE_RECOGNITION,
                 MediaRecorder.AudioSource.VOICE_COMMUNICATION,
                 MediaRecorder.AudioSource.MIC,
@@ -193,7 +194,6 @@ object OemRecordingHelper {
             )
 
             OemRomFamily.ONE_UI -> listOf(
-                MediaRecorder.AudioSource.VOICE_CALL,
                 MediaRecorder.AudioSource.VOICE_RECOGNITION,
                 MediaRecorder.AudioSource.VOICE_COMMUNICATION,
                 MediaRecorder.AudioSource.MIC,
@@ -201,13 +201,25 @@ object OemRecordingHelper {
             )
 
             OemRomFamily.STOCK -> listOf(
-                MediaRecorder.AudioSource.VOICE_CALL,
-                MediaRecorder.AudioSource.VOICE_DOWNLINK,
                 MediaRecorder.AudioSource.VOICE_COMMUNICATION,
                 MediaRecorder.AudioSource.VOICE_RECOGNITION,
                 MediaRecorder.AudioSource.MIC,
                 MediaRecorder.AudioSource.UNPROCESSED
             )
+        }
+
+        val oemAutoChain = if (hasPrivilegedVoiceCallGrant) {
+            val privileged = if (romFamily == OemRomFamily.ONE_UI) {
+                listOf(MediaRecorder.AudioSource.VOICE_CALL)
+            } else {
+                listOf(
+                    MediaRecorder.AudioSource.VOICE_CALL,
+                    MediaRecorder.AudioSource.VOICE_DOWNLINK
+                )
+            }
+            privileged + unprivilegedChain
+        } else {
+            unprivilegedChain
         }
 
         val pinned = when (selectedSource) {
@@ -219,7 +231,7 @@ object OemRecordingHelper {
             SimRecordAudioSource.UNPROCESSED -> MediaRecorder.AudioSource.UNPROCESSED
         }
 
-        return (listOf(pinned) + oemAutoChain).distinct()
+        return (listOf(pinned) + unprivilegedChain).distinct()
     }
 
     fun isDirectLineSource(source: Int): Boolean {

@@ -13,13 +13,13 @@ android {
   compileSdk { version = release(36) { minorApiLevel = 1 } }
 
   defaultConfig {
-    applicationId = "com.aistudio.msf.clrossip"
+    applicationId = "mdsfahim.app.clrosphone"
     minSdk = 29
     targetSdk = 36
-    versionCode = 14
-    versionName = "1.1.2.2-test"
+    versionCode = 15
+    versionName = "1.1.2.3-test"
 
-    buildConfigField("String", "SIP_PROVIDER_NAME", "\"CLros Sip\"")
+    buildConfigField("String", "SIP_PROVIDER_NAME", "\"CLros Phone\"")
     buildConfigField("String", "SIP_DEFAULT_DOMAIN", "\"sip.example.com\"")
     buildConfigField("int", "SIP_DEFAULT_PORT", "5060")
 

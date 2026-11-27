@@ -1075,7 +1075,7 @@ fun ContactDetailsScreen(
                 // Account storage source indicator row (Google / SIM / Device / CLros Sip)
                 item(key = "contact_source_row") {
                     val sourceLabel = contact.accountSourceLabel.ifBlank {
-                        if (contact.isDeviceContact) "Device" else "CLros Sip"
+                        if (contact.isDeviceContact) "Device" else "CLros Phone"
                     }
                     val sourceGlyph = when {
                         sourceLabel.equals("Google", ignoreCase = true) -> "G"

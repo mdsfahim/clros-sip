@@ -251,8 +251,15 @@ fun CallRecordingScreen(
                     }
                 }
 
-                // 2. OEM recording compatibility and permission checklist
+                // 2. SIP vs SIM recording status & OEM auto-sync setup
                 item(key = "oem_setup_card") {
+                    val simStatusLabel = when {
+                        oemReadiness.hasPrivilegedVoiceCallGrant -> "Direct Line"
+                        hasLinkedOemFolder -> "Auto-Sync"
+                        else -> "OS-Restricted"
+                    }
+                    val simStatusPositive = oemReadiness.hasPrivilegedVoiceCallGrant || hasLinkedOemFolder
+
                     Surface(
                         modifier = Modifier.fillMaxWidth(),
                         shape = RoundedCornerShape(cardRadius),
@@ -268,6 +275,7 @@ fun CallRecordingScreen(
                                 ),
                             verticalArrangement = Arrangement.spacedBy(AppSpacing.s100)
                         ) {
+                            // Clear SIP vs SIM transparency header
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 verticalAlignment = Alignment.CenterVertically,
@@ -286,7 +294,7 @@ fun CallRecordingScreen(
                                         contentAlignment = Alignment.Center
                                     ) {
                                         Icon(
-                                            imageVector = PhosphorIcons.DeviceMobile,
+                                            imageVector = PhosphorIcons.Globe,
                                             contentDescription = null,
                                             tint = c.mintOnSoft,
                                             modifier = Modifier.size(20.dp)
@@ -294,15 +302,68 @@ fun CallRecordingScreen(
                                     }
                                     Column(verticalArrangement = Arrangement.spacedBy(AppSpacing.s25)) {
                                         Text(
-                                            text = "${oemReadiness.oemFamily.displayName} setup",
+                                            text = "SIP call recording",
                                             style = t.body1,
                                             color = c.inkPrimary
                                         )
                                         Text(
-                                            text = if (oemReadiness.hasPrivilegedVoiceCallGrant) {
-                                                "Direct system VOICE_CALL line capture active"
-                                            } else {
-                                                "SIP records two-way internally · SIM uses foreground mic with auto-fallback & Speaker Assist"
+                                            text = "Built-in two-way internal capture • Active on all Android versions",
+                                            style = t.caption5,
+                                            color = c.inkSecondary
+                                        )
+                                    }
+                                }
+                                Surface(shape = CircleShape, color = c.mintSoft) {
+                                    Text(
+                                        text = "Two-Way",
+                                        style = t.caption3,
+                                        color = c.mintOnSoft,
+                                        modifier = Modifier.padding(horizontal = AppSpacing.s100, vertical = AppSpacing.s50)
+                                    )
+                                }
+                            }
+
+                            HorizontalDivider(color = c.outline)
+
+                            // SIM recording status & Android 10-16 OS transparency
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(AppSpacing.s100),
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(40.dp)
+                                            .clip(RoundedCornerShape(nestedIconRadius.coerceAtLeast(AppRadius.md)))
+                                            .background(if (simStatusPositive) c.mintSoft else c.warningSoft),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(
+                                            imageVector = PhosphorIcons.DeviceMobile,
+                                            contentDescription = null,
+                                            tint = if (simStatusPositive) c.mintOnSoft else c.warning,
+                                            modifier = Modifier.size(20.dp)
+                                        )
+                                    }
+                                    Column(verticalArrangement = Arrangement.spacedBy(AppSpacing.s25)) {
+                                        Text(
+                                            text = "SIM recording (${oemReadiness.oemFamily.displayName})",
+                                            style = t.body1,
+                                            color = c.inkPrimary
+                                        )
+                                        Text(
+                                            text = when {
+                                                oemReadiness.hasPrivilegedVoiceCallGrant ->
+                                                    "Direct system VOICE_CALL line capture active"
+                                                hasLinkedOemFolder ->
+                                                    "Auto-sync active — new built-in recordings import after every SIM call"
+                                                else ->
+                                                    "Android 10–16 silences third-party cellular mic capture on most retail phones; silent files are automatically discarded"
                                             },
                                             style = t.caption5,
                                             color = c.inkSecondary
@@ -312,14 +373,97 @@ fun CallRecordingScreen(
 
                                 Surface(
                                     shape = CircleShape,
-                                    color = if (oemReadiness.allUserPermissionsReady) c.mintSoft else c.warningSoft
+                                    color = if (simStatusPositive) c.mintSoft else c.warningSoft
                                 ) {
                                     Text(
-                                        text = if (oemReadiness.allUserPermissionsReady) "Ready" else "Setup",
+                                        text = simStatusLabel,
                                         style = t.caption3,
-                                        color = if (oemReadiness.allUserPermissionsReady) c.mintOnSoft else c.warning,
+                                        color = if (simStatusPositive) c.mintOnSoft else c.warning,
                                         modifier = Modifier.padding(horizontal = AppSpacing.s100, vertical = AppSpacing.s50)
                                     )
+                                }
+                            }
+
+                            HorizontalDivider(color = c.outline)
+
+                            // Recommended SIM solution: Built-in OEM recorder folder auto-sync via SAF
+                            Column(verticalArrangement = Arrangement.spacedBy(AppSpacing.s75)) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(AppSpacing.s75)
+                                ) {
+                                    Icon(
+                                        imageVector = PhosphorIcons.FolderOpen,
+                                        contentDescription = null,
+                                        tint = c.mintOnSoft,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Text(
+                                        text = if (hasLinkedOemFolder) {
+                                            "Built-in OEM recorder auto-sync (Linked)"
+                                        } else {
+                                            "Built-in OEM recorder auto-sync (Recommended)"
+                                        },
+                                        style = t.body4,
+                                        color = c.inkPrimary
+                                    )
+                                }
+                                Text(
+                                    text = "Turn on your phone's native call recorder and link its folder once (${oemReadiness.oemFamily.suggestedRecordingsFolderHint}) to auto-import every SIM call recording.",
+                                    style = t.caption5,
+                                    color = c.inkSecondary
+                                )
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(AppSpacing.s75)
+                                ) {
+                                    OutlinedButton(
+                                        onClick = onPickOemRecordingsFolder,
+                                        contentPadding = PaddingValues(horizontal = AppSpacing.s100, vertical = AppSpacing.s75),
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .heightIn(min = 48.dp)
+                                            .pressScale()
+                                            .testTag("pick_oem_recordings_folder_button"),
+                                        shape = CircleShape,
+                                        border = BorderStroke(1.dp, c.mint)
+                                    ) {
+                                        Icon(
+                                            imageVector = PhosphorIcons.FolderOpen,
+                                            contentDescription = null,
+                                            tint = c.mintOnSoft,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(AppSpacing.s75))
+                                        Text(
+                                            text = if (hasLinkedOemFolder) "Change folder" else "Link OEM folder",
+                                            style = t.buttonSm,
+                                            color = c.mintOnSoft,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                    if (hasLinkedOemFolder) {
+                                        OutlinedButton(
+                                            onClick = onResyncOemRecordingsFolder,
+                                            contentPadding = PaddingValues(horizontal = AppSpacing.s100, vertical = AppSpacing.s75),
+                                            modifier = Modifier
+                                                .heightIn(min = 48.dp)
+                                                .pressScale()
+                                                .testTag("resync_oem_recordings_folder_button"),
+                                            shape = CircleShape,
+                                            border = BorderStroke(1.dp, c.outline)
+                                        ) {
+                                            Icon(
+                                                imageVector = PhosphorIcons.ArrowsClockwise,
+                                                contentDescription = "Resync OEM folder",
+                                                tint = c.inkPrimary,
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                            Spacer(modifier = Modifier.width(AppSpacing.s50))
+                                            Text("Sync now", style = t.buttonSm, color = c.inkPrimary)
+                                        }
+                                    }
                                 }
                             }
 
@@ -379,7 +523,7 @@ fun CallRecordingScreen(
                                     )
                                     Column(verticalArrangement = Arrangement.spacedBy(AppSpacing.s25)) {
                                         Text(
-                                            text = "SIM audio source",
+                                            text = "SIM direct capture source",
                                             style = t.body4,
                                             color = c.inkPrimary
                                         )
@@ -423,7 +567,7 @@ fun CallRecordingScreen(
                                             color = c.inkPrimary
                                         )
                                         Text(
-                                            text = "Boost two way voice capture if Android restricts direct internal line; restores earpiece on stop",
+                                            text = "Routes audio through speaker during direct capture on supported devices; restores earpiece on stop",
                                             style = t.caption5,
                                             color = c.inkSecondary
                                         )
@@ -442,85 +586,6 @@ fun CallRecordingScreen(
                                         uncheckedBorderColor = c.outline
                                     )
                                 )
-                            }
-
-                            HorizontalDivider(color = c.outline)
-
-                            // Optional built in OEM recordings folder import via SAF
-                            Column(verticalArrangement = Arrangement.spacedBy(AppSpacing.s75)) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(AppSpacing.s75)
-                                ) {
-                                    Icon(
-                                        imageVector = PhosphorIcons.FolderOpen,
-                                        contentDescription = null,
-                                        tint = c.inkSecondary,
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                    Text(
-                                        text = "Import built in OEM recordings",
-                                        style = t.body4,
-                                        color = c.inkPrimary
-                                    )
-                                }
-                                Text(
-                                    text = "Suggested folder on ${oemReadiness.oemFamily.displayName}: ${oemReadiness.oemFamily.suggestedRecordingsFolderHint}",
-                                    style = t.caption5,
-                                    color = c.inkSecondary
-                                )
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(AppSpacing.s75)
-                                ) {
-                                    OutlinedButton(
-                                        onClick = onPickOemRecordingsFolder,
-                                        contentPadding = PaddingValues(horizontal = AppSpacing.s100, vertical = AppSpacing.s75),
-                                        modifier = Modifier
-                                            .weight(1f)
-                                            .heightIn(min = 48.dp)
-                                            .pressScale()
-                                            .testTag("pick_oem_recordings_folder_button"),
-                                        shape = CircleShape,
-                                        border = BorderStroke(1.dp, c.mint)
-                                    ) {
-                                        Icon(
-                                            imageVector = PhosphorIcons.FolderOpen,
-                                            contentDescription = null,
-                                            tint = c.mintOnSoft,
-                                            modifier = Modifier.size(16.dp)
-                                        )
-                                        Spacer(modifier = Modifier.width(AppSpacing.s75))
-                                        Text(
-                                            text = if (hasLinkedOemFolder) "Change folder" else "Select folder",
-                                            style = t.buttonSm,
-                                            color = c.mintOnSoft,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                    }
-                                    if (hasLinkedOemFolder) {
-                                        OutlinedButton(
-                                            onClick = onResyncOemRecordingsFolder,
-                                            contentPadding = PaddingValues(horizontal = AppSpacing.s100, vertical = AppSpacing.s75),
-                                            modifier = Modifier
-                                                .heightIn(min = 48.dp)
-                                                .pressScale()
-                                                .testTag("resync_oem_recordings_folder_button"),
-                                            shape = CircleShape,
-                                            border = BorderStroke(1.dp, c.outline)
-                                        ) {
-                                            Icon(
-                                                imageVector = PhosphorIcons.ArrowsClockwise,
-                                                contentDescription = "Resync OEM folder",
-                                                tint = c.inkPrimary,
-                                                modifier = Modifier.size(16.dp)
-                                            )
-                                            Spacer(modifier = Modifier.width(AppSpacing.s50))
-                                            Text("Sync", style = t.buttonSm, color = c.inkPrimary)
-                                        }
-                                    }
-                                }
                             }
                         }
                     }
@@ -795,7 +860,7 @@ fun CallRecordingScreen(
                     color = c.inkPrimary
                 )
                 Text(
-                    text = "CLros Sip automatically falls back if your phone restricts direct VOICE_CALL audio.",
+                    text = "CLros Phone automatically falls back if your phone restricts direct VOICE_CALL audio.",
                     style = t.caption5,
                     color = c.inkSecondary
                 )

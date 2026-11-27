@@ -444,7 +444,7 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
 
         viewModelScope.launch {
             val statusText = if (isDefault) {
-                "CLros Sip set as Default Phone Dialer (SIM + SIP)"
+                "CLros Phone set as Default Phone Dialer (SIM + SIP)"
             } else {
                 "Default Dialer + SIP mode active"
             }

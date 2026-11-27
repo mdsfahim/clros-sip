@@ -28,10 +28,13 @@ data class TelecomSimInfo(
     val subscriptionId: Int,
     val displayName: String,
     val carrierName: String,
-    val phoneAccountHandle: PhoneAccountHandle? = null
+    val phoneAccountHandle: PhoneAccountHandle? = null,
+    val iccId: String = ""
 )
 
 object TelecomHelper {
+
+    private const val DELETE_BATCH_SIZE = 200
 
     fun isSimCallingEnabled(context: Context): Boolean {
         return SecureSessionStore(context.applicationContext).getCallingMode() ==
@@ -132,7 +135,8 @@ object TelecomHelper {
                         subscriptionId = sub.subscriptionId,
                         displayName = display.take(14),
                         carrierName = carrier.ifBlank { display },
-                        phoneAccountHandle = matchedHandle
+                        phoneAccountHandle = matchedHandle,
+                        iccId = sub.iccId.orEmpty()
                     )
                 }
         }
@@ -223,6 +227,7 @@ object TelecomHelper {
         if (!hasPermission) return emptyList()
 
         val result = mutableListOf<CallLogEntity>()
+        val activeSims = getActiveSims(context)
         val trackedMissedRings = SecureSessionStore(context.applicationContext).getSimMissedRingEntries()
         val projection = arrayOf(
             CallLog.Calls._ID,
@@ -283,7 +288,7 @@ object TelecomHelper {
                         wasConnected = durationSec > 0
                     )
 
-                    val slot = if (phoneAccId.endsWith("2") || phoneAccId.contains("sim2", ignoreCase = true)) 2 else 1
+                    val slot = resolveSimSlotForPhoneAccountId(phoneAccId, activeSims)
 
                     // Negative IDs distinguish system SIM call logs from Room SIP call logs
                     result.add(
@@ -325,16 +330,55 @@ object TelecomHelper {
         if (sysIds.isEmpty()) return 0
 
         var deletedTotal = 0
-        runCatching {
-            val placeholders = sysIds.joinToString(",") { "?" }
-            val args = sysIds.map { it.toString() }.toTypedArray()
-            deletedTotal = context.contentResolver.delete(
-                CallLog.Calls.CONTENT_URI,
-                "${CallLog.Calls._ID} IN ($placeholders)",
-                args
-            )
+        sysIds.chunked(DELETE_BATCH_SIZE).forEach { batch ->
+            runCatching {
+                val placeholders = batch.joinToString(",") { "?" }
+                val args = batch.map { it.toString() }.toTypedArray()
+                deletedTotal += context.contentResolver.delete(
+                    CallLog.Calls.CONTENT_URI,
+                    "${CallLog.Calls._ID} IN ($placeholders)",
+                    args
+                )
+            }
         }
         return deletedTotal
+    }
+
+    /**
+     * Resolves a system `CallLog.Calls.PHONE_ACCOUNT_ID` string to the matching physical SIM slot
+     * (1 or 2) by comparing against active SIM PhoneAccountHandle IDs, ICCIDs, and subscription IDs
+     * before falling back to heuristic parsing.
+     */
+    fun resolveSimSlotForPhoneAccountId(
+        phoneAccId: String,
+        activeSims: List<TelecomSimInfo>
+    ): Int {
+        val trimmed = phoneAccId.trim()
+        if (trimmed.isNotEmpty() && activeSims.isNotEmpty()) {
+            // 1. Exact PhoneAccountHandle ID match
+            activeSims.firstOrNull { sim ->
+                val handleId = sim.phoneAccountHandle?.id?.trim().orEmpty()
+                handleId.isNotEmpty() && handleId.equals(trimmed, ignoreCase = true)
+            }?.let { return it.slotIndex }
+
+            // 2. ICCID match (common on Qualcomm / MediaTek / ColorOS / One UI)
+            activeSims.firstOrNull { sim ->
+                val icc = sim.iccId.trim()
+                icc.length >= 6 && (trimmed.contains(icc, ignoreCase = true) || icc.contains(trimmed, ignoreCase = true))
+            }?.let { return it.slotIndex }
+
+            // 3. Exact or delimited Subscription ID match
+            val numericAccId = trimmed.toIntOrNull()
+            activeSims.firstOrNull { sim ->
+                sim.subscriptionId > 0 && (
+                    numericAccId == sim.subscriptionId ||
+                        trimmed.equals("sub${sim.subscriptionId}", ignoreCase = true) ||
+                        trimmed.contains("sub_${sim.subscriptionId}", ignoreCase = true)
+                    )
+            }?.let { return it.slotIndex }
+        }
+
+        return if (trimmed.contains("sim2", ignoreCase = true) || trimmed.endsWith("2")) 2 else 1
     }
 
     /**

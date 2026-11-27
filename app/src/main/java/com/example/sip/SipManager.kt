@@ -10,6 +10,7 @@ import android.net.NetworkCapabilities
 import android.os.Handler
 import android.os.Looper
 import android.os.PowerManager
+import android.telecom.DisconnectCause
 import android.util.Log
 import com.example.BuildConfig
 import com.example.CallActivity
@@ -115,10 +116,46 @@ class SipManager private constructor(context: Context) {
         }
     }
 
+    private val telecomCallback = object : SipTelecomBridge.Callback {
+        override fun onTelecomAnswerRequested() {
+            answerCall()
+        }
+
+        override fun onTelecomRejectOrDisconnectRequested() {
+            hangup()
+        }
+
+        override fun onTelecomHoldRequested(hold: Boolean) {
+            runOnMain {
+                val current = _callState.value
+                if (current.isActive && current.isOnHold != hold) {
+                    toggleHold()
+                }
+            }
+        }
+
+        override fun onTelecomSilenceRingerRequested() {
+            silenceIncomingRinger()
+        }
+
+        override fun onTelecomAudioStateChanged(isMuted: Boolean, isSpeaker: Boolean) {
+            runOnMain {
+                val current = _callState.value
+                if (!current.isActive || current.phase == CallPhase.INCOMING_RINGING) return@runOnMain
+                if (current.isMuted != isMuted || current.isSpeakerOn != isSpeaker) {
+                    _callState.update { it.copy(isMuted = isMuted, isSpeakerOn = isSpeaker) }
+                    audioRouter.applyRoute(core, activeCall, isSpeaker, isMuted)
+                }
+            }
+        }
+    }
+
     init {
         isNetworkAvailable = isNetworkCurrentlyAvailable()
         lastNetworkIdentity = currentNetworkIdentity()
         registerNetworkMonitoring()
+        SipTelecomBridge.setCallback(telecomCallback)
+        SipTelecomBridge.ensurePhoneAccountRegistered(appContext)
     }
 
     private val _connectionState = MutableStateFlow(SipConnectionState.OFFLINE)
@@ -245,7 +282,7 @@ class SipManager private constructor(context: Context) {
                     val existing = _callState.value
                     val isSameIncoming = activeCall == call && existing.phase == CallPhase.INCOMING_RINGING
                     activeCall = call
-                    runCatching { call.speakerMuted = true }
+                    audioRouter.prepareForIncomingRing(core, call)
                     callWasConnected = false
                     if (incomingRingStartMillis == 0L) {
                         incomingRingStartMillis = System.currentTimeMillis()
@@ -261,6 +298,11 @@ class SipManager private constructor(context: Context) {
                     val photoUri = resolvedPhotoUriLookup?.invoke(remoteNum)
                     if (!isSameIncoming) {
                         CallOverlayController.resetPopupDismissed()
+                        SipTelecomBridge.reportIncomingCall(
+                            context = appContext,
+                            remoteNumber = remoteNum,
+                            displayName = remoteDisplay
+                        )
                     }
                     _callState.value = CallUiState(
                         phase = CallPhase.INCOMING_RINGING,
@@ -351,6 +393,7 @@ class SipManager private constructor(context: Context) {
                     callWasConnected = true
                     incomingRingStartMillis = 0L
                     stopRingbackTone()
+                    SipTelecomBridge.markConnected()
                     val current = _callState.value
                     audioRouter.activateCallAudio(
                         core = core,
@@ -358,6 +401,7 @@ class SipManager private constructor(context: Context) {
                         speakerOn = current.isSpeakerOn,
                         micMuted = current.isMuted
                     )
+                    SipTelecomBridge.syncSpeakerRoute(current.isSpeakerOn)
                     scheduleAudioRouteReinforcement(call)
                     startCallTimer()
 
@@ -389,6 +433,7 @@ class SipManager private constructor(context: Context) {
 
                 Call.State.Paused, Call.State.Pausing, Call.State.PausedByRemote -> {
                     stopRingbackTone()
+                    SipTelecomBridge.markHold(true)
                     _callState.update {
                         it.copy(
                             phase = CallPhase.ON_HOLD,
@@ -406,6 +451,12 @@ class SipManager private constructor(context: Context) {
 
                     if (activeCall == call || core.callsNb == 0) {
                         finalizeRecordingIfNeeded(call, snapshot, emitToast = false)
+                        val causeCode = when {
+                            state == Call.State.Error -> DisconnectCause.ERROR
+                            !callWasConnected && snapshot.isIncoming -> DisconnectCause.MISSED
+                            else -> DisconnectCause.LOCAL
+                        }
+                        SipTelecomBridge.disconnect(causeCode)
                     }
 
                     if (isRealActive && state != Call.State.Released) {
@@ -520,7 +571,7 @@ class SipManager private constructor(context: Context) {
             created.avpfMode = AVPFMode.Disabled
             created.useRfc2833ForDtmf = true
             created.isEchoCancellationEnabled = true
-            created.isMicEnabled = true
+            created.isMicEnabled = false
             created.micGainDb = 0f
             created.playbackGainDb = 0f
             created.ring = null
@@ -890,7 +941,7 @@ class SipManager private constructor(context: Context) {
 
             val linphoneCore = ensureCoreInitialized()
             if (linphoneCore == null || configuredAccounts.isEmpty()) {
-                _feedbackMessages.tryEmit("Add a CLros Sip account before placing SIP calls")
+                _feedbackMessages.tryEmit("Add a CLros Phone account before placing SIP calls")
                 return@runOnMain
             }
 
@@ -983,6 +1034,11 @@ class SipManager private constructor(context: Context) {
                 statusDetail = "Calling…",
                 networkQuality = initialNetworkQuality()
             )
+            SipTelecomBridge.reportOutgoingCall(
+                context = appContext,
+                remoteNumber = cleaned,
+                displayName = resolvedName
+            )
             SipForegroundService.start(appContext)
             CallActivity.launch(appContext)
         }
@@ -1012,8 +1068,11 @@ class SipManager private constructor(context: Context) {
 
             runCatching {
                 val cur = activeCall
-                if (cur != null && cur.state == Call.State.StreamsRunning) {
-                    cur.pause()
+                if (cur != null) {
+                    finalizeRecordingIfNeeded(cur, _callState.value, emitToast = false)
+                    if (cur.state == Call.State.StreamsRunning) {
+                        cur.pause()
+                    }
                 }
             }
 
@@ -1034,8 +1093,17 @@ class SipManager private constructor(context: Context) {
             callParams.mediaEncryption = MediaEncryption.None
             callParams.account = chosenLinphoneAccount
 
+            // Pre-bind fresh recording WAV target for the additional SIP call
+            val recFile = createRecordingFile(cleaned)
+            callParams.recordFile = recFile.absolutePath
+            preparedRecordingFile = recFile
+            recordingCapturedAudio = false
+            recordingFinalizedForCall = false
+
             val call = linphoneCore.inviteAddressWithParams(remoteAddress, callParams)
             if (call == null) {
+                cleanupUnusedRecordingFile(recFile)
+                preparedRecordingFile = null
                 _feedbackMessages.tryEmit("Unable to place additional call")
                 return@runOnMain
             }
@@ -1054,6 +1122,12 @@ class SipManager private constructor(context: Context) {
                     isIncoming = false,
                     isOnHold = false,
                     durationSeconds = 0,
+                    isRecording = false,
+                    recordingStandby = autoRecordEnabled,
+                    recordingSeconds = 0,
+                    recordingAudioLevel = 0f,
+                    recordingSourceLabel = "",
+                    isRecordingSilencedByOs = false,
                     statusDetail = "Calling…"
                 )
             }
@@ -1172,6 +1246,7 @@ class SipManager private constructor(context: Context) {
                         call.resume()
                         audioRouter.applyRoute(core, call, current.isSpeakerOn, current.isMuted)
                     }
+                    SipTelecomBridge.markHold(newHold)
                     _callState.update {
                         it.copy(
                             isOnHold = newHold,
@@ -1193,6 +1268,7 @@ class SipManager private constructor(context: Context) {
             val enableSpeaker = !current.isSpeakerOn
             _callState.update { it.copy(isSpeakerOn = enableSpeaker) }
             audioRouter.applyRoute(core, activeCall, enableSpeaker, current.isMuted)
+            SipTelecomBridge.syncSpeakerRoute(enableSpeaker)
         }
     }
 

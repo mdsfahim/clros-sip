@@ -46,7 +46,7 @@ data class ContactItem(
     val photoUri: String? = null,
     val isFavorite: Boolean = false,
     val isDeviceContact: Boolean = false,
-    val accountSourceLabel: String = if (isDeviceContact) "Device" else "CLros Sip"
+    val accountSourceLabel: String = if (isDeviceContact) "Device" else "CLros Phone"
 )
 
 /**
@@ -79,7 +79,7 @@ class DialerRepository(context: Context) {
                 photoUri = null,
                 isFavorite = entity.isFavorite,
                 isDeviceContact = false,
-                accountSourceLabel = "CLros Sip"
+                accountSourceLabel = "CLros Phone"
             )
         }
         val existingNumbers = localMapped.map { canonicalNumberKey(it.phoneNumber) }.toHashSet()

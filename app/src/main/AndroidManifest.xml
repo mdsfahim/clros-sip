@@ -115,8 +115,8 @@
             android:turnScreenOn="true" />
 
         <!-- Native Telecom InCallService required for Android Default Dialer role.
-             Do NOT declare IN_CALL_SERVICE_RINGING=true so Android Telecom plays the
-             user's native SIM 1 / SIM 2 ringtone, vibration, DND, and Bluetooth ringing. -->
+             Do NOT declare IN_CALL_SERVICE_RINGING=true or INCLUDE_SELF_MANAGED_CALLS so
+             cellular SIM calls use CLrosInCallService cleanly while SIP calls stay self-managed. -->
         <service
             android:name=".telecom.CLrosInCallService"
             android:exported="true"
@@ -126,6 +126,16 @@
                 android:value="true" />
             <intent-filter>
                 <action android:name="android.telecom.InCallService" />
+            </intent-filter>
+        </service>
+
+        <!-- Self-managed Telecom ConnectionService for natural full-volume SIP call ringing & routing -->
+        <service
+            android:name=".sip.SipConnectionService"
+            android:exported="true"
+            android:permission="android.permission.BIND_TELECOM_CONNECTION_SERVICE">
+            <intent-filter>
+                <action android:name="android.telecom.ConnectionService" />
             </intent-filter>
         </service>
 

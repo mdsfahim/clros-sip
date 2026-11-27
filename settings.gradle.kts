@@ -28,6 +28,6 @@ dependencyResolutionManagement {
   }
 }
 
-rootProject.name = "CLros Sip"
+rootProject.name = "CLros Phone"
 
 include(":app")

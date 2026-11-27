@@ -1,6 +1,6 @@
 <resources>
-    <string name="app_name">CLros Sip</string>
-    <string name="provider_name">CLros Sip</string>
+    <string name="app_name">CLros Phone</string>
+    <string name="provider_name">CLros Phone</string>
     <string name="provider_subtitle">UDP 5060</string>
     <string name="sip_domain">sip.example.com</string>
     <string name="sip_server_label">SIP server</string>
@@ -9,7 +9,7 @@
     <string name="sip_provider_label">SIP server</string>
     <string name="sip_provider_default_badge">UDP only</string>
     <string name="sip_account_name_label">Account name</string>
-    <string name="sip_account_name_placeholder">CLros Sip</string>
+    <string name="sip_account_name_placeholder">CLros Phone</string>
     <string name="sip_username_label">Username (11 digits)</string>
     <string name="sip_username_placeholder">096********</string>
     <string name="sip_username_error">Enter a valid SIP username (e.g. 096********).</string>
@@ -18,9 +18,9 @@
     <string name="sip_password_error">Auth secret is required</string>
     <string name="sip_remember_me">Remember account</string>
     <string name="sip_sign_in_button">Sign in (UDP)</string>
-    <string name="sip_footer_note">CLros Sip • UDP only (no TLS)</string>
+    <string name="sip_footer_note">CLros Phone • UDP only (no TLS)</string>
     <string name="calling_mode_title">Calling mode</string>
-    <string name="calling_mode_subtitle">Choose how you want to use CLros Sip</string>
+    <string name="calling_mode_subtitle">Choose how you want to use CLros Phone</string>
     <string name="calling_mode_default_title">Default dialer + SIP account</string>
     <string name="calling_mode_default_desc">SIM calls, contacts &amp; SIP VoIP in one app</string>
     <string name="calling_mode_sip_only_title">Only SIP account</string>
@@ -111,7 +111,7 @@
     <string name="t9_insert_number_desc">Insert number into dialpad</string>
     <string name="t9_create_new_contact">Add %1$s to contacts</string>
     <string name="empty_recents_title">No recent calls</string>
-    <string name="empty_recents_subtitle">Tap the mint dialpad to place a CLros Sip call.</string>
+    <string name="empty_recents_subtitle">Tap the mint dialpad to place a CLros Phone call.</string>
     <string name="empty_contacts_title">No contacts yet</string>
     <string name="empty_contacts_subtitle">Sync your device address book or add a local SIP contact below.</string>
     <string name="empty_recordings_title">No call recordings yet</string>
@@ -121,8 +121,8 @@
     <string name="edit_contact">Edit SIP contact</string>
     <string name="delete_contact_title">Delete SIP contact</string>
     <string name="delete_contact_confirm">Delete %1$s from your saved SIP contacts?</string>
-    <string name="notification_channel_sip_name">CLros Sip service</string>
-    <string name="notification_channel_sip_desc">Keeps CLros Sip UDP registration active in the background.</string>
+    <string name="notification_channel_sip_name">CLros Phone service</string>
+    <string name="notification_channel_sip_desc">Keeps CLros Phone UDP registration active in the background.</string>
     <string name="notification_channel_incoming_name">Incoming calls</string>
     <string name="notification_channel_incoming_desc">High priority ringtone alerts and heads up banners for incoming calls.</string>
     <string name="notification_channel_incoming_shade_name">Incoming calls (popup mode)</string>
@@ -139,7 +139,7 @@
     <string name="missed_sip_call_title_multiple">%1$d missed SIP calls</string>
     <string name="missed_call_action_callback">Call back</string>
     <string name="missed_call_action_message">Message</string>
-    <string name="missed_call_tap_to_view">Tap to view missed calls in CLros Sip</string>
+    <string name="missed_call_tap_to_view">Tap to view missed calls in CLros Phone</string>
     <string name="missed_call_unknown_caller">Unknown caller</string>
     <string name="new_contact_title">New contact</string>
     <string name="new_contact_name_placeholder">Name</string>

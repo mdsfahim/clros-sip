@@ -276,6 +276,13 @@ class CLrosInCallService : InCallService() {
     }
 }
 
+data class SimCallEndedEvent(
+    val remoteNumber: String,
+    val displayName: String?,
+    val accountSlot: Int,
+    val isIncoming: Boolean
+)
+
 object SimCallBridge {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
@@ -295,6 +302,7 @@ object SimCallBridge {
     private var autoRecordTriggeredForCall: Boolean = false
     private var incomingRingStartMillis: Long = 0L
     private var simCallWasConnected: Boolean = false
+    private var simCallEndedEmittedForCall: Boolean = false
     private var ringRecordedForCall: Boolean = false
 
     private val _callState = MutableStateFlow(CallUiState())
@@ -302,6 +310,9 @@ object SimCallBridge {
 
     private val _completedRecordings = MutableSharedFlow<CompletedRecordingEvent>(extraBufferCapacity = 8)
     val completedRecordings: SharedFlow<CompletedRecordingEvent> = _completedRecordings.asSharedFlow()
+
+    private val _simCallEndedEvents = MutableSharedFlow<SimCallEndedEvent>(extraBufferCapacity = 4)
+    val simCallEndedEvents: SharedFlow<SimCallEndedEvent> = _simCallEndedEvents.asSharedFlow()
 
     private val _feedbackMessages = MutableSharedFlow<String>(extraBufferCapacity = 8)
     val feedbackMessages: SharedFlow<String> = _feedbackMessages.asSharedFlow()
@@ -357,6 +368,7 @@ object SimCallBridge {
         autoRecordTriggeredForCall = false
         incomingRingStartMillis = 0L
         simCallWasConnected = false
+        simCallEndedEmittedForCall = false
         ringRecordedForCall = false
         call.registerCallback(callCallback)
         syncFromCall(call, readCallState(call), initialMinimizedOverride = startMinimized)
@@ -367,11 +379,13 @@ object SimCallBridge {
             val snapshot = _callState.value
             recordMissedSimRingIfNeeded(snapshot)
             finalizeSimRecordingIfNeeded(snapshot, emitToast = false)
+            emitSimCallEndedIfConnected(snapshot)
             call.unregisterCallback(callCallback)
             currentCall = null
             autoRecordTriggeredForCall = false
             incomingRingStartMillis = 0L
             simCallWasConnected = false
+            simCallEndedEmittedForCall = false
             ringRecordedForCall = false
             stopTimer()
             CallOverlayController.resetPopupDismissed()
@@ -386,6 +400,7 @@ object SimCallBridge {
         autoRecordTriggeredForCall = false
         incomingRingStartMillis = 0L
         simCallWasConnected = false
+        simCallEndedEmittedForCall = false
         ringRecordedForCall = false
         stopTimer()
         CallOverlayController.resetPopupDismissed()
@@ -670,7 +685,7 @@ object SimCallBridge {
         if (!wasRecording) return
 
         val savedFile = stopResult?.file
-        if (savedFile != null) {
+        if (savedFile != null && stopResult.hadAudibleAudio) {
             val fileDuration = OemRecordingHelper.extractAudioDurationSecondsOrZero(savedFile)
             val duration = when {
                 fileDuration > 0 -> fileDuration
@@ -690,16 +705,29 @@ object SimCallBridge {
                     fileSizeBytes = savedFile.length()
                 )
             )
-            if (!stopResult.hadAudibleAudio) {
-                _feedbackMessages.tryEmit(
-                    "OS silenced SIM mic capture — enable Speaker Assist or use SIP for two-way recording"
-                )
-            } else if (emitToast) {
+            if (emitToast) {
                 _feedbackMessages.tryEmit("Call recording saved")
             }
+        } else if (stopResult?.wasSilencedByOs == true || stopResult?.hadAudibleAudio == false) {
+            _feedbackMessages.tryEmit(
+                "Android silenced SIM direct capture — silent file discarded. Link Built-in Recorder folder for automatic SIM sync or use SIP."
+            )
         } else if (emitToast) {
             _feedbackMessages.tryEmit("Recording too short — discarded")
         }
+    }
+
+    private fun emitSimCallEndedIfConnected(snapshot: CallUiState) {
+        if (!simCallWasConnected || simCallEndedEmittedForCall) return
+        simCallEndedEmittedForCall = true
+        _simCallEndedEvents.tryEmit(
+            SimCallEndedEvent(
+                remoteNumber = snapshot.remoteNumber,
+                displayName = snapshot.displayName.takeIf { it.isNotBlank() },
+                accountSlot = snapshot.accountSlot,
+                isIncoming = snapshot.isIncoming
+            )
+        )
     }
 
     private fun readCallState(call: Call): Int {
@@ -736,9 +764,11 @@ object SimCallBridge {
         if (phase == CallPhase.IDLE) {
             recordMissedSimRingIfNeeded(current)
             finalizeSimRecordingIfNeeded(current, emitToast = false)
+            emitSimCallEndedIfConnected(current)
             autoRecordTriggeredForCall = false
             incomingRingStartMillis = 0L
             simCallWasConnected = false
+            simCallEndedEmittedForCall = false
             ringRecordedForCall = false
             stopTimer()
             CallOverlayController.resetPopupDismissed()

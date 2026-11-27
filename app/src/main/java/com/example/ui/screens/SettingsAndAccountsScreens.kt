@@ -110,7 +110,6 @@ fun SettingsScreen(
     onOpenOverlaySettings: () -> Unit,
     onOpenBlocklist: () -> Unit,
     onOpenAdditionalSettings: () -> Unit,
-    onSpamShieldClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     BackHandler(onBack = onBack)
@@ -169,9 +168,9 @@ fun SettingsScreen(
                     .fillMaxSize()
                     .verticalScroll(rememberScrollState())
                     .padding(horizontal = metrics.horizontalGutter, vertical = AppSpacing.s75),
-                verticalArrangement = Arrangement.spacedBy(metrics.sectionSpacing)
+                verticalArrangement = Arrangement.spacedBy(AppSpacing.s75)
             ) {
-                // Theme selector card (Light / Dark / System)
+                // Theme selector card (compact uniform height with inline Light / Dark / System chips)
                 SettingsThemeSelectorCard(
                     selectedMode = themeMode,
                     onSelectMode = onSelectThemeMode
@@ -273,41 +272,43 @@ fun SettingsScreen(
                     }
                 )
 
-                // 3. Floating call overlay
+                // 3. Floating call overlay (compact uniform height matching SettingsRowCard)
                 val overlayActive = hasOverlayPermission && isFloatingOverlayEnabled
-                val overlayStatusSubtitle = when {
-                    !hasOverlayPermission -> "System permission off • Using system call notifications"
-                    overlayActive -> "Enabled • Top dark call popup active (swipe up to hide)"
-                    else -> "Disabled • Using system call notifications"
+                val overlayStatusShort = when {
+                    !hasOverlayPermission -> "Permission off"
+                    overlayActive -> "Active • Top popup"
+                    else -> "Off • Banner mode"
                 }
                 Surface(
                     modifier = Modifier
                         .fillMaxWidth()
+                        .heightIn(min = 72.dp)
                         .testTag("settings_overlay_row"),
                     shape = RoundedCornerShape(cardRadius),
                     color = c.surface,
                     border = BorderStroke(1.dp, c.outline)
                 ) {
-                    Column(modifier = Modifier.fillMaxWidth()) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 72.dp)
+                            .padding(horizontal = AppSpacing.s100, vertical = AppSpacing.s100),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
                         Row(
                             modifier = Modifier
-                                .fillMaxWidth()
-                                .toggleable(
-                                    value = overlayActive,
-                                    role = Role.Switch,
-                                    onValueChange = { desired -> onToggleFloatingOverlay(desired) }
-                                )
-                                .padding(
-                                    start = metrics.cardPaddingHorizontal,
-                                    end = metrics.cardPaddingHorizontal,
-                                    top = metrics.cardPaddingVertical,
-                                    bottom = AppSpacing.s100
-                                ),
+                                .weight(1f)
+                                .heightIn(min = 48.dp)
+                                .clip(RoundedCornerShape(AppRadius.lg))
+                                .pressScale()
+                                .clickable(onClick = onOpenOverlaySettings)
+                                .padding(end = AppSpacing.s75)
+                                .testTag("settings_overlay_system_link"),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Box(
                                 modifier = Modifier
-                                    .size(44.dp)
+                                    .size(38.dp)
                                     .clip(RoundedCornerShape(nestedIconRadius.coerceAtLeast(AppRadius.md)))
                                     .background(if (overlayActive) c.mintSoft else c.surfaceMuted),
                                 contentAlignment = Alignment.Center
@@ -316,28 +317,41 @@ fun SettingsScreen(
                                     imageVector = PhosphorIcons.Stack,
                                     contentDescription = null,
                                     tint = if (overlayActive) c.mintOnSoft else c.inkSecondary,
-                                    modifier = Modifier.size(22.dp)
+                                    modifier = Modifier.size(20.dp)
                                 )
                             }
-                            Spacer(modifier = Modifier.width(AppSpacing.s200))
+                            Spacer(modifier = Modifier.width(AppSpacing.s100))
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
                                     text = stringResource(R.string.settings_overlay_title),
-                                    style = t.body1,
+                                    style = t.body2,
                                     color = c.inkPrimary,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
-                                Spacer(modifier = Modifier.height(AppSpacing.s25))
+                                Spacer(modifier = Modifier.height(2.dp))
                                 Text(
-                                    text = overlayStatusSubtitle,
+                                    text = "$overlayStatusShort • ${if (hasOverlayPermission) "System settings" else "Grant in Settings"}",
                                     style = t.caption5,
-                                    color = if (!hasOverlayPermission) c.inkTertiary else c.inkSecondary,
-                                    maxLines = 2,
+                                    color = if (!hasOverlayPermission) c.mintOnSoft else c.inkSecondary,
+                                    maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
                             }
-                            Spacer(modifier = Modifier.width(AppSpacing.s75))
+                        }
+
+                        Box(
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .clip(RoundedCornerShape(AppRadius.lg))
+                                .toggleable(
+                                    value = overlayActive,
+                                    role = Role.Switch,
+                                    onValueChange = { desired -> onToggleFloatingOverlay(desired) }
+                                )
+                                .padding(start = AppSpacing.s50),
+                            contentAlignment = Alignment.Center
+                        ) {
                             Switch(
                                 checked = overlayActive,
                                 onCheckedChange = null,
@@ -349,36 +363,6 @@ fun SettingsScreen(
                                     uncheckedTrackColor = c.surfaceRaised,
                                     uncheckedBorderColor = c.outline
                                 )
-                            )
-                        }
-
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(
-                                    start = metrics.cardPaddingHorizontal,
-                                    end = metrics.cardPaddingHorizontal,
-                                    bottom = AppSpacing.s100
-                                ),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Text(
-                                text = stringResource(R.string.settings_overlay_safety_note),
-                                style = t.caption5,
-                                color = c.inkTertiary,
-                                modifier = Modifier.weight(1f)
-                            )
-                            Text(
-                                text = if (hasOverlayPermission) "System settings" else "Grant in Settings",
-                                style = t.caption3,
-                                color = c.mintOnSoft,
-                                modifier = Modifier
-                                    .clip(CircleShape)
-                                    .pressScale()
-                                    .clickable(onClick = onOpenOverlaySettings)
-                                    .padding(horizontal = AppSpacing.s75, vertical = AppSpacing.s50)
-                                    .testTag("settings_overlay_system_link")
                             )
                         }
                     }
@@ -422,30 +406,6 @@ fun SettingsScreen(
                     }
                 )
 
-                // 6. Spam and caller ID shield
-                SettingsRowCard(
-                    icon = PhosphorIcons.ShieldCheck,
-                    iconBg = c.warningSoft,
-                    iconTint = c.warning,
-                    title = stringResource(R.string.settings_spam_shield),
-                    subtitle = stringResource(R.string.settings_spam_shield_desc),
-                    onClick = onSpamShieldClick,
-                    testTag = "settings_spam_shield_row",
-                    trailing = {
-                        Surface(
-                            shape = CircleShape,
-                            color = c.warningSoft
-                        ) {
-                            Text(
-                                text = stringResource(R.string.badge_coming_soon),
-                                style = t.caption3,
-                                color = c.warning,
-                                modifier = Modifier.padding(horizontal = AppSpacing.s100, vertical = AppSpacing.s50)
-                            )
-                        }
-                    }
-                )
-
                 Spacer(modifier = Modifier.height(AppSpacing.s75))
 
                 // Protocol footer info card
@@ -456,11 +416,11 @@ fun SettingsScreen(
                     border = BorderStroke(1.dp, c.outline)
                 ) {
                     Column(
-                        modifier = Modifier.padding(horizontal = AppSpacing.s200, vertical = AppSpacing.s200),
-                        verticalArrangement = Arrangement.spacedBy(AppSpacing.s50)
+                        modifier = Modifier.padding(horizontal = AppSpacing.s100, vertical = AppSpacing.s100),
+                        verticalArrangement = Arrangement.spacedBy(2.dp)
                     ) {
                         Text(
-                            text = "CLros Sip configuration",
+                            text = "CLros Phone configuration",
                             style = t.body4,
                             color = c.inkPrimary
                         )
@@ -544,7 +504,7 @@ fun SettingsScreen(
                             contentColor = c.onAccent
                         )
                     ) {
-                        Text("Set CLros Sip as default phone app", style = t.buttonMd)
+                        Text("Set CLros Phone as default phone app", style = t.buttonMd)
                     }
                 }
 
@@ -570,6 +530,11 @@ private fun SettingsThemeSelectorCard(
         AppThemeMode.DARK -> PhosphorIcons.Moon
         AppThemeMode.SYSTEM -> PhosphorIcons.CircleHalf
     }
+    val activeLabel = when (selectedMode) {
+        AppThemeMode.LIGHT -> stringResource(R.string.settings_theme_light)
+        AppThemeMode.DARK -> stringResource(R.string.settings_theme_dark)
+        AppThemeMode.SYSTEM -> stringResource(R.string.settings_theme_system)
+    }
 
     val options = listOf(
         Triple(AppThemeMode.LIGHT, stringResource(R.string.settings_theme_light), PhosphorIcons.Sun),
@@ -580,95 +545,85 @@ private fun SettingsThemeSelectorCard(
     Surface(
         modifier = Modifier
             .fillMaxWidth()
+            .heightIn(min = 72.dp)
             .testTag("settings_theme_card"),
         shape = RoundedCornerShape(cardRadius),
         color = c.surface,
         border = BorderStroke(1.dp, c.outline)
     ) {
-        Column(
+        Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = metrics.cardPaddingHorizontal, vertical = metrics.cardPaddingVertical),
-            verticalArrangement = Arrangement.spacedBy(AppSpacing.s200)
+                .heightIn(min = 72.dp)
+                .padding(horizontal = AppSpacing.s100, vertical = AppSpacing.s100),
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically
+            Box(
+                modifier = Modifier
+                    .size(38.dp)
+                    .clip(RoundedCornerShape(nestedIconRadius.coerceAtLeast(AppRadius.md)))
+                    .background(c.mintSoft),
+                contentAlignment = Alignment.Center
             ) {
-                Box(
-                    modifier = Modifier
-                        .size(44.dp)
-                        .clip(RoundedCornerShape(nestedIconRadius.coerceAtLeast(AppRadius.md)))
-                        .background(c.mintSoft),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = activeIcon,
-                        contentDescription = null,
-                        tint = c.mintOnSoft,
-                        modifier = Modifier.size(22.dp)
-                    )
-                }
-                Spacer(modifier = Modifier.width(AppSpacing.s200))
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = stringResource(R.string.settings_theme_title),
-                        style = t.body1,
-                        color = c.inkPrimary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    Spacer(modifier = Modifier.height(AppSpacing.s25))
-                    Text(
-                        text = stringResource(R.string.settings_theme_desc),
-                        style = t.caption5,
-                        color = c.inkSecondary,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
+                Icon(
+                    imageVector = activeIcon,
+                    contentDescription = null,
+                    tint = c.mintOnSoft,
+                    modifier = Modifier.size(20.dp)
+                )
             }
+            Spacer(modifier = Modifier.width(AppSpacing.s100))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = stringResource(R.string.settings_theme_title),
+                    style = t.body2,
+                    color = c.inkPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Spacer(modifier = Modifier.height(2.dp))
+                Text(
+                    text = activeLabel,
+                    style = t.caption5,
+                    color = c.inkSecondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+
+            Spacer(modifier = Modifier.width(AppSpacing.s75))
 
             Row(
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(AppRadius.xl))
+                    .clip(RoundedCornerShape(AppRadius.lg))
                     .background(c.surfaceMuted)
-                    .padding(AppSpacing.s50),
-                horizontalArrangement = Arrangement.spacedBy(AppSpacing.s50)
+                    .padding(3.dp),
+                horizontalArrangement = Arrangement.spacedBy(2.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                options.forEach { (mode, label, icon) ->
+                options.forEach { (mode, label, _) ->
                     val isSelected = selectedMode == mode
                     Surface(
                         modifier = Modifier
-                            .weight(1f)
                             .heightIn(min = 44.dp)
-                            .clip(RoundedCornerShape(AppRadius.lg))
+                            .clip(RoundedCornerShape(AppRadius.md))
                             .pressScale()
                             .clickable { onSelectMode(mode) }
                             .testTag("settings_theme_option_${mode.name.lowercase()}"),
-                        shape = RoundedCornerShape(AppRadius.lg),
+                        shape = RoundedCornerShape(AppRadius.md),
                         color = if (isSelected) c.mintSoft else Color.Transparent,
                         border = if (isSelected) BorderStroke(1.dp, c.mint.copy(alpha = 0.45f)) else null
                     ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = AppSpacing.s75, vertical = AppSpacing.s75),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.Center
+                        Box(
+                            modifier = Modifier.padding(horizontal = AppSpacing.s100),
+                            contentAlignment = Alignment.Center
                         ) {
-                            Icon(
-                                imageVector = icon,
-                                contentDescription = null,
-                                tint = if (isSelected) c.mintOnSoft else c.inkSecondary,
-                                modifier = Modifier.size(16.dp)
-                            )
-                            Spacer(modifier = Modifier.width(AppSpacing.s50))
                             Text(
                                 text = label,
                                 style = if (isSelected) t.caption3 else t.caption4,
                                 color = if (isSelected) c.mintOnSoft else c.inkSecondary,
                                 maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
+                                softWrap = false
                             )
                         }
                     }
@@ -698,6 +653,7 @@ private fun SettingsRowCard(
     Surface(
         modifier = Modifier
             .fillMaxWidth()
+            .heightIn(min = 72.dp)
             .clip(RoundedCornerShape(cardRadius))
             .pressScale()
             .clickable(onClick = onClick)
@@ -709,12 +665,13 @@ private fun SettingsRowCard(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = metrics.cardPaddingHorizontal, vertical = metrics.cardPaddingVertical),
+                .heightIn(min = 72.dp)
+                .padding(horizontal = AppSpacing.s100, vertical = AppSpacing.s100),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Box(
                 modifier = Modifier
-                    .size(44.dp)
+                    .size(38.dp)
                     .clip(RoundedCornerShape(nestedIconRadius.coerceAtLeast(AppRadius.md)))
                     .background(iconBg),
                 contentAlignment = Alignment.Center
@@ -723,24 +680,24 @@ private fun SettingsRowCard(
                     imageVector = icon,
                     contentDescription = null,
                     tint = iconTint,
-                    modifier = Modifier.size(22.dp)
+                    modifier = Modifier.size(20.dp)
                 )
             }
-            Spacer(modifier = Modifier.width(AppSpacing.s200))
+            Spacer(modifier = Modifier.width(AppSpacing.s100))
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = title,
-                    style = t.body1,
+                    style = t.body2,
                     color = c.inkPrimary,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
-                Spacer(modifier = Modifier.height(AppSpacing.s25))
+                Spacer(modifier = Modifier.height(2.dp))
                 Text(
                     text = subtitle,
                     style = t.caption5,
                     color = c.inkSecondary,
-                    maxLines = 2,
+                    maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
             }
@@ -1934,7 +1891,7 @@ fun OverlayPermissionDialog(
         },
         text = {
             Text(
-                text = "Allow CLros Sip to display a fixed dark call popup at the top when calls arrive or are minimized. Swipe up to hide it into the notification shade with no duplicate banner. If you keep it off, Android uses the standard call notification banner instead.",
+                text = "Allow CLros Phone to display a fixed dark call popup at the top when calls arrive or are minimized. Swipe up to hide it into the notification shade with no duplicate banner. If you keep it off, Android uses the standard call notification banner instead.",
                 style = t.body6,
                 color = c.inkSecondary
             )

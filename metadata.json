@@ -1,5 +1,5 @@
 {
-  "name": "CLros Sip",
+  "name": "CLros Phone",
   "description": "Native Android Default Phone Dialer and Multi-Account SIP UDP VoIP dialer built with Jetpack Compose and Linphone SDK.",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]

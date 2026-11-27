@@ -5,13 +5,13 @@ import com.example.data.local.CallLogEntity
 
 /**
  * Bangladesh-aware phone number normalization, short/full carrier & international country
- * identification, and standardized call log status/timer formatting for CLros Sip.
+ * identification, and standardized call log status/timer formatting for CLros Phone.
  *
  * Ensures country-code and formatting variants such as:
  * - `+880 1846-567655`, `01846567655`, `01846-567655` -> canonical `01846567655`
- *   (Short: `BD • ROBI`, Full: `BD • Robi`)
+ *   (Short: `ROBI • BD`, Full: `Robi • BD`)
  * - `+880 9649-200610`, `0 9649-200610`, `09649200610` -> canonical `09649200610`
- *   (Short: `BD • SIP`, Full: `BD • SIP`)
+ *   (Short: `SIP • BD`, Full: `SIP • BD`)
  * - Non-Bangladesh international numbers (`+1`, `+91`, `+44`, `+971`, etc.) resolve to their
  *   country name based on dialing prefix.
  */
@@ -139,7 +139,7 @@ object BangladeshNumberUtils {
 
     /**
      * Compact label for Recent Calls & Dialpad:
-     * - Bangladesh numbers: `BD • GP`, `BD • BL`, `BD • Teletalk`, `BD • Circle`, `BD • ROBI`, `BD • SIP`
+     * - Bangladesh numbers: `GP • BD`, `BL • BD`, `Teletalk • BD`, `Circle • BD`, `ROBI • BD`, `SIP • BD`
      * - Non-Bangladesh international numbers (`+...` or `00...`): country name only (e.g., `India`, `USA / Canada`, `UK`, `UAE`).
      */
     fun detectOperatorBadge(raw: String): String? {
@@ -150,7 +150,7 @@ object BangladeshNumberUtils {
 
     /**
      * Expanded label for Contact Details & Call Details pages:
-     * - Bangladesh numbers: `BD • Grameenphone`, `BD • Banglalink`, `BD • Teletalk`, `BD • Circle`, `BD • Robi`, `BD • SIP`
+     * - Bangladesh numbers: `Grameenphone • BD`, `Banglalink • BD`, `Teletalk • BD`, `Circle • BD`, `Robi • BD`, `SIP • BD`
      * - Non-Bangladesh international numbers (`+...` or `00...`): full country name (e.g., `India`, `United Kingdom`, `United Arab Emirates`).
      */
     fun detectFullOperatorBadge(raw: String): String? {
@@ -181,14 +181,14 @@ object BangladeshNumberUtils {
 
         return when {
             local.startsWith("013") || local.startsWith("017") ->
-                if (fullName) "BD • Grameenphone" else "BD • GP"
+                if (fullName) "Grameenphone • BD" else "GP • BD"
             local.startsWith("014") || local.startsWith("019") ->
-                if (fullName) "BD • Banglalink" else "BD • BL"
-            local.startsWith("015") -> "BD • Teletalk"
-            local.startsWith("016") -> "BD • Circle"
+                if (fullName) "Banglalink • BD" else "BL • BD"
+            local.startsWith("015") -> "Teletalk • BD"
+            local.startsWith("016") -> "Circle • BD"
             local.startsWith("018") ->
-                if (fullName) "BD • Robi" else "BD • ROBI"
-            local.startsWith("096") -> "BD • SIP"
+                if (fullName) "Robi • BD" else "ROBI • BD"
+            local.startsWith("096") -> "SIP • BD"
             else -> null
         }
     }
@@ -211,7 +211,7 @@ object BangladeshNumberUtils {
 
     /**
      * Formats phone type + detected Bangladesh carrier (short or full) or international country
-     * for Contact Details / picker rows, e.g., `Mobile | BD • Grameenphone` or `Mobile | India`.
+     * for Contact Details / picker rows, e.g., `Mobile | Grameenphone • BD` or `Mobile | India`.
      */
     fun formatNumberSubtitle(
         phoneLabel: String,

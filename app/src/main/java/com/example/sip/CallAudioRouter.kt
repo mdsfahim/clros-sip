@@ -27,6 +27,30 @@ class CallAudioRouter(context: Context) {
     private var isSessionActive: Boolean = false
 
     /**
+     * Ensures [AudioManager] stays strictly in [AudioManager.MODE_NORMAL] and Linphone's mic/call
+     * streams remain dormant during incoming SIP ringing so the system Ringtone player is never
+     * compressed by voice-communication DSP pipelines.
+     */
+    fun prepareForIncomingRing(core: Core?, call: Call?) {
+        isSessionActive = false
+        runCatching {
+            focusRequest?.let { req ->
+                audioManager.abandonAudioFocusRequest(req)
+            }
+            focusRequest = null
+            if (audioManager.mode != AudioManager.MODE_NORMAL) {
+                audioManager.mode = AudioManager.MODE_NORMAL
+            }
+            audioManager.isMicrophoneMute = false
+            call?.speakerMuted = true
+            call?.microphoneMuted = true
+            core?.isMicEnabled = false
+        }.onFailure {
+            Log.w(TAG, "Unable to reset AudioManager for incoming ring", it)
+        }
+    }
+
+    /**
      * Enters `MODE_IN_COMMUNICATION`, acquires voice call audio focus, guarantees audible
      * voice call volume, and routes both Android [AudioManager] and Linphone [Core]/[Call]
      * audio devices to the requested target (earpiece by default, or speakerphone).
@@ -158,7 +182,14 @@ class CallAudioRouter(context: Context) {
                 val targetDevice = if (speakerOn) {
                     available.firstOrNull { it.type == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER }
                 } else {
-                    available.firstOrNull { it.type == AudioDeviceInfo.TYPE_WIRED_HEADSET }
+                    val bleHeadset = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                        available.firstOrNull { it.type == AudioDeviceInfo.TYPE_BLE_HEADSET }
+                    } else {
+                        null
+                    }
+                    bleHeadset
+                        ?: available.firstOrNull { it.type == AudioDeviceInfo.TYPE_BLUETOOTH_SCO }
+                        ?: available.firstOrNull { it.type == AudioDeviceInfo.TYPE_WIRED_HEADSET }
                         ?: available.firstOrNull { it.type == AudioDeviceInfo.TYPE_WIRED_HEADPHONES }
                         ?: available.firstOrNull { it.type == AudioDeviceInfo.TYPE_USB_HEADSET }
                         ?: available.firstOrNull { it.type == AudioDeviceInfo.TYPE_BUILTIN_EARPIECE }
@@ -189,15 +220,22 @@ class CallAudioRouter(context: Context) {
             val allDevices = linphoneCore.extendedAudioDevices.ifEmpty { linphoneCore.audioDevices }
             if (allDevices.isEmpty()) return
 
-            // 1. Bind Microphone / Recording AudioDevice
+            // 1. Bind Microphone / Recording AudioDevice (prefer Bluetooth/Headset when speaker is off)
             val recordDevices = allDevices.filter {
                 it.hasCapability(AudioDevice.Capabilities.CapabilityRecord) ||
                     it.hasCapability(AudioDevice.Capabilities.CapabilityAll)
             }
-            val preferredInput = recordDevices.firstOrNull { it.type == AudioDevice.Type.Headset }
-                ?: recordDevices.firstOrNull { it.type == AudioDevice.Type.Microphone }
-                ?: recordDevices.firstOrNull { it.type == AudioDevice.Type.Bluetooth }
-                ?: recordDevices.firstOrNull()
+            val preferredInput = if (speakerOn) {
+                recordDevices.firstOrNull { it.type == AudioDevice.Type.Microphone }
+                    ?: recordDevices.firstOrNull { it.type == AudioDevice.Type.Headset }
+                    ?: recordDevices.firstOrNull { it.type == AudioDevice.Type.Bluetooth }
+                    ?: recordDevices.firstOrNull()
+            } else {
+                recordDevices.firstOrNull { it.type == AudioDevice.Type.Bluetooth }
+                    ?: recordDevices.firstOrNull { it.type == AudioDevice.Type.Headset }
+                    ?: recordDevices.firstOrNull { it.type == AudioDevice.Type.Microphone }
+                    ?: recordDevices.firstOrNull()
+            }
 
             if (preferredInput != null) {
                 linphoneCore.defaultInputAudioDevice = preferredInput
@@ -205,7 +243,7 @@ class CallAudioRouter(context: Context) {
                 call?.inputAudioDevice = preferredInput
             }
 
-            // 2. Bind Earpiece / Speaker Playback AudioDevice
+            // 2. Bind Earpiece / Bluetooth / Speaker Playback AudioDevice
             val playbackDevices = allDevices.filter {
                 it.hasCapability(AudioDevice.Capabilities.CapabilityPlay) ||
                     it.hasCapability(AudioDevice.Capabilities.CapabilityAll)
@@ -214,7 +252,8 @@ class CallAudioRouter(context: Context) {
                 playbackDevices.firstOrNull { it.type == AudioDevice.Type.Speaker }
                     ?: playbackDevices.firstOrNull()
             } else {
-                playbackDevices.firstOrNull { it.type == AudioDevice.Type.Headset }
+                playbackDevices.firstOrNull { it.type == AudioDevice.Type.Bluetooth }
+                    ?: playbackDevices.firstOrNull { it.type == AudioDevice.Type.Headset }
                     ?: playbackDevices.firstOrNull { it.type == AudioDevice.Type.Headphones }
                     ?: playbackDevices.firstOrNull { it.type == AudioDevice.Type.Earpiece }
                     ?: playbackDevices.firstOrNull { it.type == AudioDevice.Type.Speaker }
