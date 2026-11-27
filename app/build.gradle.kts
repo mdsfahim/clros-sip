@@ -16,8 +16,8 @@ android {
     applicationId = "com.aistudio.msf.clrossip"
     minSdk = 29
     targetSdk = 36
-    versionCode = 13
-    versionName = "1.1.2.1-test"
+    versionCode = 14
+    versionName = "1.1.2.2-test"
 
     buildConfigField("String", "SIP_PROVIDER_NAME", "\"CLros Sip\"")
     buildConfigField("String", "SIP_DEFAULT_DOMAIN", "\"sip.example.com\"")
@@ -48,14 +48,24 @@ android {
     }
   }
 
+  val isReleaseTaskRequested = gradle.startParameter.taskNames.any {
+    it.contains("release", ignoreCase = true)
+  }
+
+  splits {
+    abi {
+      isEnable = isReleaseTaskRequested
+      reset()
+      include("arm64-v8a", "armeabi-v7a")
+      isUniversalApk = true
+    }
+  }
+
   buildTypes {
     release {
       isCrunchPngs = false
       isMinifyEnabled = true
       isShrinkResources = true
-      ndk {
-        abiFilters += listOf("arm64-v8a", "armeabi-v7a")
-      }
       proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
       // Do not remove or modify this signingConfig assignment. It is necessary for Android apps in
       // AI Studio.

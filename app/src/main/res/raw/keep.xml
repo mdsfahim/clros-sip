@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources xmlns:tools="http://schemas.android.com/tools"
+    tools:shrinkMode="safe"
+    tools:keep="@layout/notification_sip_status_*,@drawable/ic_sip_status_*,@drawable/ic_stat_*,@drawable/ic_overlay_*,@drawable/ic_launcher*,@mipmap/ic_launcher*,@xml/*,@font/*" />

@@ -4,6 +4,11 @@
 -keepattributes SourceFile,LineNumberTable
 
 # Android app entry points and system-bound services
+-keep class androidx.core.app.CoreComponentFactory { *; }
+-keep class androidx.startup.** { *; }
+-keep class * extends androidx.startup.Initializer { *; }
+-keep class androidx.profileinstaller.** { *; }
+-dontwarn androidx.profileinstaller.**
 -keep class com.example.CLrosSipApplication { *; }
 -keep class com.example.MainActivity { *; }
 -keep class com.example.CallActivity { *; }

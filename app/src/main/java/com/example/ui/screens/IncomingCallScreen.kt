@@ -308,12 +308,12 @@ fun IncomingCallScreen(
                 }
             }
 
-            // Bottom section: Centered Mute ringtone button directly above Decline | Answer | Message
+            // Bottom section: Repositioned Mute/Muted toggle pill in mid-lower gap cleanly clear of Answer button
             Column(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(AppSpacing.s200)
+                horizontalAlignment = Alignment.CenterHorizontally
             ) {
+                val isMutedState = state.isRingerMuted
                 Surface(
                     modifier = Modifier
                         .heightIn(min = 48.dp)
@@ -325,37 +325,39 @@ fun IncomingCallScreen(
                         }
                         .testTag("incoming_call_mute_button"),
                     shape = CircleShape,
-                    color = if (state.isRingerMuted) c.warningSoft else c.surfaceMuted,
+                    color = if (isMutedState) c.warningSoft else c.surfaceMuted,
                     border = BorderStroke(
-                        width = 1.dp,
-                        color = if (state.isRingerMuted) c.warning.copy(alpha = 0.55f) else c.outline
+                        width = if (isMutedState) 1.5.dp else 1.dp,
+                        color = if (isMutedState) c.warning else c.outline
                     )
                 ) {
                     Row(
                         modifier = Modifier.padding(
-                            horizontal = AppSpacing.s200,
+                            horizontal = AppSpacing.s300,
                             vertical = AppSpacing.s100
                         ),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(AppSpacing.s75)
                     ) {
                         Icon(
-                            imageVector = if (state.isRingerMuted) PhosphorIcons.BellSlash else PhosphorIcons.Bell,
+                            imageVector = if (isMutedState) PhosphorIcons.BellSlash else PhosphorIcons.Bell,
                             contentDescription = stringResource(
-                                if (state.isRingerMuted) R.string.action_muted_ringtone else R.string.action_mute_ringtone
+                                if (isMutedState) R.string.action_muted_ringtone else R.string.action_mute_ringtone
                             ),
-                            tint = if (state.isRingerMuted) c.warning else c.inkPrimary,
+                            tint = if (isMutedState) c.warning else c.inkPrimary,
                             modifier = Modifier.size(18.dp)
                         )
                         Text(
                             text = stringResource(
-                                if (state.isRingerMuted) R.string.action_muted_ringtone else R.string.action_mute_ringtone
+                                if (isMutedState) R.string.action_muted_ringtone else R.string.action_mute_ringtone
                             ),
                             style = t.buttonSm,
-                            color = if (state.isRingerMuted) c.warning else c.inkPrimary
+                            color = if (isMutedState) c.warning else c.inkPrimary
                         )
                     }
                 }
+
+                Spacer(modifier = Modifier.height(44.dp))
 
                 // Centered 3-column Swipe-Up Action Deck (Decline | Answer | Message)
                 Row(

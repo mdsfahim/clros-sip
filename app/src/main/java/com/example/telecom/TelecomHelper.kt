@@ -214,7 +214,7 @@ object TelecomHelper {
         }.getOrDefault(false)
     }
 
-    fun readDeviceCallLogs(context: Context, limit: Int = 120): List<CallLogEntity> {
+    fun readDeviceCallLogs(context: Context, limit: Int = Int.MAX_VALUE): List<CallLogEntity> {
         if (!isSimCallingEnabled(context)) return emptyList()
         val hasPermission = ContextCompat.checkSelfPermission(
             context,

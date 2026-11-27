@@ -3,6 +3,15 @@
 All notable changes to **CLros Sip** are documented in this file.
 The GitHub Release workflow automatically pulls the matching version section below as Release Highlights and appends the git commit changelog.
 
+## [1.1.2.2-test]
+
+### Highlights
+- **ColorOS 15 & Android 10–17 Multi-ABI Release APKs (Snapdragon & MediaTek):** Replaced the combined APK with three verified Release APKs—16 KB page-aligned `arm64-v8a` (recommended primary APK for modern Snapdragon and MediaTek phones), 32-bit `armeabi-v7a`, and `universal`—protected by safe R8 resource shrinking keep rules to prevent Android 15 package-validity errors.
+- **Full-Clarity Incoming SIP Ringtone & Zero Double-Sound Glitch:** Switched incoming SIP ringing to Android's system `Ringtone` engine in normal audio mode so ringtones match system volume clearly without `MODE_RINGTONE` compression or overlapping playback glitches when the floating call popup opens.
+- **Floating Overlay ON/OFF Banner Fix & System-Matched Status Bar Icon:** Ensured incoming calls show the floating popup when Floating Call Overlay is ON and always slide down Android's high-priority heads-up banner when OFF, with crisp `24dp` monochrome status bar icons matching native system sizing.
+- **Incoming Call Mute/Muted Pill Refinement:** Repositioned the Mute toggle higher into the mid-lower gap away from the Receive button with distinct neutral **Mute** and amber **Muted** states.
+- **Full-History Default Dialer Call Logs:** Removed the 120-entry limit on system call log queries and added indexed contact lookup so months and years of older call history load fast alongside SIP logs.
+
 ## [1.1.2.1-test]
 
 ### Highlights

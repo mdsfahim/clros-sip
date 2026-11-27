@@ -160,20 +160,68 @@ jobs:
       - name: Build Release APK
         run: gradle :app:assembleRelease --no-daemon --no-configuration-cache --stacktrace
 
-      - name: Verify 16 KB APK Alignment & Signature
+      - name: Verify Multi-ABI APK Alignment, Signatures & 16 KB ELF Layout
         run: |
           SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
           ZIPALIGN="$(find "$SDK_ROOT/build-tools" -name zipalign -type f 2>/dev/null | sort -V | tail -n 1 || true)"
           APKSIGNER="$(find "$SDK_ROOT/build-tools" -name apksigner -type f 2>/dev/null | sort -V | tail -n 1 || true)"
-          APK_FILE="$(find app/build/outputs/apk/release -maxdepth 2 -type f -name '*.apk' ! -name '*-unsigned.apk' | head -n 1)"
-          if [ -n "$APK_FILE" ] && [ -x "$ZIPALIGN" ]; then
-            "$ZIPALIGN" -c -P 16 -v 4 "$APK_FILE" | tail -n 5
-          fi
-          if [ -n "$APK_FILE" ] && [ -x "$APKSIGNER" ]; then
-            "$APKSIGNER" verify --verbose "$APK_FILE"
+          AAPT2="$(find "$SDK_ROOT/build-tools" -name aapt2 -type f 2>/dev/null | sort -V | tail -n 1 || true)"
+
+          ARM64_APK="$(find app/build/outputs/apk/release -maxdepth 2 -type f -name '*arm64-v8a*release.apk' ! -name '*-unsigned.apk' | head -n 1 || true)"
+          ARM32_APK="$(find app/build/outputs/apk/release -maxdepth 2 -type f -name '*armeabi-v7a*release.apk' ! -name '*-unsigned.apk' | head -n 1 || true)"
+          UNIV_APK="$(find app/build/outputs/apk/release -maxdepth 2 -type f -name '*universal*release.apk' ! -name '*-unsigned.apk' | head -n 1 || true)"
+
+          if [ -z "$ARM64_APK" ] || [ -z "$ARM32_APK" ] || [ -z "$UNIV_APK" ]; then
+            echo "::error::Expected arm64-v8a, armeabi-v7a, and universal release APKs under app/build/outputs/apk/release/"
+            ls -la app/build/outputs/apk/release || true
+            exit 1
           fi
 
-      - name: Package versioned APK and SHA-256 checksum
+          for apk in "$ARM64_APK" "$ARM32_APK" "$UNIV_APK"; do
+            echo "=== Verifying $(basename "$apk") ==="
+            if [ -x "$ZIPALIGN" ]; then
+              "$ZIPALIGN" -c -P 16 -v 4 "$apk" | tail -n 5
+            fi
+            if [ -x "$APKSIGNER" ]; then
+              "$APKSIGNER" verify --verbose --min-sdk-version 29 "$apk"
+            fi
+            if [ -x "$AAPT2" ]; then
+              "$AAPT2" dump badging "$apk" | grep -E "^(package:|sdkVersion:|targetSdkVersion:|native-code:)" || true
+            fi
+          done
+
+          python3 - "$ARM64_APK" << 'EOF'
+          import struct, sys, zipfile
+
+          apk_path = sys.argv[1]
+          with zipfile.ZipFile(apk_path, 'r') as zf:
+              so_files = [n for n in zf.namelist() if n.endswith('.so')]
+              non_arm64 = [n for n in so_files if not n.startswith('lib/arm64-v8a/')]
+              if non_arm64:
+                  print(f"Unexpected non-arm64 libraries in primary APK: {non_arm64}", file=sys.stderr)
+                  sys.exit(1)
+              bad_align = []
+              for name in so_files:
+                  data = zf.read(name)
+                  if data[:4] != b'\x7fELF' or data[4] != 2:
+                      bad_align.append((name, 'not-elf64'))
+                      continue
+                  e_phoff = struct.unpack_from('<Q', data, 32)[0]
+                  e_phentsize, e_phnum = struct.unpack_from('<HH', data, 54)
+                  for i in range(e_phnum):
+                      off = e_phoff + i * e_phentsize
+                      p_type = struct.unpack_from('<I', data, off)[0]
+                      if p_type == 1:
+                          p_align = struct.unpack_from('<Q', data, off + 48)[0]
+                          if p_align < 0x4000:
+                              bad_align.append((name, hex(p_align)))
+              if bad_align:
+                  print(f"16KB ELF alignment check failed: {bad_align}", file=sys.stderr)
+                  sys.exit(1)
+              print(f"Verified {len(so_files)} arm64-v8a .so libraries with >=16KB PT_LOAD alignment.")
+          EOF
+
+      - name: Package versioned multi-ABI APKs and SHA-256 checksums
         id: package
         env:
           APP_VERSION: ${{ steps.version.outputs.app_version }}
@@ -182,40 +230,64 @@ jobs:
           echo "Listing app/build/outputs/apk/release:"
           ls -la app/build/outputs/apk/release || true
 
-          APK_SOURCE="$(find app/build/outputs/apk/release -maxdepth 2 -type f -name '*.apk' ! -name '*-unsigned.apk' | head -n 1)"
-          if [ -z "$APK_SOURCE" ]; then
-            APK_SOURCE="$(find app/build/outputs/apk/release -maxdepth 2 -type f -name '*.apk' | head -n 1)"
-          fi
-          if [ -z "$APK_SOURCE" ] || [ ! -f "$APK_SOURCE" ]; then
-            echo "::error::No release APK found under app/build/outputs/apk/release/"
-            exit 1
-          fi
+          ARM64_SOURCE="$(find app/build/outputs/apk/release -maxdepth 2 -type f -name '*arm64-v8a*release.apk' ! -name '*-unsigned.apk' | head -n 1)"
+          ARM32_SOURCE="$(find app/build/outputs/apk/release -maxdepth 2 -type f -name '*armeabi-v7a*release.apk' ! -name '*-unsigned.apk' | head -n 1)"
+          UNIV_SOURCE="$(find app/build/outputs/apk/release -maxdepth 2 -type f -name '*universal*release.apk' ! -name '*-unsigned.apk' | head -n 1)"
 
-          APK_NAME="CLros-Sip-v${APP_VERSION}-release.apk"
-          cp "$APK_SOURCE" "release-assets/${APK_NAME}"
+          ARM64_NAME="CLros-Sip-v${APP_VERSION}-arm64-v8a-release.apk"
+          ARM32_NAME="CLros-Sip-v${APP_VERSION}-armeabi-v7a-release.apk"
+          UNIV_NAME="CLros-Sip-v${APP_VERSION}-universal-release.apk"
+
+          cp "$ARM64_SOURCE" "release-assets/${ARM64_NAME}"
+          cp "$ARM32_SOURCE" "release-assets/${ARM32_NAME}"
+          cp "$UNIV_SOURCE" "release-assets/${UNIV_NAME}"
 
           (
             cd release-assets
-            sha256sum "${APK_NAME}" > "${APK_NAME}.sha256"
+            sha256sum "${ARM64_NAME}" > "${ARM64_NAME}.sha256"
+            sha256sum "${ARM32_NAME}" > "${ARM32_NAME}.sha256"
+            sha256sum "${UNIV_NAME}" > "${UNIV_NAME}.sha256"
           )
 
-          APK_SHA256="$(awk '{print $1}' "release-assets/${APK_NAME}.sha256")"
-          APK_SIZE_MB="$(awk -v bytes="$(stat -c%s "release-assets/${APK_NAME}")" 'BEGIN { printf "%.2f MB", bytes / 1048576 }')"
+          ARM64_SHA256="$(awk '{print $1}' "release-assets/${ARM64_NAME}.sha256")"
+          ARM32_SHA256="$(awk '{print $1}' "release-assets/${ARM32_NAME}.sha256")"
+          UNIV_SHA256="$(awk '{print $1}' "release-assets/${UNIV_NAME}.sha256")"
 
-          echo "Packaged ${APK_NAME} (${APK_SIZE_MB}) SHA-256: ${APK_SHA256}"
-          echo "apk_name=${APK_NAME}" >> "$GITHUB_OUTPUT"
-          echo "apk_path=release-assets/${APK_NAME}" >> "$GITHUB_OUTPUT"
-          echo "sha_path=release-assets/${APK_NAME}.sha256" >> "$GITHUB_OUTPUT"
-          echo "apk_sha256=${APK_SHA256}" >> "$GITHUB_OUTPUT"
-          echo "apk_size=${APK_SIZE_MB}" >> "$GITHUB_OUTPUT"
+          ARM64_SIZE="$(awk -v bytes="$(stat -c%s "release-assets/${ARM64_NAME}")" 'BEGIN { printf "%.2f MB", bytes / 1048576 }')"
+          ARM32_SIZE="$(awk -v bytes="$(stat -c%s "release-assets/${ARM32_NAME}")" 'BEGIN { printf "%.2f MB", bytes / 1048576 }')"
+          UNIV_SIZE="$(awk -v bytes="$(stat -c%s "release-assets/${UNIV_NAME}")" 'BEGIN { printf "%.2f MB", bytes / 1048576 }')"
+
+          echo "arm64_name=${ARM64_NAME}" >> "$GITHUB_OUTPUT"
+          echo "arm64_path=release-assets/${ARM64_NAME}" >> "$GITHUB_OUTPUT"
+          echo "arm64_sha_path=release-assets/${ARM64_NAME}.sha256" >> "$GITHUB_OUTPUT"
+          echo "arm64_sha256=${ARM64_SHA256}" >> "$GITHUB_OUTPUT"
+          echo "arm64_size=${ARM64_SIZE}" >> "$GITHUB_OUTPUT"
+
+          echo "arm32_name=${ARM32_NAME}" >> "$GITHUB_OUTPUT"
+          echo "arm32_path=release-assets/${ARM32_NAME}" >> "$GITHUB_OUTPUT"
+          echo "arm32_sha_path=release-assets/${ARM32_NAME}.sha256" >> "$GITHUB_OUTPUT"
+          echo "arm32_sha256=${ARM32_SHA256}" >> "$GITHUB_OUTPUT"
+          echo "arm32_size=${ARM32_SIZE}" >> "$GITHUB_OUTPUT"
+
+          echo "univ_name=${UNIV_NAME}" >> "$GITHUB_OUTPUT"
+          echo "univ_path=release-assets/${UNIV_NAME}" >> "$GITHUB_OUTPUT"
+          echo "univ_sha_path=release-assets/${UNIV_NAME}.sha256" >> "$GITHUB_OUTPUT"
+          echo "univ_sha256=${UNIV_SHA256}" >> "$GITHUB_OUTPUT"
+          echo "univ_size=${UNIV_SIZE}" >> "$GITHUB_OUTPUT"
 
       - name: Generate Release Notes (Highlights + Commit Changelog)
         env:
           RELEASE_TAG: ${{ steps.version.outputs.release_tag }}
           APP_VERSION: ${{ steps.version.outputs.app_version }}
-          APK_NAME: ${{ steps.package.outputs.apk_name }}
-          APK_SHA256: ${{ steps.package.outputs.apk_sha256 }}
-          APK_SIZE: ${{ steps.package.outputs.apk_size }}
+          ARM64_NAME: ${{ steps.package.outputs.arm64_name }}
+          ARM64_SHA256: ${{ steps.package.outputs.arm64_sha256 }}
+          ARM64_SIZE: ${{ steps.package.outputs.arm64_size }}
+          ARM32_NAME: ${{ steps.package.outputs.arm32_name }}
+          ARM32_SHA256: ${{ steps.package.outputs.arm32_sha256 }}
+          ARM32_SIZE: ${{ steps.package.outputs.arm32_size }}
+          UNIV_NAME: ${{ steps.package.outputs.univ_name }}
+          UNIV_SHA256: ${{ steps.package.outputs.univ_sha256 }}
+          UNIV_SIZE: ${{ steps.package.outputs.univ_size }}
           SIGNING_MODE: ${{ steps.signing.outputs.signing_mode }}
           CUSTOM_HIGHLIGHTS: ${{ inputs.release_highlights }}
           REPO_SLUG: ${{ github.repository }}
@@ -273,26 +345,34 @@ jobs:
             fi
 
             # Section 3: APK Metadata & Verification
-            echo "### APK Details & Verification"
+            echo "### APK Downloads & Verification"
             echo "- **Version:** \`${APP_VERSION}\`"
             echo "- **Package ID:** \`com.aistudio.msf.clrossip\`"
-            echo "- **Minimum Android:** Android 10 (API 29)"
-            echo "- **APK File:** \`${APK_NAME}\` (${APK_SIZE})"
-            echo "- **SHA-256:** \`${APK_SHA256}\`"
+            echo "- **Android Support:** Android 10–17 (API 29+) • Snapdragon & MediaTek"
+            echo ""
+            echo "| Variant | Recommended For | Size | SHA-256 |"
+            echo "| --- | --- | --- | --- |"
+            echo "| \`${ARM64_NAME}\` | **Primary** — Modern 64-bit Snapdragon & MediaTek (16 KB aligned) | ${ARM64_SIZE} | \`${ARM64_SHA256}\` |"
+            echo "| \`${ARM32_NAME}\` | Legacy 32-bit ARM devices | ${ARM32_SIZE} | \`${ARM32_SHA256}\` |"
+            echo "| \`${UNIV_NAME}\` | Combined fallback for any ARM device | ${UNIV_SIZE} | \`${UNIV_SHA256}\` |"
 
             if [ "$SIGNING_MODE" != "production" ]; then
               echo ""
-              echo "> **Note:** This APK was signed with an ephemeral CI key because repository signing secrets (\`RELEASE_KEYSTORE_BASE64\`, \`STORE_PASSWORD\`, \`KEY_PASSWORD\`) were not configured yet."
+              echo "> **Note:** These APKs were signed with an ephemeral CI key because repository signing secrets (\`RELEASE_KEYSTORE_BASE64\`, \`STORE_PASSWORD\`, \`KEY_PASSWORD\`) were not configured yet."
             fi
           } >> "$NOTES_FILE"
 
-      - name: Upload Release APK workflow artifact
+      - name: Upload Release APK workflow artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: CLros-Sip-v${{ steps.version.outputs.app_version }}-release
+          name: CLros-Sip-v${{ steps.version.outputs.app_version }}-release-apks
           path: |
-            ${{ steps.package.outputs.apk_path }}
-            ${{ steps.package.outputs.sha_path }}
+            ${{ steps.package.outputs.arm64_path }}
+            ${{ steps.package.outputs.arm64_sha_path }}
+            ${{ steps.package.outputs.arm32_path }}
+            ${{ steps.package.outputs.arm32_sha_path }}
+            ${{ steps.package.outputs.univ_path }}
+            ${{ steps.package.outputs.univ_sha_path }}
           retention-days: 30
           if-no-files-found: error
 
@@ -302,8 +382,12 @@ jobs:
           REPO_SLUG: ${{ github.repository }}
           RELEASE_TAG: ${{ steps.version.outputs.release_tag }}
           APP_VERSION: ${{ steps.version.outputs.app_version }}
-          APK_PATH: ${{ steps.package.outputs.apk_path }}
-          SHA_PATH: ${{ steps.package.outputs.sha_path }}
+          ARM64_PATH: ${{ steps.package.outputs.arm64_path }}
+          ARM64_SHA_PATH: ${{ steps.package.outputs.arm64_sha_path }}
+          ARM32_PATH: ${{ steps.package.outputs.arm32_path }}
+          ARM32_SHA_PATH: ${{ steps.package.outputs.arm32_sha_path }}
+          UNIV_PATH: ${{ steps.package.outputs.univ_path }}
+          UNIV_SHA_PATH: ${{ steps.package.outputs.univ_sha_path }}
           IS_PRERELEASE: ${{ inputs.prerelease }}
           TARGET_SHA: ${{ github.sha }}
         run: |
@@ -394,9 +478,13 @@ jobs:
             return 1
           }
 
-          upload_asset_with_retry "$APK_PATH"
-          upload_asset_with_retry "$SHA_PATH"
-          echo "Successfully published GitHub Release ${RELEASE_TAG} with APK and SHA-256 checksum."
+          upload_asset_with_retry "$ARM64_PATH"
+          upload_asset_with_retry "$ARM64_SHA_PATH"
+          upload_asset_with_retry "$ARM32_PATH"
+          upload_asset_with_retry "$ARM32_SHA_PATH"
+          upload_asset_with_retry "$UNIV_PATH"
+          upload_asset_with_retry "$UNIV_SHA_PATH"
+          echo "Successfully published GitHub Release ${RELEASE_TAG} with arm64-v8a, armeabi-v7a, and universal APKs + SHA-256 checksums."
 
       - name: Clean up temporary keystore
         if: always()

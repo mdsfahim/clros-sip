@@ -245,6 +245,7 @@ class SipManager private constructor(context: Context) {
                     val existing = _callState.value
                     val isSameIncoming = activeCall == call && existing.phase == CallPhase.INCOMING_RINGING
                     activeCall = call
+                    runCatching { call.speakerMuted = true }
                     callWasConnected = false
                     if (incomingRingStartMillis == 0L) {
                         incomingRingStartMillis = System.currentTimeMillis()
@@ -497,6 +498,8 @@ class SipManager private constructor(context: Context) {
             config.setInt("rtp", "audio_jitt_comp", 60)
             config.setInt("sip", "keep_alive_period", 60000)
             config.setBool("sip", "auto_net_state_mon", true)
+            config.setString("sound", "local_ring", "")
+            config.setString("sound", "remote_ring", "")
 
             val created = factory.createCoreWithConfig(config, appContext)
             created.setUserAgent(
@@ -520,6 +523,7 @@ class SipManager private constructor(context: Context) {
             created.isMicEnabled = true
             created.micGainDb = 0f
             created.playbackGainDb = 0f
+            created.ring = null
             created.isNativeRingingEnabled = false
             created.isKeepAliveEnabled = true
             created.isIpv6Enabled = false

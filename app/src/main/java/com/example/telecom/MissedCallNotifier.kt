@@ -132,7 +132,7 @@ object MissedCallNotifier {
         )
 
         val builder = NotificationCompat.Builder(appCtx, CallNotificationBuilder.CHANNEL_MISSED_CALL_ID)
-            .setSmallIcon(R.drawable.ic_launcher_foreground)
+            .setSmallIcon(R.drawable.ic_stat_clros_sip)
             .setContentTitle(title)
             .setContentText(contentText)
             .setCategory(NotificationCompat.CATEGORY_MISSED_CALL)
@@ -243,7 +243,7 @@ object MissedCallNotifier {
         )
 
         val builder = NotificationCompat.Builder(appCtx, CallNotificationBuilder.CHANNEL_MISSED_CALL_ID)
-            .setSmallIcon(R.drawable.ic_launcher_foreground)
+            .setSmallIcon(R.drawable.ic_stat_clros_sip)
             .setContentTitle(title)
             .setContentText(contentText)
             .setCategory(NotificationCompat.CATEGORY_MISSED_CALL)

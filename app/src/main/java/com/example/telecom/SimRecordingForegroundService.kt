@@ -115,7 +115,7 @@ class SimRecordingForegroundService : Service() {
         )
 
         return NotificationCompat.Builder(this, CHANNEL_ID)
-            .setSmallIcon(R.drawable.ic_launcher_foreground)
+            .setSmallIcon(R.drawable.ic_stat_clros_sip)
             .setContentTitle("Recording SIM call")
             .setContentText("Capturing call audio with $callerTitle")
             .setOngoing(true)

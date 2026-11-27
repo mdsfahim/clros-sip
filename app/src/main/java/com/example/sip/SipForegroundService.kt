@@ -65,8 +65,9 @@ class SipForegroundService : Service() {
     private var callWakeLock: PowerManager.WakeLock? = null
 
     private var isIncomingRingingActive: Boolean = false
-    private var ringMediaPlayer: MediaPlayer? = null
-    private var fallbackRingtone: Ringtone? = null
+    private var activeRingSessionToken: Long = 0L
+    private var activeRingtone: Ringtone? = null
+    private var fallbackMediaPlayer: MediaPlayer? = null
     private var ringAudioFocusRequest: AudioFocusRequest? = null
     private var hardwareSilenceReceiverRegistered: Boolean = false
     private var lastObservedRingVolume: Int = -1
@@ -340,6 +341,10 @@ class SipForegroundService : Service() {
     private fun startIncomingRinging() {
         if (isIncomingRingingActive) return
         isIncomingRingingActive = true
+        val sessionToken = ++activeRingSessionToken
+        lastObservedRingVolume = runCatching {
+            audioManager.getStreamVolume(AudioManager.STREAM_RING)
+        }.getOrDefault(-1)
         registerHardwareSilenceReceiver()
 
         // Acquire exclusive transient ringtone focus so incoming app notifications cannot duck ringtone volume
@@ -347,12 +352,9 @@ class SipForegroundService : Service() {
 
         val ringerMode = runCatching { audioManager.ringerMode }.getOrDefault(AudioManager.RINGER_MODE_NORMAL)
         if (ringerMode == AudioManager.RINGER_MODE_NORMAL) {
-            runCatching {
-                if (audioManager.mode == AudioManager.MODE_NORMAL) {
-                    audioManager.mode = AudioManager.MODE_RINGTONE
-                }
-            }
-            startRingtonePlayback()
+            // Keep AudioManager in MODE_NORMAL so Android's system Ringtone player renders at full
+            // clarity & exact STREAM_RING volume without OEM voice-ring HAL compression or UI-thread glitches.
+            startRingtonePlayback(sessionToken)
         }
 
         if (shouldVibrateOnIncoming(ringerMode)) {
@@ -361,39 +363,37 @@ class SipForegroundService : Service() {
     }
 
     private fun stopIncomingRinging() {
-        if (!isIncomingRingingActive &&
-            ringMediaPlayer == null &&
-            fallbackRingtone == null &&
-            ringAudioFocusRequest == null
-        ) {
-            return
-        }
+        val hasPlayers = isIncomingRingingActive ||
+            activeRingtone != null ||
+            fallbackMediaPlayer != null ||
+            ringAudioFocusRequest != null
+        if (!hasPlayers) return
+
         isIncomingRingingActive = false
+        activeRingSessionToken++
         unregisterHardwareSilenceReceiver()
 
-        runCatching {
-            ringMediaPlayer?.apply {
-                if (isPlaying) stop()
-                release()
-            }
-        }
-        ringMediaPlayer = null
-
-        runCatching { fallbackRingtone?.stop() }
-        fallbackRingtone = null
-
+        stopAllRingtonePlayers()
         stopIncomingVibration()
-
-        runCatching {
-            if (audioManager.mode == AudioManager.MODE_RINGTONE) {
-                audioManager.mode = AudioManager.MODE_NORMAL
-            }
-        }
 
         ringAudioFocusRequest?.let { req ->
             runCatching { audioManager.abandonAudioFocusRequest(req) }
         }
         ringAudioFocusRequest = null
+        lastObservedRingVolume = -1
+    }
+
+    private fun stopAllRingtonePlayers() {
+        runCatching { activeRingtone?.stop() }
+        activeRingtone = null
+
+        runCatching {
+            fallbackMediaPlayer?.apply {
+                if (isPlaying) stop()
+                release()
+            }
+        }
+        fallbackMediaPlayer = null
     }
 
     private fun requestExclusiveRingAudioFocus() {
@@ -419,7 +419,10 @@ class SipForegroundService : Service() {
         }
     }
 
-    private fun startRingtonePlayback() {
+    private fun startRingtonePlayback(sessionToken: Long) {
+        stopAllRingtonePlayers()
+        if (!isIncomingRingingActive || activeRingSessionToken != sessionToken) return
+
         val ringUri = RingtoneManager.getActualDefaultRingtoneUri(applicationContext, RingtoneManager.TYPE_RINGTONE)
             ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE)
             ?: return
@@ -429,28 +432,46 @@ class SipForegroundService : Service() {
             .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
             .build()
 
-        val playerStarted = runCatching {
-            val player = MediaPlayer().apply {
-                setAudioAttributes(attrs)
-                setDataSource(applicationContext, ringUri)
-                isLooping = true
-                prepare()
-                start()
+        // Primary: System IRingtonePlayer handles decoding & looping off the app UI thread, matching
+        // native SIM ringtone volume and clarity even while the floating overlay window attaches.
+        val systemRingtoneStarted = runCatching {
+            val ringtone = RingtoneManager.getRingtone(applicationContext, ringUri) ?: return@runCatching false
+            ringtone.audioAttributes = attrs
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                ringtone.isLooping = true
             }
-            ringMediaPlayer = player
+            ringtone.play()
+            activeRingtone = ringtone
             true
         }.getOrDefault(false)
 
-        if (!playerStarted) {
-            runCatching {
-                val ringtone = RingtoneManager.getRingtone(applicationContext, ringUri) ?: return
-                ringtone.audioAttributes = attrs
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-                    ringtone.isLooping = true
+        if (systemRingtoneStarted) return
+
+        // Secondary fallback only if OEM RingtoneManager returned null/failed
+        runCatching {
+            val player = MediaPlayer()
+            player.setAudioAttributes(attrs)
+            player.setDataSource(applicationContext, ringUri)
+            player.isLooping = true
+            player.setVolume(1.0f, 1.0f)
+            player.setOnPreparedListener { prepared ->
+                if (isIncomingRingingActive && activeRingSessionToken == sessionToken && fallbackMediaPlayer === prepared) {
+                    runCatching { prepared.start() }
+                } else {
+                    runCatching { prepared.release() }
                 }
-                ringtone.play()
-                fallbackRingtone = ringtone
             }
+            player.setOnErrorListener { errored, _, _ ->
+                if (fallbackMediaPlayer === errored) {
+                    fallbackMediaPlayer = null
+                }
+                runCatching { errored.release() }
+                true
+            }
+            fallbackMediaPlayer = player
+            player.prepareAsync()
+        }.onFailure {
+            Log.w(TAG, "Unable to start fallback ringtone playback", it)
         }
     }
 
@@ -730,7 +751,7 @@ class SipForegroundService : Service() {
         }
 
         return NotificationCompat.Builder(this, CallNotificationBuilder.CHANNEL_SERVICE_ID)
-            .setSmallIcon(R.drawable.ic_launcher_foreground)
+            .setSmallIcon(R.drawable.ic_stat_clros_sip)
             .setContentTitle(fallbackTitle)
             .setContentText(fallbackBody)
             .setStyle(NotificationCompat.DecoratedCustomViewStyle())

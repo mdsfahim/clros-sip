@@ -186,7 +186,7 @@ object CallNotificationBuilder {
         }
 
         val builder = NotificationCompat.Builder(context, channelId)
-            .setSmallIcon(R.drawable.ic_launcher_foreground)
+            .setSmallIcon(R.drawable.ic_stat_clros_sip)
             .setContentTitle(call.title)
             .setContentText(subtitle)
             .setOngoing(true)
@@ -196,8 +196,7 @@ object CallNotificationBuilder {
                 if (useBannerChannel) NotificationCompat.PRIORITY_MAX
                 else NotificationCompat.PRIORITY_DEFAULT
             )
-            .setSilent(true)
-            .setOnlyAlertOnce(true)
+            .setOnlyAlertOnce(!useBannerChannel)
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
             .setContentIntent(openCallIntent)
             .setStyle(
@@ -207,6 +206,10 @@ object CallNotificationBuilder {
                     answerIntent
                 )
             )
+
+        if (!useBannerChannel) {
+            builder.setSilent(true)
+        }
 
         if (useFullScreenIntent) {
             builder.setFullScreenIntent(openCallIntent, true)
@@ -248,7 +251,7 @@ object CallNotificationBuilder {
         }
 
         val builder = NotificationCompat.Builder(context, CHANNEL_ONGOING_CALL_ID)
-            .setSmallIcon(R.drawable.ic_launcher_foreground)
+            .setSmallIcon(R.drawable.ic_stat_clros_sip)
             .setContentTitle(call.title)
             .setContentText(subtitle)
             .setOngoing(true)

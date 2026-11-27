@@ -97,14 +97,33 @@ class DialerRepository(context: Context) {
         deviceCallLogsFlow,
         contacts
     ) { sipLogs, simLogs, allContacts ->
+        val exactKeyToName = HashMap<String, String>(allContacts.size * 2)
+        val last10ToName = HashMap<String, String>(allContacts.size * 2)
+        for (item in allContacts) {
+            val contactName = item.name
+            if (contactName.isBlank()) continue
+            for (entry in item.phoneNumbers) {
+                val key = canonicalNumberKey(entry.number)
+                if (key.isEmpty()) continue
+                exactKeyToName.putIfAbsent(key, contactName)
+                if (key.length >= 10) {
+                    last10ToName.putIfAbsent(key.takeLast(10), contactName)
+                }
+            }
+        }
+
         (sipLogs + simLogs)
             .sortedByDescending { it.timestampMillis }
             .map { log ->
-                val matchedContact = allContacts.firstOrNull { item ->
-                    item.phoneNumbers.any { entry -> numbersMatch(entry.number, log.number) }
+                val logKey = canonicalNumberKey(log.number)
+                val resolvedName = if (logKey.isNotEmpty()) {
+                    exactKeyToName[logKey]
+                        ?: if (logKey.length >= 10) last10ToName[logKey.takeLast(10)] else null
+                } else {
+                    null
                 }
-                if (matchedContact != null && matchedContact.name.isNotBlank()) {
-                    log.copy(displayName = matchedContact.name)
+                if (!resolvedName.isNullOrBlank()) {
+                    log.copy(displayName = resolvedName)
                 } else {
                     log
                 }
