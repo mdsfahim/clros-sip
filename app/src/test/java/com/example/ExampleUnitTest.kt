@@ -1,5 +1,6 @@
 package com.example
 
+import android.app.AppOpsManager
 import android.media.AudioManager
 import android.media.MediaRecorder
 import androidx.compose.material3.darkColorScheme
@@ -10,8 +11,13 @@ import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import com.example.data.BangladeshNumberUtils
+import com.example.data.ContactItem
 import com.example.sip.CallAudioRouter
 import com.example.sip.MAX_SIP_ACCOUNTS
+import com.example.sip.OverlayAppOpsStatus
+import com.example.sip.OverlayPermissionChecker
+import com.example.sip.OverlayPermissionSignals
+import com.example.sip.OverlayProbeResult
 import com.example.sip.SipAccountConfig
 import com.example.sip.SipServerSuggestion
 import com.example.sip.SipTransportProtocol
@@ -19,19 +25,29 @@ import com.example.sip.buildDisplayNameSuggestions
 import com.example.sip.buildServerSuggestions
 import com.example.sip.isValidOutboundProxy
 import com.example.sip.parseSipPort
+import com.example.telecom.AmrWbAudioEncoder
 import com.example.telecom.LauncherBadgeHelper
 import com.example.telecom.OemRecordingHelper
 import com.example.telecom.OemRomFamily
+import com.example.telecom.RecordingStorageHelper
 import com.example.telecom.SimCallRecorder
 import com.example.telecom.SimRecordAudioSource
 import com.example.telecom.TelecomHelper
 import com.example.telecom.TelecomSimInfo
+import com.example.ui.FeatureSuggestion
+import com.example.ui.FeatureSuggestionEngine
+import com.example.ui.FeatureSuggestionSnapshot
 import com.example.ui.components.BottomMessageBannerDefaults
 import com.example.ui.components.BottomMessageDeduplicator
+import com.example.ui.components.DialerHeightConfig
 import com.example.ui.screens.AddSipAccountDraft
+import com.example.ui.screens.CONTACTS_HASH_SECTION
+import com.example.ui.screens.CONTACTS_STAR_SECTION
 import com.example.ui.screens.LaunchLogoTimeline
 import com.example.ui.screens.OverlayPreviewPhase
 import com.example.ui.screens.OverlayPreviewState
+import com.example.ui.screens.buildContactSections
+import com.example.ui.screens.buildContactsJumpRailEntries
 import com.example.ui.screens.computeTouchMenuOffset
 import com.example.ui.theme.AppColorSource
 import com.example.ui.theme.AppCustomColorShade
@@ -521,5 +537,247 @@ class ExampleUnitTest {
         assertTrue(loudPos in 25001..32767)
         assertTrue(loudNeg in -32767..-25001)
         assertEquals(loudPos, -loudNeg)
+    }
+
+    @Test
+    fun dialerHeightConfig_clampsScaleSafelyAndPreservesUsableKeyBounds() {
+        assertEquals(DialerHeightConfig.MIN_SCALE, DialerHeightConfig.clamp(0.10f), 0.0001f)
+        assertEquals(DialerHeightConfig.MAX_SCALE, DialerHeightConfig.clamp(3.00f), 0.0001f)
+        assertEquals(DialerHeightConfig.DEFAULT_SCALE, DialerHeightConfig.clamp(Float.NaN), 0.0001f)
+        assertEquals(DialerHeightConfig.DEFAULT_SCALE, DialerHeightConfig.clamp(Float.POSITIVE_INFINITY), 0.0001f)
+
+        val minKeyHeight = DialerHeightConfig.resolveKeyHeightDp(60f, DialerHeightConfig.MIN_SCALE)
+        val defaultKeyHeight = DialerHeightConfig.resolveKeyHeightDp(60f, DialerHeightConfig.DEFAULT_SCALE)
+        val maxKeyHeight = DialerHeightConfig.resolveKeyHeightDp(60f, DialerHeightConfig.MAX_SCALE)
+        assertTrue("Min key height must remain >= 48dp touch target", minKeyHeight >= 48f)
+        assertTrue(defaultKeyHeight > minKeyHeight)
+        assertTrue(maxKeyHeight > defaultKeyHeight && maxKeyHeight <= 84f)
+
+        assertEquals("Compact (82%)", DialerHeightConfig.labelForScale(0.82f))
+        assertEquals("Standard (100%)", DialerHeightConfig.labelForScale(1.00f))
+        assertEquals("Tall (122%)", DialerHeightConfig.labelForScale(1.22f))
+    }
+
+    @Test
+    fun contactsJumpRail_ordersStarEnglishBanglaHashAndAppliesThreeContactThreshold() {
+        val sampleContacts = listOf(
+            ContactItem(id = "1", name = "Alice", phoneNumber = "01700000001", isFavorite = true),
+            ContactItem(id = "2", name = "Arif", phoneNumber = "01700000002"),
+            ContactItem(id = "3", name = "Amin", phoneNumber = "01700000003"),
+            ContactItem(id = "4", name = "Babu", phoneNumber = "01700000004"),
+            ContactItem(id = "5", name = "Bilal", phoneNumber = "01700000005"), // Only 2 under B -> hidden on rail
+            ContactItem(id = "6", name = "করিম", phoneNumber = "01700000006"),
+            ContactItem(id = "7", name = "কামাল", phoneNumber = "01700000007"),
+            ContactItem(id = "8", name = "কবির", phoneNumber = "01700000008"), // 3 under ক -> shown on rail
+            ContactItem(id = "9", name = "খালিদ", phoneNumber = "01700000009"), // Only 1 under খ -> hidden on rail
+            ContactItem(id = "10", name = "+8801712345678", phoneNumber = "+8801712345678") // Unnamed -> #
+        )
+
+        val sections = buildContactSections(sampleContacts)
+        // Strict list order: ★ -> A -> B -> ক -> খ -> #
+        assertEquals(
+            listOf(CONTACTS_STAR_SECTION, "A", "B", "ক", "খ", CONTACTS_HASH_SECTION),
+            sections.keys.toList()
+        )
+        assertEquals(1, sections[CONTACTS_STAR_SECTION]?.size)
+
+        // Rail shows ★ (always if present), A (>=3), ক (>=3), # (always at end if present); hides B (2) and খ (1)
+        val rail = buildContactsJumpRailEntries(sections)
+        assertEquals(
+            listOf(CONTACTS_STAR_SECTION, "A", "ক", CONTACTS_HASH_SECTION),
+            rail
+        )
+    }
+
+    @Test
+    fun amrWbAndRecordingStorage_validateHeaderResamplingAndPublicFolderNaming() {
+        assertTrue(AmrWbAudioEncoder.hasValidAwbHeader("#!AMR-WB\n\u003C\u0001\u0002".toByteArray(Charsets.US_ASCII)))
+        assertFalse(AmrWbAudioEncoder.hasValidAwbHeader("RIFF1234WAVE".toByteArray(Charsets.US_ASCII)))
+        assertEquals(16_000, AmrWbAudioEncoder.AMR_WB_SAMPLE_RATE_HZ)
+        assertEquals(23_850, AmrWbAudioEncoder.AMR_WB_BITRATE_BPS)
+
+        // Linear resampler doubles 8 kHz samples cleanly to 16 kHz
+        val pcm8k = shortArrayOf(0, 1000, 2000, 3000)
+        val pcm16k = AmrWbAudioEncoder.resamplePcm16Mono(pcm8k, 8_000, 16_000)
+        assertEquals(8, pcm16k.size)
+        assertEquals(0, pcm16k[0].toInt())
+        assertEquals(500, pcm16k[1].toInt())
+        assertEquals(1000, pcm16k[2].toInt())
+
+        // Public storage metadata checks
+        assertEquals("Music/Call Records", RecordingStorageHelper.PUBLIC_DISPLAY_FOLDER)
+        assertEquals("audio/amr-wb", RecordingStorageHelper.mimeTypeForExtension("awb"))
+        assertTrue(RecordingStorageHelper.isContentUri("content://media/external/audio/media/42"))
+        assertFalse(RecordingStorageHelper.isContentUri("/data/user/0/com.example/files/rec.awb"))
+
+        val fileName = RecordingStorageHelper.buildPublicFileName(
+            callerName = "Rahim / Office",
+            callerNumber = "+8801712345678",
+            isSim = true,
+            extension = "awb",
+            timestampMillis = 1_700_000_000_000L
+        )
+        assertTrue(fileName.endsWith(".awb"))
+        assertFalse(fileName.contains("/"))
+    }
+
+    @Test
+    fun featureSuggestionEngine_enforcesRestrictionSetupMilestonesPriorityAndOneTimeOnly() {
+        val fresh = FeatureSuggestionSnapshot(
+            pendingRecordingSetupOnRestriction = false,
+            isSimRecordingSetupReady = false,
+            hasShownRecordingSetupSuggestion = false,
+            successfulRecordingCount = 1,
+            autoRecordEnabled = false,
+            hasShownAutoRecordSuggestion = false,
+            completedCallCount = 2,
+            floatingOverlayEnabled = false,
+            hasShownFloatingOverlaySuggestion = false
+        )
+        // First recording worked without restriction & below 3-call/3-recording threshold -> no banner
+        assertNull(FeatureSuggestionEngine.nextSuggestion(fresh))
+
+        // OS restriction occurred -> suggests setup once
+        val restricted = fresh.copy(pendingRecordingSetupOnRestriction = true)
+        assertEquals(FeatureSuggestion.CALL_RECORDING_SETUP, FeatureSuggestionEngine.nextSuggestion(restricted))
+
+        // Once shown (or once SIM setup is ready), setup suggestion never returns
+        assertNull(FeatureSuggestionEngine.nextSuggestion(restricted.copy(hasShownRecordingSetupSuggestion = true)))
+        assertNull(FeatureSuggestionEngine.nextSuggestion(restricted.copy(isSimRecordingSetupReady = true)))
+
+        // 3rd successful recording -> suggests Auto Call Recording (if still off and not shown before)
+        val threeRecordings = fresh.copy(successfulRecordingCount = 3)
+        assertEquals(FeatureSuggestion.AUTO_CALL_RECORDING, FeatureSuggestionEngine.nextSuggestion(threeRecordings))
+        assertNull(FeatureSuggestionEngine.nextSuggestion(threeRecordings.copy(autoRecordEnabled = true)))
+        assertNull(FeatureSuggestionEngine.nextSuggestion(threeRecordings.copy(hasShownAutoRecordSuggestion = true)))
+
+        // 3rd completed call -> suggests Floating Call Overlay (if still off and not shown before)
+        val threeCalls = fresh.copy(completedCallCount = 3)
+        assertEquals(FeatureSuggestion.FLOATING_CALL_OVERLAY, FeatureSuggestionEngine.nextSuggestion(threeCalls))
+        assertNull(FeatureSuggestionEngine.nextSuggestion(threeCalls.copy(floatingOverlayEnabled = true)))
+        assertNull(FeatureSuggestionEngine.nextSuggestion(threeCalls.copy(hasShownFloatingOverlaySuggestion = true)))
+
+        // Priority order when multiple are eligible at once: Setup -> Auto-Record -> Floating Overlay
+        val allEligible = fresh.copy(
+            pendingRecordingSetupOnRestriction = true,
+            successfulRecordingCount = 3,
+            completedCallCount = 3
+        )
+        assertEquals(FeatureSuggestion.CALL_RECORDING_SETUP, FeatureSuggestionEngine.nextSuggestion(allEligible))
+        assertEquals(
+            FeatureSuggestion.AUTO_CALL_RECORDING,
+            FeatureSuggestionEngine.nextSuggestion(allEligible.copy(hasShownRecordingSetupSuggestion = true))
+        )
+        assertEquals(
+            FeatureSuggestion.FLOATING_CALL_OVERLAY,
+            FeatureSuggestionEngine.nextSuggestion(
+                allEligible.copy(
+                    hasShownRecordingSetupSuggestion = true,
+                    hasShownAutoRecordSuggestion = true
+                )
+            )
+        )
+        assertNull(
+            FeatureSuggestionEngine.nextSuggestion(
+                allEligible.copy(
+                    hasShownRecordingSetupSuggestion = true,
+                    hasShownAutoRecordSuggestion = true,
+                    hasShownFloatingOverlaySuggestion = true
+                )
+            )
+        )
+    }
+
+    @Test
+    fun overlayPermissionChecker_rejectsReinstallFalsePositivesAndProbeFailures() {
+        // Genuine grant: Settings true + AppOps MODE_ALLOWED + WindowManager probe passed
+        assertTrue(
+            OverlayPermissionChecker.evaluateVerdict(
+                OverlayPermissionSignals(
+                    settingsCanDrawOverlays = true,
+                    appOpsStatus = OverlayAppOpsStatus.ALLOWED,
+                    probeResult = OverlayProbeResult.PASSED
+                )
+            )
+        )
+
+        // Worker-thread check before probe cache exists is allowed only if Settings & AppOps agree
+        assertTrue(
+            OverlayPermissionChecker.evaluateVerdict(
+                OverlayPermissionSignals(
+                    settingsCanDrawOverlays = true,
+                    appOpsStatus = OverlayAppOpsStatus.ALLOWED,
+                    probeResult = OverlayProbeResult.NOT_RUN
+                )
+            )
+        )
+
+        // Reinstall false positive: Settings returns true, but AppOps is MODE_DEFAULT or DENIED
+        assertFalse(
+            OverlayPermissionChecker.evaluateVerdict(
+                OverlayPermissionSignals(
+                    settingsCanDrawOverlays = true,
+                    appOpsStatus = OverlayAppOpsStatus.DEFAULT,
+                    probeResult = OverlayProbeResult.PASSED
+                )
+            )
+        )
+        assertFalse(
+            OverlayPermissionChecker.evaluateVerdict(
+                OverlayPermissionSignals(
+                    settingsCanDrawOverlays = true,
+                    appOpsStatus = OverlayAppOpsStatus.DENIED,
+                    probeResult = OverlayProbeResult.NOT_RUN
+                )
+            )
+        )
+
+        // OEM block: Settings + AppOps report allowed, yet WindowManager rejects TYPE_APPLICATION_OVERLAY
+        assertFalse(
+            OverlayPermissionChecker.evaluateVerdict(
+                OverlayPermissionSignals(
+                    settingsCanDrawOverlays = true,
+                    appOpsStatus = OverlayAppOpsStatus.ALLOWED,
+                    probeResult = OverlayProbeResult.FAILED
+                )
+            )
+        )
+
+        // Settings false always denies regardless of other signals
+        assertFalse(
+            OverlayPermissionChecker.evaluateVerdict(
+                OverlayPermissionSignals(
+                    settingsCanDrawOverlays = false,
+                    appOpsStatus = OverlayAppOpsStatus.ALLOWED,
+                    probeResult = OverlayProbeResult.PASSED
+                )
+            )
+        )
+
+        // If AppOps is unavailable on a device, only a live passed WindowManager probe can grant
+        assertFalse(
+            OverlayPermissionChecker.evaluateVerdict(
+                OverlayPermissionSignals(
+                    settingsCanDrawOverlays = true,
+                    appOpsStatus = OverlayAppOpsStatus.UNAVAILABLE,
+                    probeResult = OverlayProbeResult.NOT_RUN
+                )
+            )
+        )
+        assertTrue(
+            OverlayPermissionChecker.evaluateVerdict(
+                OverlayPermissionSignals(
+                    settingsCanDrawOverlays = true,
+                    appOpsStatus = OverlayAppOpsStatus.UNAVAILABLE,
+                    probeResult = OverlayProbeResult.PASSED
+                )
+            )
+        )
+
+        // AppOps integer mode mapping
+        assertEquals(OverlayAppOpsStatus.ALLOWED, OverlayPermissionChecker.mapAppOpsMode(AppOpsManager.MODE_ALLOWED))
+        assertEquals(OverlayAppOpsStatus.DEFAULT, OverlayPermissionChecker.mapAppOpsMode(AppOpsManager.MODE_DEFAULT))
+        assertEquals(OverlayAppOpsStatus.DENIED, OverlayPermissionChecker.mapAppOpsMode(AppOpsManager.MODE_IGNORED))
+        assertEquals(OverlayAppOpsStatus.DENIED, OverlayPermissionChecker.mapAppOpsMode(AppOpsManager.MODE_ERRORED))
     }
 }

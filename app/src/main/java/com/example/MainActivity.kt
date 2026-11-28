@@ -13,6 +13,7 @@ import android.os.Handler
 import android.os.Looper
 import android.provider.ContactsContract
 import android.provider.Settings
+import com.example.sip.OverlayPermissionChecker
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.BackHandler
@@ -74,6 +75,7 @@ import com.example.telecom.TelecomSimInfo
 import com.example.ui.DialerTab
 import com.example.ui.DialerViewModel
 import com.example.ui.components.AppBottomSnackbarHost
+import com.example.ui.components.FloatingFeatureSuggestionBanner
 import com.example.ui.components.TranslucentBottomBannerSurface
 import com.example.ui.components.collectDeduplicatedBottomMessages
 import com.example.ui.screens.AccountPickerBottomSheet
@@ -334,6 +336,7 @@ private fun CLrosSipApp(
     val contacts by viewModel.contacts.collectAsStateWithLifecycle()
     val recordings by viewModel.recordings.collectAsStateWithLifecycle()
     val playbackState by viewModel.playbackState.collectAsStateWithLifecycle()
+    val callState by viewModel.callState.collectAsStateWithLifecycle()
 
     val snackbarHostState = remember { SnackbarHostState() }
     var pendingCallAction by remember { mutableStateOf<PendingCallAction?>(null) }
@@ -346,19 +349,23 @@ private fun CLrosSipApp(
     fun scheduleOverlayPermissionSync(finalizePendingAfterWindow: Boolean) {
         overlayPollJob?.cancel()
         overlayPollJob = coroutineScope.launch {
-            viewModel.syncOverlayPermission(clearPendingIfDenied = false)
-            if (Settings.canDrawOverlays(context)) return@launch
+            OverlayPermissionChecker.invalidateCache()
+            viewModel.syncOverlayPermission(clearPendingIfDenied = false, forceLiveProbe = true)
+            if (OverlayPermissionChecker.hasVerifiedOverlayPermission(context)) return@launch
 
             delay(250L)
-            viewModel.syncOverlayPermission(clearPendingIfDenied = false)
-            if (Settings.canDrawOverlays(context)) return@launch
+            viewModel.syncOverlayPermission(clearPendingIfDenied = false, forceLiveProbe = true)
+            if (OverlayPermissionChecker.hasVerifiedOverlayPermission(context)) return@launch
 
             delay(400L)
-            viewModel.syncOverlayPermission(clearPendingIfDenied = false)
-            if (Settings.canDrawOverlays(context)) return@launch
+            viewModel.syncOverlayPermission(clearPendingIfDenied = false, forceLiveProbe = true)
+            if (OverlayPermissionChecker.hasVerifiedOverlayPermission(context)) return@launch
 
             delay(700L)
-            viewModel.syncOverlayPermission(clearPendingIfDenied = finalizePendingAfterWindow)
+            viewModel.syncOverlayPermission(
+                clearPendingIfDenied = finalizePendingAfterWindow,
+                forceLiveProbe = true
+            )
         }
     }
 
@@ -624,7 +631,11 @@ private fun CLrosSipApp(
                 (packageName == null || packageName == context.packageName)
             ) {
                 mainHandler.post {
-                    viewModel.syncOverlayPermission(clearPendingIfDenied = false)
+                    OverlayPermissionChecker.invalidateCache()
+                    viewModel.syncOverlayPermission(
+                        clearPendingIfDenied = false,
+                        forceLiveProbe = true
+                    )
                 }
             }
         }
@@ -1184,8 +1195,11 @@ private fun CLrosSipApp(
                         recordingsCount = recordings.size,
                         hasOverlayPermission = uiState.hasOverlayPermission,
                         isFloatingOverlayEnabled = uiState.isFloatingOverlayEnabled,
+                        dialpadHeightScale = uiState.dialpadHeightScale,
                         onBack = viewModel::closeSettingsScreen,
                         onOpenThemeSettings = viewModel::openThemeSettingsScreen,
+                        onDialpadHeightScaleChange = viewModel::setDialpadHeightScale,
+                        onResetDialpadHeightScale = viewModel::resetDialpadHeightScale,
                         onSelectCallingMode = { newMode ->
                             when (newMode) {
                                 AppCallingMode.DEFAULT_DIALER_PLUS_SIP -> {
@@ -1316,7 +1330,8 @@ private fun CLrosSipApp(
                         onTogglePlay = viewModel::togglePlayRecording,
                         onSeek = viewModel::seekRecording,
                         onDismissReceiverTip = viewModel::dismissReceiverModeTip,
-                        onDeleteRecording = viewModel::deleteRecording
+                        onDeleteRecording = viewModel::deleteRecording,
+                        initialExpandAdvanced = uiState.expandCallRecordingAdvancedOnOpen
                     )
                 }
             }
@@ -1461,6 +1476,39 @@ private fun CLrosSipApp(
                         }
                     }
                 }
+            }
+        }
+
+        // One-time Floating Feature Suggestion Banner (Setup on restriction / Auto-Record / Floating Overlay)
+        val canShowSuggestionBanner = uiState.activeFeatureSuggestion != null &&
+            uiState.callingMode != AppCallingMode.UNSET &&
+            (uiState.callingMode != AppCallingMode.ONLY_SIP || uiState.isLoggedIn) &&
+            !uiState.showSettingsScreen &&
+            !uiState.showThemeSettingsScreen &&
+            !uiState.showFloatingOverlayScreen &&
+            !uiState.showCallingAccountsScreen &&
+            !uiState.showCallRecordingScreen &&
+            uiState.callDetailNumber == null &&
+            uiState.contactDetailId == null &&
+            !uiState.isDialpadOpen &&
+            !uiState.isEditMode &&
+            uiState.undoDeleteContact == null &&
+            !callState.isActive
+        AnimatedVisibility(
+            visible = canShowSuggestionBanner,
+            enter = AppMotion.bannerEnter(reducedMotion),
+            exit = AppMotion.bannerExit(reducedMotion),
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .navigationBarsPadding()
+                .padding(start = AppSpacing.s200, end = AppSpacing.s200, bottom = 92.dp)
+        ) {
+            uiState.activeFeatureSuggestion?.let { suggestion ->
+                FloatingFeatureSuggestionBanner(
+                    suggestion = suggestion,
+                    onAction = viewModel::onAcceptFeatureSuggestion,
+                    onDismiss = viewModel::onDismissFeatureSuggestion
+                )
             }
         }
 

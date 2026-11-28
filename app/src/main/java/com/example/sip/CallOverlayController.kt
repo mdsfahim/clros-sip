@@ -10,7 +10,6 @@ import android.graphics.Color
 import android.graphics.PixelFormat
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
-import android.provider.Settings
 import android.text.TextUtils
 import android.util.Log
 import android.util.TypedValue
@@ -24,6 +23,7 @@ import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
 import com.example.R
+import com.example.data.SecureSessionStore
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -65,7 +65,7 @@ class CallOverlayController(
     val isShowing: Boolean
         get() = rootView != null
 
-    fun canDrawOverlays(): Boolean = Settings.canDrawOverlays(context)
+    fun canDrawOverlays(): Boolean = OverlayPermissionChecker.hasVerifiedOverlayPermission(context)
 
     fun showOrUpdate(call: CallUiState, userOptedIn: Boolean = runtimeOptIn.value): Boolean {
         if (!userOptedIn || !call.isActive || !call.isMinimized || !canDrawOverlays() || popupDismissed.value) {
@@ -373,6 +373,13 @@ class CallOverlayController(
             Log.e(TAG, "Unable to attach floating call overlay window", err)
             rootView = null
             pillContainer = null
+            if (err is WindowManager.BadTokenException || err is SecurityException) {
+                OverlayPermissionChecker.recordRuntimeAttachmentDenied()
+                runCatching {
+                    SecureSessionStore(context.applicationContext).setFloatingOverlayEnabled(false)
+                }
+                setRuntimeOptIn(false)
+            }
         }
     }
 

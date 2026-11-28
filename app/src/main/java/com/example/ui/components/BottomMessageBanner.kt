@@ -2,13 +2,22 @@ package com.example.ui.components
 
 import android.os.SystemClock
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -18,13 +27,19 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.R
+import com.example.ui.FeatureSuggestion
 import com.example.ui.theme.AppRadius
 import com.example.ui.theme.AppSpacing
 import com.example.ui.theme.LocalAppColors
 import com.example.ui.theme.LocalAppTextStyles
+import com.example.ui.theme.PhosphorIcons
 import com.example.ui.theme.pressScale
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.coroutineScope
@@ -197,6 +212,130 @@ fun AppBottomSnackbarHost(
                         )
                     }
                 }
+            }
+        }
+    }
+}
+
+/**
+ * One-time floating suggestion banner displayed on the main dialer screen for Call Recording setup
+ * (when OS restricts recording), Auto Call Recording (after 3 recordings), and Floating Call
+ * Overlay (after 3 completed calls).
+ */
+@Composable
+fun FloatingFeatureSuggestionBanner(
+    suggestion: FeatureSuggestion,
+    onAction: () -> Unit,
+    onDismiss: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val c = LocalAppColors.current
+    val t = LocalAppTextStyles.current
+
+    val icon: ImageVector
+    val iconTint = when (suggestion) {
+        FeatureSuggestion.CALL_RECORDING_SETUP -> c.warning
+        FeatureSuggestion.AUTO_CALL_RECORDING -> c.mint
+        FeatureSuggestion.FLOATING_CALL_OVERLAY -> c.mint
+    }
+    val title: String
+    val body: String
+    val actionLabel: String
+    when (suggestion) {
+        FeatureSuggestion.CALL_RECORDING_SETUP -> {
+            icon = PhosphorIcons.Record
+            title = stringResource(R.string.suggestion_rec_setup_title)
+            body = stringResource(R.string.suggestion_rec_setup_body)
+            actionLabel = stringResource(R.string.suggestion_rec_setup_action)
+        }
+        FeatureSuggestion.AUTO_CALL_RECORDING -> {
+            icon = PhosphorIcons.Record
+            title = stringResource(R.string.suggestion_auto_record_title)
+            body = stringResource(R.string.suggestion_auto_record_body)
+            actionLabel = stringResource(R.string.suggestion_auto_record_action)
+        }
+        FeatureSuggestion.FLOATING_CALL_OVERLAY -> {
+            icon = PhosphorIcons.Stack
+            title = stringResource(R.string.suggestion_floating_overlay_title)
+            body = stringResource(R.string.suggestion_floating_overlay_body)
+            actionLabel = stringResource(R.string.suggestion_floating_overlay_action)
+        }
+    }
+
+    TranslucentBottomBannerSurface(
+        modifier = modifier.testTag("feature_suggestion_banner_${suggestion.name.lowercase()}")
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(
+                    start = AppSpacing.s100,
+                    end = AppSpacing.s50,
+                    top = AppSpacing.s75,
+                    bottom = AppSpacing.s75
+                ),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(36.dp)
+                    .clip(CircleShape)
+                    .background(iconTint.copy(alpha = 0.18f)),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = iconTint,
+                    modifier = Modifier.size(18.dp)
+                )
+            }
+            Spacer(modifier = Modifier.width(AppSpacing.s100))
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                Text(
+                    text = title,
+                    style = t.body4,
+                    color = c.bannerText,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = body,
+                    style = t.caption5,
+                    color = c.bannerText.copy(alpha = 0.82f),
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            TextButton(
+                onClick = onAction,
+                modifier = Modifier
+                    .heightIn(min = 48.dp)
+                    .pressScale()
+                    .testTag("feature_suggestion_action_button")
+            ) {
+                Text(
+                    text = actionLabel,
+                    style = t.buttonSm,
+                    color = c.mint
+                )
+            }
+            IconButton(
+                onClick = onDismiss,
+                modifier = Modifier
+                    .size(48.dp)
+                    .pressScale()
+                    .testTag("feature_suggestion_dismiss_button")
+            ) {
+                Icon(
+                    imageVector = PhosphorIcons.X,
+                    contentDescription = stringResource(R.string.suggestion_dismiss_cd),
+                    tint = c.bannerText.copy(alpha = 0.72f),
+                    modifier = Modifier.size(16.dp)
+                )
             }
         }
     }

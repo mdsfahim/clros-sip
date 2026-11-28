@@ -43,6 +43,8 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
@@ -73,8 +75,10 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import com.example.R
 import com.example.sip.AppCallingMode
@@ -89,6 +93,7 @@ import com.example.sip.buildDisplayNameSuggestions
 import com.example.sip.buildServerSuggestions
 import com.example.telecom.TelecomSimInfo
 import com.example.ui.AccountPickerTarget
+import com.example.ui.components.DialerHeightConfig
 import com.example.ui.theme.AppColorSource
 import com.example.ui.theme.AppCustomColorShade
 import com.example.ui.theme.AppMotion
@@ -114,8 +119,11 @@ fun SettingsScreen(
     recordingsCount: Int,
     hasOverlayPermission: Boolean,
     isFloatingOverlayEnabled: Boolean,
+    dialpadHeightScale: Float,
     onBack: () -> Unit,
     onOpenThemeSettings: () -> Unit,
+    onDialpadHeightScaleChange: (Float) -> Unit,
+    onResetDialpadHeightScale: () -> Unit,
     onSelectCallingMode: (AppCallingMode) -> Unit,
     onRequestDefaultDialerRole: () -> Unit,
     onOpenCallingAccounts: () -> Unit,
@@ -130,6 +138,7 @@ fun SettingsScreen(
     val t = LocalAppTextStyles.current
     val metrics = LocalAppDisplayMetrics.current
     var showModeSwitcherSheet by remember { mutableStateOf(false) }
+    var showDialerHeightSheet by remember { mutableStateOf(false) }
 
     val cardRadius = AppRadius.xxl
     val nestedIconRadius = AppRadius.nested(cardRadius, metrics.cardPaddingHorizontal)
@@ -205,6 +214,37 @@ fun SettingsScreen(
                                     .clip(CircleShape)
                                     .background(c.mint)
                             )
+                            Spacer(modifier = Modifier.width(AppSpacing.s75))
+                            Icon(
+                                imageVector = PhosphorIcons.CaretRight,
+                                contentDescription = null,
+                                tint = c.inkTertiary,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    }
+                )
+
+                // Dialer height setting -> opens live slider + miniature dialpad preview sheet
+                val dialerHeightLabel = DialerHeightConfig.labelForScale(dialpadHeightScale)
+                SettingsRowCard(
+                    icon = PhosphorIcons.Keypad,
+                    iconBg = c.mintSoft,
+                    iconTint = c.mintOnSoft,
+                    title = stringResource(R.string.settings_dialer_height_title),
+                    subtitle = stringResource(R.string.settings_dialer_height_subtitle),
+                    onClick = { showDialerHeightSheet = true },
+                    testTag = "settings_dialer_height_row",
+                    trailing = {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Surface(shape = CircleShape, color = c.mintSoft) {
+                                Text(
+                                    text = dialerHeightLabel,
+                                    style = t.caption3,
+                                    color = c.mintOnSoft,
+                                    modifier = Modifier.padding(horizontal = AppSpacing.s100, vertical = AppSpacing.s50)
+                                )
+                            }
                             Spacer(modifier = Modifier.width(AppSpacing.s75))
                             Icon(
                                 imageVector = PhosphorIcons.CaretRight,
@@ -525,6 +565,219 @@ fun SettingsScreen(
                 }
 
                 Spacer(modifier = Modifier.height(AppSpacing.s75))
+            }
+        }
+    }
+
+    // Dialer height live slider & preview bottom sheet
+    if (showDialerHeightSheet) {
+        val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        val clampedScale = DialerHeightConfig.clamp(dialpadHeightScale)
+        val currentLabel = DialerHeightConfig.labelForScale(clampedScale)
+        val previewKeyHeight = (DialerHeightConfig.resolveKeyHeightDp(metrics.dialpadKeyMinHeight.value, clampedScale) * 0.48f).dp
+        val previewRowGap = (DialerHeightConfig.resolveRowSpacingDp(metrics.dialpadRowSpacing.value, clampedScale) * 0.65f).dp
+        val previewPillHeight = (DialerHeightConfig.resolvePillHeightDp(metrics.dialpadPillMinHeight.value, clampedScale) * 0.56f).dp
+        val isDefaultScale = kotlin.math.abs(clampedScale - DialerHeightConfig.DEFAULT_SCALE) < 0.015f
+
+        ModalBottomSheet(
+            onDismissRequest = { showDialerHeightSheet = false },
+            sheetState = sheetState,
+            containerColor = c.surface,
+            shape = RoundedCornerShape(topStart = AppRadius.xxl, topEnd = AppRadius.xxl),
+            modifier = Modifier.testTag("settings_dialer_height_sheet")
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .navigationBarsPadding()
+                    .padding(horizontal = AppSpacing.s300, vertical = AppSpacing.s75),
+                verticalArrangement = Arrangement.spacedBy(AppSpacing.s100)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = stringResource(R.string.settings_dialer_height_title),
+                            style = t.heading6,
+                            color = c.inkPrimary
+                        )
+                        Text(
+                            text = stringResource(R.string.settings_dialer_height_subtitle),
+                            style = t.caption5,
+                            color = c.inkSecondary
+                        )
+                    }
+                    Surface(shape = CircleShape, color = c.mintSoft) {
+                        Text(
+                            text = currentLabel,
+                            style = t.monoCaption,
+                            color = c.mintOnSoft,
+                            modifier = Modifier.padding(horizontal = AppSpacing.s100, vertical = AppSpacing.s50)
+                        )
+                    }
+                }
+
+                // Live miniature dialpad preview showing height changes in real time
+                Surface(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("dialer_height_live_preview"),
+                    shape = RoundedCornerShape(AppRadius.xxl),
+                    color = c.surfaceMuted,
+                    border = BorderStroke(1.dp, c.outline)
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = AppSpacing.s200, vertical = AppSpacing.s100),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .width(28.dp)
+                                .height(3.dp)
+                                .clip(CircleShape)
+                                .background(c.outline)
+                        )
+                        Spacer(modifier = Modifier.height(AppSpacing.s75))
+                        Text(
+                            text = "01712 345678",
+                            style = t.monoBody,
+                            color = c.inkPrimary,
+                            textAlign = TextAlign.Center
+                        )
+                        Spacer(modifier = Modifier.height(AppSpacing.s75))
+                        val previewRows = listOf(
+                            listOf("1", "2", "3"),
+                            listOf("4", "5", "6"),
+                            listOf("7", "8", "9"),
+                            listOf("*", "0", "#")
+                        )
+                        Column(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalArrangement = Arrangement.spacedBy(previewRowGap)
+                        ) {
+                            previewRows.forEach { row ->
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(AppSpacing.s75)
+                                ) {
+                                    row.forEach { digit ->
+                                        Box(
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .height(previewKeyHeight)
+                                                .clip(RoundedCornerShape(AppRadius.md))
+                                                .background(c.surface),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Text(
+                                                text = digit,
+                                                style = t.body3.copy(fontSize = 14.sp),
+                                                color = c.inkPrimary
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        Spacer(modifier = Modifier.height(AppSpacing.s100))
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth(0.55f)
+                                .height(previewPillHeight)
+                                .clip(CircleShape)
+                                .background(c.mint),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = PhosphorIcons.PhoneFilled,
+                                contentDescription = null,
+                                tint = c.onAccent,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
+                    }
+                }
+
+                // Clamped live height slider (0.80f .. 1.25f)
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Slider(
+                        value = clampedScale,
+                        onValueChange = { onDialpadHeightScaleChange(it) },
+                        valueRange = DialerHeightConfig.MIN_SCALE..DialerHeightConfig.MAX_SCALE,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("settings_dialer_height_slider"),
+                        colors = SliderDefaults.colors(
+                            thumbColor = c.mint,
+                            activeTrackColor = c.mint,
+                            inactiveTrackColor = c.surfaceRaised
+                        )
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            text = stringResource(R.string.settings_dialer_height_compact),
+                            style = t.caption5,
+                            color = c.inkSecondary
+                        )
+                        Text(
+                            text = stringResource(R.string.settings_dialer_height_standard),
+                            style = t.caption5,
+                            color = c.inkSecondary
+                        )
+                        Text(
+                            text = stringResource(R.string.settings_dialer_height_tall),
+                            style = t.caption5,
+                            color = c.inkSecondary
+                        )
+                    }
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(AppSpacing.s100),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    TextButton(
+                        onClick = onResetDialpadHeightScale,
+                        enabled = !isDefaultScale,
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .pressScale()
+                            .testTag("settings_dialer_height_reset_button")
+                    ) {
+                        Text(
+                            text = stringResource(R.string.settings_dialer_height_reset),
+                            style = t.buttonSm,
+                            color = if (isDefaultScale) c.inkTertiary else c.mintOnSoft
+                        )
+                    }
+                    Spacer(modifier = Modifier.weight(1f))
+                    Button(
+                        onClick = { showDialerHeightSheet = false },
+                        contentPadding = PaddingValues(horizontal = AppSpacing.s300, vertical = AppSpacing.s75),
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .pressScale()
+                            .testTag("settings_dialer_height_done_button"),
+                        shape = CircleShape,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = c.mint,
+                            contentColor = c.onAccent
+                        )
+                    ) {
+                        Text(text = stringResource(R.string.action_done), style = t.buttonSm)
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(AppSpacing.s50))
             }
         }
     }

@@ -2,7 +2,6 @@ package com.example
 
 import android.app.Application
 import android.net.Uri
-import android.provider.Settings
 import androidx.lifecycle.DefaultLifecycleObserver
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.ProcessLifecycleOwner
@@ -11,6 +10,7 @@ import com.example.data.DialerRepository
 import com.example.data.SecureSessionStore
 import com.example.data.local.CallDirection
 import com.example.sip.CallOverlayController
+import com.example.sip.OverlayPermissionChecker
 import com.example.sip.SipManager
 import com.example.telecom.MissedCallNotifier
 import com.example.telecom.OemRecordingHelper
@@ -48,7 +48,8 @@ class CLrosSipApplication : Application() {
         SimCallBridge.setSimSpeakerAssistEnabled(sessionStore.isSimSpeakerAssistEnabled())
         SimCallBridge.setPreferredAudioSource(sessionStore.getSimRecordAudioSource())
 
-        val overlayEnabled = sessionStore.isFloatingOverlayEnabled() && Settings.canDrawOverlays(applicationContext)
+        val overlayEnabled = sessionStore.isFloatingOverlayEnabled() &&
+            OverlayPermissionChecker.hasVerifiedOverlayPermission(applicationContext, forceLiveProbe = true)
         CallOverlayController.setRuntimeOptIn(overlayEnabled)
 
         // Persist completed SIP calls even if MainActivity / DialerViewModel was never opened
@@ -73,6 +74,9 @@ class CLrosSipApplication : Application() {
                     statusLabel = statusLabel,
                     accountSlot = event.accountSlot
                 )
+                if (event.wasConnected) {
+                    sessionStore.incrementCompletedCallCount()
+                }
                 if (direction == CallDirection.MISSED) {
                     MissedCallNotifier.recordAndShowSipMissedCall(
                         context = applicationContext,
@@ -98,6 +102,7 @@ class CLrosSipApplication : Application() {
                     durationSeconds = rec.durationSeconds,
                     fileSizeBytes = rec.fileSizeBytes
                 )
+                sessionStore.incrementSuccessfulRecordingCount()
             }
         }
 
@@ -114,12 +119,23 @@ class CLrosSipApplication : Application() {
                     durationSeconds = rec.durationSeconds,
                     fileSizeBytes = rec.fileSizeBytes
                 )
+                sessionStore.incrementSuccessfulRecordingCount()
             }
         }
 
-        // Automatically import newly saved files from a linked OEM recordings folder after SIM calls end
+        // Flag one-time setup suggestion only if Android actually restricted SIM recording
+        appScope.launch {
+            SimCallBridge.simRecordingRestrictedEvents.collect {
+                if (!sessionStore.hasShownRecordingSetupSuggestion()) {
+                    sessionStore.setPendingRecordingSetupSuggestion(true)
+                }
+            }
+        }
+
+        // Track completed connected SIM calls & import newly saved files from a linked OEM recordings folder
         appScope.launch {
             SimCallBridge.simCallEndedEvents.collect { ended ->
+                sessionStore.incrementCompletedCallCount()
                 val folderRaw = sessionStore.getOemRecordingsFolderUri()?.takeIf { it.isNotBlank() }
                     ?: return@collect
                 delay(2_500L)

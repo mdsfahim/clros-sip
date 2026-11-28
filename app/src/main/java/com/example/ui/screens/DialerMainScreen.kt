@@ -3,7 +3,6 @@ package com.example.ui.screens
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
@@ -37,8 +36,10 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -69,8 +70,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.TransformOrigin
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
@@ -111,6 +110,7 @@ import com.example.telecom.TelecomSimInfo
 import com.example.ui.CallHistoryFilter
 import com.example.ui.DialerTab
 import com.example.ui.DialerUiState
+import com.example.ui.components.DialerHeightConfig
 import com.example.ui.components.DialpadSheet
 import com.example.ui.components.T9DialpadSuggestionsContent
 import com.example.ui.theme.AppColorPalette
@@ -716,6 +716,7 @@ fun DialerMainScreen(
                                         isEditMode = uiState.isEditMode,
                                         selectedIds = uiState.selectedLogIds,
                                         isDialpadOpen = uiState.isDialpadOpen,
+                                        dialpadHeightScale = uiState.dialpadHeightScale,
                                         onCloseDialpad = onCloseDialpad,
                                         onSelectFilter = onSelectCallHistoryFilter,
                                         onClearDialFilter = onDialClear,
@@ -755,22 +756,12 @@ fun DialerMainScreen(
                 }
             }
 
-            // Coordinated circular FAB <-> full Dialpad expand/shrink morph progress
-            val dialpadMorphProgress by animateFloatAsState(
-                targetValue = if (uiState.isDialpadOpen) 1f else 0f,
-                animationSpec = AppMotion.dialpadMorphSpec(reducedMotion),
-                label = "dialpad_circle_morph"
-            )
-            val density = LocalDensity.current
-            val fabAnchorOffsetXPx = with(density) { 20.dp.toPx() }
-            val fabAnchorOffsetYPx = with(density) { 22.dp.toPx() }
-
             // Bottom-Right Mint Floating Dialpad Button on Recents Tab
-            val showDialpadFab = pagerState.currentPage == 0 && !uiState.isEditMode && dialpadMorphProgress < 0.08f
+            val showDialpadFab = pagerState.currentPage == 0 && !uiState.isEditMode && !uiState.isDialpadOpen
             AnimatedVisibility(
                 visible = showDialpadFab,
                 enter = AppMotion.fabEnter(reducedMotion),
-                exit = fadeOut(animationSpec = AppMotion.dialpadMorphSpec(reducedMotion = true)),
+                exit = AppMotion.fabExit(reducedMotion),
                 modifier = Modifier
                     .align(Alignment.BottomEnd)
                     .navigationBarsPadding()
@@ -830,78 +821,33 @@ fun DialerMainScreen(
                 }
             }
 
-            // Circular Expand / Shrink Morphing Dialpad Sheet anchored at bottom-right FAB
-            if (uiState.isDialpadOpen || dialpadMorphProgress > 0.005f) {
-                val p = dialpadMorphProgress.coerceIn(0f, 1f)
-                val morphScaleX = if (reducedMotion) 1f else (0.17f + 0.83f * p)
-                val morphScaleY = if (reducedMotion) 1f else (0.14f + 0.86f * p)
-                val topCornerRadius = if (reducedMotion) AppRadius.xxl else (140f - 116f * p).dp
-                val bottomCornerRadius = if (reducedMotion) 0.dp else (140f * (1f - p)).dp
-                val sheetContentAlpha = if (reducedMotion) p else ((p - 0.14f) / 0.86f).coerceIn(0f, 1f)
-                val circleVeilAlpha = if (reducedMotion) 0f else (1f - p * 1.65f).coerceIn(0f, 1f)
-                val morphShape = RoundedCornerShape(
-                    topStart = topCornerRadius,
-                    topEnd = topCornerRadius,
-                    bottomStart = bottomCornerRadius,
-                    bottomEnd = bottomCornerRadius
+            // Smooth vertical slide + fade Dialpad Sheet (avoids dynamic graphicsLayer clip freeze)
+            AnimatedVisibility(
+                visible = uiState.isDialpadOpen,
+                enter = AppMotion.sheetEnter(reducedMotion),
+                exit = AppMotion.sheetExit(reducedMotion),
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+            ) {
+                DialpadSheet(
+                    callingMode = uiState.callingMode,
+                    dialedNumber = uiState.dialedNumber,
+                    matchedContactLabel = matchedDialContact,
+                    activeSims = activeSims,
+                    accounts = accounts,
+                    showSipSwipeHint = uiState.showSipSwipeHint,
+                    onDismissSipSwipeHint = onDismissSipSwipeHint,
+                    onDigitPress = onDialDigit,
+                    onBackspace = onDialBackspace,
+                    onClearAll = onDialClear,
+                    onCallWithSim = onCallSimFromDialpad,
+                    onCallWithAccount = onCallFromDialpad,
+                    onAddSipAccountClick = onAddSipAccountFromDialpad,
+                    onCollapseClick = onCloseDialpad,
+                    onSaveNumberClick = onOpenAddContact,
+                    dialpadHeightScale = uiState.dialpadHeightScale
                 )
-
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.BottomCenter)
-                        .fillMaxWidth()
-                        .graphicsLayer {
-                            transformOrigin = TransformOrigin(0.91f, 0.92f)
-                            scaleX = morphScaleX
-                            scaleY = morphScaleY
-                            translationX = if (reducedMotion) 0f else -fabAnchorOffsetXPx * (1f - p)
-                            translationY = if (reducedMotion) 0f else -fabAnchorOffsetYPx * (1f - p)
-                            shape = morphShape
-                            clip = true
-                            alpha = if (reducedMotion) p else (p * 3.5f).coerceIn(0f, 1f)
-                        }
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .graphicsLayer { alpha = sheetContentAlpha }
-                    ) {
-                        DialpadSheet(
-                            callingMode = uiState.callingMode,
-                            dialedNumber = uiState.dialedNumber,
-                            matchedContactLabel = matchedDialContact,
-                            activeSims = activeSims,
-                            accounts = accounts,
-                            showSipSwipeHint = uiState.showSipSwipeHint,
-                            onDismissSipSwipeHint = onDismissSipSwipeHint,
-                            onDigitPress = onDialDigit,
-                            onBackspace = onDialBackspace,
-                            onClearAll = onDialClear,
-                            onCallWithSim = onCallSimFromDialpad,
-                            onCallWithAccount = onCallFromDialpad,
-                            onAddSipAccountClick = onAddSipAccountFromDialpad,
-                            onCollapseClick = onCloseDialpad,
-                            onSaveNumberClick = onOpenAddContact
-                        )
-                    }
-
-                    // Mint circular handoff veil so expansion starts from the mint FAB and shrinks cleanly back into it
-                    if (circleVeilAlpha > 0.01f) {
-                        Box(
-                            modifier = Modifier
-                                .matchParentSize()
-                                .background(c.mint.copy(alpha = circleVeilAlpha)),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                imageVector = PhosphorIcons.Keypad,
-                                contentDescription = null,
-                                tint = c.onAccent.copy(alpha = circleVeilAlpha),
-                                modifier = Modifier.size(64.dp)
-                            )
-                        }
-                    }
-                }
             }
         }
     }
@@ -1184,6 +1130,7 @@ private fun PhoneRecentsTabContent(
     isEditMode: Boolean,
     selectedIds: Set<Long>,
     isDialpadOpen: Boolean,
+    dialpadHeightScale: Float,
     onCloseDialpad: () -> Unit,
     onSelectFilter: (CallHistoryFilter) -> Unit,
     onClearDialFilter: () -> Unit,
@@ -1486,7 +1433,11 @@ private fun PhoneRecentsTabContent(
                     .nestedScroll(collapseDialpadOnScroll),
                 contentPadding = PaddingValues(
                     top = AppSpacing.s25,
-                    bottom = if (isDialpadOpen) 380.dp else 112.dp
+                    bottom = if (isDialpadOpen) {
+                        DialerHeightConfig.resolveRecentsBottomPaddingDp(dialpadHeightScale).dp
+                    } else {
+                        112.dp
+                    }
                 )
             ) {
                 groupedByDate.forEach { (dateHeader, dayGroups) ->
@@ -1562,7 +1513,11 @@ private fun PhoneRecentsTabContent(
                                 )
                                 .padding(
                                     start = metrics.horizontalGutter,
-                                    end = AppSpacing.s75,
+                                    end = if (isEditMode) {
+                                        metrics.horizontalGutter
+                                    } else {
+                                        (metrics.horizontalGutter - 14.dp).coerceAtLeast(2.dp)
+                                    },
                                     top = 5.dp,
                                     bottom = 5.dp
                                 )
@@ -1985,13 +1940,7 @@ private fun ContactsTabContent(
     }
 
     val grouped = remember(filtered) {
-        val rawMap = filtered.groupBy { item -> contactSectionKey(item.name) }
-        val sortedKeys = rawMap.keys.sortedWith(ContactSectionKeyComparator)
-        LinkedHashMap<String, List<ContactItem>>(sortedKeys.size).apply {
-            sortedKeys.forEach { key ->
-                put(key, rawMap[key].orEmpty())
-            }
-        }
+        buildContactSections(filtered)
     }
 
     val sectionPositions = remember(grouped) {
@@ -2004,12 +1953,10 @@ private fun ContactsTabContent(
         map
     }
 
-    val hasBanglaContacts = remember(grouped) {
-        grouped.keys.any { key ->
-            val ch = key.firstOrNull() ?: return@any false
-            isBanglaChar(ch)
-        }
+    val jumpRailEntries = remember(grouped) {
+        buildContactsJumpRailEntries(grouped)
     }
+    val showJumpRail = jumpRailEntries.isNotEmpty()
 
     Column(modifier = Modifier.fillMaxSize()) {
         OutlinedTextField(
@@ -2152,26 +2099,52 @@ private fun ContactsTabContent(
                     state = listState,
                     modifier = Modifier
                         .fillMaxSize()
-                        .padding(end = 26.dp),
+                        .padding(end = if (showJumpRail) 20.dp else 0.dp),
                     contentPadding = PaddingValues(top = 2.dp, bottom = 104.dp)
                 ) {
                     grouped.forEach { (letter, sectionContacts) ->
                         item(key = "header_$letter") {
-                            Text(
-                                text = letter,
-                                style = t.caption3,
-                                color = c.inkSecondary,
-                                modifier = Modifier.padding(
-                                    start = metrics.horizontalGutter,
-                                    top = 6.dp,
-                                    bottom = 2.dp
+                            if (letter == CONTACTS_STAR_SECTION) {
+                                Row(
+                                    modifier = Modifier
+                                        .padding(
+                                            start = metrics.horizontalGutter,
+                                            top = 6.dp,
+                                            bottom = 2.dp
+                                        )
+                                        .testTag("contacts_section_header_star"),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = PhosphorIcons.StarFill,
+                                        contentDescription = "Starred contacts",
+                                        tint = c.favoriteGold,
+                                        modifier = Modifier.size(13.dp)
+                                    )
+                                    Text(
+                                        text = "Starred",
+                                        style = t.caption3,
+                                        color = c.inkSecondary
+                                    )
+                                }
+                            } else {
+                                Text(
+                                    text = letter,
+                                    style = t.caption3,
+                                    color = c.inkSecondary,
+                                    modifier = Modifier.padding(
+                                        start = metrics.horizontalGutter,
+                                        top = 6.dp,
+                                        bottom = 2.dp
+                                    )
                                 )
-                            )
+                            }
                         }
-                        items(sectionContacts, key = { it.id }) { contact ->
+                        items(sectionContacts, key = { "${letter}_${it.id}" }) { contact ->
                             val avatarColor = remember(contact.name) { avatarColorForName(contact.name) }
                             val initial = contact.name.trim().firstOrNull()?.uppercase() ?: "?"
-                            var cardMenuExpanded by remember(contact.id) { mutableStateOf(false) }
+                            var cardMenuExpanded by remember(letter, contact.id) { mutableStateOf(false) }
 
                             Row(
                                 modifier = Modifier
@@ -2179,7 +2152,11 @@ private fun ContactsTabContent(
                                     .clickable { onContactClick(contact.id) }
                                     .padding(
                                         start = metrics.horizontalGutter,
-                                        end = 4.dp,
+                                        end = when {
+                                            showJumpRail -> 2.dp
+                                            !contact.isDeviceContact -> (metrics.horizontalGutter - 12.dp).coerceAtLeast(2.dp)
+                                            else -> (metrics.horizontalGutter - 7.dp).coerceAtLeast(4.dp)
+                                        },
                                         top = 3.dp,
                                         bottom = 3.dp
                                     )
@@ -2352,42 +2329,27 @@ private fun ContactsTabContent(
                     }
                 }
 
-                // Vertical Alphabet Quick-Jump Rail (A–Z + Grouped Bangla Okkhor below when Bangla contacts exist)
-                val latinAndHashLetters = remember(grouped) {
-                    grouped.keys.filter { key ->
-                        val ch = key.firstOrNull() ?: return@filter false
-                        !isBanglaChar(ch)
+                // Smart Quick-Jump Rail: ★ (if present) -> English A–Z (>= 3) -> Bangla letters (>= 3) -> # (if present)
+                if (showJumpRail) {
+                    val hasEnglishInRail = remember(jumpRailEntries) {
+                        jumpRailEntries.any { it.firstOrNull()?.let { ch -> ch in 'A'..'Z' } == true }
                     }
-                }
-                if (latinAndHashLetters.size > 1 || hasBanglaContacts) {
+                    val firstBanglaInRail = remember(jumpRailEntries) {
+                        jumpRailEntries.firstOrNull { it.firstOrNull()?.let(::isBanglaChar) == true }
+                    }
                     Column(
                         modifier = Modifier
                             .align(Alignment.CenterEnd)
                             .fillMaxHeight()
+                            .verticalScroll(rememberScrollState())
                             .padding(end = 2.dp, top = 8.dp, bottom = 92.dp)
                             .testTag("contacts_alphabet_rail"),
                         verticalArrangement = Arrangement.Center,
                         horizontalAlignment = Alignment.CenterHorizontally
                     ) {
-                        latinAndHashLetters.forEach { letter ->
-                            Text(
-                                text = letter,
-                                style = t.caption5.copy(fontSize = 10.sp, lineHeight = 12.sp),
-                                color = c.inkSecondary,
-                                modifier = Modifier
-                                    .clip(CircleShape)
-                                    .clickable {
-                                        val targetIdx = sectionPositions[letter] ?: 0
-                                        coroutineScope.launch {
-                                            listState.animateScrollToItem(targetIdx)
-                                        }
-                                    }
-                                    .padding(horizontal = 5.dp, vertical = 1.dp)
-                            )
-                        }
-
-                        if (hasBanglaContacts) {
-                            if (latinAndHashLetters.isNotEmpty()) {
+                        jumpRailEntries.forEach { entry ->
+                            val firstChar = entry.firstOrNull()
+                            if (hasEnglishInRail && entry == firstBanglaInRail) {
                                 Box(
                                     modifier = Modifier
                                         .padding(vertical = 3.dp)
@@ -2396,29 +2358,44 @@ private fun ContactsTabContent(
                                         .background(c.outline)
                                 )
                             }
-                            BanglaOkkhorGroups.forEach { group ->
-                                val targetSection = remember(grouped, group) {
-                                    findFirstBanglaSectionForGroup(grouped.keys, group)
-                                }
-                                val hasMatchInGroup = targetSection != null &&
-                                    (targetSection.firstOrNull()?.let { it in group.range } == true)
-                                Text(
-                                    text = group.label,
-                                    style = t.caption5.copy(fontSize = 10.sp, lineHeight = 12.sp),
-                                    color = if (hasMatchInGroup) c.mintOnSoft else c.inkTertiary.copy(alpha = 0.55f),
+
+                            if (entry == CONTACTS_STAR_SECTION) {
+                                Box(
                                     modifier = Modifier
                                         .clip(CircleShape)
                                         .clickable {
-                                            val resolvedKey = targetSection ?: grouped.keys.firstOrNull { key ->
-                                                key.firstOrNull()?.let(::isBanglaChar) == true
-                                            }
-                                            val targetIdx = resolvedKey?.let { sectionPositions[it] } ?: return@clickable
+                                            val targetIdx = sectionPositions[entry] ?: 0
                                             coroutineScope.launch {
                                                 listState.animateScrollToItem(targetIdx)
                                             }
                                         }
-                                        .padding(horizontal = 5.dp, vertical = 1.dp)
-                                        .testTag("contacts_bangla_rail_${group.label}")
+                                        .padding(horizontal = 4.dp, vertical = 2.dp)
+                                        .testTag("contacts_rail_star"),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = PhosphorIcons.StarFill,
+                                        contentDescription = "Jump to starred contacts",
+                                        tint = c.favoriteGold,
+                                        modifier = Modifier.size(11.dp)
+                                    )
+                                }
+                            } else {
+                                val isBanglaEntry = firstChar != null && isBanglaChar(firstChar)
+                                Text(
+                                    text = entry,
+                                    style = t.caption5.copy(fontSize = 10.sp, lineHeight = 12.sp),
+                                    color = if (isBanglaEntry) c.mintOnSoft else c.inkSecondary,
+                                    modifier = Modifier
+                                        .clip(CircleShape)
+                                        .clickable {
+                                            val targetIdx = sectionPositions[entry] ?: return@clickable
+                                            coroutineScope.launch {
+                                                listState.animateScrollToItem(targetIdx)
+                                            }
+                                        }
+                                        .padding(horizontal = 4.dp, vertical = 1.dp)
+                                        .testTag("contacts_rail_$entry")
                                 )
                             }
                         }
@@ -2522,62 +2499,84 @@ private fun ContactsTabContent(
     }
 }
 
-private data class BanglaOkkhorGroup(
-    val label: String,
-    val range: CharRange
-)
+internal const val CONTACTS_STAR_SECTION = "★"
+internal const val CONTACTS_HASH_SECTION = "#"
+internal const val CONTACTS_RAIL_MIN_LETTER_COUNT = 3
 
-private val BanglaOkkhorGroups = listOf(
-    BanglaOkkhorGroup("অ", '\u0980'..'\u0994'),
-    BanglaOkkhorGroup("ক", '\u0995'..'\u0999'),
-    BanglaOkkhorGroup("চ", '\u099A'..'\u099E'),
-    BanglaOkkhorGroup("ট", '\u099F'..'\u09A3'),
-    BanglaOkkhorGroup("ত", '\u09A4'..'\u09A8'),
-    BanglaOkkhorGroup("প", '\u09AA'..'\u09AE'),
-    BanglaOkkhorGroup("য", '\u09AF'..'\u09B2'),
-    BanglaOkkhorGroup("শ", '\u09B6'..'\u09FF')
-)
+internal fun isBanglaChar(ch: Char): Boolean = ch in '\u0980'..'\u09FF'
 
-private fun isBanglaChar(ch: Char): Boolean = ch in '\u0980'..'\u09FF'
-
-private fun contactSectionKey(name: String): String {
-    val first = name.trim().firstOrNull() ?: return "#"
+internal fun contactSectionKey(name: String): String {
+    val first = name.trim().firstOrNull() ?: return CONTACTS_HASH_SECTION
     val upper = first.uppercaseChar()
     return when {
         upper in 'A'..'Z' -> upper.toString()
         isBanglaChar(first) -> first.toString()
-        else -> "#"
+        else -> CONTACTS_HASH_SECTION
     }
 }
 
 private val ContactSectionKeyComparator = Comparator<String> { a, b ->
-    val charA = a.firstOrNull() ?: '#'
-    val charB = b.firstOrNull() ?: '#'
-    val rankA = when {
-        charA in 'A'..'Z' -> 0
-        isBanglaChar(charA) -> 1
-        else -> 2
+    fun sectionRank(key: String): Int = when {
+        key == CONTACTS_STAR_SECTION -> 0
+        key.firstOrNull()?.let { it in 'A'..'Z' } == true -> 1
+        key.firstOrNull()?.let(::isBanglaChar) == true -> 2
+        else -> 3
     }
-    val rankB = when {
-        charB in 'A'..'Z' -> 0
-        isBanglaChar(charB) -> 1
-        else -> 2
+    val rankA = sectionRank(a)
+    val rankB = sectionRank(b)
+    if (rankA != rankB) {
+        rankA.compareTo(rankB)
+    } else {
+        (a.firstOrNull() ?: '#').compareTo(b.firstOrNull() ?: '#')
     }
-    if (rankA != rankB) rankA.compareTo(rankB) else charA.compareTo(charB)
 }
 
-private fun findFirstBanglaSectionForGroup(
-    sectionKeys: Set<String>,
-    group: BanglaOkkhorGroup
-): String? {
-    val banglaKeys = sectionKeys.filter { it.firstOrNull()?.let(::isBanglaChar) == true }
-    if (banglaKeys.isEmpty()) return null
-    return banglaKeys.firstOrNull { key ->
-        val ch = key.first()
-        ch in group.range
-    } ?: banglaKeys.firstOrNull { key ->
-        key.first() >= group.range.first
-    } ?: banglaKeys.last()
+/**
+ * Builds contact sections in strict visual order:
+ * `★` (Starred contacts, if any) -> English `A–Z` -> Individual Bangla letters (`অ, আ, ক, খ, ...`) -> `#` (unnamed/numeric).
+ */
+internal fun buildContactSections(contacts: List<ContactItem>): LinkedHashMap<String, List<ContactItem>> {
+    val result = LinkedHashMap<String, List<ContactItem>>()
+    val starred = contacts.filter { it.isFavorite }
+    if (starred.isNotEmpty()) {
+        val sortedStarred = starred.sortedWith(
+            compareBy<ContactItem, String>(ContactSectionKeyComparator) { contactSectionKey(it.name) }
+                .thenBy { it.name.lowercase() }
+        )
+        result[CONTACTS_STAR_SECTION] = sortedStarred
+    }
+
+    val rawMap = contacts.groupBy { item -> contactSectionKey(item.name) }
+    val sortedKeys = rawMap.keys.sortedWith(ContactSectionKeyComparator)
+    sortedKeys.forEach { key ->
+        val sortedItems = rawMap[key].orEmpty().sortedBy { it.name.lowercase() }
+        result[key] = sortedItems
+    }
+    return result
+}
+
+/**
+ * Builds the right-side quick-jump rail entries in strict order:
+ * - Always include `★` first when at least 1 starred contact exists.
+ * - Include each English `A–Z` letter and each individual Bangla letter only when at least
+ *   [CONTACTS_RAIL_MIN_LETTER_COUNT] (3, i.e., more than 2) contacts exist under that letter.
+ * - Always include `#` at the very end when at least 1 unnamed/symbol contact exists.
+ */
+internal fun buildContactsJumpRailEntries(sections: Map<String, List<ContactItem>>): List<String> {
+    val entries = mutableListOf<String>()
+    if (!sections[CONTACTS_STAR_SECTION].isNullOrEmpty()) {
+        entries.add(CONTACTS_STAR_SECTION)
+    }
+    sections.forEach { (key, list) ->
+        if (key == CONTACTS_STAR_SECTION || key == CONTACTS_HASH_SECTION) return@forEach
+        if (list.size >= CONTACTS_RAIL_MIN_LETTER_COUNT) {
+            entries.add(key)
+        }
+    }
+    if (!sections[CONTACTS_HASH_SECTION].isNullOrEmpty()) {
+        entries.add(CONTACTS_HASH_SECTION)
+    }
+    return entries
 }
 
 /**

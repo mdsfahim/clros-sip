@@ -2,11 +2,11 @@ package com.example.data
 
 import android.content.Context
 import android.content.SharedPreferences
-import android.provider.Settings
 import androidx.security.crypto.EncryptedSharedPreferences
 import androidx.security.crypto.MasterKey
 import com.example.sip.AppCallingMode
 import com.example.sip.MAX_SIP_ACCOUNTS
+import com.example.sip.OverlayPermissionChecker
 import com.example.sip.SIP_DEFAULT_DOMAIN
 import com.example.sip.SipAccountConfig
 import com.example.sip.SipServerSuggestion
@@ -303,16 +303,12 @@ class SecureSessionStore(context: Context) {
 
     /**
      * Explicit opt-in preference for the floating call popup overlay.
-     * Strictly requires [Settings.canDrawOverlays] to be granted right now — can NEVER return
-     * `true` when Android system permission is off or revoked.
+     * Strictly defaults to `false` on fresh installs / reinstalls and requires verified Android
+     * overlay permission — can NEVER return `true` when system permission is off, stale, or revoked.
      */
     fun isFloatingOverlayEnabled(): Boolean {
-        if (!Settings.canDrawOverlays(appContext)) return false
-        return if (prefs.contains(KEY_FLOATING_OVERLAY_ENABLED)) {
-            prefs.getBoolean(KEY_FLOATING_OVERLAY_ENABLED, false)
-        } else {
-            true
-        }
+        if (!prefs.getBoolean(KEY_FLOATING_OVERLAY_ENABLED, false)) return false
+        return OverlayPermissionChecker.hasVerifiedOverlayPermission(appContext)
     }
 
     fun setFloatingOverlayEnabled(enabled: Boolean) {
@@ -374,6 +370,64 @@ class SecureSessionStore(context: Context) {
 
     fun setCustomColorShade(shade: AppCustomColorShade) {
         prefs.edit().putString(KEY_CUSTOM_COLOR_SHADE, shade.name).apply()
+    }
+
+    fun getDialpadHeightScale(): Float {
+        val raw = prefs.getFloat(KEY_DIALPAD_HEIGHT_SCALE, 1.00f)
+        return if (raw.isFinite()) raw.coerceIn(0.80f, 1.25f) else 1.00f
+    }
+
+    fun setDialpadHeightScale(scale: Float) {
+        val safe = if (scale.isFinite()) scale.coerceIn(0.80f, 1.25f) else 1.00f
+        prefs.edit().putFloat(KEY_DIALPAD_HEIGHT_SCALE, safe).apply()
+    }
+
+    fun getSuccessfulRecordingCount(): Int = prefs.getInt(KEY_SUCCESSFUL_RECORDING_COUNT, 0).coerceAtLeast(0)
+
+    fun incrementSuccessfulRecordingCount(): Int {
+        val next = getSuccessfulRecordingCount() + 1
+        prefs.edit().putInt(KEY_SUCCESSFUL_RECORDING_COUNT, next).apply()
+        return next
+    }
+
+    fun getCompletedCallCount(): Int = prefs.getInt(KEY_COMPLETED_CALL_COUNT, 0).coerceAtLeast(0)
+
+    fun incrementCompletedCallCount(): Int {
+        val next = getCompletedCallCount() + 1
+        prefs.edit().putInt(KEY_COMPLETED_CALL_COUNT, next).apply()
+        return next
+    }
+
+    fun hasPendingRecordingSetupSuggestion(): Boolean =
+        prefs.getBoolean(KEY_PENDING_REC_SETUP_SUGGESTION, false)
+
+    fun setPendingRecordingSetupSuggestion(pending: Boolean) {
+        if (pending && hasShownRecordingSetupSuggestion()) return
+        prefs.edit().putBoolean(KEY_PENDING_REC_SETUP_SUGGESTION, pending).apply()
+    }
+
+    fun hasShownRecordingSetupSuggestion(): Boolean =
+        prefs.getBoolean(KEY_SHOWN_REC_SETUP_SUGGESTION, false)
+
+    fun markRecordingSetupSuggestionShown() {
+        prefs.edit()
+            .putBoolean(KEY_SHOWN_REC_SETUP_SUGGESTION, true)
+            .putBoolean(KEY_PENDING_REC_SETUP_SUGGESTION, false)
+            .apply()
+    }
+
+    fun hasShownAutoRecordSuggestion(): Boolean =
+        prefs.getBoolean(KEY_SHOWN_AUTO_RECORD_SUGGESTION, false)
+
+    fun markAutoRecordSuggestionShown() {
+        prefs.edit().putBoolean(KEY_SHOWN_AUTO_RECORD_SUGGESTION, true).apply()
+    }
+
+    fun hasShownFloatingOverlaySuggestion(): Boolean =
+        prefs.getBoolean(KEY_SHOWN_FLOATING_OVERLAY_SUGGESTION, false)
+
+    fun markFloatingOverlaySuggestionShown() {
+        prefs.edit().putBoolean(KEY_SHOWN_FLOATING_OVERLAY_SUGGESTION, true).apply()
     }
 
     /**
@@ -479,6 +533,13 @@ class SecureSessionStore(context: Context) {
         private const val KEY_SIM_MISSED_RING_CACHE = "pref_sim_missed_ring_cache_v1"
         private const val KEY_PAUSED_SIP_ACCOUNT_IDS = "pref_paused_sip_account_ids_v1"
         private const val KEY_BLOCKED_NUMBERS = "pref_blocked_sip_numbers_v1"
+        private const val KEY_DIALPAD_HEIGHT_SCALE = "pref_dialpad_height_scale_v1"
+        private const val KEY_SUCCESSFUL_RECORDING_COUNT = "pref_successful_recording_count_v1"
+        private const val KEY_COMPLETED_CALL_COUNT = "pref_completed_call_count_v1"
+        private const val KEY_PENDING_REC_SETUP_SUGGESTION = "pref_pending_rec_setup_suggestion_v1"
+        private const val KEY_SHOWN_REC_SETUP_SUGGESTION = "pref_shown_rec_setup_suggestion_v1"
+        private const val KEY_SHOWN_AUTO_RECORD_SUGGESTION = "pref_shown_auto_record_suggestion_v1"
+        private const val KEY_SHOWN_FLOATING_OVERLAY_SUGGESTION = "pref_shown_floating_overlay_suggestion_v1"
 
         private const val LEGACY_KEY_USERNAME = "sip_username"
         private const val LEGACY_KEY_PASSWORD = "sip_password"

@@ -216,4 +216,20 @@
     <string name="settings_developer_credit_name">MD SHAMSUZZAMAN FAHIM</string>
     <string name="accessibility_call_recording_helper_label">CLros Phone Call Recording Helper</string>
     <string name="accessibility_call_recording_helper_desc">Optional helper used only to keep cellular SIM call audio recording un-silenced on Android 10–17. Does not read screen content, messages, or passwords.</string>
+    <string name="settings_dialer_height_title">Dialer height</string>
+    <string name="settings_dialer_height_subtitle">Adjust keypad size between compact and tall</string>
+    <string name="settings_dialer_height_compact">Compact</string>
+    <string name="settings_dialer_height_standard">Standard</string>
+    <string name="settings_dialer_height_tall">Tall</string>
+    <string name="settings_dialer_height_reset">Reset to default</string>
+    <string name="suggestion_rec_setup_title">Call recording restricted</string>
+    <string name="suggestion_rec_setup_body">Android blocked direct SIM audio. Complete quick setup in Call Recording.</string>
+    <string name="suggestion_rec_setup_action">Set up</string>
+    <string name="suggestion_auto_record_title">Auto-record calls?</string>
+    <string name="suggestion_auto_record_body">Save every call automatically in Music/Call Records.</string>
+    <string name="suggestion_auto_record_action">Settings</string>
+    <string name="suggestion_floating_overlay_title">Try Floating Call Overlay</string>
+    <string name="suggestion_floating_overlay_body">Answer and control calls from a compact top pill over other apps.</string>
+    <string name="suggestion_floating_overlay_action">Settings</string>
+    <string name="suggestion_dismiss_cd">Dismiss suggestion</string>
 </resources>

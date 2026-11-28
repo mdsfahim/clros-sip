@@ -1422,26 +1422,48 @@ class SipManager private constructor(context: Context) {
             recordingFinalizedForCall = true
             runCatching { call.stopRecording() }
             if (file != null && file.exists() && file.length() > 44L) {
-                val fileDuration = com.example.telecom.OemRecordingHelper.extractAudioDurationSecondsOrZero(file)
-                val duration = when {
-                    fileDuration > 0 -> fileDuration
-                    snapshot.recordingSeconds > 0 -> snapshot.recordingSeconds
-                    else -> 1
-                }
-                _completedRecordings.tryEmit(
-                    CompletedRecordingEvent(
-                        filePath = file.absolutePath,
-                        callerNumber = snapshot.remoteNumber,
+                scope.launch(kotlinx.coroutines.Dispatchers.IO) {
+                    val fileDuration = com.example.telecom.OemRecordingHelper.extractAudioDurationSecondsOrZero(file)
+                    val duration = when {
+                        fileDuration > 0 -> fileDuration
+                        snapshot.recordingSeconds > 0 -> snapshot.recordingSeconds
+                        else -> 1
+                    }
+                    val awbFile = File(file.parentFile, "${file.nameWithoutExtension}.awb")
+                    val readyFile = if (com.example.telecom.AmrWbAudioEncoder.encodeWavToAwb(file, awbFile)) {
+                        runCatching { file.delete() }
+                        awbFile
+                    } else {
+                        file
+                    }
+                    val published = com.example.telecom.RecordingStorageHelper.publishRecordingToPublicFolder(
+                        context = appContext,
+                        sourceFile = readyFile,
                         callerName = snapshot.displayName.takeIf { it.isNotBlank() },
-                        accountSlot = snapshot.accountSlot,
-                        accountLabel = snapshot.accountLabel,
-                        isIncoming = snapshot.isIncoming,
-                        durationSeconds = duration,
-                        fileSizeBytes = file.length()
+                        callerNumber = snapshot.remoteNumber,
+                        isSim = false
                     )
-                )
-                if (emitToast) {
-                    _feedbackMessages.tryEmit("Call recording saved")
+                    _completedRecordings.tryEmit(
+                        CompletedRecordingEvent(
+                            filePath = published.storedPath,
+                            callerNumber = snapshot.remoteNumber,
+                            callerName = snapshot.displayName.takeIf { it.isNotBlank() },
+                            accountSlot = snapshot.accountSlot,
+                            accountLabel = snapshot.accountLabel,
+                            isIncoming = snapshot.isIncoming,
+                            durationSeconds = duration,
+                            fileSizeBytes = published.sizeBytes
+                        )
+                    )
+                    if (emitToast) {
+                        _feedbackMessages.tryEmit(
+                            if (published.isPublicMediaStore) {
+                                "Saved to ${com.example.telecom.RecordingStorageHelper.PUBLIC_DISPLAY_FOLDER}"
+                            } else {
+                                "Call recording saved"
+                            }
+                        )
+                    }
                 }
             } else {
                 cleanupUnusedRecordingFile(file)

@@ -101,6 +101,45 @@ private val DialpadRows = listOf(
     )
 )
 
+object DialerHeightConfig {
+    const val MIN_SCALE: Float = 0.80f
+    const val DEFAULT_SCALE: Float = 1.00f
+    const val MAX_SCALE: Float = 1.25f
+
+    fun clamp(scale: Float): Float {
+        if (!scale.isFinite()) return DEFAULT_SCALE
+        return scale.coerceIn(MIN_SCALE, MAX_SCALE)
+    }
+
+    fun labelForScale(scale: Float): String {
+        val clamped = clamp(scale)
+        val pct = (clamped * 100f).roundToInt()
+        val tier = when {
+            clamped <= 0.90f -> "Compact"
+            clamped >= 1.12f -> "Tall"
+            else -> "Standard"
+        }
+        return "$tier ($pct%)"
+    }
+
+    fun resolveKeyHeightDp(baseKeyHeightDp: Float, scale: Float): Float {
+        return (baseKeyHeightDp * clamp(scale)).coerceIn(48f, 84f)
+    }
+
+    fun resolveRowSpacingDp(baseSpacingDp: Float, scale: Float): Float {
+        return (baseSpacingDp * clamp(scale)).coerceIn(2f, 10f)
+    }
+
+    fun resolvePillHeightDp(basePillHeightDp: Float, scale: Float): Float {
+        val factor = 0.94f + 0.06f * clamp(scale)
+        return (basePillHeightDp * factor).coerceIn(48f, 60f)
+    }
+
+    fun resolveRecentsBottomPaddingDp(scale: Float): Float {
+        return (380f * clamp(scale)).coerceIn(320f, 480f)
+    }
+}
+
 /**
  * Adaptive Light/Dark Dialpad Sheet with Geist Mono keypad digits, Phosphor icons,
  * flat non-pure surfaces, full-perimeter border, and weighted decelerating motion.
@@ -123,12 +162,18 @@ fun DialpadSheet(
     onAddSipAccountClick: () -> Unit,
     onCollapseClick: () -> Unit,
     onSaveNumberClick: (String) -> Unit,
+    dialpadHeightScale: Float = DialerHeightConfig.DEFAULT_SCALE,
     modifier: Modifier = Modifier
 ) {
     val isDualSimPlusSip = callingMode == AppCallingMode.DEFAULT_DIALER_PLUS_SIP
     val c = LocalAppColors.current
     val t = LocalAppTextStyles.current
     val metrics = LocalAppDisplayMetrics.current
+    val clampedScale = DialerHeightConfig.clamp(dialpadHeightScale)
+    val scaledKeyHeight = DialerHeightConfig.resolveKeyHeightDp(metrics.dialpadKeyMinHeight.value, clampedScale).dp
+    val scaledRowSpacing = DialerHeightConfig.resolveRowSpacingDp(metrics.dialpadRowSpacing.value, clampedScale).dp
+    val scaledPillHeight = DialerHeightConfig.resolvePillHeightDp(metrics.dialpadPillMinHeight.value, clampedScale).dp
+    val scaledVerticalPad = (if (metrics.isShortViewport) 6f else 10f * clampedScale).coerceIn(4f, 14f).dp
 
     Surface(
         modifier = modifier.fillMaxWidth(),
@@ -142,7 +187,7 @@ fun DialpadSheet(
                 .navigationBarsPadding()
                 .padding(
                     horizontal = metrics.horizontalGutter,
-                    vertical = if (metrics.isShortViewport) AppSpacing.s75 else AppSpacing.s100
+                    vertical = scaledVerticalPad
                 ),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
@@ -266,7 +311,7 @@ fun DialpadSheet(
             // 3x4 T9 Keypad Grid
             Column(
                 modifier = Modifier.fillMaxWidth(),
-                verticalArrangement = Arrangement.spacedBy(metrics.dialpadRowSpacing)
+                verticalArrangement = Arrangement.spacedBy(scaledRowSpacing)
             ) {
                 DialpadRows.forEach { row ->
                     Row(
@@ -277,7 +322,7 @@ fun DialpadSheet(
                             Box(
                                 modifier = Modifier
                                     .weight(1f)
-                                    .heightIn(min = metrics.dialpadKeyMinHeight)
+                                    .heightIn(min = scaledKeyHeight)
                                     .padding(horizontal = AppSpacing.s50, vertical = AppSpacing.s25)
                                     .pressScale()
                                     .clip(RoundedCornerShape(AppRadius.xl))
@@ -390,7 +435,7 @@ fun DialpadSheet(
                     SwipeableSimSipCallPill(
                         activeSims = activeSims,
                         accounts = accounts,
-                        pillHeightDp = metrics.dialpadPillMinHeight,
+                        pillHeightDp = scaledPillHeight,
                         showDiscoveryPeek = showSipSwipeHint,
                         onDismissHint = onDismissSipSwipeHint,
                         onCallWithSim = onCallWithSim,
@@ -402,7 +447,7 @@ fun DialpadSheet(
                     Box(
                         modifier = Modifier
                             .weight(1f)
-                            .height(metrics.dialpadPillMinHeight)
+                            .height(scaledPillHeight)
                             .pressScale()
                             .clip(RoundedCornerShape(AppRadius.xl))
                             .background(c.mint)

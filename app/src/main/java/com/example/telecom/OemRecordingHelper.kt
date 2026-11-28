@@ -411,7 +411,7 @@ object OemRecordingHelper {
             DocumentsContract.Document.COLUMN_LAST_MODIFIED
         )
 
-        val audioExtensions = setOf("m4a", "mp3", "wav", "amr", "aac", "ogg", "3gp", "opus")
+        val audioExtensions = setOf("awb", "m4a", "mp3", "wav", "amr", "aac", "ogg", "3gp", "opus")
         val imported = mutableListOf<ImportedOemRecording>()
 
         runCatching {

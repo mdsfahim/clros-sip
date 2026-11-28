@@ -5,7 +5,6 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.os.Build
-import android.provider.Settings
 import android.telecom.Call
 import android.telecom.CallAudioState
 import android.telecom.InCallService
@@ -20,6 +19,7 @@ import com.example.sip.CallUiState
 import com.example.sip.CompletedRecordingEvent
 import com.example.sip.DtmfTonePlayer
 import com.example.sip.NetworkQualityTier
+import com.example.sip.OverlayPermissionChecker
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -173,7 +173,7 @@ class CLrosInCallService : InCallService() {
         }
 
         val lockedOrOff = CallNotificationBuilder.isDeviceLockedOrScreenOff(this)
-        val systemOverlayGranted = Settings.canDrawOverlays(this)
+        val systemOverlayGranted = OverlayPermissionChecker.hasVerifiedOverlayPermission(this)
         val showOverlay = systemOverlayGranted && overlayOptIn && !popupDismissed && call.isMinimized && !lockedOrOff
         val overlayActive = if (showOverlay) {
             overlayController.showOrUpdate(call, userOptedIn = true)
@@ -316,6 +316,9 @@ object SimCallBridge {
 
     private val _feedbackMessages = MutableSharedFlow<String>(extraBufferCapacity = 8)
     val feedbackMessages: SharedFlow<String> = _feedbackMessages.asSharedFlow()
+
+    private val _simRecordingRestrictedEvents = MutableSharedFlow<Unit>(extraBufferCapacity = 4)
+    val simRecordingRestrictedEvents: SharedFlow<Unit> = _simRecordingRestrictedEvents.asSharedFlow()
 
     private val callCallback = object : Call.Callback() {
         override fun onStateChanged(call: Call, state: Int) {
@@ -664,6 +667,7 @@ object SimCallBridge {
                         isRecordingSilencedByOs = false
                     )
                 }
+                _simRecordingRestrictedEvents.tryEmit(Unit)
                 _feedbackMessages.tryEmit("Unable to start SIM call recording on this device")
             }
         }
@@ -676,9 +680,6 @@ object SimCallBridge {
 
         val recorder = simRecorder
         val wasRecording = recorder?.isRecording == true
-        val stopResult = if (wasRecording) recorder?.stop() else null
-
-        appContext?.let { SimRecordingForegroundService.stop(it) }
 
         if (speakerActivatedByAssist) {
             speakerActivatedByAssist = false
@@ -686,42 +687,73 @@ object SimCallBridge {
             _callState.update { if (it.isActive) it.copy(isSpeakerOn = false) else it }
         }
 
-        if (!wasRecording) return
+        if (!wasRecording || recorder == null) {
+            appContext?.let { SimRecordingForegroundService.stop(it) }
+            return
+        }
 
-        val savedFile = stopResult?.file
-        if (savedFile != null && stopResult.hadAudibleAudio) {
-            val fileDuration = OemRecordingHelper.extractAudioDurationSecondsOrZero(savedFile)
-            val duration = when {
-                fileDuration > 0 -> fileDuration
-                stopResult.durationSeconds > 0 -> stopResult.durationSeconds
-                snapshot.recordingSeconds > 0 -> snapshot.recordingSeconds
-                else -> 1
-            }
-            _completedRecordings.tryEmit(
-                CompletedRecordingEvent(
-                    filePath = savedFile.absolutePath,
-                    callerNumber = snapshot.remoteNumber,
-                    callerName = snapshot.displayName.takeIf { it.isNotBlank() },
-                    accountSlot = snapshot.accountSlot,
-                    accountLabel = snapshot.accountLabel.ifBlank { "SIM" },
-                    isIncoming = snapshot.isIncoming,
-                    durationSeconds = duration,
-                    fileSizeBytes = savedFile.length()
+        val ctx = appContext
+        scope.launch(Dispatchers.IO) {
+            val stopResult = recorder.stop()
+            ctx?.let { SimRecordingForegroundService.stop(it) }
+
+            val savedFile = stopResult.file
+            if (savedFile != null && stopResult.hadAudibleAudio) {
+                val fileDuration = OemRecordingHelper.extractAudioDurationSecondsOrZero(savedFile)
+                val duration = when {
+                    fileDuration > 0 -> fileDuration
+                    stopResult.durationSeconds > 0 -> stopResult.durationSeconds
+                    snapshot.recordingSeconds > 0 -> snapshot.recordingSeconds
+                    else -> 1
+                }
+                val published = if (ctx != null) {
+                    RecordingStorageHelper.publishRecordingToPublicFolder(
+                        context = ctx,
+                        sourceFile = savedFile,
+                        callerName = snapshot.displayName.takeIf { it.isNotBlank() },
+                        callerNumber = snapshot.remoteNumber,
+                        isSim = true
+                    )
+                } else {
+                    PublishedRecording(
+                        storedPath = savedFile.absolutePath,
+                        sizeBytes = savedFile.length(),
+                        isPublicMediaStore = false
+                    )
+                }
+                _completedRecordings.tryEmit(
+                    CompletedRecordingEvent(
+                        filePath = published.storedPath,
+                        callerNumber = snapshot.remoteNumber,
+                        callerName = snapshot.displayName.takeIf { it.isNotBlank() },
+                        accountSlot = snapshot.accountSlot,
+                        accountLabel = snapshot.accountLabel.ifBlank { "SIM" },
+                        isIncoming = snapshot.isIncoming,
+                        durationSeconds = duration,
+                        fileSizeBytes = published.sizeBytes
+                    )
                 )
-            )
-            if (emitToast) {
-                _feedbackMessages.tryEmit("Call recording saved")
+                if (emitToast) {
+                    _feedbackMessages.tryEmit(
+                        if (published.isPublicMediaStore) {
+                            "Saved to ${RecordingStorageHelper.PUBLIC_DISPLAY_FOLDER}"
+                        } else {
+                            "Call recording saved"
+                        }
+                    )
+                }
+            } else if (stopResult.wasSilencedByOs || !stopResult.hadAudibleAudio) {
+                _simRecordingRestrictedEvents.tryEmit(Unit)
+                val helperEnabled = ctx?.let { CallRecordingAccessibilityService.isHelperEnabled(it) } == true
+                val silenceHint = if (!helperEnabled) {
+                    "Android silenced SIM capture — enable Call Recording Helper in Call Recording settings to unblock Android 10–17 SIM recording"
+                } else {
+                    "Device silenced direct SIM capture — try enabling Speaker Assist or linking your Built-in Recorder folder in Call Recording settings"
+                }
+                _feedbackMessages.tryEmit(silenceHint)
+            } else if (emitToast) {
+                _feedbackMessages.tryEmit("Recording too short — discarded")
             }
-        } else if (stopResult?.wasSilencedByOs == true || stopResult?.hadAudibleAudio == false) {
-            val helperEnabled = appContext?.let { CallRecordingAccessibilityService.isHelperEnabled(it) } == true
-            val silenceHint = if (!helperEnabled) {
-                "Android silenced SIM capture — enable Call Recording Helper in Call Recording settings to unblock Android 10–17 SIM recording"
-            } else {
-                "Device silenced direct SIM capture — try enabling Speaker Assist or linking your Built-in Recorder folder in Call Recording settings"
-            }
-            _feedbackMessages.tryEmit(silenceHint)
-        } else if (emitToast) {
-            _feedbackMessages.tryEmit("Recording too short — discarded")
         }
     }
 

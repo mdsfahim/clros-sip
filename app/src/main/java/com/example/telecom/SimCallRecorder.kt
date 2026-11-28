@@ -183,7 +183,7 @@ class SimCallRecorder(context: Context) {
             recordingFlag.set(true)
 
             val remainingCandidates = candidates.drop(firstIdx + 1)
-            val m4aFallbackFile = File(recDir, "clros_sim_${safeNum}_${stamp}_fb.m4a")
+            val awbFallbackFile = File(recDir, "clros_sim_${safeNum}_${stamp}_fb.awb")
 
             val thread = Thread(
                 {
@@ -192,7 +192,7 @@ class SimCallRecorder(context: Context) {
                         initialSource = firstSource,
                         fallbackCandidates = remainingCandidates,
                         outputFile = wavFile,
-                        m4aFallbackFile = m4aFallbackFile,
+                        awbFallbackFile = awbFallbackFile,
                         mediaRecorderCandidates = mediaRecorderCandidates,
                         onFallbackFromDirectLine = onFallbackFromDirectLine,
                         onCaptureTelemetry = onCaptureTelemetry
@@ -212,16 +212,16 @@ class SimCallRecorder(context: Context) {
             )
         }
 
-        // 2. Direct fallback to MediaRecorder MPEG-4/AAC if AudioRecord cannot open any source
-        val m4aFile = File(recDir, "clros_sim_${safeNum}_$stamp.m4a")
-        val openedMr = openFirstWorkingMediaRecorder(mediaRecorderCandidates, m4aFile)
+        // 2. Direct fallback to MediaRecorder AMR-WB (.awb) if AudioRecord cannot open any source
+        val awbFile = File(recDir, "clros_sim_${safeNum}_$stamp.awb")
+        val openedMr = openFirstWorkingMediaRecorder(mediaRecorderCandidates, awbFile)
         if (openedMr != null) {
             val (recorder, candidate, mrIdx) = openedMr
             val source = candidate.source
             synchronized(mediaRecorderLock) {
                 activeMediaRecorder = recorder
             }
-            activeFile = m4aFile
+            activeFile = awbFile
             activeSourceLabel = OemRecordingHelper.audioSourceLabel(source)
             compactSourceLabel = OemRecordingHelper.compactAudioSourceLabel(source)
             recordingFlag.set(true)
@@ -237,7 +237,7 @@ class SimCallRecorder(context: Context) {
                     runMediaRecorderMonitorLoop(
                         initialSource = source,
                         remainingCandidates = remainingMrCandidates,
-                        outputFile = m4aFile,
+                        outputFile = awbFile,
                         onCaptureTelemetry = onCaptureTelemetry
                     )
                 },
@@ -256,7 +256,7 @@ class SimCallRecorder(context: Context) {
         }
 
         unregisterRecordingSilenceCallback()
-        runCatching { if (m4aFile.exists()) m4aFile.delete() }
+        runCatching { if (awbFile.exists()) awbFile.delete() }
         return SimRecordingStartResult(started = false)
     }
 
@@ -305,9 +305,13 @@ class SimCallRecorder(context: Context) {
         val wasSilenced = everSilencedByOsFlag.get() || !hadAudible
         val finalLabel = activeSourceLabel
 
-        val minValid = if (file?.extension == "wav") MIN_VALID_WAV_BYTES else MIN_VALID_M4A_BYTES
+        val minValid = when (file?.extension?.lowercase()) {
+            "wav" -> MIN_VALID_WAV_BYTES
+            "awb" -> AmrWbAudioEncoder.MIN_VALID_AWB_BYTES
+            else -> MIN_VALID_M4A_BYTES
+        }
         // Discard silent ghost files cleanly instead of persisting empty/OS-silenced audio
-        val validFile = if (hadAudible && file != null && file.exists() && file.length() > minValid) {
+        val rawValidFile = if (hadAudible && file != null && file.exists() && file.length() > minValid) {
             file
         } else {
             if (file != null && file.exists()) {
@@ -316,13 +320,27 @@ class SimCallRecorder(context: Context) {
             null
         }
 
+        // Convert uncompressed PCM WAV to compact RFC 4867 .awb (AMR-WB 16 kHz, 23.85 kbps)
+        val finalFile = if (rawValidFile != null && rawValidFile.extension.equals("wav", ignoreCase = true)) {
+            val awbOut = File(rawValidFile.parentFile, "${rawValidFile.nameWithoutExtension}.awb")
+            val encoded = AmrWbAudioEncoder.encodeWavToAwb(rawValidFile, awbOut)
+            if (encoded) {
+                runCatching { rawValidFile.delete() }
+                awbOut
+            } else {
+                rawValidFile
+            }
+        } else {
+            rawValidFile
+        }
+
         val durationSec = when {
-            validFile == null -> 0
+            finalFile == null -> 0
             else -> {
-                val fromMetadata = OemRecordingHelper.extractAudioDurationSecondsOrZero(validFile)
+                val fromMetadata = OemRecordingHelper.extractAudioDurationSecondsOrZero(finalFile)
                 if (fromMetadata > 0) {
                     fromMetadata
-                } else if (validFile.extension == "wav" && lastPcmBytesWritten > 0L) {
+                } else if (lastPcmBytesWritten > 0L) {
                     val byteRate = activeSampleRateHz * CHANNELS * BITS_PER_SAMPLE / 8
                     ((lastPcmBytesWritten + (byteRate / 2)) / byteRate).toInt().coerceAtLeast(1)
                 } else {
@@ -332,7 +350,7 @@ class SimCallRecorder(context: Context) {
         }
 
         return SimRecordingStopResult(
-            file = validFile,
+            file = finalFile,
             hadAudibleAudio = hadAudible,
             finalSourceLabel = finalLabel,
             durationSeconds = durationSec,
@@ -495,11 +513,11 @@ class SimCallRecorder(context: Context) {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
                     recorder.setPrivacySensitive(false)
                 }
-                recorder.setOutputFormat(MediaRecorder.OutputFormat.MPEG_4)
-                recorder.setAudioEncoder(MediaRecorder.AudioEncoder.AAC)
-                // Always use telephony wideband 16 kHz for MediaRecorder AAC fallback
-                recorder.setAudioSamplingRate(DEFAULT_SAMPLE_RATE_HZ)
-                recorder.setAudioEncodingBitRate(64000)
+                recorder.setOutputFormat(MediaRecorder.OutputFormat.AMR_WB)
+                recorder.setAudioEncoder(MediaRecorder.AudioEncoder.AMR_WB)
+                // Wideband 16 kHz AMR-WB Mode 8 (23.85 kbps -> ~179 KB/min, ~1.34 MB per 7m30s)
+                recorder.setAudioSamplingRate(AmrWbAudioEncoder.AMR_WB_SAMPLE_RATE_HZ)
+                recorder.setAudioEncodingBitRate(AmrWbAudioEncoder.AMR_WB_BITRATE_BPS)
                 recorder.setOutputFile(outputFile.absolutePath)
                 recorder.prepare()
                 recorder.start()
@@ -507,7 +525,7 @@ class SimCallRecorder(context: Context) {
                 runCatching { recorder.maxAmplitude }
                 true
             }.onFailure { err ->
-                Log.w(TAG, "MediaRecorder failed with source ${candidate.source}", err)
+                Log.w(TAG, "MediaRecorder AMR-WB failed with source ${candidate.source}", err)
                 runCatching { recorder.reset() }
                 runCatching { recorder.release() }
             }.getOrDefault(false)
@@ -538,7 +556,7 @@ class SimCallRecorder(context: Context) {
         initialSource: Int,
         fallbackCandidates: List<CaptureCandidate>,
         outputFile: File,
-        m4aFallbackFile: File,
+        awbFallbackFile: File,
         mediaRecorderCandidates: List<CaptureCandidate>,
         onFallbackFromDirectLine: ((activeSourceLabel: String) -> Unit)?,
         onCaptureTelemetry: ((level: Float, compactSourceLabel: String, isSilencedByOs: Boolean) -> Unit)?
@@ -760,11 +778,11 @@ class SimCallRecorder(context: Context) {
             }
         }
 
-        // Seamless runtime fallback into MediaRecorder if every AudioRecord candidate was silenced
+        // Seamless runtime fallback into MediaRecorder AMR-WB (.awb) if every AudioRecord candidate was silenced
         if (switchToMediaRecorder && recordingFlag.get()) {
             val openedMr = openFirstWorkingMediaRecorder(
                 candidates = mediaRecorderCandidates,
-                outputFile = m4aFallbackFile
+                outputFile = awbFallbackFile
             )
             if (openedMr != null) {
                 val (recorder, candidate, mrIdx) = openedMr
@@ -772,14 +790,14 @@ class SimCallRecorder(context: Context) {
                 synchronized(mediaRecorderLock) {
                     activeMediaRecorder = recorder
                 }
-                activeFile = m4aFallbackFile
-                activeSourceLabel = "${OemRecordingHelper.audioSourceLabel(source)} (AAC)"
-                compactSourceLabel = "${OemRecordingHelper.compactAudioSourceLabel(source)} AAC"
+                activeFile = awbFallbackFile
+                activeSourceLabel = "${OemRecordingHelper.audioSourceLabel(source)} (AWB)"
+                compactSourceLabel = "${OemRecordingHelper.compactAudioSourceLabel(source)} AWB"
                 onCaptureTelemetry?.invoke(0f, compactSourceLabel, false)
                 runMediaRecorderMonitorLoop(
                     initialSource = source,
                     remainingCandidates = mediaRecorderCandidates.drop(mrIdx + 1),
-                    outputFile = m4aFallbackFile,
+                    outputFile = awbFallbackFile,
                     onCaptureTelemetry = onCaptureTelemetry
                 )
             } else {
@@ -848,8 +866,8 @@ class SimCallRecorder(context: Context) {
                     }
                     currentSource = newCandidate.source
                     nextList.drop(idx + 1).forEach { queue.addLast(it) }
-                    activeSourceLabel = "${OemRecordingHelper.audioSourceLabel(currentSource)} (AAC)"
-                    compactSourceLabel = "${OemRecordingHelper.compactAudioSourceLabel(currentSource)} AAC"
+                    activeSourceLabel = "${OemRecordingHelper.audioSourceLabel(currentSource)} (AWB)"
+                    compactSourceLabel = "${OemRecordingHelper.compactAudioSourceLabel(currentSource)} AWB"
                     silentTicks = 0
                     osSilencedTicks = 0
                     sourceAudibleConfirmed = false

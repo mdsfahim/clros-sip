@@ -13,6 +13,7 @@ import android.os.Build
 import android.os.PowerManager
 import android.util.Log
 import com.example.data.local.CallRecordingEntity
+import com.example.telecom.RecordingStorageHelper
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -25,7 +26,6 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
-import java.io.File
 
 data class RecordingPlaybackState(
     val activeRecordingId: Long? = null,
@@ -120,8 +120,7 @@ class CallRecordingPlayer(
             }.getOrDefault(false)
         }
 
-        val file = File(recording.filePath)
-        if (!file.exists() || file.length() <= 44L) {
+        if (!RecordingStorageHelper.existsAndValid(appContext, recording.filePath, minBytes = 32L)) {
             stop()
             _playbackState.value = RecordingPlaybackState(errorMessage = "Recording file is missing or empty")
             return false
@@ -170,8 +169,7 @@ class CallRecordingPlayer(
         startPositionMs: Int,
         useEarpiece: Boolean
     ): Boolean {
-        val file = File(recording.filePath)
-        if (!file.exists()) return false
+        if (!RecordingStorageHelper.existsAndValid(appContext, recording.filePath, minBytes = 32L)) return false
 
         return runCatching {
             applyAudioRoute(useEarpiece)
@@ -189,7 +187,7 @@ class CallRecordingPlayer(
                         .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
                         .build()
                 )
-                setDataSource(file.absolutePath)
+                RecordingStorageHelper.setMediaPlayerDataSource(appContext, this, recording.filePath)
                 prepare()
                 if (startPositionMs > 0 && startPositionMs < duration) {
                     seekTo(startPositionMs)

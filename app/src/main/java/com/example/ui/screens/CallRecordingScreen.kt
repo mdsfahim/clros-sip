@@ -61,6 +61,7 @@ import com.example.data.RecordingPlaybackState
 import com.example.data.local.CallDirection
 import com.example.data.local.CallRecordingEntity
 import com.example.telecom.OemRecordingReadiness
+import com.example.telecom.RecordingStorageHelper
 import com.example.telecom.SimRecordAudioSource
 import com.example.ui.theme.AppMotion
 import com.example.ui.theme.AppRadius
@@ -99,6 +100,7 @@ fun CallRecordingScreen(
     onSeek: (Int) -> Unit,
     onDismissReceiverTip: () -> Unit,
     onDeleteRecording: (CallRecordingEntity) -> Unit,
+    initialExpandAdvanced: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     BackHandler(onBack = onBack)
@@ -109,9 +111,19 @@ fun CallRecordingScreen(
     val reducedMotion = remember(context) { AppMotion.isReducedMotion(context) }
     val dateFormatter = remember { SimpleDateFormat("MMM dd, h:mm a", Locale.getDefault()) }
     var showSourcePickerSheet by remember { mutableStateOf(false) }
+    var advancedExpanded by remember(initialExpandAdvanced) { mutableStateOf(initialExpandAdvanced) }
 
     val cardRadius = AppRadius.xxl
     val nestedIconRadius = AppRadius.nested(cardRadius, metrics.cardPaddingHorizontal)
+    val simStatusPositive = oemReadiness.hasPrivilegedVoiceCallGrant ||
+        oemReadiness.isAccessibilityHelperEnabled ||
+        hasLinkedOemFolder
+    val simStatusLabel = when {
+        oemReadiness.hasPrivilegedVoiceCallGrant -> "Ready"
+        oemReadiness.isAccessibilityHelperEnabled -> "Ready"
+        hasLinkedOemFolder -> "Auto-Sync"
+        else -> "Setup"
+    }
 
     Box(
         modifier = modifier
@@ -187,85 +199,8 @@ fun CallRecordingScreen(
                 ),
                 verticalArrangement = Arrangement.spacedBy(metrics.sectionSpacing)
             ) {
-                // 1. Auto record master switch card (SIM and SIP)
+                // 1. Compact everyday controls: Auto-record toggle + storage & status summary
                 item(key = "auto_record_card") {
-                    Surface(
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(cardRadius),
-                        color = c.surface,
-                        border = BorderStroke(1.dp, c.outline)
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(
-                                    horizontal = metrics.cardPaddingHorizontal,
-                                    vertical = metrics.cardPaddingVertical
-                                ),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                modifier = Modifier.weight(1f)
-                            ) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(44.dp)
-                                        .clip(RoundedCornerShape(nestedIconRadius.coerceAtLeast(AppRadius.md)))
-                                        .background(c.destructiveSoft),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Icon(
-                                        imageVector = PhosphorIcons.Record,
-                                        contentDescription = null,
-                                        tint = c.destructive,
-                                        modifier = Modifier.size(20.dp)
-                                    )
-                                }
-                                Spacer(modifier = Modifier.width(AppSpacing.s100))
-                                Column(verticalArrangement = Arrangement.spacedBy(AppSpacing.s25)) {
-                                    Text(
-                                        text = "Auto record all calls",
-                                        style = t.body1,
-                                        color = c.inkPrimary
-                                    )
-                                    Text(
-                                        text = "Automatically record incoming and outgoing SIM and SIP calls",
-                                        style = t.caption5,
-                                        color = c.inkSecondary
-                                    )
-                                }
-                            }
-                            Spacer(modifier = Modifier.width(AppSpacing.s75))
-                            Switch(
-                                checked = autoRecordEnabled,
-                                onCheckedChange = onToggleAutoRecord,
-                                modifier = Modifier.testTag("auto_record_switch"),
-                                colors = SwitchDefaults.colors(
-                                    checkedThumbColor = c.onAccent,
-                                    checkedTrackColor = c.mint,
-                                    uncheckedThumbColor = c.surface,
-                                    uncheckedTrackColor = c.surfaceRaised,
-                                    uncheckedBorderColor = c.outline
-                                )
-                            )
-                        }
-                    }
-                }
-
-                // 2. SIP vs SIM recording status & Android 10-17 Helper / OEM setup
-                item(key = "oem_setup_card") {
-                    val simStatusLabel = when {
-                        oemReadiness.hasPrivilegedVoiceCallGrant -> "Direct Line"
-                        oemReadiness.isAccessibilityHelperEnabled -> "Helper Active"
-                        hasLinkedOemFolder -> "Auto-Sync"
-                        else -> "OS-Restricted"
-                    }
-                    val simStatusPositive = oemReadiness.hasPrivilegedVoiceCallGrant ||
-                        oemReadiness.isAccessibilityHelperEnabled ||
-                        hasLinkedOemFolder
-
                     Surface(
                         modifier = Modifier.fillMaxWidth(),
                         shape = RoundedCornerShape(cardRadius),
@@ -281,7 +216,6 @@ fun CallRecordingScreen(
                                 ),
                             verticalArrangement = Arrangement.spacedBy(AppSpacing.s100)
                         ) {
-                            // Clear SIP vs SIM transparency header
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 verticalAlignment = Alignment.CenterVertically,
@@ -289,49 +223,54 @@ fun CallRecordingScreen(
                             ) {
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(AppSpacing.s100),
                                     modifier = Modifier.weight(1f)
                                 ) {
                                     Box(
                                         modifier = Modifier
-                                            .size(40.dp)
+                                            .size(42.dp)
                                             .clip(RoundedCornerShape(nestedIconRadius.coerceAtLeast(AppRadius.md)))
-                                            .background(c.mintSoft),
+                                            .background(c.destructiveSoft),
                                         contentAlignment = Alignment.Center
                                     ) {
                                         Icon(
-                                            imageVector = PhosphorIcons.Globe,
+                                            imageVector = PhosphorIcons.Record,
                                             contentDescription = null,
-                                            tint = c.mintOnSoft,
+                                            tint = c.destructive,
                                             modifier = Modifier.size(20.dp)
                                         )
                                     }
-                                    Column(verticalArrangement = Arrangement.spacedBy(AppSpacing.s25)) {
+                                    Spacer(modifier = Modifier.width(AppSpacing.s100))
+                                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                         Text(
-                                            text = "SIP call recording",
+                                            text = "Auto record all calls",
                                             style = t.body1,
                                             color = c.inkPrimary
                                         )
                                         Text(
-                                            text = "Built-in two-way internal capture • Active on all Android versions",
+                                            text = "Record incoming & outgoing SIM and SIP calls",
                                             style = t.caption5,
                                             color = c.inkSecondary
                                         )
                                     }
                                 }
-                                Surface(shape = CircleShape, color = c.mintSoft) {
-                                    Text(
-                                        text = "Two-Way",
-                                        style = t.caption3,
-                                        color = c.mintOnSoft,
-                                        modifier = Modifier.padding(horizontal = AppSpacing.s100, vertical = AppSpacing.s50)
+                                Spacer(modifier = Modifier.width(AppSpacing.s75))
+                                Switch(
+                                    checked = autoRecordEnabled,
+                                    onCheckedChange = onToggleAutoRecord,
+                                    modifier = Modifier.testTag("auto_record_switch"),
+                                    colors = SwitchDefaults.colors(
+                                        checkedThumbColor = c.onAccent,
+                                        checkedTrackColor = c.mint,
+                                        uncheckedThumbColor = c.surface,
+                                        uncheckedTrackColor = c.surfaceRaised,
+                                        uncheckedBorderColor = c.outline
                                     )
-                                }
+                                )
                             }
 
                             HorizontalDivider(color = c.outline)
 
-                            // SIM recording status & Android 10-16 OS transparency
+                            // Compact storage & readiness summary line
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 verticalAlignment = Alignment.CenterVertically,
@@ -339,46 +278,33 @@ fun CallRecordingScreen(
                             ) {
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(AppSpacing.s100),
+                                    horizontalArrangement = Arrangement.spacedBy(AppSpacing.s75),
                                     modifier = Modifier.weight(1f)
                                 ) {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(40.dp)
-                                            .clip(RoundedCornerShape(nestedIconRadius.coerceAtLeast(AppRadius.md)))
-                                            .background(if (simStatusPositive) c.mintSoft else c.warningSoft),
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        Icon(
-                                            imageVector = PhosphorIcons.DeviceMobile,
-                                            contentDescription = null,
-                                            tint = if (simStatusPositive) c.mintOnSoft else c.warning,
-                                            modifier = Modifier.size(20.dp)
-                                        )
-                                    }
-                                    Column(verticalArrangement = Arrangement.spacedBy(AppSpacing.s25)) {
+                                    Icon(
+                                        imageVector = PhosphorIcons.FolderOpen,
+                                        contentDescription = null,
+                                        tint = c.mintOnSoft,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
                                         Text(
-                                            text = "SIM recording (${oemReadiness.oemFamily.displayName})",
-                                            style = t.body1,
-                                            color = c.inkPrimary
+                                            text = "${RecordingStorageHelper.PUBLIC_DISPLAY_FOLDER} • .awb",
+                                            style = t.body5,
+                                            color = c.inkPrimary,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
                                         )
                                         Text(
-                                            text = when {
-                                                oemReadiness.hasPrivilegedVoiceCallGrant ->
-                                                    "Direct system VOICE_CALL line capture active"
-                                                oemReadiness.isAccessibilityHelperEnabled ->
-                                                    "Call Recording Helper active — unblocked 16 kHz VOICE_RECOGNITION capture on Android 10–17"
-                                                hasLinkedOemFolder ->
-                                                    "Auto-sync active — new built-in recordings import after every SIM call"
-                                                else ->
-                                                    "Android 10–17 silences standard SIM mic capture — enable Call Recording Helper below to unblock direct recording"
-                                            },
+                                            text = "Compact HD voice (~1.3 MB / 7 min) • Accessible anytime",
                                             style = t.caption5,
-                                            color = c.inkSecondary
+                                            color = c.inkSecondary,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
                                         )
                                     }
                                 }
-
+                                Spacer(modifier = Modifier.width(AppSpacing.s75))
                                 Surface(
                                     shape = CircleShape,
                                     color = if (simStatusPositive) c.mintSoft else c.warningSoft
@@ -391,264 +317,375 @@ fun CallRecordingScreen(
                                     )
                                 }
                             }
+                        }
+                    }
+                }
 
-                            HorizontalDivider(color = c.outline)
-
-                            // Recommended SIM solution: Built-in OEM recorder folder auto-sync via SAF
-                            Column(verticalArrangement = Arrangement.spacedBy(AppSpacing.s75)) {
+                // 2. Collapsible Advanced & setup card (collapsed by default for a clean everyday UI)
+                item(key = "oem_setup_card") {
+                    Surface(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(cardRadius),
+                        color = c.surface,
+                        border = BorderStroke(1.dp, c.outline)
+                    ) {
+                        Column(modifier = Modifier.fillMaxWidth()) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 56.dp)
+                                    .clickable { advancedExpanded = !advancedExpanded }
+                                    .padding(
+                                        horizontal = metrics.cardPaddingHorizontal,
+                                        vertical = AppSpacing.s100
+                                    )
+                                    .testTag("call_recording_advanced_toggle"),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(AppSpacing.s75)
+                                    horizontalArrangement = Arrangement.spacedBy(AppSpacing.s100),
+                                    modifier = Modifier.weight(1f)
                                 ) {
-                                    Icon(
-                                        imageVector = PhosphorIcons.FolderOpen,
-                                        contentDescription = null,
-                                        tint = c.mintOnSoft,
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                    Text(
-                                        text = if (hasLinkedOemFolder) {
-                                            "Built-in OEM recorder auto-sync (Linked)"
-                                        } else {
-                                            "Built-in OEM recorder auto-sync (Recommended)"
-                                        },
-                                        style = t.body4,
-                                        color = c.inkPrimary
-                                    )
-                                }
-                                Text(
-                                    text = "Turn on your phone's native call recorder and link its folder once (${oemReadiness.oemFamily.suggestedRecordingsFolderHint}) to auto-import every SIM call recording.",
-                                    style = t.caption5,
-                                    color = c.inkSecondary
-                                )
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(AppSpacing.s75)
-                                ) {
-                                    OutlinedButton(
-                                        onClick = onPickOemRecordingsFolder,
-                                        contentPadding = PaddingValues(horizontal = AppSpacing.s100, vertical = AppSpacing.s75),
+                                    Box(
                                         modifier = Modifier
-                                            .weight(1f)
-                                            .heightIn(min = 48.dp)
-                                            .pressScale()
-                                            .testTag("pick_oem_recordings_folder_button"),
-                                        shape = CircleShape,
-                                        border = BorderStroke(1.dp, c.mint)
+                                            .size(38.dp)
+                                            .clip(RoundedCornerShape(nestedIconRadius.coerceAtLeast(AppRadius.md)))
+                                            .background(if (simStatusPositive) c.surfaceMuted else c.warningSoft),
+                                        contentAlignment = Alignment.Center
                                     ) {
                                         Icon(
-                                            imageVector = PhosphorIcons.FolderOpen,
+                                            imageVector = PhosphorIcons.SlidersHorizontal,
                                             contentDescription = null,
-                                            tint = c.mintOnSoft,
-                                            modifier = Modifier.size(16.dp)
+                                            tint = if (simStatusPositive) c.inkSecondary else c.warning,
+                                            modifier = Modifier.size(18.dp)
                                         )
-                                        Spacer(modifier = Modifier.width(AppSpacing.s75))
+                                    }
+                                    Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
                                         Text(
-                                            text = if (hasLinkedOemFolder) "Change folder" else "Link OEM folder",
-                                            style = t.buttonSm,
-                                            color = c.mintOnSoft,
+                                            text = "Advanced & setup",
+                                            style = t.body4,
+                                            color = c.inkPrimary
+                                        )
+                                        Text(
+                                            text = if (simStatusPositive) {
+                                                "Helper, audio source, permissions & OEM sync"
+                                            } else {
+                                                "Enable SIM Call Recording Helper or OEM folder sync"
+                                            },
+                                            style = t.caption5,
+                                            color = c.inkSecondary,
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis
                                         )
                                     }
-                                    if (hasLinkedOemFolder) {
-                                        OutlinedButton(
-                                            onClick = onResyncOemRecordingsFolder,
-                                            contentPadding = PaddingValues(horizontal = AppSpacing.s100, vertical = AppSpacing.s75),
-                                            modifier = Modifier
-                                                .heightIn(min = 48.dp)
-                                                .pressScale()
-                                                .testTag("resync_oem_recordings_folder_button"),
-                                            shape = CircleShape,
-                                            border = BorderStroke(1.dp, c.outline)
-                                        ) {
-                                            Icon(
-                                                imageVector = PhosphorIcons.ArrowsClockwise,
-                                                contentDescription = "Resync OEM folder",
-                                                tint = c.inkPrimary,
-                                                modifier = Modifier.size(16.dp)
-                                            )
-                                            Spacer(modifier = Modifier.width(AppSpacing.s50))
-                                            Text("Sync now", style = t.buttonSm, color = c.inkPrimary)
-                                        }
-                                    }
                                 }
+                                Spacer(modifier = Modifier.width(AppSpacing.s75))
+                                Icon(
+                                    imageVector = if (advancedExpanded) PhosphorIcons.CaretUp else PhosphorIcons.CaretDown,
+                                    contentDescription = if (advancedExpanded) "Collapse advanced setup" else "Expand advanced setup",
+                                    tint = c.inkSecondary,
+                                    modifier = Modifier.size(18.dp)
+                                )
                             }
 
-                            HorizontalDivider(color = c.outline)
-
-                            OemPermissionCheckRow(
-                                title = "Call Recording Helper (Android 10–17)",
-                                subtitle = if (oemReadiness.isAccessibilityHelperEnabled) {
-                                    "Active • Privacy-locked (never reads screen content)"
-                                } else {
-                                    "Unblocks OS-silenced SIM call recording (never reads screen content)"
-                                },
-                                granted = oemReadiness.isAccessibilityHelperEnabled,
-                                actionLabel = "Enable",
-                                onAction = onOpenAccessibilityHelper,
-                                testTag = "oem_perm_accessibility_helper"
-                            )
-
-                            if (!oemReadiness.isAccessibilityHelperEnabled && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                                Surface(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    shape = RoundedCornerShape(AppRadius.lg),
-                                    color = c.surfaceMuted,
-                                    border = BorderStroke(1.dp, c.outline)
+                            AnimatedVisibility(
+                                visible = advancedExpanded,
+                                enter = AppMotion.gentleExpandEnter(reducedMotion),
+                                exit = AppMotion.gentleExpandExit(reducedMotion)
+                            ) {
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(
+                                            start = metrics.cardPaddingHorizontal,
+                                            end = metrics.cardPaddingHorizontal,
+                                            bottom = metrics.cardPaddingVertical
+                                        ),
+                                    verticalArrangement = Arrangement.spacedBy(AppSpacing.s100)
                                 ) {
+                                    HorizontalDivider(color = c.outline)
+
+                                    // Concise status summary for SIM & SIP
+                                    Surface(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        shape = RoundedCornerShape(AppRadius.lg),
+                                        color = c.surfaceMuted,
+                                        border = BorderStroke(1.dp, c.outline)
+                                    ) {
+                                        Column(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(horizontal = AppSpacing.s100, vertical = AppSpacing.s75),
+                                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                                        ) {
+                                            Text(
+                                                text = "SIP: Two-way active • SIM (${oemReadiness.oemFamily.displayName}): ${
+                                                    when {
+                                                        oemReadiness.hasPrivilegedVoiceCallGrant -> "Direct VOICE_CALL"
+                                                        oemReadiness.isAccessibilityHelperEnabled -> "Helper Active"
+                                                        hasLinkedOemFolder -> "OEM Folder Auto-Sync"
+                                                        else -> "Needs Helper or OEM Sync"
+                                                    }
+                                                }",
+                                                style = t.caption3,
+                                                color = c.inkPrimary
+                                            )
+                                            Text(
+                                                text = "Enable Call Recording Helper below to unblock Android 10–17 SIM recording.",
+                                                style = t.caption5,
+                                                color = c.inkSecondary
+                                            )
+                                        }
+                                    }
+
+                                    OemPermissionCheckRow(
+                                        title = "Call Recording Helper (Android 10–17)",
+                                        subtitle = if (oemReadiness.isAccessibilityHelperEnabled) {
+                                            "Active • Privacy-locked (never reads screen content)"
+                                        } else {
+                                            "Unblocks OS-silenced SIM call recording (never reads screen)"
+                                        },
+                                        granted = oemReadiness.isAccessibilityHelperEnabled,
+                                        actionLabel = "Enable",
+                                        onAction = onOpenAccessibilityHelper,
+                                        testTag = "oem_perm_accessibility_helper"
+                                    )
+
+                                    if (!oemReadiness.isAccessibilityHelperEnabled && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                                        Surface(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            shape = RoundedCornerShape(AppRadius.lg),
+                                            color = c.surfaceMuted,
+                                            border = BorderStroke(1.dp, c.outline)
+                                        ) {
+                                            Row(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .padding(
+                                                        horizontal = AppSpacing.s100,
+                                                        vertical = AppSpacing.s75
+                                                    ),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.SpaceBetween
+                                            ) {
+                                                Text(
+                                                    text = "Android 13–17 \"Restricted setting\"? Open App Info → ⋮ → Allow restricted settings.",
+                                                    style = t.caption5,
+                                                    color = c.inkSecondary,
+                                                    modifier = Modifier
+                                                        .weight(1f)
+                                                        .padding(end = AppSpacing.s75)
+                                                )
+                                                TextButton(
+                                                    onClick = onOpenAppInfoForRestrictedSettings,
+                                                    modifier = Modifier
+                                                        .heightIn(min = 48.dp)
+                                                        .pressScale()
+                                                        .testTag("open_app_info_restricted_settings_button")
+                                                ) {
+                                                    Text(
+                                                        text = "App Info",
+                                                        style = t.buttonSm,
+                                                        color = c.mintOnSoft
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+
+                                    OemPermissionCheckRow(
+                                        title = "Default phone app",
+                                        subtitle = "Required for SIM InCallService and in-call record button",
+                                        granted = oemReadiness.isDefaultDialer,
+                                        actionLabel = "Set",
+                                        onAction = onRequestDefaultDialer,
+                                        testTag = "oem_perm_default_dialer"
+                                    )
+
+                                    OemPermissionCheckRow(
+                                        title = "Microphone permission",
+                                        subtitle = "Foreground call audio capture while recording",
+                                        granted = oemReadiness.hasMicPermission,
+                                        actionLabel = "Allow",
+                                        onAction = onRequestMicPermission,
+                                        testTag = "oem_perm_microphone"
+                                    )
+
+                                    OemPermissionCheckRow(
+                                        title = "${oemReadiness.oemFamily.displayName} background",
+                                        subtitle = oemReadiness.oemFamily.backgroundPermissionLabel,
+                                        granted = oemReadiness.isBatteryUnrestricted,
+                                        actionLabel = "Open",
+                                        onAction = onOpenOemBackgroundPermissions,
+                                        testTag = "oem_perm_background"
+                                    )
+
+                                    HorizontalDivider(color = c.outline)
+
+                                    // SIM audio source selector row
                                     Row(
                                         modifier = Modifier
                                             .fillMaxWidth()
-                                            .padding(
-                                                horizontal = AppSpacing.s100,
-                                                vertical = AppSpacing.s75
-                                            ),
+                                            .clip(RoundedCornerShape(AppRadius.lg))
+                                            .pressScale()
+                                            .clickable { showSourcePickerSheet = true }
+                                            .padding(vertical = AppSpacing.s75)
+                                            .testTag("sim_audio_source_row"),
                                         verticalAlignment = Alignment.CenterVertically,
                                         horizontalArrangement = Arrangement.SpaceBetween
                                     ) {
-                                        Text(
-                                            text = "Android 13–17 shows \"Restricted setting\"? Open App Info → ⋮ → Allow restricted settings, then enable Helper.",
-                                            style = t.caption5,
-                                            color = c.inkSecondary,
-                                            modifier = Modifier
-                                                .weight(1f)
-                                                .padding(end = AppSpacing.s75)
-                                        )
-                                        TextButton(
-                                            onClick = onOpenAppInfoForRestrictedSettings,
-                                            modifier = Modifier
-                                                .heightIn(min = 48.dp)
-                                                .pressScale()
-                                                .testTag("open_app_info_restricted_settings_button")
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(AppSpacing.s100),
+                                            modifier = Modifier.weight(1f)
                                         ) {
-                                            Text(
-                                                text = "App Info",
-                                                style = t.buttonSm,
-                                                color = c.mintOnSoft
+                                            Icon(
+                                                imageVector = PhosphorIcons.SlidersHorizontal,
+                                                contentDescription = null,
+                                                tint = c.mintOnSoft,
+                                                modifier = Modifier.size(20.dp)
                                             )
+                                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                                Text(
+                                                    text = "SIM capture source",
+                                                    style = t.body4,
+                                                    color = c.inkPrimary
+                                                )
+                                                Text(
+                                                    text = simRecordAudioSource.label,
+                                                    style = t.caption4,
+                                                    color = c.mintOnSoft
+                                                )
+                                            }
                                         }
-                                    }
-                                }
-                            }
-
-                            OemPermissionCheckRow(
-                                title = "Default phone app",
-                                subtitle = "Required for native SIM InCallService and record button",
-                                granted = oemReadiness.isDefaultDialer,
-                                actionLabel = "Set",
-                                onAction = onRequestDefaultDialer,
-                                testTag = "oem_perm_default_dialer"
-                            )
-
-                            OemPermissionCheckRow(
-                                title = "Microphone permission",
-                                subtitle = "Foreground call audio capture while recording",
-                                granted = oemReadiness.hasMicPermission,
-                                actionLabel = "Allow",
-                                onAction = onRequestMicPermission,
-                                testTag = "oem_perm_microphone"
-                            )
-
-                            OemPermissionCheckRow(
-                                title = "${oemReadiness.oemFamily.displayName} background",
-                                subtitle = oemReadiness.oemFamily.backgroundPermissionLabel,
-                                granted = oemReadiness.isBatteryUnrestricted,
-                                actionLabel = "Open",
-                                onAction = onOpenOemBackgroundPermissions,
-                                testTag = "oem_perm_background"
-                            )
-
-                            HorizontalDivider(color = c.outline)
-
-                            // SIM audio source selector row
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(AppRadius.lg))
-                                    .pressScale()
-                                    .clickable { showSourcePickerSheet = true }
-                                    .padding(vertical = AppSpacing.s75)
-                                    .testTag("sim_audio_source_row"),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween
-                            ) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(AppSpacing.s100),
-                                    modifier = Modifier.weight(1f)
-                                ) {
-                                    Icon(
-                                        imageVector = PhosphorIcons.SlidersHorizontal,
-                                        contentDescription = null,
-                                        tint = c.mintOnSoft,
-                                        modifier = Modifier.size(20.dp)
-                                    )
-                                    Column(verticalArrangement = Arrangement.spacedBy(AppSpacing.s25)) {
                                         Text(
-                                            text = "SIM direct capture source",
-                                            style = t.body4,
-                                            color = c.inkPrimary
-                                        )
-                                        Text(
-                                            text = simRecordAudioSource.label,
-                                            style = t.caption4,
+                                            text = "Change",
+                                            style = t.buttonSm,
                                             color = c.mintOnSoft
                                         )
                                     }
-                                }
-                                Text(
-                                    text = "Change",
-                                    style = t.buttonSm,
-                                    color = c.mintOnSoft
-                                )
-                            }
 
-                            HorizontalDivider(color = c.outline)
+                                    HorizontalDivider(color = c.outline)
 
-                            // Optional SIM speaker assist toggle
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween
-                            ) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(AppSpacing.s100),
-                                    modifier = Modifier.weight(1f)
-                                ) {
-                                    Icon(
-                                        imageVector = PhosphorIcons.SpeakerHigh,
-                                        contentDescription = null,
-                                        tint = c.inkSecondary,
-                                        modifier = Modifier.size(20.dp)
-                                    )
-                                    Column(verticalArrangement = Arrangement.spacedBy(AppSpacing.s25)) {
+                                    // Optional SIM speaker assist toggle
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween
+                                    ) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(AppSpacing.s100),
+                                            modifier = Modifier.weight(1f)
+                                        ) {
+                                            Icon(
+                                                imageVector = PhosphorIcons.SpeakerHigh,
+                                                contentDescription = null,
+                                                tint = c.inkSecondary,
+                                                modifier = Modifier.size(20.dp)
+                                            )
+                                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                                Text(
+                                                    text = "SIM speaker assist",
+                                                    style = t.body4,
+                                                    color = c.inkPrimary
+                                                )
+                                                Text(
+                                                    text = "Routes audio to speaker while recording; restores earpiece on stop",
+                                                    style = t.caption5,
+                                                    color = c.inkSecondary
+                                                )
+                                            }
+                                        }
+                                        Spacer(modifier = Modifier.width(AppSpacing.s75))
+                                        Switch(
+                                            checked = simSpeakerAssistEnabled,
+                                            onCheckedChange = onToggleSimSpeakerAssist,
+                                            modifier = Modifier.testTag("sim_speaker_assist_switch"),
+                                            colors = SwitchDefaults.colors(
+                                                checkedThumbColor = c.onAccent,
+                                                checkedTrackColor = c.mint,
+                                                uncheckedThumbColor = c.surface,
+                                                uncheckedTrackColor = c.surfaceRaised,
+                                                uncheckedBorderColor = c.outline
+                                            )
+                                        )
+                                    }
+
+                                    HorizontalDivider(color = c.outline)
+
+                                    // Built-in OEM recorder folder auto-sync via SAF
+                                    Column(verticalArrangement = Arrangement.spacedBy(AppSpacing.s75)) {
                                         Text(
-                                            text = "SIM speaker assist",
+                                            text = if (hasLinkedOemFolder) {
+                                                "Built-in OEM recorder sync (Linked)"
+                                            } else {
+                                                "Built-in OEM recorder sync (Optional)"
+                                            },
                                             style = t.body4,
                                             color = c.inkPrimary
                                         )
                                         Text(
-                                            text = "Routes audio through speaker during direct capture on supported devices; restores earpiece on stop",
+                                            text = "Link your phone's built-in recorder folder (${oemReadiness.oemFamily.suggestedRecordingsFolderHint}) to auto-import recordings.",
                                             style = t.caption5,
                                             color = c.inkSecondary
                                         )
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.spacedBy(AppSpacing.s75)
+                                        ) {
+                                            OutlinedButton(
+                                                onClick = onPickOemRecordingsFolder,
+                                                contentPadding = PaddingValues(horizontal = AppSpacing.s100, vertical = AppSpacing.s75),
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .heightIn(min = 48.dp)
+                                                    .pressScale()
+                                                    .testTag("pick_oem_recordings_folder_button"),
+                                                shape = CircleShape,
+                                                border = BorderStroke(1.dp, c.mint)
+                                            ) {
+                                                Icon(
+                                                    imageVector = PhosphorIcons.FolderOpen,
+                                                    contentDescription = null,
+                                                    tint = c.mintOnSoft,
+                                                    modifier = Modifier.size(16.dp)
+                                                )
+                                                Spacer(modifier = Modifier.width(AppSpacing.s75))
+                                                Text(
+                                                    text = if (hasLinkedOemFolder) "Change folder" else "Link OEM folder",
+                                                    style = t.buttonSm,
+                                                    color = c.mintOnSoft,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                            }
+                                            if (hasLinkedOemFolder) {
+                                                OutlinedButton(
+                                                    onClick = onResyncOemRecordingsFolder,
+                                                    contentPadding = PaddingValues(horizontal = AppSpacing.s100, vertical = AppSpacing.s75),
+                                                    modifier = Modifier
+                                                        .heightIn(min = 48.dp)
+                                                        .pressScale()
+                                                        .testTag("resync_oem_recordings_folder_button"),
+                                                    shape = CircleShape,
+                                                    border = BorderStroke(1.dp, c.outline)
+                                                ) {
+                                                    Icon(
+                                                        imageVector = PhosphorIcons.ArrowsClockwise,
+                                                        contentDescription = "Resync OEM folder",
+                                                        tint = c.inkPrimary,
+                                                        modifier = Modifier.size(16.dp)
+                                                    )
+                                                    Spacer(modifier = Modifier.width(AppSpacing.s50))
+                                                    Text("Sync now", style = t.buttonSm, color = c.inkPrimary)
+                                                }
+                                            }
+                                        }
                                     }
                                 }
-                                Spacer(modifier = Modifier.width(AppSpacing.s75))
-                                Switch(
-                                    checked = simSpeakerAssistEnabled,
-                                    onCheckedChange = onToggleSimSpeakerAssist,
-                                    modifier = Modifier.testTag("sim_speaker_assist_switch"),
-                                    colors = SwitchDefaults.colors(
-                                        checkedThumbColor = c.onAccent,
-                                        checkedTrackColor = c.mint,
-                                        uncheckedThumbColor = c.surface,
-                                        uncheckedTrackColor = c.surfaceRaised,
-                                        uncheckedBorderColor = c.outline
-                                    )
-                                )
                             }
                         }
                     }

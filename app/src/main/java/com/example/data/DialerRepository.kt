@@ -13,13 +13,13 @@ import com.example.data.local.CallDirection
 import com.example.data.local.CallLogEntity
 import com.example.data.local.CallRecordingEntity
 import com.example.data.local.LocalContactEntity
+import com.example.telecom.RecordingStorageHelper
 import com.example.telecom.TelecomHelper
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.withContext
-import java.io.File
 
 enum class ContactPhoneType(
     val label: String,
@@ -207,7 +207,8 @@ class DialerRepository(context: Context) {
                         else -> "Device"
                     }
 
-                    if (name.isBlank() || number.isBlank()) continue
+                    if (number.isBlank()) continue
+                    val effectiveName = name.ifBlank { number }
                     val normalized = canonicalNumberKey(number)
                     if (normalized.isEmpty()) continue
 
@@ -220,7 +221,7 @@ class DialerRepository(context: Context) {
                         ContactAccumulator(
                             contactId = contactId,
                             lookupKey = lookupKey,
-                            name = name,
+                            name = effectiveName,
                             photoUri = photoUri,
                             isFavorite = starred,
                             accountSourceLabel = sourceLabel
@@ -327,10 +328,7 @@ class DialerRepository(context: Context) {
     }
 
     suspend fun deleteRecording(recording: CallRecordingEntity) = withContext(Dispatchers.IO) {
-        runCatching {
-            val file = File(recording.filePath)
-            if (file.exists()) file.delete()
-        }
+        RecordingStorageHelper.deleteRecording(appContext, recording.filePath)
         callRecordingDao.deleteById(recording.id)
     }
 

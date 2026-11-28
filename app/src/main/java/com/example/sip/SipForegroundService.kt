@@ -250,7 +250,7 @@ class SipForegroundService : Service() {
         }
 
         // 1. Fixed top floating call popup ONLY when system permission granted, user opted in, not swiped up, and call is active & minimized
-        val systemOverlayGranted = Settings.canDrawOverlays(this)
+        val systemOverlayGranted = OverlayPermissionChecker.hasVerifiedOverlayPermission(this)
         val showOverlay = systemOverlayGranted && overlayOptIn && !popupDismissed && call.isActive && call.isMinimized && !lockedOrOff
         val overlayActive = if (showOverlay) {
             overlayController.showOrUpdate(call, userOptedIn = true)
