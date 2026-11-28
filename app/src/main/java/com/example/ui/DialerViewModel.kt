@@ -4,10 +4,12 @@ import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.R
+import com.example.data.BangladeshNumberUtils
 import com.example.data.CallRecordingPlayer
 import com.example.data.ContactItem
 import com.example.data.ContactPhoneType
 import com.example.data.DialerRepository
+import com.example.data.DualSimCallButtonStyle
 import com.example.data.RecordingPlaybackState
 import com.example.data.SecureSessionStore
 import com.example.data.local.CallDirection
@@ -32,6 +34,8 @@ import com.example.sip.isValidSipUsername
 import com.example.sip.parseSipPort
 import com.example.sip.resolveAccountDisplayName
 import android.net.Uri
+import com.example.telecom.AccessibilityHelperHealth
+import com.example.telecom.CallRecordingAccessibilityService
 import com.example.telecom.MissedCallNotifier
 import com.example.telecom.OemRecordingHelper
 import com.example.telecom.OemRecordingReadiness
@@ -139,11 +143,14 @@ data class DialerUiState(
     val colorSource: AppColorSource = AppColorSource.DEFAULT,
     val customColorShade: AppCustomColorShade = AppCustomColorShade.OCEAN,
     val dialpadHeightScale: Float = DialerHeightConfig.DEFAULT_SCALE,
+    val dualSimCallButtonStyle: DualSimCallButtonStyle = DualSimCallButtonStyle.AUTO,
+    val spamNumbers: Set<String> = emptySet(),
     val displayNameHistory: List<String> = emptyList(),
     val serverSuggestionHistory: List<SipServerSuggestion> = emptyList(),
     val pendingAccountPickerTarget: AccountPickerTarget? = null,
     val activeFeatureSuggestion: FeatureSuggestion? = null,
-    val expandCallRecordingAdvancedOnOpen: Boolean = false
+    val expandCallRecordingAdvancedOnOpen: Boolean = false,
+    val accessibilityMalfunctionBannerDismissed: Boolean = false
 )
 
 class DialerViewModel(application: Application) : AndroidViewModel(application) {
@@ -232,6 +239,8 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
             colorSource = sessionStore.getAppColorSource(),
             customColorShade = sessionStore.getCustomColorShade(),
             dialpadHeightScale = sessionStore.getDialpadHeightScale(),
+            dualSimCallButtonStyle = sessionStore.getDualSimCallButtonStyle(),
+            spamNumbers = sessionStore.getSpamNumbers() + sessionStore.getBlockedNumbers(),
             displayNameHistory = sessionStore.getDisplayNameHistory(),
             serverSuggestionHistory = sessionStore.getServerSuggestionHistory()
         )
@@ -291,6 +300,13 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
                 if (revocations > 0) {
                     syncOverlayPermission(clearPendingIfDenied = true, forceLiveProbe = false)
                 }
+            }
+        }
+
+        // Reactively refresh SIM recording readiness whenever Android binds or drops the Accessibility Helper
+        viewModelScope.launch {
+            CallRecordingAccessibilityService.serviceConnectedFlow.collect {
+                refreshOemRecordingReadiness()
             }
         }
 
@@ -954,6 +970,8 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
                 colorSource = _uiState.value.colorSource,
                 customColorShade = _uiState.value.customColorShade,
                 dialpadHeightScale = _uiState.value.dialpadHeightScale,
+                dualSimCallButtonStyle = _uiState.value.dualSimCallButtonStyle,
+                spamNumbers = _uiState.value.spamNumbers,
                 displayNameHistory = _uiState.value.displayNameHistory,
                 serverSuggestionHistory = _uiState.value.serverSuggestionHistory
             )
@@ -1088,6 +1106,11 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
 
     fun resetDialpadHeightScale() {
         setDialpadHeightScale(DialerHeightConfig.DEFAULT_SCALE)
+    }
+
+    fun setDualSimCallButtonStyle(style: DualSimCallButtonStyle) {
+        sessionStore.setDualSimCallButtonStyle(style)
+        _uiState.update { it.copy(dualSimCallButtonStyle = style) }
     }
 
     fun openCallingAccountsScreen(fromSettings: Boolean = false) {
@@ -1422,10 +1445,39 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
         _uiState.update {
             it.copy(
                 oemRecordingReadiness = readiness,
-                hasLinkedOemRecordingsFolder = !sessionStore.getOemRecordingsFolderUri().isNullOrBlank()
+                hasLinkedOemRecordingsFolder = !sessionStore.getOemRecordingsFolderUri().isNullOrBlank(),
+                accessibilityMalfunctionBannerDismissed = if (
+                    readiness.accessibilityHealth != AccessibilityHelperHealth.MALFUNCTIONING
+                ) {
+                    false
+                } else {
+                    it.accessibilityMalfunctionBannerDismissed
+                }
             )
         }
         refreshFeatureSuggestion()
+    }
+
+    fun recheckAccessibilityHelperWithFeedback() {
+        refreshOemRecordingReadiness()
+        val health = _uiState.value.oemRecordingReadiness.accessibilityHealth
+        val message = when (health) {
+            AccessibilityHelperHealth.HEALTHY_CONNECTED ->
+                "Call Recording Helper is connected and working properly"
+            AccessibilityHelperHealth.REBINDING ->
+                "Call Recording Helper is starting — wait a second and tap Recheck"
+            AccessibilityHelperHealth.MALFUNCTIONING ->
+                "Helper malfunctioned in Android settings — toggle it Off, then back On"
+            AccessibilityHelperHealth.DISABLED ->
+                "Call Recording Helper is off in Android Accessibility settings"
+        }
+        viewModelScope.launch {
+            _messages.emit(message)
+        }
+    }
+
+    fun dismissAccessibilityMalfunctionBanner() {
+        _uiState.update { it.copy(accessibilityMalfunctionBannerDismissed = true) }
     }
 
     fun importOemRecordingsFromFolder(treeUri: Uri) {
@@ -1666,6 +1718,8 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
                 }
                 addedToSystem
             }
+            val updatedSpamAndBlocked = sessionStore.getSpamNumbers() + sessionStore.getBlockedNumbers()
+            _uiState.update { it.copy(spamNumbers = updatedSpamAndBlocked) }
             val targetLabel = displayLabel?.takeIf { it.isNotBlank() } ?: distinctNumbers.first()
             val message = if (systemResult) {
                 "Blocked $targetLabel"
@@ -1673,6 +1727,24 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
                 "Added $targetLabel to blocklist"
             }
             _messages.emit(message)
+        }
+    }
+
+    fun toggleNumberSpam(number: String, displayName: String? = null) {
+        val trimmed = number.trim()
+        if (trimmed.isEmpty()) return
+        val key = BangladeshNumberUtils.canonicalKey(trimmed).ifBlank { trimmed }
+        val currentlyMarked = sessionStore.getSpamNumbers().contains(key)
+        val markAsSpam = !currentlyMarked
+        sessionStore.setNumberSpam(trimmed, markAsSpam)
+        val combined = sessionStore.getSpamNumbers() + sessionStore.getBlockedNumbers()
+        _uiState.update { it.copy(spamNumbers = combined) }
+        val targetLabel = displayName?.takeIf { it.isNotBlank() } ?: trimmed
+        viewModelScope.launch {
+            _messages.emit(
+                if (markAsSpam) "Marked $targetLabel as Spam"
+                else "Removed Spam mark for $targetLabel"
+            )
         }
     }
 
@@ -1791,6 +1863,38 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
 
         _uiState.update { it.copy(dialedNumber = "", isDialpadOpen = false) }
         placeCall(effectiveNumber, findContactByNumber(effectiveNumber)?.name, accountIndex.coerceAtLeast(0))
+    }
+
+    /**
+     * Opens the unified SIM + SIP "Choose calling account" bottom sheet from the Dialpad call button
+     * (used when 1 SIM + 2+ SIP accounts are active, or when Dual-SIM users select Unified Button).
+     */
+    fun openUnifiedDialpadAccountPicker() {
+        val currentNumber = _uiState.value.dialedNumber.trim()
+        val effectiveNumber = if (currentNumber.isNotEmpty()) {
+            currentNumber
+        } else {
+            val latest = callLogs.value.firstOrNull()?.number?.trim().orEmpty()
+            if (latest.isNotEmpty()) {
+                _uiState.update { it.copy(dialedNumber = latest) }
+                latest
+            } else {
+                viewModelScope.launch { _messages.emit("Enter a number to call") }
+                return
+            }
+        }
+        val includeSimOptions = _uiState.value.callingMode == AppCallingMode.DEFAULT_DIALER_PLUS_SIP
+        _uiState.update {
+            it.copy(
+                pendingAccountPickerTarget = AccountPickerTarget(
+                    number = effectiveNumber,
+                    displayName = findContactByNumber(effectiveNumber)?.name,
+                    clearDialAfter = true,
+                    includeSimOptions = includeSimOptions,
+                    useCenteredDialog = false
+                )
+            )
+        }
     }
 
     /**

@@ -279,6 +279,48 @@ class SecureSessionStore(context: Context) {
         return getBlockedNumbers().contains(key)
     }
 
+    fun getSpamNumbers(): Set<String> {
+        val raw = prefs.getString(KEY_SPAM_NUMBERS, null) ?: return emptySet()
+        return runCatching {
+            val arr = JSONArray(raw)
+            buildSet {
+                for (i in 0 until arr.length()) {
+                    val key = arr.optString(i, "").trim()
+                    if (key.isNotEmpty()) add(key)
+                }
+            }
+        }.getOrDefault(emptySet())
+    }
+
+    fun setNumberSpam(rawNumber: String, isSpam: Boolean): Set<String> {
+        val key = BangladeshNumberUtils.canonicalKey(rawNumber).ifBlank { rawNumber.trim() }
+        val updated = getSpamNumbers().toMutableSet()
+        if (key.isNotBlank()) {
+            if (isSpam) updated.add(key) else updated.remove(key)
+            val arr = JSONArray()
+            updated.forEach { arr.put(it) }
+            prefs.edit().putString(KEY_SPAM_NUMBERS, arr.toString()).apply()
+        }
+        return updated
+    }
+
+    fun isNumberMarkedSpam(rawNumber: String): Boolean {
+        val key = BangladeshNumberUtils.canonicalKey(rawNumber).ifBlank { rawNumber.trim() }
+        if (key.isBlank()) return false
+        return getSpamNumbers().contains(key) || getBlockedNumbers().contains(key)
+    }
+
+    fun getDualSimCallButtonStyle(): DualSimCallButtonStyle {
+        val raw = prefs.getString(KEY_DUAL_SIM_CALL_BUTTON_STYLE, null)
+            ?: return DualSimCallButtonStyle.AUTO
+        return runCatching { DualSimCallButtonStyle.valueOf(raw) }
+            .getOrDefault(DualSimCallButtonStyle.AUTO)
+    }
+
+    fun setDualSimCallButtonStyle(style: DualSimCallButtonStyle) {
+        prefs.edit().putString(KEY_DUAL_SIM_CALL_BUTTON_STYLE, style.name).apply()
+    }
+
     fun isAutoRecordEnabled(): Boolean = prefs.getBoolean(KEY_AUTO_RECORD, false)
 
     fun setAutoRecordEnabled(enabled: Boolean) {
@@ -533,6 +575,8 @@ class SecureSessionStore(context: Context) {
         private const val KEY_SIM_MISSED_RING_CACHE = "pref_sim_missed_ring_cache_v1"
         private const val KEY_PAUSED_SIP_ACCOUNT_IDS = "pref_paused_sip_account_ids_v1"
         private const val KEY_BLOCKED_NUMBERS = "pref_blocked_sip_numbers_v1"
+        private const val KEY_SPAM_NUMBERS = "pref_spam_numbers_v1"
+        private const val KEY_DUAL_SIM_CALL_BUTTON_STYLE = "pref_dual_sim_call_button_style_v1"
         private const val KEY_DIALPAD_HEIGHT_SCALE = "pref_dialpad_height_scale_v1"
         private const val KEY_SUCCESSFUL_RECORDING_COUNT = "pref_successful_recording_count_v1"
         private const val KEY_COMPLETED_CALL_COUNT = "pref_completed_call_count_v1"
@@ -545,6 +589,12 @@ class SecureSessionStore(context: Context) {
         private const val LEGACY_KEY_PASSWORD = "sip_password"
         private const val LEGACY_KEY_TRANSPORT = "sip_transport"
     }
+}
+
+enum class DualSimCallButtonStyle {
+    AUTO,
+    SWIPE_UP_FOR_SIP,
+    UNIFIED_BUTTON
 }
 
 data class SimMissedRingEntry(

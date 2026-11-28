@@ -113,6 +113,8 @@ import com.example.data.local.CallRecordingEntity
 import com.example.sip.AppCallingMode
 import com.example.sip.SipAccountConfig
 import com.example.telecom.TelecomSimInfo
+import com.example.ui.components.CallerAvatarResolver
+import com.example.ui.components.CallerWaveAvatar
 import com.example.ui.theme.AppMotion
 import com.example.ui.theme.AppRadius
 import com.example.ui.theme.AppSpacing
@@ -120,7 +122,6 @@ import com.example.ui.theme.LocalAppColors
 import com.example.ui.theme.LocalAppDisplayMetrics
 import com.example.ui.theme.LocalAppTextStyles
 import com.example.ui.theme.PhosphorIcons
-import com.example.ui.theme.avatarColorForName
 import com.example.ui.theme.pressScale
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -142,9 +143,12 @@ fun CallDetailsScreen(
     logsForNumber: List<CallLogEntity>,
     recordingsForNumber: List<CallRecordingEntity>,
     playbackState: RecordingPlaybackState,
+    spamNumbers: Set<String> = emptySet(),
+    allCallLogs: List<CallLogEntity> = logsForNumber,
     onBack: () -> Unit,
     onCall: (String, String?) -> Unit,
     onSaveContact: (String) -> Unit,
+    onToggleSpam: (String, String?) -> Unit = { _, _ -> },
     onTogglePlayRecording: (CallRecordingEntity) -> Unit,
     onSeekRecording: (Int) -> Unit,
     onDismissReceiverTip: () -> Unit,
@@ -163,6 +167,18 @@ fun CallDetailsScreen(
     var showAllLogs by remember { mutableStateOf(false) }
 
     val carrierBadge = remember(number) { BangladeshNumberUtils.detectFullOperatorBadge(number) }
+    val canonicalKey = remember(number) { BangladeshNumberUtils.canonicalKey(number).ifBlank { number.trim() } }
+    val isMarkedSpam = spamNumbers.contains(canonicalKey)
+    val detailAvatarSpec = remember(displayName, canonicalKey, isMarkedSpam, allCallLogs) {
+        val stats = CallerAvatarResolver.computeRecentBurstStats(allCallLogs)[canonicalKey]
+        CallerAvatarResolver.resolve(
+            isSavedContact = !displayName.isNullOrBlank(),
+            displayName = displayName,
+            isBlockedOrSpam = isMarkedSpam,
+            recentCallCount24h = stats?.totalCalls24h ?: 0,
+            recentMissedOrShortCount24h = stats?.missedOrShortCalls24h ?: 0
+        )
+    }
 
     val (recordingByLogId, unmatchedRecordings) = remember(logsForNumber, recordingsForNumber) {
         pairRecordingsWithLogs(logsForNumber, recordingsForNumber)
@@ -293,6 +309,33 @@ fun CallDetailsScreen(
                                 },
                                 modifier = Modifier.testTag("call_detail_menu_add_contact")
                             )
+                            if (displayName.isNullOrBlank()) {
+                                DropdownMenuItem(
+                                    text = {
+                                        Text(
+                                            text = stringResource(
+                                                if (isMarkedSpam) R.string.action_unmark_spam
+                                                else R.string.action_mark_as_spam
+                                            ),
+                                            style = t.body5,
+                                            color = if (isMarkedSpam) c.inkPrimary else c.destructive
+                                        )
+                                    },
+                                    leadingIcon = {
+                                        Icon(
+                                            imageVector = PhosphorIcons.Prohibit,
+                                            contentDescription = null,
+                                            tint = if (isMarkedSpam) c.inkPrimary else c.destructive,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    },
+                                    onClick = {
+                                        moreMenuExpanded = false
+                                        onToggleSpam(number, displayName)
+                                    },
+                                    modifier = Modifier.testTag("call_detail_menu_toggle_spam")
+                                )
+                            }
                         }
                     }
                 }
@@ -310,31 +353,12 @@ fun CallDetailsScreen(
                         horizontalAlignment = Alignment.CenterHorizontally
                     ) {
                         val compactAvatarSize = 68.dp
-                        Box(
-                            modifier = Modifier
-                                .size(compactAvatarSize)
-                                .clip(CircleShape)
-                                .background(
-                                    if (displayName.isNullOrBlank()) c.surfaceRaised
-                                    else avatarColorForName(displayName)
-                                ),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            if (displayName.isNullOrBlank()) {
-                                Icon(
-                                    imageVector = PhosphorIcons.User,
-                                    contentDescription = null,
-                                    tint = c.inkSecondary,
-                                    modifier = Modifier.size(36.dp)
-                                )
-                            } else {
-                                Text(
-                                    text = displayName.first().uppercase(),
-                                    style = t.heading4,
-                                    color = c.onAccent
-                                )
-                            }
-                        }
+                        CallerWaveAvatar(
+                            spec = detailAvatarSpec,
+                            seedKey = displayName?.takeIf { it.isNotBlank() } ?: number,
+                            size = compactAvatarSize,
+                            modifier = Modifier.testTag("call_detail_avatar")
+                        )
 
                         Spacer(modifier = Modifier.height(10.dp))
 
@@ -535,7 +559,9 @@ fun ContactDetailsScreen(
     val t = LocalAppTextStyles.current
     val metrics = LocalAppDisplayMetrics.current
     val reducedMotion = remember(context) { AppMotion.isReducedMotion(context) }
-    val avatarColor = remember(contact.name) { avatarColorForName(contact.name) }
+    val contactAvatarSpec = remember(contact.name) {
+        CallerAvatarResolver.resolve(isSavedContact = true, displayName = contact.name)
+    }
     val dateFormatter = remember { SimpleDateFormat("MM/dd/yy h:mm a", Locale.getDefault()) }
 
     var moreMenuExpanded by remember { mutableStateOf(false) }
@@ -793,29 +819,29 @@ fun ContactDetailsScreen(
                         horizontalAlignment = Alignment.CenterHorizontally
                     ) {
                         val avatarSize = 70.dp
-                        Box(
-                            modifier = Modifier
-                                .size(avatarSize)
-                                .clip(CircleShape)
-                                .background(avatarColor)
-                                .border(1.dp, c.outline.copy(alpha = 0.5f), CircleShape),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            val photo = contactPhotoBitmap
-                            if (photo != null) {
+                        val photo = contactPhotoBitmap
+                        if (photo != null) {
+                            Box(
+                                modifier = Modifier
+                                    .size(avatarSize)
+                                    .clip(CircleShape)
+                                    .border(1.dp, c.outline.copy(alpha = 0.5f), CircleShape),
+                                contentAlignment = Alignment.Center
+                            ) {
                                 Image(
                                     bitmap = photo,
                                     contentDescription = contact.name,
                                     contentScale = ContentScale.Crop,
                                     modifier = Modifier.fillMaxSize()
                                 )
-                            } else {
-                                Text(
-                                    text = contact.name.trim().firstOrNull()?.uppercase() ?: "?",
-                                    style = t.heading4,
-                                    color = c.onAccent
-                                )
                             }
+                        } else {
+                            CallerWaveAvatar(
+                                spec = contactAvatarSpec,
+                                seedKey = contact.name,
+                                size = avatarSize,
+                                modifier = Modifier.testTag("contact_detail_avatar")
+                            )
                         }
 
                         Spacer(modifier = Modifier.height(10.dp))

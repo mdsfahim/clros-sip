@@ -56,7 +56,6 @@ import com.example.ui.theme.LocalAppColors
 import com.example.ui.theme.LocalAppDisplayMetrics
 import com.example.ui.theme.LocalAppTextStyles
 import com.example.ui.theme.PhosphorIcons
-import com.example.ui.theme.avatarColorForName
 import com.example.ui.theme.pressScale
 
 /**
@@ -254,7 +253,9 @@ private fun T9ContactSuggestionRow(
     val c = LocalAppColors.current
     val t = LocalAppTextStyles.current
     val metrics = LocalAppDisplayMetrics.current
-    val avatarColor = remember(match.contact.name) { avatarColorForName(match.contact.name) }
+    val avatarSpec = remember(match.contact.name) {
+        CallerAvatarResolver.resolve(isSavedContact = true, displayName = match.contact.name)
+    }
     val highlightedName = remember(match.contact.name, match.nameHighlightIndices, c.mintOnSoft, c.mintSoft) {
         buildT9HighlightedText(match.contact.name, match.nameHighlightIndices, c.mintOnSoft, c.mintSoft)
     }
@@ -270,19 +271,11 @@ private fun T9ContactSuggestionRow(
             .testTag("t9_suggestion_row_${match.contact.id}"),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Box(
-            modifier = Modifier
-                .size(AppSpacing.s500)
-                .clip(CircleShape)
-                .background(avatarColor),
-            contentAlignment = Alignment.Center
-        ) {
-            Text(
-                text = match.contact.name.trim().firstOrNull()?.uppercase() ?: "#",
-                style = t.body1,
-                color = c.onAccent
-            )
-        }
+        CallerWaveAvatar(
+            spec = avatarSpec,
+            seedKey = match.contact.name,
+            size = AppSpacing.s500
+        )
 
         Spacer(modifier = Modifier.width(AppSpacing.s100))
 
@@ -387,20 +380,17 @@ private fun T9RecentLogSuggestionRow(
             .testTag("t9_recent_suggestion_${log.id}"),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Box(
-            modifier = Modifier
-                .size(AppSpacing.s500)
-                .clip(CircleShape)
-                .background(c.surfaceMuted),
-            contentAlignment = Alignment.Center
-        ) {
-            Icon(
-                imageVector = PhosphorIcons.ClockCounterClockwise,
-                contentDescription = null,
-                tint = c.inkSecondary,
-                modifier = Modifier.size(20.dp)
+        val logAvatarSpec = remember(log.displayName) {
+            CallerAvatarResolver.resolve(
+                isSavedContact = !log.displayName.isNullOrBlank(),
+                displayName = log.displayName
             )
         }
+        CallerWaveAvatar(
+            spec = logAvatarSpec,
+            seedKey = log.displayName?.takeIf { it.isNotBlank() } ?: log.number,
+            size = AppSpacing.s500
+        )
 
         Spacer(modifier = Modifier.width(AppSpacing.s100))
 

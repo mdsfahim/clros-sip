@@ -1090,6 +1090,7 @@ private fun CLrosSipApp(
                             runWithSipMicPermission(PendingCallAction.DialpadSipCall(accountIdx))
                         }
                     },
+                    onOpenUnifiedAccountPicker = viewModel::openUnifiedDialpadAccountPicker,
                     onAddSipAccountFromDialpad = {
                         viewModel.dismissSipSwipeHint()
                         viewModel.openCallingAccountsScreen(fromSettings = true)
@@ -1105,6 +1106,11 @@ private fun CLrosSipApp(
                     onAddToBlocklist = { number, label ->
                         viewModel.addNumbersToBlocklist(listOf(number), label)
                     },
+                    onToggleSpam = viewModel::toggleNumberSpam,
+                    onFixAccessibilityHelper = {
+                        viewModel.openCallRecordingScreen(expandAdvanced = true)
+                    },
+                    onDismissAccessibilityWarning = viewModel::dismissAccessibilityMalfunctionBanner,
                     onDeleteCallLogGroup = { ids ->
                         deleteCallLogsWithPermission(ids, exitEditMode = false)
                     },
@@ -1124,6 +1130,8 @@ private fun CLrosSipApp(
                             logsForNumber = callDetailLogs,
                             recordingsForNumber = callDetailRecordings,
                             playbackState = playbackState,
+                            spamNumbers = uiState.spamNumbers,
+                            allCallLogs = callLogs,
                             onBack = viewModel::closeCallDetails,
                             onCall = { number, name ->
                                 if (uiState.callingMode == AppCallingMode.DEFAULT_DIALER_PLUS_SIP) {
@@ -1133,6 +1141,7 @@ private fun CLrosSipApp(
                                 }
                             },
                             onSaveContact = viewModel::openAddContactDialog,
+                            onToggleSpam = viewModel::toggleNumberSpam,
                             onTogglePlayRecording = viewModel::togglePlayRecording,
                             onSeekRecording = viewModel::seekRecording,
                             onDismissReceiverTip = viewModel::dismissReceiverModeTip,
@@ -1190,16 +1199,19 @@ private fun CLrosSipApp(
                         customColorShade = uiState.customColorShade,
                         callingMode = uiState.callingMode,
                         isDefaultDialer = uiState.isDefaultDialer,
+                        activeSimCount = activeSims.size,
                         configuredAccountCount = configuredAccounts.size,
                         autoRecordEnabled = uiState.autoRecordCalls,
                         recordingsCount = recordings.size,
                         hasOverlayPermission = uiState.hasOverlayPermission,
                         isFloatingOverlayEnabled = uiState.isFloatingOverlayEnabled,
                         dialpadHeightScale = uiState.dialpadHeightScale,
+                        dualSimCallButtonStyle = uiState.dualSimCallButtonStyle,
                         onBack = viewModel::closeSettingsScreen,
                         onOpenThemeSettings = viewModel::openThemeSettingsScreen,
                         onDialpadHeightScaleChange = viewModel::setDialpadHeightScale,
                         onResetDialpadHeightScale = viewModel::resetDialpadHeightScale,
+                        onDualSimCallButtonStyleChange = viewModel::setDualSimCallButtonStyle,
                         onSelectCallingMode = { newMode ->
                             when (newMode) {
                                 AppCallingMode.DEFAULT_DIALER_PLUS_SIP -> {
@@ -1313,6 +1325,7 @@ private fun CLrosSipApp(
                                 viewModel.notifyMessage("Unable to open Accessibility settings on this device")
                             }
                         },
+                        onRecheckAccessibilityHelper = viewModel::recheckAccessibilityHelperWithFeedback,
                         onOpenAppInfoForRestrictedSettings = {
                             val opened = CallRecordingAccessibilityService.openAppInfoSettings(context)
                             if (!opened) {

@@ -60,6 +60,8 @@ import com.example.R
 import com.example.data.RecordingPlaybackState
 import com.example.data.local.CallDirection
 import com.example.data.local.CallRecordingEntity
+import com.example.telecom.AccessibilityHelperHealth
+import com.example.telecom.AccessibilityHelperSignals
 import com.example.telecom.OemRecordingReadiness
 import com.example.telecom.RecordingStorageHelper
 import com.example.telecom.SimRecordAudioSource
@@ -93,6 +95,7 @@ fun CallRecordingScreen(
     onRequestMicPermission: () -> Unit,
     onOpenOemBackgroundPermissions: () -> Unit,
     onOpenAccessibilityHelper: () -> Unit,
+    onRecheckAccessibilityHelper: () -> Unit = {},
     onOpenAppInfoForRestrictedSettings: () -> Unit,
     onPickOemRecordingsFolder: () -> Unit,
     onResyncOemRecordingsFolder: () -> Unit,
@@ -111,7 +114,11 @@ fun CallRecordingScreen(
     val reducedMotion = remember(context) { AppMotion.isReducedMotion(context) }
     val dateFormatter = remember { SimpleDateFormat("MMM dd, h:mm a", Locale.getDefault()) }
     var showSourcePickerSheet by remember { mutableStateOf(false) }
-    var advancedExpanded by remember(initialExpandAdvanced) { mutableStateOf(initialExpandAdvanced) }
+    val isHelperMalfunctioning = oemReadiness.accessibilityHealth == AccessibilityHelperHealth.MALFUNCTIONING &&
+        !oemReadiness.hasPrivilegedVoiceCallGrant
+    var advancedExpanded by remember(initialExpandAdvanced, isHelperMalfunctioning) {
+        mutableStateOf(initialExpandAdvanced || isHelperMalfunctioning)
+    }
 
     val cardRadius = AppRadius.xxl
     val nestedIconRadius = AppRadius.nested(cardRadius, metrics.cardPaddingHorizontal)
@@ -121,8 +128,20 @@ fun CallRecordingScreen(
     val simStatusLabel = when {
         oemReadiness.hasPrivilegedVoiceCallGrant -> "Ready"
         oemReadiness.isAccessibilityHelperEnabled -> "Ready"
+        oemReadiness.accessibilityHealth == AccessibilityHelperHealth.MALFUNCTIONING -> "Fix Helper"
+        oemReadiness.accessibilityHealth == AccessibilityHelperHealth.REBINDING -> "Starting"
         hasLinkedOemFolder -> "Auto-Sync"
         else -> "Setup"
+    }
+    val simStatusBg = when {
+        isHelperMalfunctioning -> c.destructiveSoft
+        simStatusPositive -> c.mintSoft
+        else -> c.warningSoft
+    }
+    val simStatusFg = when {
+        isHelperMalfunctioning -> c.destructive
+        simStatusPositive -> c.mintOnSoft
+        else -> c.warning
     }
 
     Box(
@@ -296,7 +315,7 @@ fun CallRecordingScreen(
                                             overflow = TextOverflow.Ellipsis
                                         )
                                         Text(
-                                            text = "Compact HD voice (~1.3 MB / 7 min) • Accessible anytime",
+                                            text = "HD voice • Accessible anytime",
                                             style = t.caption5,
                                             color = c.inkSecondary,
                                             maxLines = 1,
@@ -307,14 +326,106 @@ fun CallRecordingScreen(
                                 Spacer(modifier = Modifier.width(AppSpacing.s75))
                                 Surface(
                                     shape = CircleShape,
-                                    color = if (simStatusPositive) c.mintSoft else c.warningSoft
+                                    color = simStatusBg
                                 ) {
                                     Text(
                                         text = simStatusLabel,
                                         style = t.caption3,
-                                        color = if (simStatusPositive) c.mintOnSoft else c.warning,
+                                        color = simStatusFg,
                                         modifier = Modifier.padding(horizontal = AppSpacing.s100, vertical = AppSpacing.s50)
                                     )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Prominent top alert card whenever Accessibility Helper is detected as malfunctioning
+                if (isHelperMalfunctioning) {
+                    item(key = "accessibility_malfunction_alert_card") {
+                        Surface(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("call_recording_accessibility_malfunction_card"),
+                            shape = RoundedCornerShape(cardRadius),
+                            color = c.destructiveSoft,
+                            border = BorderStroke(1.dp, c.destructive.copy(alpha = 0.45f))
+                        ) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(
+                                        horizontal = metrics.cardPaddingHorizontal,
+                                        vertical = AppSpacing.s100
+                                    ),
+                                verticalArrangement = Arrangement.spacedBy(AppSpacing.s75)
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(AppSpacing.s75)
+                                ) {
+                                    Icon(
+                                        imageVector = PhosphorIcons.Prohibit,
+                                        contentDescription = null,
+                                        tint = c.destructive,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Text(
+                                        text = stringResource(R.string.accessibility_malfunction_banner_title),
+                                        style = t.body3,
+                                        color = c.destructive
+                                    )
+                                }
+                                Text(
+                                    text = "Android still shows the toggle ON, but the Accessibility service is not bound. SIM calls will record silently until you open Accessibility settings, toggle CLros Phone Call Recording Helper OFF, then back ON.",
+                                    style = t.caption5,
+                                    color = c.inkPrimary
+                                )
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(AppSpacing.s75)
+                                ) {
+                                    OutlinedButton(
+                                        onClick = onRecheckAccessibilityHelper,
+                                        shape = CircleShape,
+                                        border = BorderStroke(1.dp, c.destructive.copy(alpha = 0.45f)),
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .heightIn(min = 48.dp)
+                                            .pressScale()
+                                            .testTag("call_recording_malfunction_recheck_button")
+                                    ) {
+                                        Icon(
+                                            imageVector = PhosphorIcons.ArrowsClockwise,
+                                            contentDescription = null,
+                                            tint = c.destructive,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Text(
+                                            text = stringResource(R.string.accessibility_recheck_action),
+                                            style = t.buttonSm,
+                                            color = c.destructive
+                                        )
+                                    }
+                                    Surface(
+                                        onClick = onOpenAccessibilityHelper,
+                                        shape = CircleShape,
+                                        color = c.destructive,
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .heightIn(min = 48.dp)
+                                            .pressScale()
+                                            .testTag("call_recording_malfunction_fix_button")
+                                    ) {
+                                        Box(contentAlignment = Alignment.Center) {
+                                            Text(
+                                                text = stringResource(R.string.accessibility_malfunction_fix_action),
+                                                style = t.buttonSm,
+                                                color = c.onAccent
+                                            )
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -424,33 +535,38 @@ fun CallRecordingScreen(
                                                 text = "SIP: Two-way active • SIM (${oemReadiness.oemFamily.displayName}): ${
                                                     when {
                                                         oemReadiness.hasPrivilegedVoiceCallGrant -> "Direct VOICE_CALL"
-                                                        oemReadiness.isAccessibilityHelperEnabled -> "Helper Active"
+                                                        oemReadiness.isAccessibilityHelperEnabled -> "Helper Verified & Bound"
+                                                        oemReadiness.accessibilityHealth == AccessibilityHelperHealth.MALFUNCTIONING -> "Helper Malfunctioning"
+                                                        oemReadiness.accessibilityHealth == AccessibilityHelperHealth.REBINDING -> "Helper Starting"
                                                         hasLinkedOemFolder -> "OEM Folder Auto-Sync"
                                                         else -> "Needs Helper or OEM Sync"
                                                     }
                                                 }",
                                                 style = t.caption3,
-                                                color = c.inkPrimary
+                                                color = if (isHelperMalfunctioning) c.destructive else c.inkPrimary
                                             )
                                             Text(
-                                                text = "Enable Call Recording Helper below to unblock Android 10–17 SIM recording.",
+                                                text = when (oemReadiness.accessibilityHealth) {
+                                                    AccessibilityHelperHealth.HEALTHY_CONNECTED ->
+                                                        "Live Accessibility audio bridge is active and ready for two-way SIM capture."
+                                                    AccessibilityHelperHealth.MALFUNCTIONING ->
+                                                        "Android stopped the Accessibility service. Toggle it Off & On in Accessibility settings, then tap Recheck."
+                                                    AccessibilityHelperHealth.REBINDING ->
+                                                        "System enabled the service and is connecting it. Tap Recheck in a second to verify."
+                                                    AccessibilityHelperHealth.DISABLED ->
+                                                        "Enable Call Recording Helper below to unblock Android 10–17 SIM recording."
+                                                },
                                                 style = t.caption5,
                                                 color = c.inkSecondary
                                             )
                                         }
                                     }
 
-                                    OemPermissionCheckRow(
-                                        title = "Call Recording Helper (Android 10–17)",
-                                        subtitle = if (oemReadiness.isAccessibilityHelperEnabled) {
-                                            "Active • Privacy-locked (never reads screen content)"
-                                        } else {
-                                            "Unblocks OS-silenced SIM call recording (never reads screen)"
-                                        },
-                                        granted = oemReadiness.isAccessibilityHelperEnabled,
-                                        actionLabel = "Enable",
-                                        onAction = onOpenAccessibilityHelper,
-                                        testTag = "oem_perm_accessibility_helper"
+                                    AccessibilityHelperHealthCard(
+                                        health = oemReadiness.accessibilityHealth,
+                                        signals = oemReadiness.accessibilitySignals,
+                                        onOpenSettings = onOpenAccessibilityHelper,
+                                        onRecheck = onRecheckAccessibilityHelper
                                     )
 
                                     if (!oemReadiness.isAccessibilityHelperEnabled && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -1024,6 +1140,290 @@ fun CallRecordingScreen(
                     )
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun AccessibilityHelperHealthCard(
+    health: AccessibilityHelperHealth,
+    signals: AccessibilityHelperSignals,
+    onOpenSettings: () -> Unit,
+    onRecheck: () -> Unit
+) {
+    val c = LocalAppColors.current
+    val t = LocalAppTextStyles.current
+
+    val isHealthy = health == AccessibilityHelperHealth.HEALTHY_CONNECTED
+    val isMalfunctioning = health == AccessibilityHelperHealth.MALFUNCTIONING
+    val isRebinding = health == AccessibilityHelperHealth.REBINDING
+
+    val containerColor = when {
+        isMalfunctioning -> c.destructive.copy(alpha = 0.08f)
+        isHealthy -> c.mintSoft.copy(alpha = 0.45f)
+        else -> c.surfaceMuted
+    }
+    val borderColor = when {
+        isMalfunctioning -> c.destructive.copy(alpha = 0.45f)
+        isHealthy -> c.mint.copy(alpha = 0.35f)
+        isRebinding -> c.warning.copy(alpha = 0.40f)
+        else -> c.outline
+    }
+    val statusText = when (health) {
+        AccessibilityHelperHealth.HEALTHY_CONNECTED -> "Connected"
+        AccessibilityHelperHealth.REBINDING -> "Starting"
+        AccessibilityHelperHealth.MALFUNCTIONING -> "Malfunctioning"
+        AccessibilityHelperHealth.DISABLED -> "Off"
+    }
+    val statusBg = when (health) {
+        AccessibilityHelperHealth.HEALTHY_CONNECTED -> c.mintSoft
+        AccessibilityHelperHealth.REBINDING -> c.warningSoft
+        AccessibilityHelperHealth.MALFUNCTIONING -> c.destructiveSoft
+        AccessibilityHelperHealth.DISABLED -> c.surface
+    }
+    val statusFg = when (health) {
+        AccessibilityHelperHealth.HEALTHY_CONNECTED -> c.mintOnSoft
+        AccessibilityHelperHealth.REBINDING -> c.warning
+        AccessibilityHelperHealth.MALFUNCTIONING -> c.destructive
+        AccessibilityHelperHealth.DISABLED -> c.inkSecondary
+    }
+    val subtitleText = when (health) {
+        AccessibilityHelperHealth.HEALTHY_CONNECTED ->
+            "Verified live service binding. Android 10–17 SIM call recording is active."
+        AccessibilityHelperHealth.REBINDING ->
+            "Enabled in Android Accessibility and starting up. Tap Recheck in a moment to verify live binding."
+        AccessibilityHelperHealth.MALFUNCTIONING ->
+            "System toggle is ON, but Android unbound or marked the service malfunctioning. Turn it Off and back On in Accessibility settings to prevent silent recordings."
+        AccessibilityHelperHealth.DISABLED ->
+            "Recommended for Android 10–17 two-way SIM capture without speakerphone."
+    }
+    val actionLabel = when (health) {
+        AccessibilityHelperHealth.HEALTHY_CONNECTED -> "Settings"
+        AccessibilityHelperHealth.REBINDING -> "Open Settings"
+        AccessibilityHelperHealth.MALFUNCTIONING -> stringResource(R.string.accessibility_malfunction_fix_action)
+        AccessibilityHelperHealth.DISABLED -> "Enable"
+    }
+
+    Surface(
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("accessibility_helper_health_card"),
+        shape = RoundedCornerShape(AppRadius.xl),
+        color = containerColor,
+        border = BorderStroke(1.dp, borderColor)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = AppSpacing.s200, vertical = AppSpacing.s200),
+            verticalArrangement = Arrangement.spacedBy(AppSpacing.s100)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Row(
+                    modifier = Modifier.weight(1f),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(AppSpacing.s75)
+                ) {
+                    Icon(
+                        imageVector = when {
+                            isHealthy -> PhosphorIcons.CheckCircle
+                            isMalfunctioning -> PhosphorIcons.Prohibit
+                            else -> PhosphorIcons.SparkleGear
+                        },
+                        contentDescription = null,
+                        tint = when {
+                            isHealthy -> c.mint
+                            isMalfunctioning -> c.destructive
+                            else -> c.warning
+                        },
+                        modifier = Modifier.size(20.dp)
+                    )
+                    Text(
+                        text = "Call Recording Helper (Android 10–17)",
+                        style = t.body5,
+                        color = c.inkPrimary,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+
+                Spacer(modifier = Modifier.width(AppSpacing.s75))
+
+                Surface(
+                    shape = CircleShape,
+                    color = statusBg
+                ) {
+                    Text(
+                        text = statusText,
+                        style = t.caption3,
+                        color = statusFg,
+                        modifier = Modifier.padding(
+                            horizontal = AppSpacing.s100,
+                            vertical = AppSpacing.s25
+                        )
+                    )
+                }
+            }
+
+            Text(
+                text = subtitleText,
+                style = t.caption5,
+                color = if (isMalfunctioning) c.inkPrimary else c.inkSecondary
+            )
+
+            // 3-layer live diagnostic breakdown
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(AppSpacing.s75)
+            ) {
+                AccessibilitySignalChip(
+                    label = "System toggle",
+                    passed = signals.isListedInSecureSettings,
+                    isError = false,
+                    modifier = Modifier.weight(1f)
+                )
+                AccessibilitySignalChip(
+                    label = "Service active",
+                    passed = signals.isManagerEnabled && signals.isListedInManager,
+                    isError = isMalfunctioning,
+                    modifier = Modifier.weight(1f)
+                )
+                AccessibilitySignalChip(
+                    label = "Live bridge",
+                    passed = signals.isServiceBound,
+                    isError = isMalfunctioning,
+                    modifier = Modifier.weight(1f)
+                )
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(AppSpacing.s75),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                OutlinedButton(
+                    onClick = onRecheck,
+                    shape = CircleShape,
+                    border = BorderStroke(1.dp, c.outline),
+                    contentPadding = PaddingValues(horizontal = AppSpacing.s200, vertical = AppSpacing.s75),
+                    modifier = Modifier
+                        .weight(1f)
+                        .heightIn(min = 48.dp)
+                        .pressScale()
+                        .testTag("accessibility_helper_recheck_button")
+                ) {
+                    Icon(
+                        imageVector = PhosphorIcons.ArrowsClockwise,
+                        contentDescription = null,
+                        tint = c.inkPrimary,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(modifier = Modifier.width(AppSpacing.s50))
+                    Text(
+                        text = stringResource(R.string.accessibility_recheck_action),
+                        style = t.buttonXsm,
+                        color = c.inkPrimary
+                    )
+                }
+
+                Surface(
+                    shape = CircleShape,
+                    color = when {
+                        isMalfunctioning -> c.destructive
+                        isHealthy -> c.surface
+                        else -> c.mint
+                    },
+                    border = if (isHealthy) BorderStroke(1.dp, c.outline) else null,
+                    modifier = Modifier
+                        .weight(1f)
+                        .heightIn(min = 48.dp)
+                        .clip(CircleShape)
+                        .pressScale()
+                        .clickable(onClick = onOpenSettings)
+                        .testTag("oem_perm_accessibility_helper")
+                ) {
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier.padding(horizontal = AppSpacing.s200, vertical = AppSpacing.s75)
+                    ) {
+                        Text(
+                            text = actionLabel,
+                            style = t.buttonXsm,
+                            color = when {
+                                isMalfunctioning -> c.onAccent
+                                isHealthy -> c.inkPrimary
+                                else -> c.onAccent
+                            },
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AccessibilitySignalChip(
+    label: String,
+    passed: Boolean,
+    isError: Boolean,
+    modifier: Modifier = Modifier
+) {
+    val c = LocalAppColors.current
+    val t = LocalAppTextStyles.current
+    val dotColor = when {
+        passed -> c.mint
+        isError -> c.destructive
+        else -> c.inkTertiary
+    }
+    Surface(
+        modifier = modifier,
+        shape = RoundedCornerShape(AppRadius.md),
+        color = c.surface,
+        border = BorderStroke(
+            width = 1.dp,
+            color = when {
+                passed -> c.mint.copy(alpha = 0.30f)
+                isError -> c.destructive.copy(alpha = 0.35f)
+                else -> c.outline
+            }
+        )
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = AppSpacing.s75, vertical = AppSpacing.s50),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(AppSpacing.s50)
+        ) {
+            if (passed) {
+                Icon(
+                    imageVector = PhosphorIcons.Check,
+                    contentDescription = null,
+                    tint = c.mint,
+                    modifier = Modifier.size(12.dp)
+                )
+            } else {
+                Box(
+                    modifier = Modifier
+                        .size(7.dp)
+                        .clip(CircleShape)
+                        .background(dotColor)
+                )
+            }
+            Text(
+                text = label,
+                style = t.caption5,
+                color = if (passed) c.inkPrimary else c.inkSecondary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
         }
     }
 }

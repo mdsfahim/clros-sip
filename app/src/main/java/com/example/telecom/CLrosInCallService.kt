@@ -602,7 +602,15 @@ object SimCallBridge {
             }
 
             val helperContext = CallRecordingAccessibilityService.activeServiceContext()
-            val helperActive = helperContext != null || CallRecordingAccessibilityService.isHelperEnabled(ctx)
+            val helperCheck = CallRecordingAccessibilityService.checkHealth(ctx)
+            val helperActive = helperContext != null && helperCheck.isOperational
+            if (helperCheck.health == AccessibilityHelperHealth.MALFUNCTIONING &&
+                !OemRecordingHelper.hasPrivilegedVoiceCallGrant(ctx)
+            ) {
+                _feedbackMessages.tryEmit(
+                    "Call Recording Helper malfunctioned in Android settings — toggle it Off & On to avoid silent recordings"
+                )
+            }
             val result = withContext(Dispatchers.IO) {
                 recorder.start(
                     captureContext = helperContext ?: fgsContext,
@@ -744,11 +752,14 @@ object SimCallBridge {
                 }
             } else if (stopResult.wasSilencedByOs || !stopResult.hadAudibleAudio) {
                 _simRecordingRestrictedEvents.tryEmit(Unit)
-                val helperEnabled = ctx?.let { CallRecordingAccessibilityService.isHelperEnabled(it) } == true
-                val silenceHint = if (!helperEnabled) {
-                    "Android silenced SIM capture — enable Call Recording Helper in Call Recording settings to unblock Android 10–17 SIM recording"
-                } else {
-                    "Device silenced direct SIM capture — try enabling Speaker Assist or linking your Built-in Recorder folder in Call Recording settings"
+                val helperHealth = ctx?.let { CallRecordingAccessibilityService.checkHealth(it).health }
+                val silenceHint = when (helperHealth) {
+                    AccessibilityHelperHealth.MALFUNCTIONING ->
+                        "Call Recording Helper malfunctioned in Android settings — open Accessibility settings and toggle it Off, then back On"
+                    AccessibilityHelperHealth.HEALTHY_CONNECTED ->
+                        "Device silenced direct SIM capture — try enabling Speaker Assist or linking your Built-in Recorder folder in Call Recording settings"
+                    else ->
+                        "Android silenced SIM capture — enable Call Recording Helper in Call Recording settings to unblock Android 10–17 SIM recording"
                 }
                 _feedbackMessages.tryEmit(silenceHint)
             } else if (emitToast) {
@@ -874,6 +885,10 @@ object SimCallBridge {
             slot to systemSimName
         }.getOrDefault(1 to "SIM 1")
 
+        val isWifiCalling = runCatching {
+            call.details?.hasProperty(Call.Details.PROPERTY_WIFI) == true
+        }.getOrDefault(false)
+
         val simQualityTier = when (phase) {
             CallPhase.CONNECTED, CallPhase.ON_HOLD -> NetworkQualityTier.EXCELLENT
             else -> NetworkQualityTier.MEASURING
@@ -894,6 +909,7 @@ object SimCallBridge {
             accountLabel = accountHandleLabel,
             isIncoming = phase == CallPhase.INCOMING_RINGING || current.isIncoming,
             isSimCall = true,
+            isWifiCalling = isWifiCalling,
             isOnHold = phase == CallPhase.ON_HOLD,
             isRecording = recordingNow,
             recordingStandby = recordingStandby,
@@ -904,14 +920,15 @@ object SimCallBridge {
                 CallPhase.INCOMING_RINGING -> "Incoming SIM call"
                 CallPhase.OUTGOING_CALLING -> "Calling via $accountHandleLabel…"
                 CallPhase.ON_HOLD -> "On Hold"
-                CallPhase.CONNECTED -> "$accountHandleLabel • Cellular"
+                CallPhase.CONNECTED -> if (isWifiCalling) "$accountHandleLabel • VoWiFi" else "$accountHandleLabel • Cellular"
                 CallPhase.IDLE -> ""
             },
             networkQuality = CallNetworkQuality(
                 tier = simQualityTier,
                 bars = simQualityTier.defaultBars,
-                codecLabel = "Cellular Voice",
-                networkTransport = "Cellular"
+                codecLabel = if (isWifiCalling) "Wi-Fi Calling" else "Cellular Voice",
+                networkTransport = if (isWifiCalling) "VoWiFi" else "Cellular",
+                isWifiCalling = isWifiCalling
             )
         )
 

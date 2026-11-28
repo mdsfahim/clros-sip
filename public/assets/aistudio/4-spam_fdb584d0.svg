@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512" color="#C62828">
+<title>Spam number</title>
+<defs>
+<clipPath id="c"><circle cx="256" cy="256" r="256"/></clipPath>
+<linearGradient id="f" gradientUnits="userSpaceOnUse" x1="280" y1="0" x2="512" y2="0"><stop stop-color="#fff" stop-opacity=".9"/><stop offset="1" stop-color="#fff" stop-opacity=".3"/></linearGradient>
+</defs>
+<g clip-path="url(#c)">
+<rect width="512" height="512" fill="currentColor"/>
+<g fill="none" stroke-linecap="round">
+<g stroke="#fff" opacity=".85"><path d="M-10 150C40 290 100 366 220 372" stroke-width="13"/><path d="M-10 232C50 330 120 396 232 392" stroke-width="8"/><path d="M-10 306C60 390 140 428 250 408" stroke-width="5"/><path d="M-10 372C80 436 170 448 270 412" stroke-width="3"/></g>
+<g stroke="url(#f)"><path d="M290 330C340 270 420 232 522 268" stroke-width="9" stroke-dasharray="20 18"/><path d="M284 360C350 300 450 290 522 372" stroke-width="7" stroke-dasharray="18 16"/><path d="M280 390C350 340 430 350 480 480" stroke-width="5" stroke-dasharray="16 14"/><path d="M300 300C330 212 410 152 522 176" stroke-width="3" stroke-dasharray="14 12"/></g>
+</g>
+<path fill="none" stroke="currentColor" stroke-width="62" stroke-linecap="round" d="M96 256a160 160 0 1 0 320 0a160 160 0 1 0 -320 0"/><circle cx="256" cy="256" r="160" fill="currentColor"/><path fill="#fffdf4" stroke="currentColor" stroke-width="41" paint-order="stroke" transform="translate(256 256) scale(0.34) translate(-508 -514)" d="M298.9 200l69.8 147.2 29.3 63.4c5.5-1.9 11.5-6.5 16.4-9.8 5.3-3.5 10.7-6.6 15.6-10.6 11.9-9.7 19.5-24.1 21.3-39.3 2.2-17.3-5.3-32.6-12.3-47.9l-14.7-31.7-17-36.5c-4.8-10.2-9.7-22.8-16.1-32-14.7-20.8-39.7-28.2-63.1-18.1l-19.3 9.4c-3.2 1.7-7.3 3.3-9.9 5.9zM769.7 785.4c-1.2-1.4-3-2.3-4.5-3.4l-9.2-6.6-37.9-27.9c-31-23.1-62-46.1-93.2-68.9l-26-19.3c-3.8-2.7-7.7-5.7-12-7.7l-7.2 6.8c-8.3 7-18.7 11.1-29.7 10.1-16.7-1.5-31.4-12.5-44.4-22.2-18.3-13.7-34.7-29.4-50-46.4-6.5-7.2-13.2-14.4-19.2-22.1-19.5-24.9-36.7-51.6-51.3-79.8-7-13.7-15.8-30-16.2-45.7-.3-11.8 5.6-21.8 13.5-30.2-.4-5-5.4-13.8-7.7-18.5l-9.9-20.6-21.4-46.3-37.8-79.6-21.3-44.8-2-.9c-5.3 3.5-10 8.3-14.6 12.7-15.5 15-28.7 31.7-38.4 51.1-22.2 44.2-24.6 95.3-16.4 143.4 13.9 81.6 51.6 158.2 99.1 225.4 11.5 16.3 24.4 31.5 37.4 46.6 14.5 16.9 30.1 32.7 46.5 47.6l15.3 14 17.2 13.7c38.2 30 81.2 55.6 127.7 70.2 47.8 15 98.4 19.1 145.5-.6 22.7-9.5 42.9-23 60.2-40.5 2.5-2.5 7.1-6.3 7.9-9.6zM598.7 636.7l84.8 62.2 61 45.2 27.3 20.5 7.1 5.5c1.1 .8 2.1 .7 3.4 .7l6.2-8.3c5.8-7.7 12-15.5 15.4-24.6 8.2-21.4 2.1-46.2-13.7-62.4-5.7-5.7-12.5-10.3-19-15l-30.1-22.1-31.8-23.4c-8.1-5.9-16-12.2-25-16.7-16.4-8.1-36-9.4-51.9 .9-4.8 3.1-9 7-12.9 11.2l-12.4 14.8-7.6 9.4-.8 2.1z"/><path fill="none" stroke="#fffdf4" stroke-width="32" stroke-linecap="round" d="M96 256a160 160 0 1 0 320 0a160 160 0 1 0 -320 0"/><path fill="none" stroke="currentColor" stroke-width="50" stroke-linecap="round" d="M143 369L369 143"/><path fill="none" stroke="#fffdf4" stroke-width="26" stroke-linecap="round" d="M143 369L369 143"/>
+</g>
+</svg>

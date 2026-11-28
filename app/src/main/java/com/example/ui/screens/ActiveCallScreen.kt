@@ -85,11 +85,14 @@ import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import com.example.R
 import com.example.data.BangladeshNumberUtils
+import com.example.data.SecureSessionStore
 import com.example.sip.CallNetworkQuality
 import com.example.sip.CallPhase
 import com.example.sip.CallUiState
 import com.example.sip.NetworkQualityTier
 import com.example.sip.SIP_DEFAULT_PORT
+import com.example.ui.components.CallerAvatarResolver
+import com.example.ui.components.CallerWaveAvatar
 import com.example.ui.theme.AppMotion
 import com.example.ui.theme.AppRadius
 import com.example.ui.theme.AppSpacing
@@ -100,7 +103,6 @@ import com.example.ui.theme.SignalExcellentGreen
 import com.example.ui.theme.SignalFairAmber
 import com.example.ui.theme.SignalGoodMint
 import com.example.ui.theme.SignalPoorRed
-import com.example.ui.theme.avatarColorForName
 import com.example.ui.theme.pressScale
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -113,11 +115,50 @@ private val InCallDtmfRows = listOf(
     listOf('*', '0', '#')
 )
 
-private data class LiveDeviceNetworkStatus(
+data class LiveDeviceNetworkStatus(
     val isConnected: Boolean = true,
     val transportLabel: String = "WiFi",
     val cellularTechLabel: String = "4G VoLTE"
 )
+
+data class CallNetworkPillState(
+    val isConnected: Boolean,
+    val label: String
+)
+
+/**
+ * Computes the Active Call network status pill cleanly:
+ * - SIM cellular calls NEVER display "WiFi" just because device Wi-Fi is turned on; they only
+ *   display "VoWiFi" when Android Telecom explicitly reports [Call.Details.PROPERTY_WIFI],
+ *   otherwise they display cellular voice tech (e.g. "4G VoLTE", "5G", "Cellular") and stay
+ *   connected even when internet data is off.
+ * - SIP VoIP calls display live IP transport ("WiFi", "Cellular", "Ethernet").
+ */
+fun resolveCallNetworkPill(
+    isSimCall: Boolean,
+    isWifiCalling: Boolean,
+    tier: NetworkQualityTier,
+    liveNetwork: LiveDeviceNetworkStatus
+): CallNetworkPillState {
+    return if (isSimCall) {
+        val connected = tier != NetworkQualityTier.DISCONNECTED
+        val transport = if (isWifiCalling) {
+            "VoWiFi"
+        } else {
+            liveNetwork.cellularTechLabel.ifBlank { "Cellular" }
+        }
+        CallNetworkPillState(
+            isConnected = connected,
+            label = if (connected) "Connected • $transport" else "Disconnected"
+        )
+    } else {
+        val connected = liveNetwork.isConnected && tier != NetworkQualityTier.DISCONNECTED
+        CallNetworkPillState(
+            isConnected = connected,
+            label = if (connected) "Connected • ${liveNetwork.transportLabel}" else "Disconnected"
+        )
+    }
+}
 
 /**
  * Redesigned Active Call Screen following the user's clean minimalist mockup and CLros Sip flat
@@ -159,9 +200,9 @@ fun ActiveCallScreen(
     val carrierBadge = remember(state.remoteNumber) {
         BangladeshNumberUtils.detectOperatorBadge(state.remoteNumber)
     }
-    val techBadge = remember(state.isSimCall, state.networkQuality.codecLabel, liveNetwork.cellularTechLabel) {
+    val techBadge = remember(state.isSimCall, state.isWifiCalling, state.networkQuality.codecLabel, liveNetwork.cellularTechLabel) {
         if (state.isSimCall) {
-            liveNetwork.cellularTechLabel
+            if (state.isWifiCalling) "VoWiFi" else liveNetwork.cellularTechLabel
         } else {
             state.networkQuality.codecLabel.ifBlank { "UDP Audio" }
         }
@@ -318,40 +359,26 @@ fun ActiveCallScreen(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
-                val avatarBg = remember(state.displayName) {
-                    if (hasContactName) avatarColorForName(state.displayName) else c.surfaceMuted
+                val isSpamCaller = remember(state.remoteNumber) {
+                    runCatching {
+                        SecureSessionStore(context.applicationContext).isNumberMarkedSpam(state.remoteNumber)
+                    }.getOrDefault(false)
                 }
-                Box(
-                    modifier = Modifier
-                        .size(avatarSize)
-                        .clip(CircleShape)
-                        .background(if (contactBitmap != null) Color.Transparent else avatarBg)
-                        .border(1.dp, c.outline, CircleShape),
-                    contentAlignment = Alignment.Center
-                ) {
-                    val bmp = contactBitmap
-                    if (bmp != null) {
-                        Image(
-                            bitmap = bmp.asImageBitmap(),
-                            contentDescription = "Caller photo",
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier.fillMaxSize()
-                        )
-                    } else if (hasContactName) {
-                        Text(
-                            text = state.displayName.trim().first().uppercase(),
-                            style = if (state.isKeypadVisible) t.title1 else t.heading4,
-                            color = c.onAccent
-                        )
-                    } else {
-                        Icon(
-                            imageVector = PhosphorIcons.User,
-                            contentDescription = "Caller avatar",
-                            tint = c.inkSecondary,
-                            modifier = Modifier.size(avatarIconSize)
-                        )
-                    }
+                val avatarSpec = remember(hasContactName, state.displayName, isSpamCaller) {
+                    CallerAvatarResolver.resolve(
+                        isSavedContact = hasContactName,
+                        displayName = state.displayName,
+                        isBlockedOrSpam = isSpamCaller
+                    )
                 }
+                CallerWaveAvatar(
+                    spec = avatarSpec,
+                    seedKey = state.displayName.ifBlank { state.remoteNumber },
+                    size = avatarSize,
+                    photoBitmap = contactBitmap,
+                    contentDescriptionText = "Caller avatar",
+                    modifier = Modifier.border(1.dp, c.outline, CircleShape)
+                )
 
                 Spacer(modifier = Modifier.height(afterAvatarSpace))
 
@@ -436,18 +463,26 @@ fun ActiveCallScreen(
                 Spacer(modifier = Modifier.height(AppSpacing.s75))
 
                 // Live Network Status Pill (moves Call Timer onto right side when dialpad opens)
-                val pillConnected = liveNetwork.isConnected &&
-                    state.networkQuality.tier != NetworkQualityTier.DISCONNECTED
+                val networkPillState = remember(
+                    state.isSimCall,
+                    state.isWifiCalling,
+                    state.networkQuality.tier,
+                    liveNetwork
+                ) {
+                    resolveCallNetworkPill(
+                        isSimCall = state.isSimCall,
+                        isWifiCalling = state.isWifiCalling,
+                        tier = state.networkQuality.tier,
+                        liveNetwork = liveNetwork
+                    )
+                }
+                val pillConnected = networkPillState.isConnected
                 val networkDotColor by animateColorAsState(
                     targetValue = if (pillConnected) c.mint else c.destructive,
                     animationSpec = AppMotion.stateSpec(),
                     label = "live_network_dot"
                 )
-                val networkPillLabel = if (pillConnected) {
-                    "Connected • ${liveNetwork.transportLabel}"
-                } else {
-                    "Disconnected"
-                }
+                val networkPillLabel = networkPillState.label
 
                 Surface(
                     modifier = Modifier
@@ -1349,7 +1384,11 @@ private fun NetworkQualityDetailsSheet(
                             color = c.inkSecondary
                         )
                         Text(
-                            text = if (isSimCall) liveNetwork.cellularTechLabel else quality.codecLabel,
+                            text = if (isSimCall) {
+                                if (quality.isWifiCalling) "VoWiFi" else liveNetwork.cellularTechLabel
+                            } else {
+                                quality.codecLabel
+                            },
                             style = t.monoCaption,
                             color = c.inkPrimary
                         )
@@ -1367,7 +1406,8 @@ private fun NetworkQualityDetailsSheet(
                         )
                         Text(
                             text = if (isSimCall) {
-                                "${liveNetwork.transportLabel} • ${liveNetwork.cellularTechLabel}"
+                                if (quality.isWifiCalling) "VoWiFi • Wi-Fi Calling"
+                                else "Cellular • ${liveNetwork.cellularTechLabel}"
                             } else {
                                 "${liveNetwork.transportLabel} • UDP $SIP_DEFAULT_PORT"
                             },

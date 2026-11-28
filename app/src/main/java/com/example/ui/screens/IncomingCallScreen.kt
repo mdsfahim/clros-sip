@@ -74,14 +74,16 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
 import com.example.data.BangladeshNumberUtils
+import com.example.data.SecureSessionStore
 import com.example.sip.CallUiState
+import com.example.ui.components.CallerAvatarResolver
+import com.example.ui.components.CallerWaveAvatar
 import com.example.ui.theme.AppMotion
 import com.example.ui.theme.AppRadius
 import com.example.ui.theme.AppSpacing
 import com.example.ui.theme.LocalAppColors
 import com.example.ui.theme.LocalAppTextStyles
 import com.example.ui.theme.PhosphorIcons
-import com.example.ui.theme.avatarColorForName
 import com.example.ui.theme.pressScale
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -200,41 +202,27 @@ fun IncomingCallScreen(
                     .padding(top = AppSpacing.s100),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
-                // 96dp circular avatar
-                val avatarBg = remember(state.displayName) {
-                    if (hasContactName) avatarColorForName(state.displayName) else c.surfaceMuted
+                // 96dp wave-motif caller avatar
+                val isSpamCaller = remember(state.remoteNumber) {
+                    runCatching {
+                        SecureSessionStore(context.applicationContext).isNumberMarkedSpam(state.remoteNumber)
+                    }.getOrDefault(false)
                 }
-                Box(
-                    modifier = Modifier
-                        .size(96.dp)
-                        .clip(CircleShape)
-                        .background(if (contactBitmap != null) Color.Transparent else avatarBg)
-                        .border(1.dp, c.outline, CircleShape),
-                    contentAlignment = Alignment.Center
-                ) {
-                    val bmp = contactBitmap
-                    if (bmp != null) {
-                        Image(
-                            bitmap = bmp.asImageBitmap(),
-                            contentDescription = "Caller photo",
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier.fillMaxSize()
-                        )
-                    } else if (hasContactName) {
-                        Text(
-                            text = state.displayName.trim().first().uppercase(),
-                            style = t.heading3,
-                            color = c.onAccent
-                        )
-                    } else {
-                        Icon(
-                            imageVector = PhosphorIcons.User,
-                            contentDescription = "Caller avatar",
-                            tint = c.inkSecondary,
-                            modifier = Modifier.size(48.dp)
-                        )
-                    }
+                val avatarSpec = remember(hasContactName, state.displayName, isSpamCaller) {
+                    CallerAvatarResolver.resolve(
+                        isSavedContact = hasContactName,
+                        displayName = state.displayName,
+                        isBlockedOrSpam = isSpamCaller
+                    )
                 }
+                CallerWaveAvatar(
+                    spec = avatarSpec,
+                    seedKey = state.displayName.ifBlank { state.remoteNumber },
+                    size = 96.dp,
+                    photoBitmap = contactBitmap,
+                    contentDescriptionText = "Caller avatar",
+                    modifier = Modifier.border(1.dp, c.outline, CircleShape)
+                )
 
                 Spacer(modifier = Modifier.height(AppSpacing.s300))
 

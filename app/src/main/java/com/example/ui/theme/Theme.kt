@@ -9,10 +9,13 @@ import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.platform.LocalContext
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+
+val LocalAppColorSource = staticCompositionLocalOf { AppColorSource.DEFAULT }
 
 /**
  * User-selectable theme mode persisted in Settings (Light, Dark, or follow System).
@@ -139,6 +142,7 @@ fun CLrosSipTheme(
 
     CompositionLocalProvider(
         LocalAppColors provides palette,
+        LocalAppColorSource provides colorSource,
         LocalAppTextStyles provides DefaultAppTextStyles,
         LocalAppDisplayMetrics provides displayMetrics
     ) {

@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512" color="#25C16F">
+<title>Contact</title>
+<defs>
+<clipPath id="c"><circle cx="256" cy="256" r="256"/></clipPath>
+<linearGradient id="f" gradientUnits="userSpaceOnUse" x1="280" y1="0" x2="512" y2="0"><stop stop-color="#fff" stop-opacity=".9"/><stop offset="1" stop-color="#fff" stop-opacity=".3"/></linearGradient>
+</defs>
+<g clip-path="url(#c)">
+<rect width="512" height="512" fill="currentColor"/>
+<g fill="none" stroke-linecap="round">
+<g stroke="#fff" opacity=".85"><path d="M-10 150C40 290 100 366 220 372" stroke-width="13"/><path d="M-10 232C50 330 120 396 232 392" stroke-width="8"/><path d="M-10 306C60 390 140 428 250 408" stroke-width="5"/><path d="M-10 372C80 436 170 448 270 412" stroke-width="3"/></g>
+<g stroke="url(#f)"><path d="M290 330C340 270 420 232 522 268" stroke-width="9" stroke-dasharray="20 18"/><path d="M284 360C350 300 450 290 522 372" stroke-width="7" stroke-dasharray="18 16"/><path d="M280 390C350 340 430 350 480 480" stroke-width="5" stroke-dasharray="16 14"/><path d="M300 300C330 212 410 152 522 176" stroke-width="3" stroke-dasharray="14 12"/></g>
+</g>
+<g fill="#fffdf4" stroke="currentColor" stroke-width="16" paint-order="stroke"><circle cx="256" cy="182" r="80"/><path d="M120 390C120 322 180 278 256 278S392 322 392 390Q392 412 370 417Q256 442 142 417Q120 412 120 390Z"/></g>
+</g>
+</svg>

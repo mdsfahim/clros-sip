@@ -89,6 +89,8 @@ data class OemRecordingReadiness(
     val hasMicPermission: Boolean = false,
     val isBatteryUnrestricted: Boolean = false,
     val isAccessibilityHelperEnabled: Boolean = false,
+    val accessibilityHealth: AccessibilityHelperHealth = AccessibilityHelperHealth.DISABLED,
+    val accessibilitySignals: AccessibilityHelperSignals = AccessibilityHelperSignals(),
     val hasPrivilegedVoiceCallGrant: Boolean = false
 ) {
     val allUserPermissionsReady: Boolean
@@ -148,7 +150,7 @@ object OemRecordingHelper {
         val batteryUnrestricted = runCatching {
             powerManager?.isIgnoringBatteryOptimizations(appContext.packageName) == true
         }.getOrDefault(false)
-        val accessibilityHelperEnabled = CallRecordingAccessibilityService.isHelperEnabled(appContext)
+        val accessibilityCheck = CallRecordingAccessibilityService.checkHealth(appContext)
         val privilegedAudio = hasPrivilegedVoiceCallGrant(appContext)
 
         return OemRecordingReadiness(
@@ -156,7 +158,9 @@ object OemRecordingHelper {
             isDefaultDialer = defaultDialer,
             hasMicPermission = micGranted,
             isBatteryUnrestricted = batteryUnrestricted,
-            isAccessibilityHelperEnabled = accessibilityHelperEnabled,
+            isAccessibilityHelperEnabled = accessibilityCheck.isOperational,
+            accessibilityHealth = accessibilityCheck.health,
+            accessibilitySignals = accessibilityCheck.signals,
             hasPrivilegedVoiceCallGrant = privilegedAudio
         )
     }

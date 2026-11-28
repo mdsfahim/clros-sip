@@ -147,7 +147,8 @@ data class CallNetworkQuality(
     val uploadKbps: Int = 0,
     val downloadKbps: Int = 0,
     val codecLabel: String = "UDP Audio",
-    val networkTransport: String = "Checking…"
+    val networkTransport: String = "Checking…",
+    val isWifiCalling: Boolean = false
 )
 
 data class CallUiState(
@@ -159,6 +160,7 @@ data class CallUiState(
     val accountLabel: String = "",
     val isIncoming: Boolean = false,
     val isSimCall: Boolean = false,
+    val isWifiCalling: Boolean = false,
     val durationSeconds: Int = 0,
     val isMuted: Boolean = false,
     val isOnHold: Boolean = false,

@@ -57,6 +57,7 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.data.BangladeshNumberUtils
+import com.example.data.DualSimCallButtonStyle
 import com.example.sip.AppCallingMode
 import com.example.sip.SipAccountConfig
 import com.example.telecom.TelecomSimInfo
@@ -140,6 +141,34 @@ object DialerHeightConfig {
     }
 }
 
+enum class DialpadCallButtonMode {
+    SIP_ONLY,
+    SWIPEABLE_SIM_SIP,
+    SPLIT_ONE_SIM_ONE_SIP,
+    UNIFIED_ACCOUNT_PICKER
+}
+
+fun resolveDialpadCallButtonMode(
+    callingMode: AppCallingMode,
+    activeSimCount: Int,
+    sipAccountCount: Int,
+    dualSimStyle: DualSimCallButtonStyle
+): DialpadCallButtonMode {
+    if (callingMode != AppCallingMode.DEFAULT_DIALER_PLUS_SIP) {
+        return DialpadCallButtonMode.SIP_ONLY
+    }
+    val effectiveSims = activeSimCount.coerceAtLeast(1)
+    return when (dualSimStyle) {
+        DualSimCallButtonStyle.UNIFIED_BUTTON -> DialpadCallButtonMode.UNIFIED_ACCOUNT_PICKER
+        DualSimCallButtonStyle.SWIPE_UP_FOR_SIP -> DialpadCallButtonMode.SWIPEABLE_SIM_SIP
+        DualSimCallButtonStyle.AUTO -> when {
+            effectiveSims == 1 && sipAccountCount == 1 -> DialpadCallButtonMode.SPLIT_ONE_SIM_ONE_SIP
+            effectiveSims == 1 && sipAccountCount >= 2 -> DialpadCallButtonMode.UNIFIED_ACCOUNT_PICKER
+            else -> DialpadCallButtonMode.SWIPEABLE_SIM_SIP
+        }
+    }
+}
+
 /**
  * Adaptive Light/Dark Dialpad Sheet with Geist Mono keypad digits, Phosphor icons,
  * flat non-pure surfaces, full-perimeter border, and weighted decelerating motion.
@@ -159,13 +188,22 @@ fun DialpadSheet(
     onClearAll: () -> Unit,
     onCallWithSim: (TelecomSimInfo?) -> Unit,
     onCallWithAccount: (Int) -> Unit,
+    onOpenUnifiedAccountPicker: () -> Unit = { onCallWithAccount(-1) },
     onAddSipAccountClick: () -> Unit,
     onCollapseClick: () -> Unit,
     onSaveNumberClick: (String) -> Unit,
     dialpadHeightScale: Float = DialerHeightConfig.DEFAULT_SCALE,
+    dualSimCallButtonStyle: DualSimCallButtonStyle = DualSimCallButtonStyle.AUTO,
     modifier: Modifier = Modifier
 ) {
-    val isDualSimPlusSip = callingMode == AppCallingMode.DEFAULT_DIALER_PLUS_SIP
+    val buttonMode = remember(callingMode, activeSims.size, accounts.size, dualSimCallButtonStyle) {
+        resolveDialpadCallButtonMode(
+            callingMode = callingMode,
+            activeSimCount = activeSims.size,
+            sipAccountCount = accounts.size,
+            dualSimStyle = dualSimCallButtonStyle
+        )
+    }
     val c = LocalAppColors.current
     val t = LocalAppTextStyles.current
     val metrics = LocalAppDisplayMetrics.current
@@ -365,9 +403,9 @@ fun DialpadSheet(
                 }
             }
 
-            // First-launch SIP Swipe Discovery Pill Hint
+            // First-launch SIP Swipe Discovery Pill Hint (only when swipeable pill is active)
             AnimatedVisibility(
-                visible = isDualSimPlusSip && showSipSwipeHint,
+                visible = buttonMode == DialpadCallButtonMode.SWIPEABLE_SIM_SIP && showSipSwipeHint,
                 enter = fadeIn(animationSpec = AppMotion.stateSpec()) + expandVertically(animationSpec = AppMotion.stateSpec()),
                 exit = fadeOut(animationSpec = AppMotion.stateSpec()) + shrinkVertically(animationSpec = AppMotion.stateSpec())
             ) {
@@ -408,7 +446,7 @@ fun DialpadSheet(
 
             Spacer(modifier = Modifier.height(AppSpacing.s100))
 
-            // Bottom Action Row: Hide Dialpad | Swipeable Call Pill | Backspace
+            // Bottom Action Row: Hide Dialpad | Smart Call Pill | Backspace
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -431,33 +469,63 @@ fun DialpadSheet(
                     )
                 }
 
-                if (isDualSimPlusSip) {
-                    SwipeableSimSipCallPill(
-                        activeSims = activeSims,
-                        accounts = accounts,
-                        pillHeightDp = scaledPillHeight,
-                        showDiscoveryPeek = showSipSwipeHint,
-                        onDismissHint = onDismissSipSwipeHint,
-                        onCallWithSim = onCallWithSim,
-                        onCallWithAccount = onCallWithAccount,
-                        onAddSipAccountClick = onAddSipAccountClick,
-                        modifier = Modifier.weight(1f)
-                    )
-                } else {
-                    Box(
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(scaledPillHeight)
-                            .pressScale()
-                            .clip(RoundedCornerShape(AppRadius.xl))
-                            .background(c.mint)
-                    ) {
-                        SipCallPillPage(
-                            accounts = accounts,
-                            hasEdgeDots = false,
-                            onCallWithAccount = onCallWithAccount,
-                            onAddSipAccountClick = onAddSipAccountClick
+                when (buttonMode) {
+                    DialpadCallButtonMode.SPLIT_ONE_SIM_ONE_SIP -> {
+                        SplitOneSimOneSipCallPill(
+                            sim = activeSims.firstOrNull() ?: TelecomSimInfo(
+                                slotIndex = 1,
+                                subscriptionId = -1,
+                                displayName = "SIM 1",
+                                carrierName = "SIM 1"
+                            ),
+                            account = accounts.first(),
+                            pillHeightDp = scaledPillHeight,
+                            onCallWithSim = onCallWithSim,
+                            onCallWithAccount = { onCallWithAccount(0) },
+                            modifier = Modifier.weight(1f)
                         )
+                    }
+
+                    DialpadCallButtonMode.UNIFIED_ACCOUNT_PICKER -> {
+                        val totalLines = activeSims.size.coerceAtLeast(1) + accounts.size
+                        UnifiedAccountPickerCallPill(
+                            totalLines = totalLines,
+                            pillHeightDp = scaledPillHeight,
+                            onClick = onOpenUnifiedAccountPicker,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+
+                    DialpadCallButtonMode.SWIPEABLE_SIM_SIP -> {
+                        SwipeableSimSipCallPill(
+                            activeSims = activeSims,
+                            accounts = accounts,
+                            pillHeightDp = scaledPillHeight,
+                            showDiscoveryPeek = showSipSwipeHint,
+                            onDismissHint = onDismissSipSwipeHint,
+                            onCallWithSim = onCallWithSim,
+                            onCallWithAccount = onCallWithAccount,
+                            onAddSipAccountClick = onAddSipAccountClick,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+
+                    DialpadCallButtonMode.SIP_ONLY -> {
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(scaledPillHeight)
+                                .pressScale()
+                                .clip(RoundedCornerShape(AppRadius.xl))
+                                .background(c.mint)
+                        ) {
+                            SipCallPillPage(
+                                accounts = accounts,
+                                hasEdgeDots = false,
+                                onCallWithAccount = onCallWithAccount,
+                                onAddSipAccountClick = onAddSipAccountClick
+                            )
+                        }
                     }
                 }
 
@@ -480,6 +548,133 @@ fun DialpadSheet(
                         modifier = Modifier.size(22.dp)
                     )
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SplitOneSimOneSipCallPill(
+    sim: TelecomSimInfo,
+    account: SipAccountConfig,
+    pillHeightDp: Dp,
+    onCallWithSim: (TelecomSimInfo?) -> Unit,
+    onCallWithAccount: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val c = LocalAppColors.current
+    val t = LocalAppTextStyles.current
+    Row(
+        modifier = modifier
+            .height(pillHeightDp)
+            .clip(RoundedCornerShape(AppRadius.xl))
+            .background(c.mint)
+            .testTag("dialpad_split_sim_sip_pill"),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Row(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxHeight()
+                .pressScale()
+                .clickable { onCallWithSim(sim) }
+                .padding(horizontal = AppSpacing.s100)
+                .testTag("dialpad_sim_call_${sim.slotIndex}"),
+            horizontalArrangement = Arrangement.Center,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            SimSlotPhoneIcon(slotNumber = sim.slotIndex)
+            Spacer(modifier = Modifier.width(AppSpacing.s75))
+            Text(
+                text = sim.displayName,
+                style = t.buttonSm,
+                color = c.onAccent,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+        Box(
+            modifier = Modifier
+                .width(1.dp)
+                .height(AppSpacing.s300)
+                .background(c.onAccent.copy(alpha = 0.30f))
+        )
+        Row(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxHeight()
+                .pressScale()
+                .clickable(onClick = onCallWithAccount)
+                .padding(horizontal = AppSpacing.s100)
+                .testTag("dialpad_call_account_1"),
+            horizontalArrangement = Arrangement.Center,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Icon(
+                imageVector = PhosphorIcons.PhoneFilled,
+                contentDescription = "Call with ${account.displayName}",
+                tint = c.onAccent,
+                modifier = Modifier.size(16.dp)
+            )
+            Spacer(modifier = Modifier.width(AppSpacing.s50))
+            Text(
+                text = account.displayName,
+                style = t.buttonSm,
+                color = c.onAccent,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
+}
+
+@Composable
+private fun UnifiedAccountPickerCallPill(
+    totalLines: Int,
+    pillHeightDp: Dp,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val c = LocalAppColors.current
+    val t = LocalAppTextStyles.current
+    Row(
+        modifier = modifier
+            .height(pillHeightDp)
+            .pressScale()
+            .clip(RoundedCornerShape(AppRadius.xl))
+            .background(c.mint)
+            .clickable(onClick = onClick)
+            .padding(horizontal = AppSpacing.s200)
+            .testTag("dialpad_unified_call_button"),
+        horizontalArrangement = Arrangement.Center,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Icon(
+            imageVector = PhosphorIcons.PhoneFilled,
+            contentDescription = stringResource(R.string.dial_popup_title),
+            tint = c.onAccent,
+            modifier = Modifier.size(18.dp)
+        )
+        Spacer(modifier = Modifier.width(AppSpacing.s75))
+        Text(
+            text = stringResource(R.string.dialpad_unified_call),
+            style = t.buttonSm,
+            color = c.onAccent,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+        if (totalLines > 1) {
+            Spacer(modifier = Modifier.width(AppSpacing.s75))
+            Surface(
+                shape = CircleShape,
+                color = c.onAccent.copy(alpha = 0.22f)
+            ) {
+                Text(
+                    text = "$totalLines",
+                    style = t.monoCaption,
+                    color = c.onAccent,
+                    modifier = Modifier.padding(horizontal = AppSpacing.s75, vertical = AppSpacing.s25)
+                )
             }
         }
     }

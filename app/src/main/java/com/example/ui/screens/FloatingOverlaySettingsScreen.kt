@@ -1067,6 +1067,13 @@ private fun MockupFloatingCallPill(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
+                    Text(
+                        text = "01846-567655",
+                        style = t.monoCaption,
+                        color = Color(0xFFC2C8C5),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
                     Spacer(modifier = Modifier.height(2.dp))
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
@@ -1078,16 +1085,16 @@ private fun MockupFloatingCallPill(
                                 .padding(horizontal = 4.dp, vertical = 1.dp)
                         ) {
                             Text(
-                                text = "1",
+                                text = "SIM1",
                                 style = t.monoCaption,
                                 color = Color(0xFFECEEEB)
                             )
                         }
                         Text(
                             text = when (state.phase) {
-                                OverlayPreviewPhase.ACTIVE -> state.formattedTimer()
-                                OverlayPreviewPhase.INCOMING -> "Incoming SIP call"
-                                else -> "Preview • Line 1"
+                                OverlayPreviewPhase.ACTIVE -> "in • ${state.formattedTimer()} • Robi • BD"
+                                OverlayPreviewPhase.INCOMING -> "in • Robi • BD"
+                                else -> "in • Robi • BD"
                             },
                             style = t.monoCaption,
                             color = Color(0xFFA5ABA8),
@@ -1145,17 +1152,6 @@ private fun MockupFloatingCallPill(
                     }
                 }
             }
-
-            Spacer(modifier = Modifier.height(AppSpacing.s50))
-
-            // Subtle swipe-up handle bar matching CallOverlayController
-            Box(
-                modifier = Modifier
-                    .width(34.dp)
-                    .height(3.dp)
-                    .clip(CircleShape)
-                    .background(Color(0xFF6B706D))
-            )
         }
     }
 }

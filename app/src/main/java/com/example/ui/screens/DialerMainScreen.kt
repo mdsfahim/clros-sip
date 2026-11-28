@@ -106,10 +106,14 @@ import com.example.sip.SipAccountConfig
 import com.example.sip.SipAccountRuntimeState
 import com.example.sip.SipAccountStatus
 import com.example.sip.SipConnectionState
+import com.example.telecom.AccessibilityHelperHealth
 import com.example.telecom.TelecomSimInfo
 import com.example.ui.CallHistoryFilter
 import com.example.ui.DialerTab
 import com.example.ui.DialerUiState
+import com.example.ui.components.CallerAvatarResolver
+import com.example.ui.components.CallerBurstStats
+import com.example.ui.components.CallerWaveAvatar
 import com.example.ui.components.DialerHeightConfig
 import com.example.ui.components.DialpadSheet
 import com.example.ui.components.T9DialpadSuggestionsContent
@@ -121,7 +125,6 @@ import com.example.ui.theme.LocalAppColors
 import com.example.ui.theme.LocalAppDisplayMetrics
 import com.example.ui.theme.LocalAppTextStyles
 import com.example.ui.theme.PhosphorIcons
-import com.example.ui.theme.avatarColorForName
 import com.example.ui.theme.pressScale
 import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
@@ -160,6 +163,7 @@ fun DialerMainScreen(
     onFillDialpadNumber: (String) -> Unit,
     onCallSimFromDialpad: (TelecomSimInfo?) -> Unit,
     onCallFromDialpad: (Int) -> Unit,
+    onOpenUnifiedAccountPicker: () -> Unit = {},
     onAddSipAccountFromDialpad: () -> Unit,
     onDismissSipSwipeHint: () -> Unit,
     onToggleAccountPaused: (String) -> Unit,
@@ -170,6 +174,9 @@ fun DialerMainScreen(
     onAddToExistingContact: (String) -> Unit,
     onToggleContactFavorite: (ContactItem) -> Unit,
     onAddToBlocklist: (String, String?) -> Unit,
+    onToggleSpam: (String, String?) -> Unit = { _, _ -> },
+    onFixAccessibilityHelper: () -> Unit = {},
+    onDismissAccessibilityWarning: () -> Unit = {},
     onDeleteCallLogGroup: (Set<Long>) -> Unit,
     onNotify: (String) -> Unit,
     modifier: Modifier = Modifier
@@ -211,6 +218,10 @@ fun DialerMainScreen(
 
     val missedCount = remember(callLogs) {
         callLogs.count { it.callDirection == CallDirection.MISSED }
+    }
+
+    val burstStats = remember(callLogs) {
+        CallerAvatarResolver.computeRecentBurstStats(callLogs)
     }
 
     val filteredCallLogs = remember(callLogs, uiState.dialedNumber, uiState.callHistoryFilter) {
@@ -672,6 +683,109 @@ fun DialerMainScreen(
                     }
                 }
 
+                // Proactive warning when Auto-Record is ON yet Android paused/broke the Accessibility Helper
+                val showAccessibilityMalfunctionBanner = uiState.callingMode == AppCallingMode.DEFAULT_DIALER_PLUS_SIP &&
+                    uiState.autoRecordCalls &&
+                    !uiState.oemRecordingReadiness.hasPrivilegedVoiceCallGrant &&
+                    !uiState.hasLinkedOemRecordingsFolder &&
+                    uiState.oemRecordingReadiness.accessibilityHealth == AccessibilityHelperHealth.MALFUNCTIONING &&
+                    !uiState.accessibilityMalfunctionBannerDismissed
+
+                AnimatedVisibility(
+                    visible = showAccessibilityMalfunctionBanner,
+                    enter = AppMotion.gentleExpandEnter(reducedMotion),
+                    exit = AppMotion.gentleExpandExit(reducedMotion)
+                ) {
+                    Surface(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(
+                                start = AppSpacing.s200,
+                                end = AppSpacing.s200,
+                                top = AppSpacing.s75
+                            )
+                            .testTag("accessibility_malfunction_banner"),
+                        shape = RoundedCornerShape(AppRadius.lg),
+                        color = c.destructiveSoft,
+                        border = BorderStroke(1.dp, c.destructive.copy(alpha = 0.45f))
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(
+                                    start = AppSpacing.s100,
+                                    end = AppSpacing.s50,
+                                    top = AppSpacing.s50,
+                                    bottom = AppSpacing.s50
+                                ),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(AppSpacing.s75)
+                        ) {
+                            Icon(
+                                imageVector = PhosphorIcons.Prohibit,
+                                contentDescription = null,
+                                tint = c.destructive,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(1.dp)
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.accessibility_malfunction_banner_title),
+                                    style = t.body5,
+                                    color = c.destructive,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = stringResource(R.string.accessibility_malfunction_banner_body),
+                                    style = t.caption5,
+                                    color = c.inkPrimary,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .heightIn(min = 48.dp)
+                                    .pressScale()
+                                    .clickable(onClick = onFixAccessibilityHelper)
+                                    .testTag("accessibility_malfunction_banner_fix"),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Surface(
+                                    shape = CircleShape,
+                                    color = c.destructive
+                                ) {
+                                    Text(
+                                        text = stringResource(R.string.accessibility_malfunction_fix_action),
+                                        style = t.buttonSm,
+                                        color = c.onAccent,
+                                        modifier = Modifier.padding(
+                                            horizontal = AppSpacing.s100,
+                                            vertical = 6.dp
+                                        )
+                                    )
+                                }
+                            }
+                            IconButton(
+                                onClick = onDismissAccessibilityWarning,
+                                modifier = Modifier
+                                    .size(48.dp)
+                                    .testTag("accessibility_malfunction_banner_dismiss")
+                            ) {
+                                Icon(
+                                    imageVector = PhosphorIcons.X,
+                                    contentDescription = stringResource(R.string.suggestion_dismiss_cd),
+                                    tint = c.inkSecondary,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+
                 Spacer(modifier = Modifier.height(AppSpacing.s75))
 
                 HorizontalPager(
@@ -710,6 +824,8 @@ fun DialerMainScreen(
                                     PhoneRecentsTabContent(
                                         logs = filteredCallLogs,
                                         contacts = contacts,
+                                        spamNumbers = uiState.spamNumbers,
+                                        burstStats = burstStats,
                                         missedCount = missedCount,
                                         activeFilter = uiState.callHistoryFilter,
                                         dialFilterActive = uiState.dialedNumber.isNotEmpty(),
@@ -732,6 +848,7 @@ fun DialerMainScreen(
                                         onExistingContact = onAddToExistingContact,
                                         onToggleContactFavorite = onToggleContactFavorite,
                                         onAddToBlocklist = onAddToBlocklist,
+                                        onToggleSpam = onToggleSpam,
                                         onDeleteCallLogGroup = onDeleteCallLogGroup,
                                         onNotify = onNotify
                                     )
@@ -843,10 +960,12 @@ fun DialerMainScreen(
                     onClearAll = onDialClear,
                     onCallWithSim = onCallSimFromDialpad,
                     onCallWithAccount = onCallFromDialpad,
+                    onOpenUnifiedAccountPicker = onOpenUnifiedAccountPicker,
                     onAddSipAccountClick = onAddSipAccountFromDialpad,
                     onCollapseClick = onCloseDialpad,
                     onSaveNumberClick = onOpenAddContact,
-                    dialpadHeightScale = uiState.dialpadHeightScale
+                    dialpadHeightScale = uiState.dialpadHeightScale,
+                    dualSimCallButtonStyle = uiState.dualSimCallButtonStyle
                 )
             }
         }
@@ -1124,6 +1243,8 @@ private data class DailyCallGroup(
 private fun PhoneRecentsTabContent(
     logs: List<CallLogEntity>,
     contacts: List<ContactItem>,
+    spamNumbers: Set<String>,
+    burstStats: Map<String, CallerBurstStats>,
     missedCount: Int,
     activeFilter: CallHistoryFilter,
     dialFilterActive: Boolean,
@@ -1144,6 +1265,7 @@ private fun PhoneRecentsTabContent(
     onExistingContact: (String) -> Unit,
     onToggleContactFavorite: (ContactItem) -> Unit,
     onAddToBlocklist: (String, String?) -> Unit,
+    onToggleSpam: (String, String?) -> Unit,
     onDeleteCallLogGroup: (Set<Long>) -> Unit,
     onNotify: (String) -> Unit
 ) {
@@ -1464,8 +1586,19 @@ private fun PhoneRecentsTabContent(
                             ?: log.displayName?.takeIf { it.isNotBlank() }
                         val hasDisplayName = !resolvedName.isNullOrBlank()
                         val title = resolvedName ?: log.number
-                        val shortDirection = remember(log.callDirection) {
-                            BangladeshNumberUtils.shortDirectionLabel(log.callDirection)
+                        val canonicalKey = remember(log.number) {
+                            BangladeshNumberUtils.canonicalKey(log.number).ifBlank { log.number.trim() }
+                        }
+                        val isMarkedSpam = spamNumbers.contains(canonicalKey)
+                        val stats = burstStats[canonicalKey]
+                        val avatarSpec = remember(hasDisplayName, resolvedName, isMarkedSpam, stats) {
+                            CallerAvatarResolver.resolve(
+                                isSavedContact = hasDisplayName,
+                                displayName = resolvedName,
+                                isBlockedOrSpam = isMarkedSpam,
+                                recentCallCount24h = stats?.totalCalls24h ?: 0,
+                                recentMissedOrShortCount24h = stats?.missedOrShortCalls24h ?: 0
+                            )
                         }
                         val carrierOrCountry = remember(log.number) {
                             BangladeshNumberUtils.detectOperatorBadge(log.number)
@@ -1518,8 +1651,8 @@ private fun PhoneRecentsTabContent(
                                     } else {
                                         (metrics.horizontalGutter - 14.dp).coerceAtLeast(2.dp)
                                     },
-                                    top = 5.dp,
-                                    bottom = 5.dp
+                                    top = 6.dp,
+                                    bottom = 6.dp
                                 )
                                 .testTag("call_log_row_${log.id}"),
                             verticalAlignment = Alignment.CenterVertically
@@ -1546,21 +1679,17 @@ private fun PhoneRecentsTabContent(
                                         )
                                     }
                                 }
-                            } else {
-                                val dirIcon = when (log.callDirection) {
-                                    CallDirection.OUTGOING -> PhosphorIcons.PhoneOutgoing
-                                    CallDirection.INCOMING -> PhosphorIcons.PhoneIncoming
-                                    CallDirection.MISSED -> PhosphorIcons.PhoneMissed
-                                }
-                                Icon(
-                                    imageVector = dirIcon,
-                                    contentDescription = log.callDirection.name,
-                                    tint = if (isMissed) c.destructive else c.inkTertiary,
-                                    modifier = Modifier.size(16.dp)
-                                )
+                                Spacer(modifier = Modifier.width(10.dp))
                             }
 
-                            Spacer(modifier = Modifier.width(AppSpacing.s100))
+                            CallerWaveAvatar(
+                                spec = avatarSpec,
+                                seedKey = resolvedName ?: log.number,
+                                size = 40.dp,
+                                modifier = Modifier.testTag("call_log_avatar_${log.id}")
+                            )
+
+                            Spacer(modifier = Modifier.width(12.dp))
 
                             Column(modifier = Modifier.weight(1f)) {
                                 Row(
@@ -1590,6 +1719,25 @@ private fun PhoneRecentsTabContent(
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(5.dp)
                                 ) {
+                                    val dirIcon = when (log.callDirection) {
+                                        CallDirection.OUTGOING -> PhosphorIcons.PhoneOutgoing
+                                        CallDirection.INCOMING -> PhosphorIcons.PhoneIncoming
+                                        CallDirection.MISSED -> PhosphorIcons.PhoneMissed
+                                    }
+                                    val dirTint = when {
+                                        isMissed -> c.destructive
+                                        isIncoming -> c.mint
+                                        else -> c.inkTertiary
+                                    }
+                                    Icon(
+                                        imageVector = dirIcon,
+                                        contentDescription = log.callDirection.name,
+                                        tint = dirTint,
+                                        modifier = Modifier
+                                            .size(14.dp)
+                                            .testTag("call_log_direction_icon_${log.id}")
+                                    )
+
                                     val isSimLog = log.id < 0L
                                     Surface(
                                         shape = CircleShape,
@@ -1603,42 +1751,6 @@ private fun PhoneRecentsTabContent(
                                             softWrap = false,
                                             modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
                                         )
-                                    }
-
-                                    // Flexible direction pill with minimum width: In | Out | Miss
-                                    Surface(
-                                        modifier = Modifier.widthIn(min = 38.dp),
-                                        shape = CircleShape,
-                                        color = when {
-                                            isMissed -> c.destructiveSoft
-                                            isIncoming -> c.mintSoft
-                                            else -> c.surfaceMuted
-                                        },
-                                        border = BorderStroke(
-                                            width = 0.75.dp,
-                                            color = when {
-                                                isMissed -> c.destructive.copy(alpha = 0.35f)
-                                                isIncoming -> c.mint.copy(alpha = 0.35f)
-                                                else -> c.outline
-                                            }
-                                        )
-                                    ) {
-                                        Box(
-                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp),
-                                            contentAlignment = Alignment.Center
-                                        ) {
-                                            Text(
-                                                text = shortDirection,
-                                                style = t.caption5,
-                                                color = when {
-                                                    isMissed -> c.destructive
-                                                    isIncoming -> c.mintOnSoft
-                                                    else -> c.inkSecondary
-                                                },
-                                                maxLines = 1,
-                                                softWrap = false
-                                            )
-                                        }
                                     }
 
                                     if (hasDisplayName) {
@@ -1823,6 +1935,31 @@ private fun PhoneRecentsTabContent(
                                         onExistingContact(log.number)
                                     },
                                     modifier = Modifier.testTag("recent_menu_existing_contact")
+                                )
+                                DropdownMenuItem(
+                                    text = {
+                                        Text(
+                                            text = stringResource(
+                                                if (isMarkedSpam) R.string.action_unmark_spam
+                                                else R.string.action_mark_as_spam
+                                            ),
+                                            style = t.body5,
+                                            color = if (isMarkedSpam) c.inkPrimary else c.destructive
+                                        )
+                                    },
+                                    leadingIcon = {
+                                        Icon(
+                                            imageVector = PhosphorIcons.Prohibit,
+                                            contentDescription = null,
+                                            tint = if (isMarkedSpam) c.inkPrimary else c.destructive,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    },
+                                    onClick = {
+                                        rowMenuExpanded = false
+                                        onToggleSpam(log.number, resolvedName)
+                                    },
+                                    modifier = Modifier.testTag("recent_menu_toggle_spam")
                                 )
                             } else {
                                 DropdownMenuItem(
@@ -2142,8 +2279,12 @@ private fun ContactsTabContent(
                             }
                         }
                         items(sectionContacts, key = { "${letter}_${it.id}" }) { contact ->
-                            val avatarColor = remember(contact.name) { avatarColorForName(contact.name) }
-                            val initial = contact.name.trim().firstOrNull()?.uppercase() ?: "?"
+                            val contactAvatarSpec = remember(contact.name) {
+                                CallerAvatarResolver.resolve(
+                                    isSavedContact = true,
+                                    displayName = contact.name
+                                )
+                            }
                             var cardMenuExpanded by remember(letter, contact.id) { mutableStateOf(false) }
 
                             Row(
@@ -2157,25 +2298,17 @@ private fun ContactsTabContent(
                                             !contact.isDeviceContact -> (metrics.horizontalGutter - 12.dp).coerceAtLeast(2.dp)
                                             else -> (metrics.horizontalGutter - 7.dp).coerceAtLeast(4.dp)
                                         },
-                                        top = 3.dp,
-                                        bottom = 3.dp
+                                        top = 4.dp,
+                                        bottom = 4.dp
                                     )
                                     .testTag("contact_row_${contact.id}"),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(36.dp)
-                                        .clip(CircleShape)
-                                        .background(avatarColor),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Text(
-                                        text = initial,
-                                        style = t.title3,
-                                        color = c.onAccent
-                                    )
-                                }
+                                CallerWaveAvatar(
+                                    spec = contactAvatarSpec,
+                                    seedKey = contact.name,
+                                    size = 38.dp
+                                )
                                 Spacer(modifier = Modifier.width(10.dp))
                                 Column(modifier = Modifier.weight(1f)) {
                                     Row(

@@ -23,6 +23,7 @@ import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
 import com.example.R
+import com.example.data.BangladeshNumberUtils
 import com.example.data.SecureSessionStore
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -54,6 +55,7 @@ class CallOverlayController(
     private var isAnimatingOut: Boolean = false
 
     private var titleText: TextView? = null
+    private var numberText: TextView? = null
     private var slotBadgeText: TextView? = null
     private var subtitleText: TextView? = null
     private var recDotView: View? = null
@@ -89,6 +91,7 @@ class CallOverlayController(
         rootView = null
         pillContainer = null
         titleText = null
+        numberText = null
         slotBadgeText = null
         subtitleText = null
         recDotView = null
@@ -121,7 +124,7 @@ class CallOverlayController(
             gravity = Gravity.CENTER_HORIZONTAL
             background = pillBackground
             elevation = dp(4).toFloat()
-            setPadding(dp(12), dp(10), dp(12), dp(6))
+            setPadding(dp(12), dp(10), dp(12), dp(10))
         }
 
         val pillRow = LinearLayout(context).apply {
@@ -160,11 +163,28 @@ class CallOverlayController(
 
         val callerTv = TextView(context).apply {
             setTextColor(Color.parseColor("#ECEEEB"))
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 15.5f)
             typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
             maxLines = 1
             ellipsize = TextUtils.TruncateAt.END
             gravity = Gravity.CENTER
+        }
+
+        val numberTv = TextView(context).apply {
+            setTextColor(Color.parseColor("#C2C8C5"))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
+            typeface = Typeface.DEFAULT
+            fontFeatureSettings = "tnum"
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
+            gravity = Gravity.CENTER
+            visibility = View.GONE
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply {
+                topMargin = dp(1)
+            }
         }
 
         val metaRow = LinearLayout(context).apply {
@@ -174,7 +194,7 @@ class CallOverlayController(
                 LinearLayout.LayoutParams.WRAP_CONTENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
             ).apply {
-                topMargin = dp(2)
+                topMargin = dp(3)
             }
         }
 
@@ -188,17 +208,17 @@ class CallOverlayController(
         val slotTv = TextView(context).apply {
             background = slotBadgeBg
             setTextColor(Color.parseColor("#ECEEEB"))
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 10f)
-            typeface = Typeface.DEFAULT
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 9.5f)
+            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
             fontFeatureSettings = "tnum"
             gravity = Gravity.CENTER
-            minWidth = dp(16)
+            minWidth = dp(20)
             setPadding(dp(4), dp(1), dp(4), dp(1))
         }
 
         val recDot = View(context).apply {
             layoutParams = LinearLayout.LayoutParams(dp(7), dp(7)).apply {
-                marginStart = dp(6)
+                marginStart = dp(5)
             }
             background = circleDrawable(Color.parseColor("#E54835"))
             visibility = View.GONE
@@ -206,7 +226,7 @@ class CallOverlayController(
 
         val subTv = TextView(context).apply {
             setTextColor(Color.parseColor("#A5ABA8"))
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
             typeface = Typeface.DEFAULT
             fontFeatureSettings = "tnum"
             maxLines = 1
@@ -215,7 +235,7 @@ class CallOverlayController(
                 LinearLayout.LayoutParams.WRAP_CONTENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
             ).apply {
-                marginStart = dp(6)
+                marginStart = dp(5)
             }
         }
 
@@ -223,6 +243,7 @@ class CallOverlayController(
         metaRow.addView(recDot)
         metaRow.addView(subTv)
         centerCol.addView(callerTv)
+        centerCol.addView(numberTv)
         centerCol.addView(metaRow)
 
         // Right: Pulsing Mint Answer Button (shown when ringing)
@@ -250,25 +271,12 @@ class CallOverlayController(
             setOnClickListener { onToggleSpeaker() }
         }
 
-        // Subtle centered bottom swipe up handle bar
-        val swipeHandle = View(context).apply {
-            layoutParams = LinearLayout.LayoutParams(dp(34), dp(3)).apply {
-                topMargin = dp(6)
-            }
-            background = GradientDrawable().apply {
-                shape = GradientDrawable.RECTANGLE
-                cornerRadius = dp(2).toFloat()
-                setColor(Color.parseColor("#7B817E"))
-            }
-        }
-
         pillRow.addView(endBtn)
         pillRow.addView(centerCol)
         pillRow.addView(ansBtn)
         pillRow.addView(spkBtn)
 
         pillCard.addView(pillRow)
-        pillCard.addView(swipeHandle)
 
         outerContainer.addView(
             pillCard,
@@ -363,6 +371,7 @@ class CallOverlayController(
             rootView = outerContainer
             pillContainer = pillCard
             titleText = callerTv
+            numberText = numberTv
             slotBadgeText = slotTv
             subtitleText = subTv
             recDotView = recDot
@@ -403,27 +412,19 @@ class CallOverlayController(
     private fun bindState(call: CallUiState) {
         val isIncoming = call.phase == CallPhase.INCOMING_RINGING
         titleText?.text = call.title
-        slotBadgeText?.text = if (call.isSimCall) {
-            call.accountLabel.ifBlank { "SIM" }.take(6)
-        } else {
-            call.accountSlot.toString()
-        }
-        recDotView?.visibility = if (call.isRecording) View.VISIBLE else View.GONE
-
-        subtitleText?.text = when (call.phase) {
-            CallPhase.INCOMING_RINGING -> {
-                val accTag = if (call.isSimCall) {
-                    call.accountLabel.ifBlank { "SIM" }
-                } else {
-                    call.accountLabel.ifBlank { "UDP" }
-                }
-                "Incoming • $accTag"
+        val miniNumber = formatMiniNumber(call)
+        numberText?.apply {
+            if (miniNumber != null) {
+                text = miniNumber
+                visibility = View.VISIBLE
+            } else {
+                text = ""
+                visibility = View.GONE
             }
-            CallPhase.OUTGOING_CALLING -> "Calling… • Tap to open"
-            CallPhase.ON_HOLD -> "On Hold • ${call.formattedDuration()}"
-            CallPhase.CONNECTED -> "${call.formattedDuration()} • Tap to open"
-            CallPhase.IDLE -> ""
         }
+        slotBadgeText?.text = formatSlotBadge(call)
+        recDotView?.visibility = if (call.isRecording) View.VISIBLE else View.GONE
+        subtitleText?.text = formatMetaSubtitle(call)
 
         endButton?.contentDescription = context.getString(
             if (isIncoming) R.string.action_decline else R.string.action_end_call
@@ -492,6 +493,37 @@ class CallOverlayController(
 
         fun resetPopupDismissed() {
             _popupDismissed.value = false
+        }
+
+        fun formatSlotBadge(call: CallUiState): String {
+            val slot = call.accountSlot.coerceAtLeast(1)
+            return if (call.isSimCall) "SIM$slot" else "SIP$slot"
+        }
+
+        fun formatMiniNumber(call: CallUiState): String? {
+            val name = call.displayName.trim()
+            val number = call.remoteNumber.trim()
+            if (name.isEmpty() || number.isEmpty()) return null
+            if (name.equals(number, ignoreCase = true)) return null
+            return number
+        }
+
+        fun formatMetaSubtitle(call: CallUiState): String {
+            val dir = if (call.isIncoming) "in" else "out"
+            val carrierOrCountry = BangladeshNumberUtils.detectFullOperatorBadge(call.remoteNumber)
+            val prefix = when (call.phase) {
+                CallPhase.INCOMING_RINGING -> "in"
+                CallPhase.OUTGOING_CALLING -> "out"
+                CallPhase.ON_HOLD -> "$dir • Hold ${call.formattedDuration()}"
+                CallPhase.CONNECTED -> "$dir • ${call.formattedDuration()}"
+                CallPhase.IDLE -> ""
+            }
+            if (prefix.isEmpty()) return carrierOrCountry.orEmpty()
+            return if (!carrierOrCountry.isNullOrBlank()) {
+                "$prefix • $carrierOrCountry"
+            } else {
+                prefix
+            }
         }
     }
 }

@@ -12,8 +12,16 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import com.example.data.BangladeshNumberUtils
 import com.example.data.ContactItem
+import com.example.data.DualSimCallButtonStyle
+import com.example.data.local.CallDirection
+import com.example.data.local.CallLogEntity
+import com.example.sip.AppCallingMode
 import com.example.sip.CallAudioRouter
+import com.example.sip.CallOverlayController
+import com.example.sip.CallPhase
+import com.example.sip.CallUiState
 import com.example.sip.MAX_SIP_ACCOUNTS
+import com.example.sip.NetworkQualityTier
 import com.example.sip.OverlayAppOpsStatus
 import com.example.sip.OverlayPermissionChecker
 import com.example.sip.OverlayPermissionSignals
@@ -25,7 +33,10 @@ import com.example.sip.buildDisplayNameSuggestions
 import com.example.sip.buildServerSuggestions
 import com.example.sip.isValidOutboundProxy
 import com.example.sip.parseSipPort
+import com.example.telecom.AccessibilityHelperHealth
+import com.example.telecom.AccessibilityHelperSignals
 import com.example.telecom.AmrWbAudioEncoder
+import com.example.telecom.CallRecordingAccessibilityService
 import com.example.telecom.LauncherBadgeHelper
 import com.example.telecom.OemRecordingHelper
 import com.example.telecom.OemRomFamily
@@ -37,24 +48,33 @@ import com.example.telecom.TelecomSimInfo
 import com.example.ui.FeatureSuggestion
 import com.example.ui.FeatureSuggestionEngine
 import com.example.ui.FeatureSuggestionSnapshot
+import com.example.ui.components.AvatarLetterScript
 import com.example.ui.components.BottomMessageBannerDefaults
 import com.example.ui.components.BottomMessageDeduplicator
+import com.example.ui.components.CallerAvatarColors
+import com.example.ui.components.CallerAvatarKind
+import com.example.ui.components.CallerAvatarResolver
 import com.example.ui.components.DialerHeightConfig
+import com.example.ui.components.DialpadCallButtonMode
+import com.example.ui.components.resolveDialpadCallButtonMode
 import com.example.ui.screens.AddSipAccountDraft
 import com.example.ui.screens.CONTACTS_HASH_SECTION
 import com.example.ui.screens.CONTACTS_STAR_SECTION
 import com.example.ui.screens.LaunchLogoTimeline
+import com.example.ui.screens.LiveDeviceNetworkStatus
 import com.example.ui.screens.OverlayPreviewPhase
 import com.example.ui.screens.OverlayPreviewState
 import com.example.ui.screens.buildContactSections
 import com.example.ui.screens.buildContactsJumpRailEntries
 import com.example.ui.screens.computeTouchMenuOffset
+import com.example.ui.screens.resolveCallNetworkPill
 import com.example.ui.theme.AppColorSource
 import com.example.ui.theme.AppCustomColorShade
 import com.example.ui.theme.AppThemeMode
 import com.example.ui.theme.DarkAppColors
 import com.example.ui.theme.LightAppColors
 import com.example.ui.theme.ThemePreferenceController
+import com.example.ui.theme.avatarColorForName
 import com.example.ui.theme.buildCustomAppColors
 import com.example.ui.theme.buildDynamicAppColors
 import org.junit.Assert.assertEquals
@@ -779,5 +799,362 @@ class ExampleUnitTest {
         assertEquals(OverlayAppOpsStatus.DEFAULT, OverlayPermissionChecker.mapAppOpsMode(AppOpsManager.MODE_DEFAULT))
         assertEquals(OverlayAppOpsStatus.DENIED, OverlayPermissionChecker.mapAppOpsMode(AppOpsManager.MODE_IGNORED))
         assertEquals(OverlayAppOpsStatus.DENIED, OverlayPermissionChecker.mapAppOpsMode(AppOpsManager.MODE_ERRORED))
+    }
+
+    @Test
+    fun callerAvatarResolver_classifiesAllSixVariantsAndAppliesThemeColorRules() {
+        // 1a: Saved contact with Latin or Bangla letter
+        val latinSaved = CallerAvatarResolver.resolve(isSavedContact = true, displayName = "sarah")
+        assertEquals(CallerAvatarKind.SAVED_INITIAL, latinSaved.kind)
+        assertEquals("S", latinSaved.initial)
+
+        val banglaSaved = CallerAvatarResolver.resolve(isSavedContact = true, displayName = "করিম")
+        assertEquals(CallerAvatarKind.SAVED_INITIAL, banglaSaved.kind)
+        assertEquals("ক", banglaSaved.initial)
+
+        // 1b: Saved contact without a displayable letter
+        val silhouetteSaved = CallerAvatarResolver.resolve(isSavedContact = true, displayName = "01712345678")
+        assertEquals(CallerAvatarKind.SAVED_SILHOUETTE, silhouetteSaved.kind)
+        assertNull(silhouetteSaved.initial)
+
+        // 2: Unsaved normal caller
+        val unsaved = CallerAvatarResolver.resolve(isSavedContact = false, displayName = null)
+        assertEquals(CallerAvatarKind.UNSAVED, unsaved.kind)
+
+        // 3a: Unsaved suspicious caller (3+ missed or short calls in 24h)
+        val warning = CallerAvatarResolver.resolve(
+            isSavedContact = false,
+            displayName = null,
+            recentCallCount24h = 3,
+            recentMissedOrShortCount24h = 3
+        )
+        assertEquals(CallerAvatarKind.WARNING, warning.kind)
+
+        // 3b: Unsaved repeated-call burst (6+ calls, capped at 25+)
+        val manyCalls = CallerAvatarResolver.resolve(
+            isSavedContact = false,
+            displayName = null,
+            recentCallCount24h = 8,
+            recentMissedOrShortCount24h = 5
+        )
+        assertEquals(CallerAvatarKind.WARNING_MANY_CALLS, manyCalls.kind)
+        assertEquals("8+", manyCalls.repeatCountLabel)
+
+        val cappedManyCalls = CallerAvatarResolver.resolve(
+            isSavedContact = false,
+            displayName = null,
+            recentCallCount24h = 40
+        )
+        assertEquals("25+", cappedManyCalls.repeatCountLabel)
+
+        // 4: Blocked / manually marked Spam always overrides
+        val spam = CallerAvatarResolver.resolve(
+            isSavedContact = false,
+            displayName = null,
+            isBlockedOrSpam = true,
+            recentCallCount24h = 12
+        )
+        assertEquals(CallerAvatarKind.SPAM, spam.kind)
+
+        // Theme color rule: Default uses varied palette; System/Custom uses theme accent ONLY for saved contacts
+        val singleAccent = Color(0xFF1A73E8)
+        assertEquals(
+            avatarColorForName("Sarah"),
+            CallerAvatarResolver.resolveBackgroundColor(latinSaved, "Sarah", AppColorSource.DEFAULT, singleAccent)
+        )
+        assertEquals(
+            singleAccent,
+            CallerAvatarResolver.resolveBackgroundColor(latinSaved, "Sarah", AppColorSource.SYSTEM, singleAccent)
+        )
+        assertEquals(
+            singleAccent,
+            CallerAvatarResolver.resolveBackgroundColor(silhouetteSaved, "123", AppColorSource.CUSTOM, singleAccent)
+        )
+        assertEquals(
+            CallerAvatarColors.UnsavedSlate,
+            CallerAvatarResolver.resolveBackgroundColor(unsaved, "0171", AppColorSource.CUSTOM, singleAccent)
+        )
+        assertEquals(
+            CallerAvatarColors.WarningAmber,
+            CallerAvatarResolver.resolveBackgroundColor(warning, "0171", AppColorSource.SYSTEM, singleAccent)
+        )
+        assertEquals(
+            CallerAvatarColors.ManyCallsOrange,
+            CallerAvatarResolver.resolveBackgroundColor(manyCalls, "0171", AppColorSource.CUSTOM, singleAccent)
+        )
+        assertEquals(
+            CallerAvatarColors.SpamRed,
+            CallerAvatarResolver.resolveBackgroundColor(spam, "0171", AppColorSource.SYSTEM, singleAccent)
+        )
+    }
+
+    @Test
+    fun callerAvatarResolver_computes24HourBurstStatsCorrectly() {
+        val now = 1_700_000_000_000L
+        val logs = listOf(
+            CallLogEntity(id = 1, number = "+8801846567655", displayName = null, direction = CallDirection.MISSED.name, durationSeconds = 0, timestampMillis = now - 1_000L),
+            CallLogEntity(id = 2, number = "01846567655", displayName = null, direction = CallDirection.INCOMING.name, durationSeconds = 5, timestampMillis = now - 60_000L),
+            CallLogEntity(id = 3, number = "01846567655", displayName = null, direction = CallDirection.MISSED.name, durationSeconds = 0, timestampMillis = now - 120_000L),
+            // Older than 24h -> must be ignored
+            CallLogEntity(id = 4, number = "01846567655", displayName = null, direction = CallDirection.MISSED.name, durationSeconds = 0, timestampMillis = now - 90_000_000L)
+        )
+        val stats = CallerAvatarResolver.computeRecentBurstStats(logs, nowMillis = now)
+        val key = BangladeshNumberUtils.canonicalKey("01846567655")
+        assertEquals(3, stats[key]?.totalCalls24h)
+        assertEquals(3, stats[key]?.missedOrShortCalls24h)
+    }
+
+    @Test
+    fun callerAvatarResolver_detectsEnglishBanglaScriptsAndAppliesWaveCutoutOnlyToSavedAvatars() {
+        // English Latin initials -> LATIN_SERIF
+        assertEquals(AvatarLetterScript.LATIN_SERIF, CallerAvatarResolver.detectLetterScript("A"))
+        assertEquals(AvatarLetterScript.LATIN_SERIF, CallerAvatarResolver.detectLetterScript("Z"))
+        assertEquals(AvatarLetterScript.LATIN_SERIF, CallerAvatarResolver.detectLetterScript("r"))
+
+        // Bangla vowels & consonants -> BANGLA
+        assertEquals(AvatarLetterScript.BANGLA, CallerAvatarResolver.detectLetterScript("অ"))
+        assertEquals(AvatarLetterScript.BANGLA, CallerAvatarResolver.detectLetterScript("আ"))
+        assertEquals(AvatarLetterScript.BANGLA, CallerAvatarResolver.detectLetterScript("ক"))
+        assertEquals(AvatarLetterScript.BANGLA, CallerAvatarResolver.detectLetterScript("ম"))
+        assertEquals(AvatarLetterScript.BANGLA, CallerAvatarResolver.detectLetterScript("হ"))
+
+        // Other scripts / blank -> OTHER
+        assertEquals(AvatarLetterScript.OTHER, CallerAvatarResolver.detectLetterScript("Ω"))
+        assertEquals(AvatarLetterScript.OTHER, CallerAvatarResolver.detectLetterScript(null))
+
+        // Wave-cutout style applies ONLY to SAVED_INITIAL and SAVED_SILHOUETTE
+        assertTrue(CallerAvatarResolver.usesWaveCutoutStyle(CallerAvatarKind.SAVED_INITIAL))
+        assertTrue(CallerAvatarResolver.usesWaveCutoutStyle(CallerAvatarKind.SAVED_SILHOUETTE))
+        assertFalse(CallerAvatarResolver.usesWaveCutoutStyle(CallerAvatarKind.UNSAVED))
+        assertFalse(CallerAvatarResolver.usesWaveCutoutStyle(CallerAvatarKind.WARNING))
+        assertFalse(CallerAvatarResolver.usesWaveCutoutStyle(CallerAvatarKind.WARNING_MANY_CALLS))
+        assertFalse(CallerAvatarResolver.usesWaveCutoutStyle(CallerAvatarKind.SPAM))
+
+        // Adaptive shadow darkens any palette background color with 38% alpha
+        val greenBg = Color(0xFF25C16F)
+        val shadow = CallerAvatarResolver.computeAdaptiveShadowColor(greenBg)
+        assertEquals(0.38f, shadow.alpha, 0.001f)
+        assertTrue(shadow.red < greenBg.red && shadow.green < greenBg.green && shadow.blue < greenBg.blue)
+    }
+
+    @Test
+    fun resolveDialpadCallButtonMode_handlesSingleSimDualSimAndMultiSipRules() {
+        // Only SIP mode always uses SIP-only pill
+        assertEquals(
+            DialpadCallButtonMode.SIP_ONLY,
+            resolveDialpadCallButtonMode(AppCallingMode.ONLY_SIP, 2, 2, DualSimCallButtonStyle.UNIFIED_BUTTON)
+        )
+
+        // Single SIM + AUTO style: smart rule based on SIP count (0 -> swipeable, 1 -> 2-part split, 2+ -> unified)
+        assertEquals(
+            DialpadCallButtonMode.SWIPEABLE_SIM_SIP,
+            resolveDialpadCallButtonMode(AppCallingMode.DEFAULT_DIALER_PLUS_SIP, 1, 0, DualSimCallButtonStyle.AUTO)
+        )
+        assertEquals(
+            DialpadCallButtonMode.SPLIT_ONE_SIM_ONE_SIP,
+            resolveDialpadCallButtonMode(AppCallingMode.DEFAULT_DIALER_PLUS_SIP, 1, 1, DualSimCallButtonStyle.AUTO)
+        )
+        assertEquals(
+            DialpadCallButtonMode.UNIFIED_ACCOUNT_PICKER,
+            resolveDialpadCallButtonMode(AppCallingMode.DEFAULT_DIALER_PLUS_SIP, 1, 2, DualSimCallButtonStyle.AUTO)
+        )
+        assertEquals(
+            DialpadCallButtonMode.UNIFIED_ACCOUNT_PICKER,
+            resolveDialpadCallButtonMode(AppCallingMode.DEFAULT_DIALER_PLUS_SIP, 1, 4, DualSimCallButtonStyle.AUTO)
+        )
+
+        // Single SIM + explicit SWIPE_UP_FOR_SIP style -> always swipeable SIM/SIP pill
+        assertEquals(
+            DialpadCallButtonMode.SWIPEABLE_SIM_SIP,
+            resolveDialpadCallButtonMode(AppCallingMode.DEFAULT_DIALER_PLUS_SIP, 1, 0, DualSimCallButtonStyle.SWIPE_UP_FOR_SIP)
+        )
+        assertEquals(
+            DialpadCallButtonMode.SWIPEABLE_SIM_SIP,
+            resolveDialpadCallButtonMode(AppCallingMode.DEFAULT_DIALER_PLUS_SIP, 1, 1, DualSimCallButtonStyle.SWIPE_UP_FOR_SIP)
+        )
+        assertEquals(
+            DialpadCallButtonMode.SWIPEABLE_SIM_SIP,
+            resolveDialpadCallButtonMode(AppCallingMode.DEFAULT_DIALER_PLUS_SIP, 1, 3, DualSimCallButtonStyle.SWIPE_UP_FOR_SIP)
+        )
+
+        // Single SIM + explicit UNIFIED_BUTTON style -> always unified button opening account chooser
+        assertEquals(
+            DialpadCallButtonMode.UNIFIED_ACCOUNT_PICKER,
+            resolveDialpadCallButtonMode(AppCallingMode.DEFAULT_DIALER_PLUS_SIP, 1, 0, DualSimCallButtonStyle.UNIFIED_BUTTON)
+        )
+        assertEquals(
+            DialpadCallButtonMode.UNIFIED_ACCOUNT_PICKER,
+            resolveDialpadCallButtonMode(AppCallingMode.DEFAULT_DIALER_PLUS_SIP, 1, 1, DualSimCallButtonStyle.UNIFIED_BUTTON)
+        )
+        assertEquals(
+            DialpadCallButtonMode.UNIFIED_ACCOUNT_PICKER,
+            resolveDialpadCallButtonMode(AppCallingMode.DEFAULT_DIALER_PLUS_SIP, 1, 2, DualSimCallButtonStyle.UNIFIED_BUTTON)
+        )
+
+        // Dual SIM -> AUTO & SWIPE_UP_FOR_SIP use swipeable pill; UNIFIED_BUTTON uses unified chooser
+        assertEquals(
+            DialpadCallButtonMode.SWIPEABLE_SIM_SIP,
+            resolveDialpadCallButtonMode(AppCallingMode.DEFAULT_DIALER_PLUS_SIP, 2, 1, DualSimCallButtonStyle.AUTO)
+        )
+        assertEquals(
+            DialpadCallButtonMode.SWIPEABLE_SIM_SIP,
+            resolveDialpadCallButtonMode(AppCallingMode.DEFAULT_DIALER_PLUS_SIP, 2, 1, DualSimCallButtonStyle.SWIPE_UP_FOR_SIP)
+        )
+        assertEquals(
+            DialpadCallButtonMode.UNIFIED_ACCOUNT_PICKER,
+            resolveDialpadCallButtonMode(AppCallingMode.DEFAULT_DIALER_PLUS_SIP, 2, 1, DualSimCallButtonStyle.UNIFIED_BUTTON)
+        )
+    }
+
+    @Test
+    fun accessibilityHelperHealth_detectsConnectedRebindingMalfunctioningAndDisabledStates() {
+        // Fully healthy: live bound service + AccessibilityManager active + Settings.Secure listed
+        assertEquals(
+            AccessibilityHelperHealth.HEALTHY_CONNECTED,
+            CallRecordingAccessibilityService.evaluateHealth(
+                AccessibilityHelperSignals(
+                    isServiceBound = true,
+                    isManagerEnabled = true,
+                    isListedInManager = true,
+                    isListedInSecureSettings = true
+                )
+            )
+        )
+
+        // Rebinding: listed as active in AccessibilityManager while waiting for onServiceConnected()
+        assertEquals(
+            AccessibilityHelperHealth.REBINDING,
+            CallRecordingAccessibilityService.evaluateHealth(
+                AccessibilityHelperSignals(
+                    isServiceBound = false,
+                    isManagerEnabled = true,
+                    isListedInManager = true,
+                    isListedInSecureSettings = true
+                )
+            )
+        )
+
+        // Classic Android malfunctioning/zombie state: toggle ON in Settings.Secure, but unbound & missing from AccessibilityManager
+        assertEquals(
+            AccessibilityHelperHealth.MALFUNCTIONING,
+            CallRecordingAccessibilityService.evaluateHealth(
+                AccessibilityHelperSignals(
+                    isServiceBound = false,
+                    isManagerEnabled = true,
+                    isListedInManager = false,
+                    isListedInSecureSettings = true
+                )
+            )
+        )
+
+        // Malfunctioning when AccessibilityManager globally disabled while Settings.Secure still has stale toggle
+        assertEquals(
+            AccessibilityHelperHealth.MALFUNCTIONING,
+            CallRecordingAccessibilityService.evaluateHealth(
+                AccessibilityHelperSignals(
+                    isServiceBound = false,
+                    isManagerEnabled = false,
+                    isListedInManager = false,
+                    isListedInSecureSettings = true
+                )
+            )
+        )
+
+        // Cleanly disabled when not bound, not in AccessibilityManager, and not in Settings.Secure
+        assertEquals(
+            AccessibilityHelperHealth.DISABLED,
+            CallRecordingAccessibilityService.evaluateHealth(
+                AccessibilityHelperSignals(
+                    isServiceBound = false,
+                    isManagerEnabled = false,
+                    isListedInManager = false,
+                    isListedInSecureSettings = false
+                )
+            )
+        )
+    }
+
+    @Test
+    fun resolveCallNetworkPill_showsVoWiFiOnlyWhenTelecomReportsWifiCallingOnSimCalls() {
+        val wifiDevice = LiveDeviceNetworkStatus(
+            isConnected = true,
+            transportLabel = "WiFi",
+            cellularTechLabel = "4G VoLTE"
+        )
+        val offlineDevice = LiveDeviceNetworkStatus(
+            isConnected = false,
+            transportLabel = "Offline",
+            cellularTechLabel = "Cellular"
+        )
+
+        // Regular SIM call while device Wi-Fi is ON -> NEVER shows "WiFi"
+        val regularSim = resolveCallNetworkPill(
+            isSimCall = true,
+            isWifiCalling = false,
+            tier = NetworkQualityTier.GOOD,
+            liveNetwork = wifiDevice
+        )
+        assertTrue(regularSim.isConnected)
+        assertEquals("Connected • 4G VoLTE", regularSim.label)
+        assertFalse(regularSim.label.contains("WiFi"))
+
+        // True VoWiFi SIM call -> shows "Connected • VoWiFi"
+        val vowifiSim = resolveCallNetworkPill(
+            isSimCall = true,
+            isWifiCalling = true,
+            tier = NetworkQualityTier.EXCELLENT,
+            liveNetwork = wifiDevice
+        )
+        assertTrue(vowifiSim.isConnected)
+        assertEquals("Connected • VoWiFi", vowifiSim.label)
+
+        // Cellular SIM call when internet data is OFF -> still connected over cellular voice
+        val simNoInternet = resolveCallNetworkPill(
+            isSimCall = true,
+            isWifiCalling = false,
+            tier = NetworkQualityTier.GOOD,
+            liveNetwork = offlineDevice
+        )
+        assertTrue(simNoInternet.isConnected)
+        assertEquals("Connected • Cellular", simNoInternet.label)
+
+        // SIP VoIP call on Wi-Fi -> shows "Connected • WiFi"
+        val sipWifi = resolveCallNetworkPill(
+            isSimCall = false,
+            isWifiCalling = false,
+            tier = NetworkQualityTier.EXCELLENT,
+            liveNetwork = wifiDevice
+        )
+        assertTrue(sipWifi.isConnected)
+        assertEquals("Connected • WiFi", sipWifi.label)
+    }
+
+    @Test
+    fun callOverlayController_formatsShortSimSlotMiniNumberAndCarrierCountryMetadata() {
+        val savedRobiCall = CallUiState(
+            phase = CallPhase.INCOMING_RINGING,
+            displayName = "Sarah Rahman",
+            remoteNumber = "01846567655",
+            isIncoming = true,
+            isSimCall = true,
+            accountSlot = 1,
+            accountLabel = "Grameenphone"
+        )
+        assertEquals("SIM1", CallOverlayController.formatSlotBadge(savedRobiCall))
+        assertEquals("01846567655", CallOverlayController.formatMiniNumber(savedRobiCall))
+        assertEquals("in • Robi • BD", CallOverlayController.formatMetaSubtitle(savedRobiCall))
+
+        val unsavedUkCall = CallUiState(
+            phase = CallPhase.OUTGOING_CALLING,
+            displayName = "",
+            remoteNumber = "+447911123456",
+            isIncoming = false,
+            isSimCall = true,
+            accountSlot = 2,
+            accountLabel = "Robi"
+        )
+        assertEquals("SIM2", CallOverlayController.formatSlotBadge(unsavedUkCall))
+        assertNull(CallOverlayController.formatMiniNumber(unsavedUkCall))
+        assertEquals("out • United Kingdom", CallOverlayController.formatMetaSubtitle(unsavedUkCall))
     }
 }
