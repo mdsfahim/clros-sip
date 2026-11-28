@@ -46,10 +46,10 @@ import org.linphone.core.TransportType
 import java.io.File
 
 /**
- * Native audio-only Multi-SIP UDP engine wrapping Linphone SDK 5.x [Factory] and [Core] for
- * CLros Sip (UDP port 5060 only). Supports simultaneous registration of up to 3 accounts across
- * custom SIP servers, ordered slot routing, pre-bound two-way call recording, and unified audio
- * routing via [CallAudioRouter].
+ * Native audio-only Multi-SIP engine wrapping Linphone SDK 5.x [Factory] and [Core] for
+ * CLros Phone (UDP / TCP / TLS). Supports simultaneous registration of up to 5 accounts across
+ * custom SIP servers, custom ports, auth usernames, outbound proxies, ordered slot routing,
+ * pre-bound two-way call recording, and unified audio routing via [CallAudioRouter].
  */
 class SipManager private constructor(context: Context) {
 
@@ -69,8 +69,9 @@ class SipManager private constructor(context: Context) {
     private var callWasConnected = false
     private var resolvedNameLookup: ((String) -> String?)? = null
     private var resolvedPhotoUriLookup: ((String) -> String?)? = null
+    private var beforeCallAudioTransitionListener: (() -> Unit)? = null
 
-    // Multi-account UDP state (up to 3 ordered accounts)
+    // Multi-account SIP state (up to 5 ordered accounts)
     private var configuredAccounts: List<SipAccountConfig> = emptyList()
     private val linphoneAccountsById = LinkedHashMap<String, Account>()
     private val pausedAccountIds = LinkedHashSet<String>().apply {
@@ -207,13 +208,17 @@ class SipManager private constructor(context: Context) {
 
             val accId = linphoneAccountsById.entries.firstOrNull { it.value == account }?.key
             val accUser = account.params.identityAddress?.username.orEmpty()
+            val matchedConfig = configuredAccounts.firstOrNull {
+                (!accId.isNullOrBlank() && it.id == accId) || (accUser.isNotBlank() && it.username == accUser)
+            }
+            val protoLabel = matchedConfig?.transport?.label ?: "SIP"
             val statusMsg = if (!isNetworkAvailable && effectiveMapped == SipConnectionState.OFFLINE) {
                 "No internet"
             } else {
                 message.ifBlank {
                     when (effectiveMapped) {
-                        SipConnectionState.REGISTERED -> "UDP Registered"
-                        SipConnectionState.CONNECTING -> "Registering UDP…"
+                        SipConnectionState.REGISTERED -> "$protoLabel Registered"
+                        SipConnectionState.CONNECTING -> "Registering $protoLabel…"
                         SipConnectionState.ERROR -> "Registration failed"
                         SipConnectionState.OFFLINE -> "Offline"
                     }
@@ -282,7 +287,9 @@ class SipManager private constructor(context: Context) {
                     val existing = _callState.value
                     val isSameIncoming = activeCall == call && existing.phase == CallPhase.INCOMING_RINGING
                     activeCall = call
-                    audioRouter.prepareForIncomingRing(core, call)
+                    if (!isSameIncoming) {
+                        audioRouter.prepareForIncomingRing(core, call)
+                    }
                     callWasConnected = false
                     if (incomingRingStartMillis == 0L) {
                         incomingRingStartMillis = System.currentTimeMillis()
@@ -315,7 +322,7 @@ class SipManager private constructor(context: Context) {
                         isMinimized = if (isSameIncoming) existing.isMinimized else !openFullScreenImmediately,
                         isRingerMuted = if (isSameIncoming) existing.isRingerMuted else false,
                         recordingStandby = if (isSameIncoming) existing.recordingStandby else autoRecordEnabled,
-                        statusDetail = "Incoming UDP call",
+                        statusDetail = "Incoming SIP call",
                         networkQuality = initialNetworkQuality()
                     )
                     SipForegroundService.start(appContext)
@@ -426,7 +433,7 @@ class SipManager private constructor(context: Context) {
                             recordingStandby = if (nowRecording) false else it.recordingStandby,
                             recordingSourceLabel = if (nowRecording) "SIP Two-Way" else it.recordingSourceLabel,
                             isRecordingSilencedByOs = false,
-                            statusDetail = "UDP • HD Voice"
+                            statusDetail = "SIP • HD Voice"
                         )
                     }
                 }
@@ -515,6 +522,15 @@ class SipManager private constructor(context: Context) {
         autoRecordEnabled = enabled
     }
 
+    /**
+     * Registers a synchronous callback fired immediately before answering or ending a call so
+     * [SipForegroundService] halts ringtone playback and releases ring focus before VoIP audio
+     * mode activates.
+     */
+    fun setBeforeCallAudioTransitionListener(listener: (() -> Unit)?) {
+        beforeCallAudioTransitionListener = listener
+    }
+
     private fun isDeviceLockedOrScreenOff(): Boolean {
         val keyguard = appContext.getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager
         val power = appContext.getSystemService(Context.POWER_SERVICE) as? PowerManager
@@ -544,9 +560,17 @@ class SipManager private constructor(context: Context) {
             config.setBool("video", "auto_initiate", false)
             config.setBool("video", "auto_accept", false)
             config.setBool("misc", "use_camera2_api", false)
+            config.setBool("misc", "chat_enabled", false)
+            config.setBool("misc", "store_friends", false)
+            config.setBool("misc", "enable_remote_provisioning", false)
+            config.setBool("misc", "use_rls_presence", false)
+            config.setString("misc", "friends_database_path", "")
+            config.setString("misc", "chat_database_path", "")
             config.setBool("audio", "android_disable_audio_focus_requests", true)
             config.setBool("audio", "android_pause_calls_when_audio_focus_lost", false)
-            config.setInt("rtp", "audio_jitt_comp", 60)
+            config.setBool("rtp", "audio_adaptive_jitt_comp_enabled", true)
+            config.setInt("rtp", "audio_jitt_comp", 80)
+            config.setBool("sip", "incoming_call_early_media", false)
             config.setInt("sip", "keep_alive_period", 60000)
             config.setBool("sip", "auto_net_state_mon", true)
             config.setString("sound", "local_ring", "")
@@ -565,6 +589,9 @@ class SipManager private constructor(context: Context) {
                 policy.automaticallyAccept = false
                 created.videoActivationPolicy = policy
             }
+            runCatching {
+                created.videoPayloadTypes.forEach { it.enable(false) }
+            }
 
             created.mediaEncryption = MediaEncryption.None
             created.isMediaEncryptionMandatory = false
@@ -581,16 +608,14 @@ class SipManager private constructor(context: Context) {
 
             val preferredAudioCodecs = setOf("PCMU", "PCMA", "opus", "G722", "GSM", "G729")
             created.audioPayloadTypes.forEach { payload ->
-                if (preferredAudioCodecs.any { it.equals(payload.mimeType, ignoreCase = true) }) {
-                    payload.enable(true)
-                }
+                payload.enable(preferredAudioCodecs.any { it.equals(payload.mimeType, ignoreCase = true) })
             }
 
-            // Strictly UDP signaling (ephemeral local UDP port to remote 5060; disable TCP/TLS)
+            // Enable ephemeral local ports for UDP, TCP, and TLS so per-account transport works seamlessly
             val transports = created.transports
             transports.udpPort = -1
-            transports.tcpPort = 0
-            transports.tlsPort = 0
+            transports.tcpPort = -1
+            transports.tlsPort = -1
             created.transports = transports
 
             created.addListener(coreListener)
@@ -613,7 +638,8 @@ class SipManager private constructor(context: Context) {
     }
 
     /**
-     * Synchronizes and simultaneously registers 1..3 ordered CLros Sip accounts over UDP 5060.
+     * Synchronizes and simultaneously registers 1..5 ordered SIP accounts with per-account
+     * transport (UDP/TCP/TLS), port, authentication username, and optional outbound proxy.
      * Respects individual account pause states stored in [pausedAccountIds].
      */
     fun syncAccounts(
@@ -679,11 +705,14 @@ class SipManager private constructor(context: Context) {
 
                 limited.forEachIndexed { idx, acc ->
                     val cleanUser = acc.username.trim()
+                    val cleanAuthUser = acc.authUsername.trim().ifBlank { null }
                     val domain = acc.serverDomain.trim().ifBlank { SIP_DEFAULT_DOMAIN }
+                    val port = acc.effectivePort
+                    val linphoneTransport = acc.transport.toLinphoneTransport()
                     val isAccPaused = pausedAccountIds.contains(acc.id)
                     val authInfo = factory.createAuthInfo(
                         cleanUser,
-                        null,
+                        cleanAuthUser,
                         acc.password,
                         null,
                         null,
@@ -695,9 +724,29 @@ class SipManager private constructor(context: Context) {
                     val accountParams = linphoneCore.createAccountParams()
                     accountParams.identityAddress = factory.createAddress("sip:$cleanUser@$domain")
 
-                    val serverAddress = factory.createAddress("sip:$domain:$SIP_DEFAULT_PORT")
-                    serverAddress?.transport = TransportType.Udp
+                    val serverAddress = factory.createAddress("sip:$domain:$port")
+                    serverAddress?.transport = linphoneTransport
                     accountParams.serverAddress = serverAddress
+
+                    val rawProxy = acc.outboundProxy.trim()
+                    if (rawProxy.isNotEmpty()) {
+                        val normalizedProxy = if (
+                            rawProxy.startsWith("sip:", ignoreCase = true) ||
+                            rawProxy.startsWith("sips:", ignoreCase = true)
+                        ) {
+                            rawProxy
+                        } else {
+                            "sip:$rawProxy"
+                        }
+                        val proxyAddr = runCatching { factory.createAddress(normalizedProxy) }.getOrNull()
+                        if (proxyAddr != null) {
+                            proxyAddr.transport = linphoneTransport
+                            accountParams.routesAddresses = arrayOf(proxyAddr)
+                        } else {
+                            Log.w(TAG, "Ignoring malformed outbound proxy for ${acc.displayName}: $rawProxy")
+                        }
+                    }
+
                     accountParams.isRegisterEnabled = !isAccPaused
                     accountParams.expires = 900
                     accountParams.avpfMode = AVPFMode.Disabled
@@ -721,7 +770,7 @@ class SipManager private constructor(context: Context) {
                     val initStatusMsg = when {
                         isAccPaused -> "Paused"
                         !onlineNow -> "No internet"
-                        else -> "Registering UDP…"
+                        else -> "Registering ${acc.transport.label}…"
                     }
                     initialStates.add(
                         SipAccountRuntimeState(
@@ -730,6 +779,9 @@ class SipManager private constructor(context: Context) {
                             displayName = acc.displayName,
                             username = cleanUser,
                             serverDomain = domain,
+                            serverPort = port,
+                            outboundProxy = rawProxy,
+                            transport = acc.transport,
                             state = initConnState,
                             isPaused = isAccPaused,
                             statusMessage = initStatusMsg
@@ -742,12 +794,12 @@ class SipManager private constructor(context: Context) {
                 recomputeAggregateStatus()
                 SipForegroundService.start(appContext)
             } catch (t: Throwable) {
-                Log.e(TAG, "Multi-account UDP SIP sync failed", t)
+                Log.e(TAG, "Multi-account SIP sync failed", t)
                 _connectionState.value = SipConnectionState.ERROR
                 _accountStatus.update {
                     it.copy(
                         state = SipConnectionState.ERROR,
-                        statusMessage = t.localizedMessage ?: "Failed to configure SIP UDP accounts"
+                        statusMessage = t.localizedMessage ?: "Failed to configure SIP accounts"
                     )
                 }
             }
@@ -755,7 +807,7 @@ class SipManager private constructor(context: Context) {
     }
 
     /**
-     * Updates slot priority (1..3) without tearing down active UDP registrations.
+     * Updates slot priority (1..5) without tearing down active registrations.
      */
     fun reorderAccounts(reordered: List<SipAccountConfig>) {
         runOnMain {
@@ -772,6 +824,9 @@ class SipManager private constructor(context: Context) {
                     displayName = acc.displayName,
                     username = acc.username,
                     serverDomain = acc.serverDomain,
+                    serverPort = acc.effectivePort,
+                    outboundProxy = acc.outboundProxy,
+                    transport = acc.transport,
                     state = if (pausedNow) SipConnectionState.OFFLINE else (existing?.state ?: SipConnectionState.OFFLINE),
                     isPaused = pausedNow,
                     statusMessage = if (pausedNow) "Paused" else (existing?.statusMessage ?: "Offline")
@@ -823,7 +878,7 @@ class SipManager private constructor(context: Context) {
                         item.copy(
                             isPaused = paused,
                             state = if (paused) SipConnectionState.OFFLINE else SipConnectionState.CONNECTING,
-                            statusMessage = if (paused) "Paused" else "Registering UDP…"
+                            statusMessage = if (paused) "Paused" else "Registering ${item.transport.label}…"
                         )
                     } else {
                         item
@@ -876,7 +931,7 @@ class SipManager private constructor(context: Context) {
                     item.copy(
                         isPaused = !online,
                         state = if (online) SipConnectionState.CONNECTING else SipConnectionState.OFFLINE,
-                        statusMessage = if (online) "Registering UDP…" else "Paused"
+                        statusMessage = if (online) "Registering ${item.transport.label}…" else "Paused"
                     )
                 }
             }
@@ -1144,9 +1199,11 @@ class SipManager private constructor(context: Context) {
             val state = _callState.value
             if (!state.isActive || state.phase != CallPhase.INCOMING_RINGING) return@runOnMain
 
+            // Stop incoming ringtone and release ring audio focus BEFORE switching to VoIP audio
+            runCatching { beforeCallAudioTransitionListener?.invoke() }
+
             activeCall?.let { call ->
                 runCatching {
-                    core?.reloadSoundDevices()
                     audioRouter.activateCallAudio(
                         core = core,
                         call = call,
@@ -1167,12 +1224,6 @@ class SipManager private constructor(context: Context) {
                     } else {
                         call.accept()
                     }
-                    audioRouter.applyRoute(
-                        core = core,
-                        call = call,
-                        speakerOn = state.isSpeakerOn,
-                        micMuted = state.isMuted
-                    )
                 }.onFailure {
                     _feedbackMessages.tryEmit("Could not answer call")
                 }
@@ -1185,6 +1236,7 @@ class SipManager private constructor(context: Context) {
             val state = _callState.value
             if (!state.isActive) return@runOnMain
 
+            runCatching { beforeCallAudioTransitionListener?.invoke() }
             stopRingbackTone()
             cancelAudioRouteReinforcement()
             val call = activeCall ?: core?.currentCall
@@ -1447,6 +1499,7 @@ class SipManager private constructor(context: Context) {
             else -> SipConnectionState.OFFLINE
         }
 
+        val primaryTransport = primary?.transport ?: SipTransportProtocol.UDP
         _connectionState.value = aggregate
         _accountStatus.value = SipAccountStatus(
             state = aggregate,
@@ -1454,7 +1507,7 @@ class SipManager private constructor(context: Context) {
             username = primary?.username.orEmpty(),
             domain = primary?.serverDomain?.ifBlank { SIP_DEFAULT_DOMAIN } ?: SIP_DEFAULT_DOMAIN,
             providerName = SIP_PROVIDER_NAME,
-            transport = SipTransportProtocol.UDP,
+            transport = primaryTransport,
             configuredCount = configuredAccounts.size,
             registeredCount = registeredCount,
             isManuallyOffline = allPaused,
@@ -1462,10 +1515,10 @@ class SipManager private constructor(context: Context) {
             accounts = states,
             statusMessage = when {
                 !isNetworkAvailable && configuredAccounts.isNotEmpty() && !allPaused -> "No internet • Offline"
-                aggregate == SipConnectionState.REGISTERED -> "$registeredCount/${configuredAccounts.size} UDP Registered"
-                aggregate == SipConnectionState.CONNECTING -> "Registering UDP 5060…"
-                aggregate == SipConnectionState.ERROR -> "UDP Registration failed"
-                else -> if (allPaused) "All SIP paused" else "Offline • UDP 5060"
+                aggregate == SipConnectionState.REGISTERED -> "$registeredCount/${configuredAccounts.size} SIP Registered"
+                aggregate == SipConnectionState.CONNECTING -> "Registering SIP…"
+                aggregate == SipConnectionState.ERROR -> "SIP Registration failed"
+                else -> if (allPaused) "All SIP paused" else "Offline"
             }
         )
     }

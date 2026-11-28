@@ -810,16 +810,22 @@ object PhosphorIcons {
         }
     }
 
-    val ShieldCheck: ImageVector by lazy {
-        stroked("PhShieldCheck") {
+    val Palette: ImageVector by lazy {
+        stroked("PhPalette") {
             moveTo(12f, 3.5f)
-            lineTo(19f, 6.2f)
-            lineTo(19f, 11.8f)
-            curveTo(19f, 16.3f, 16f, 19.4f, 12f, 20.8f)
-            curveTo(8f, 19.4f, 5f, 16.3f, 5f, 11.8f)
-            lineTo(5f, 6.2f)
+            curveTo(7.3f, 3.5f, 3.5f, 7.3f, 3.5f, 12f)
+            curveTo(3.5f, 16.7f, 7.3f, 20.5f, 12f, 20.5f)
+            curveTo(13.2f, 20.5f, 14.2f, 19.5f, 14.2f, 18.3f)
+            curveTo(14.2f, 17.7f, 14f, 17.2f, 13.7f, 16.8f)
+            curveTo(13.4f, 16.4f, 13.7f, 15.8f, 14.2f, 15.8f)
+            lineTo(16.2f, 15.8f)
+            curveTo(18.6f, 15.8f, 20.5f, 13.9f, 20.5f, 11.5f)
+            curveTo(20.5f, 7.1f, 16.7f, 3.5f, 12f, 3.5f)
             close()
-            moveTo(9f, 12.2f); lineTo(11f, 14.2f); lineTo(15.2f, 10f)
+            moveTo(8f, 11f); lineTo(8.1f, 11f)
+            moveTo(10.5f, 8f); lineTo(10.6f, 8f)
+            moveTo(14.5f, 8.2f); lineTo(14.6f, 8.2f)
+            moveTo(16.5f, 11.2f); lineTo(16.6f, 11.2f)
         }
     }
 
@@ -840,18 +846,6 @@ object PhosphorIcons {
         }
     }
 
-    val SignOut: ImageVector by lazy {
-        stroked("PhSignOut") {
-            moveTo(10f, 4.5f)
-            lineTo(6f, 4.5f)
-            curveTo(5.2f, 4.5f, 4.5f, 5.2f, 4.5f, 6f)
-            lineTo(4.5f, 18f)
-            curveTo(4.5f, 18.8f, 5.2f, 19.5f, 6f, 19.5f)
-            lineTo(10f, 19.5f)
-            moveTo(15.5f, 8f); lineTo(19.5f, 12f); lineTo(15.5f, 16f)
-            moveTo(10f, 12f); lineTo(19.5f, 12f)
-        }
-    }
 
     val Eye: ImageVector by lazy {
         stroked("PhEye") {

@@ -1,10 +1,15 @@
 package com.example.ui.screens
 
+import android.os.Build
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -59,6 +64,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -74,12 +80,18 @@ import com.example.R
 import com.example.sip.AppCallingMode
 import com.example.sip.MAX_SIP_ACCOUNTS
 import com.example.sip.SIP_DEFAULT_DOMAIN
-import com.example.sip.SIP_DEFAULT_PORT
 import com.example.sip.SipAccountConfig
 import com.example.sip.SipAccountRuntimeState
 import com.example.sip.SipConnectionState
+import com.example.sip.SipServerSuggestion
+import com.example.sip.SipTransportProtocol
+import com.example.sip.buildDisplayNameSuggestions
+import com.example.sip.buildServerSuggestions
 import com.example.telecom.TelecomSimInfo
 import com.example.ui.AccountPickerTarget
+import com.example.ui.theme.AppColorSource
+import com.example.ui.theme.AppCustomColorShade
+import com.example.ui.theme.AppMotion
 import com.example.ui.theme.AppRadius
 import com.example.ui.theme.AppSpacing
 import com.example.ui.theme.AppThemeMode
@@ -93,6 +105,8 @@ import com.example.ui.theme.pressScale
 @Composable
 fun SettingsScreen(
     themeMode: AppThemeMode,
+    colorSource: AppColorSource,
+    customColorShade: AppCustomColorShade,
     callingMode: AppCallingMode,
     isDefaultDialer: Boolean,
     configuredAccountCount: Int,
@@ -101,13 +115,12 @@ fun SettingsScreen(
     hasOverlayPermission: Boolean,
     isFloatingOverlayEnabled: Boolean,
     onBack: () -> Unit,
-    onSelectThemeMode: (AppThemeMode) -> Unit,
+    onOpenThemeSettings: () -> Unit,
     onSelectCallingMode: (AppCallingMode) -> Unit,
     onRequestDefaultDialerRole: () -> Unit,
     onOpenCallingAccounts: () -> Unit,
     onOpenCallRecording: () -> Unit,
-    onToggleFloatingOverlay: (Boolean) -> Unit,
-    onOpenOverlaySettings: () -> Unit,
+    onOpenFloatingOverlay: () -> Unit,
     onOpenBlocklist: () -> Unit,
     onOpenAdditionalSettings: () -> Unit,
     modifier: Modifier = Modifier
@@ -170,10 +183,37 @@ fun SettingsScreen(
                     .padding(horizontal = metrics.horizontalGutter, vertical = AppSpacing.s75),
                 verticalArrangement = Arrangement.spacedBy(AppSpacing.s75)
             ) {
-                // Theme selector card (compact uniform height with inline Light / Dark / System chips)
-                SettingsThemeSelectorCard(
-                    selectedMode = themeMode,
-                    onSelectMode = onSelectThemeMode
+                // Theme button row -> opens dedicated Theme section (Default / System / Custom 8 shades + brightness)
+                val themeColorLabel = when (colorSource) {
+                    AppColorSource.DEFAULT -> stringResource(R.string.theme_color_default_title)
+                    AppColorSource.SYSTEM -> stringResource(R.string.theme_color_system_title)
+                    AppColorSource.CUSTOM -> "${stringResource(R.string.theme_color_custom_title)} (${customColorShade.label})"
+                }
+                SettingsRowCard(
+                    icon = PhosphorIcons.Palette,
+                    iconBg = c.mintSoft,
+                    iconTint = c.mintOnSoft,
+                    title = stringResource(R.string.settings_theme_title),
+                    subtitle = "$themeColorLabel • ${themeMode.label}",
+                    onClick = onOpenThemeSettings,
+                    testTag = "settings_theme_row",
+                    trailing = {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Box(
+                                modifier = Modifier
+                                    .size(14.dp)
+                                    .clip(CircleShape)
+                                    .background(c.mint)
+                            )
+                            Spacer(modifier = Modifier.width(AppSpacing.s75))
+                            Icon(
+                                imageVector = PhosphorIcons.CaretRight,
+                                contentDescription = null,
+                                tint = c.inkTertiary,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    }
                 )
 
                 // 0. Calling mode
@@ -225,7 +265,7 @@ fun SettingsScreen(
                     iconBg = c.mintSoft,
                     iconTint = c.mintOnSoft,
                     title = stringResource(R.string.settings_calling_accounts),
-                    subtitle = "$configuredAccountCount of $MAX_SIP_ACCOUNTS SIP UDP accounts configured",
+                    subtitle = "$configuredAccountCount of $MAX_SIP_ACCOUNTS SIP accounts configured",
                     onClick = onOpenCallingAccounts,
                     testTag = "settings_calling_accounts_row",
                     trailing = {
@@ -272,101 +312,56 @@ fun SettingsScreen(
                     }
                 )
 
-                // 3. Floating call overlay (compact uniform height matching SettingsRowCard)
+                // 3. Floating call overlay -> opens dedicated Floating Overlay section
                 val overlayActive = hasOverlayPermission && isFloatingOverlayEnabled
-                val overlayStatusShort = when {
-                    !hasOverlayPermission -> "Permission off"
-                    overlayActive -> "Active • Top popup"
-                    else -> "Off • Banner mode"
+                val overlayBadgeLabel = when {
+                    !hasOverlayPermission -> "Permission"
+                    overlayActive -> "On"
+                    else -> "Off"
                 }
-                Surface(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = 72.dp)
-                        .testTag("settings_overlay_row"),
-                    shape = RoundedCornerShape(cardRadius),
-                    color = c.surface,
-                    border = BorderStroke(1.dp, c.outline)
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(min = 72.dp)
-                            .padding(horizontal = AppSpacing.s100, vertical = AppSpacing.s100),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .weight(1f)
-                                .heightIn(min = 48.dp)
-                                .clip(RoundedCornerShape(AppRadius.lg))
-                                .pressScale()
-                                .clickable(onClick = onOpenOverlaySettings)
-                                .padding(end = AppSpacing.s75)
-                                .testTag("settings_overlay_system_link"),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(38.dp)
-                                    .clip(RoundedCornerShape(nestedIconRadius.coerceAtLeast(AppRadius.md)))
-                                    .background(if (overlayActive) c.mintSoft else c.surfaceMuted),
-                                contentAlignment = Alignment.Center
+                SettingsRowCard(
+                    icon = PhosphorIcons.Stack,
+                    iconBg = if (overlayActive) c.mintSoft else c.surfaceMuted,
+                    iconTint = if (overlayActive) c.mintOnSoft else c.inkSecondary,
+                    title = stringResource(R.string.settings_overlay_title),
+                    subtitle = when {
+                        !hasOverlayPermission -> "Permission check & interactive preview"
+                        overlayActive -> "Active • Top floating call pill"
+                        else -> "Off • Tap to enable or preview"
+                    },
+                    onClick = onOpenFloatingOverlay,
+                    testTag = "settings_overlay_row",
+                    trailing = {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Surface(
+                                shape = CircleShape,
+                                color = when {
+                                    overlayActive -> c.mintSoft
+                                    !hasOverlayPermission -> c.warningSoft
+                                    else -> c.surfaceMuted
+                                }
                             ) {
-                                Icon(
-                                    imageVector = PhosphorIcons.Stack,
-                                    contentDescription = null,
-                                    tint = if (overlayActive) c.mintOnSoft else c.inkSecondary,
-                                    modifier = Modifier.size(20.dp)
+                                Text(
+                                    text = overlayBadgeLabel,
+                                    style = t.caption3,
+                                    color = when {
+                                        overlayActive -> c.mintOnSoft
+                                        !hasOverlayPermission -> c.warning
+                                        else -> c.inkSecondary
+                                    },
+                                    modifier = Modifier.padding(horizontal = AppSpacing.s75, vertical = AppSpacing.s50)
                                 )
                             }
-                            Spacer(modifier = Modifier.width(AppSpacing.s100))
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = stringResource(R.string.settings_overlay_title),
-                                    style = t.body2,
-                                    color = c.inkPrimary,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                Spacer(modifier = Modifier.height(2.dp))
-                                Text(
-                                    text = "$overlayStatusShort • ${if (hasOverlayPermission) "System settings" else "Grant in Settings"}",
-                                    style = t.caption5,
-                                    color = if (!hasOverlayPermission) c.mintOnSoft else c.inkSecondary,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                        }
-
-                        Box(
-                            modifier = Modifier
-                                .heightIn(min = 48.dp)
-                                .clip(RoundedCornerShape(AppRadius.lg))
-                                .toggleable(
-                                    value = overlayActive,
-                                    role = Role.Switch,
-                                    onValueChange = { desired -> onToggleFloatingOverlay(desired) }
-                                )
-                                .padding(start = AppSpacing.s50),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Switch(
-                                checked = overlayActive,
-                                onCheckedChange = null,
-                                modifier = Modifier.testTag("settings_overlay_switch"),
-                                colors = SwitchDefaults.colors(
-                                    checkedThumbColor = c.onAccent,
-                                    checkedTrackColor = c.mint,
-                                    uncheckedThumbColor = c.surface,
-                                    uncheckedTrackColor = c.surfaceRaised,
-                                    uncheckedBorderColor = c.outline
-                                )
+                            Spacer(modifier = Modifier.width(AppSpacing.s75))
+                            Icon(
+                                imageVector = PhosphorIcons.CaretRight,
+                                contentDescription = null,
+                                tint = c.inkTertiary,
+                                modifier = Modifier.size(18.dp)
                             )
                         }
                     }
-                }
+                )
 
                 // 4. Blocklist (redirects to Android system blocked numbers manager)
                 SettingsRowCard(
@@ -425,11 +420,32 @@ fun SettingsScreen(
                             color = c.inkPrimary
                         )
                         Text(
-                            text = "Transport: SIP over UDP $SIP_DEFAULT_PORT • Custom SIP server supported",
+                            text = "Transport: SIP over UDP / TCP / TLS • Custom port & proxy supported",
                             style = t.monoCaption,
                             color = c.inkSecondary
                         )
                     }
+                }
+
+                // Developer credit footer
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = AppSpacing.s100, bottom = AppSpacing.s200)
+                        .testTag("settings_developer_credit"),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
+                    Text(
+                        text = stringResource(R.string.settings_developer_credit_label),
+                        style = t.caption5,
+                        color = c.inkTertiary
+                    )
+                    Text(
+                        text = stringResource(R.string.settings_developer_credit_name),
+                        style = t.caption2,
+                        color = c.inkSecondary
+                    )
                 }
             }
         }
@@ -515,125 +531,6 @@ fun SettingsScreen(
 }
 
 @Composable
-private fun SettingsThemeSelectorCard(
-    selectedMode: AppThemeMode,
-    onSelectMode: (AppThemeMode) -> Unit
-) {
-    val c = LocalAppColors.current
-    val t = LocalAppTextStyles.current
-    val metrics = LocalAppDisplayMetrics.current
-    val cardRadius = AppRadius.xxl
-    val nestedIconRadius = AppRadius.nested(cardRadius, metrics.cardPaddingHorizontal)
-
-    val activeIcon = when (selectedMode) {
-        AppThemeMode.LIGHT -> PhosphorIcons.Sun
-        AppThemeMode.DARK -> PhosphorIcons.Moon
-        AppThemeMode.SYSTEM -> PhosphorIcons.CircleHalf
-    }
-    val activeLabel = when (selectedMode) {
-        AppThemeMode.LIGHT -> stringResource(R.string.settings_theme_light)
-        AppThemeMode.DARK -> stringResource(R.string.settings_theme_dark)
-        AppThemeMode.SYSTEM -> stringResource(R.string.settings_theme_system)
-    }
-
-    val options = listOf(
-        Triple(AppThemeMode.LIGHT, stringResource(R.string.settings_theme_light), PhosphorIcons.Sun),
-        Triple(AppThemeMode.DARK, stringResource(R.string.settings_theme_dark), PhosphorIcons.Moon),
-        Triple(AppThemeMode.SYSTEM, stringResource(R.string.settings_theme_system), PhosphorIcons.CircleHalf)
-    )
-
-    Surface(
-        modifier = Modifier
-            .fillMaxWidth()
-            .heightIn(min = 72.dp)
-            .testTag("settings_theme_card"),
-        shape = RoundedCornerShape(cardRadius),
-        color = c.surface,
-        border = BorderStroke(1.dp, c.outline)
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .heightIn(min = 72.dp)
-                .padding(horizontal = AppSpacing.s100, vertical = AppSpacing.s100),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(38.dp)
-                    .clip(RoundedCornerShape(nestedIconRadius.coerceAtLeast(AppRadius.md)))
-                    .background(c.mintSoft),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    imageVector = activeIcon,
-                    contentDescription = null,
-                    tint = c.mintOnSoft,
-                    modifier = Modifier.size(20.dp)
-                )
-            }
-            Spacer(modifier = Modifier.width(AppSpacing.s100))
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = stringResource(R.string.settings_theme_title),
-                    style = t.body2,
-                    color = c.inkPrimary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Spacer(modifier = Modifier.height(2.dp))
-                Text(
-                    text = activeLabel,
-                    style = t.caption5,
-                    color = c.inkSecondary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-
-            Spacer(modifier = Modifier.width(AppSpacing.s75))
-
-            Row(
-                modifier = Modifier
-                    .clip(RoundedCornerShape(AppRadius.lg))
-                    .background(c.surfaceMuted)
-                    .padding(3.dp),
-                horizontalArrangement = Arrangement.spacedBy(2.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                options.forEach { (mode, label, _) ->
-                    val isSelected = selectedMode == mode
-                    Surface(
-                        modifier = Modifier
-                            .heightIn(min = 44.dp)
-                            .clip(RoundedCornerShape(AppRadius.md))
-                            .pressScale()
-                            .clickable { onSelectMode(mode) }
-                            .testTag("settings_theme_option_${mode.name.lowercase()}"),
-                        shape = RoundedCornerShape(AppRadius.md),
-                        color = if (isSelected) c.mintSoft else Color.Transparent,
-                        border = if (isSelected) BorderStroke(1.dp, c.mint.copy(alpha = 0.45f)) else null
-                    ) {
-                        Box(
-                            modifier = Modifier.padding(horizontal = AppSpacing.s100),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text(
-                                text = label,
-                                style = if (isSelected) t.caption3 else t.caption4,
-                                color = if (isSelected) c.mintOnSoft else c.inkSecondary,
-                                maxLines = 1,
-                                softWrap = false
-                            )
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
 private fun SettingsRowCard(
     icon: ImageVector,
     iconBg: Color,
@@ -712,9 +609,30 @@ fun CallingAccountsScreen(
     callingMode: AppCallingMode,
     accounts: List<SipAccountConfig>,
     accountStates: List<SipAccountRuntimeState>,
+    displayNameHistory: List<String>,
+    serverSuggestionHistory: List<SipServerSuggestion>,
     onBack: () -> Unit,
-    onAddAccount: (serverDomain: String, customName: String, username: String, password: String) -> String?,
-    onEditAccount: (accountId: String, serverDomain: String, customName: String, username: String, password: String) -> String?,
+    onAddAccount: (
+        customName: String,
+        username: String,
+        authUsername: String,
+        password: String,
+        serverDomain: String,
+        rawPort: String,
+        transport: SipTransportProtocol,
+        outboundProxy: String
+    ) -> String?,
+    onEditAccount: (
+        accountId: String,
+        customName: String,
+        username: String,
+        authUsername: String,
+        password: String,
+        serverDomain: String,
+        rawPort: String,
+        transport: SipTransportProtocol,
+        outboundProxy: String
+    ) -> String?,
     onRemoveAccount: (String) -> Unit,
     onReorderAccounts: (fromIndex: Int, toIndex: Int) -> Unit,
     modifier: Modifier = Modifier
@@ -724,12 +642,12 @@ fun CallingAccountsScreen(
     val t = LocalAppTextStyles.current
     val metrics = LocalAppDisplayMetrics.current
 
-    var newServer by remember { mutableStateOf(SIP_DEFAULT_DOMAIN) }
-    var newName by remember { mutableStateOf("") }
-    var newUsername by remember { mutableStateOf("") }
-    var newPassword by remember { mutableStateOf("") }
-    var passwordVisible by remember { mutableStateOf(false) }
-    var formError by remember { mutableStateOf<String?>(null) }
+    val context = LocalContext.current
+    val reducedMotion = remember(context) { AppMotion.isReducedMotion(context) }
+
+    var showAddAccountSheet by remember { mutableStateOf(false) }
+    var showAddAccountFullScreen by remember { mutableStateOf(false) }
+    var addAccountDraft by remember { mutableStateOf(defaultAddSipAccountDraft(accounts)) }
     var editingAccount by remember { mutableStateOf<SipAccountConfig?>(null) }
     var pendingDeleteAccount by remember { mutableStateOf<SipAccountConfig?>(null) }
 
@@ -745,11 +663,15 @@ fun CallingAccountsScreen(
         modifier = modifier
             .fillMaxSize()
             .background(c.background)
-            .statusBarsPadding()
-            .navigationBarsPadding()
-            .imePadding(),
-        contentAlignment = Alignment.TopCenter
     ) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .statusBarsPadding()
+                .navigationBarsPadding()
+                .imePadding(),
+            contentAlignment = Alignment.TopCenter
+        ) {
         Column(
             modifier = Modifier
                 .fillMaxSize()
@@ -820,7 +742,10 @@ fun CallingAccountsScreen(
 
                 // Reorderable SIP account cards
                 if (accounts.isNotEmpty()) {
-                    Column(verticalArrangement = Arrangement.spacedBy(AppSpacing.s100)) {
+                    Column(
+                        modifier = Modifier.animateContentSize(animationSpec = AppMotion.stateSpec()),
+                        verticalArrangement = Arrangement.spacedBy(AppSpacing.s100)
+                    ) {
                         accounts.forEachIndexed { index, account ->
                             key(account.id) {
                                 val runtime = stateById[account.id]
@@ -829,7 +754,7 @@ fun CallingAccountsScreen(
                                 val isPaused = runtime?.isPaused == true
                                 val (badgeBg, badgeText, badgeLabel) = when {
                                     isPaused -> Triple(c.surfaceMuted, c.inkSecondary, "Paused")
-                                    statusState == SipConnectionState.REGISTERED -> Triple(c.mintSoft, c.mintOnSoft, "UDP registered")
+                                    statusState == SipConnectionState.REGISTERED -> Triple(c.mintSoft, c.mintOnSoft, "${account.transport.label} registered")
                                     statusState == SipConnectionState.CONNECTING -> Triple(c.warningSoft, c.warning, "Connecting…")
                                     statusState == SipConnectionState.ERROR -> Triple(c.destructiveSoft, c.destructive, "Failed")
                                     else -> Triple(c.surfaceMuted, c.inkSecondary, "Offline")
@@ -948,7 +873,7 @@ fun CallingAccountsScreen(
                                             }
                                             Spacer(modifier = Modifier.height(AppSpacing.s25))
                                             Text(
-                                                text = "${account.username} • ${account.serverDomain}",
+                                                text = "${account.username} • ${account.formattedServerEndpoint()}",
                                                 style = t.monoCaption,
                                                 color = c.inkSecondary,
                                                 maxLines = 1,
@@ -1025,185 +950,64 @@ fun CallingAccountsScreen(
                     }
                 }
 
-                // Inline add SIP account card (when < 3 accounts)
+                // Compact "+ Add account" action button -> opens swipeable AddSipAccountBottomSheet
                 if (accounts.size < MAX_SIP_ACCOUNTS) {
-                    val fieldColors = OutlinedTextFieldDefaults.colors(
-                        focusedBorderColor = c.mint,
-                        unfocusedBorderColor = c.outline,
-                        focusedLabelColor = c.mintOnSoft,
-                        unfocusedLabelColor = c.inkSecondary,
-                        focusedContainerColor = c.surface,
-                        unfocusedContainerColor = c.surfaceMuted,
-                        cursorColor = c.mint
-                    )
-
-                    Surface(
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(AppRadius.xxl),
-                        color = c.surface,
-                        border = BorderStroke(1.dp, c.outline)
+                    Button(
+                        onClick = {
+                            addAccountDraft = defaultAddSipAccountDraft(accounts)
+                            showAddAccountFullScreen = false
+                            showAddAccountSheet = true
+                        },
+                        contentPadding = PaddingValues(horizontal = AppSpacing.s200, vertical = AppSpacing.s100),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = metrics.primaryButtonMinHeight.coerceAtLeast(52.dp))
+                            .pressScale()
+                            .testTag("open_add_account_popup_button"),
+                        shape = CircleShape,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = c.mint,
+                            contentColor = c.onAccent
+                        )
                     ) {
-                        Column(
+                        Icon(
+                            imageVector = PhosphorIcons.Plus,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(AppSpacing.s75))
+                        Text(
+                            text = stringResource(R.string.calling_accounts_add_button),
+                            style = t.buttonMd
+                        )
+                    }
+                } else {
+                    Surface(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("calling_accounts_limit_card"),
+                        shape = RoundedCornerShape(AppRadius.xl),
+                        color = c.mintSoft,
+                        border = BorderStroke(1.dp, c.mint.copy(alpha = 0.35f))
+                    ) {
+                        Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(AppSpacing.s200),
-                            verticalArrangement = Arrangement.spacedBy(AppSpacing.s100)
+                                .padding(horizontal = AppSpacing.s200, vertical = AppSpacing.s100),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(AppSpacing.s75)
                         ) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Text(
-                                    text = stringResource(R.string.add_sip_account_title),
-                                    style = t.body1,
-                                    color = c.inkPrimary
-                                )
-                                Surface(shape = CircleShape, color = c.mintSoft) {
-                                    Text(
-                                        text = "UDP $SIP_DEFAULT_PORT only",
-                                        style = t.monoCaption,
-                                        color = c.mintOnSoft,
-                                        modifier = Modifier.padding(horizontal = AppSpacing.s75, vertical = AppSpacing.s50)
-                                    )
-                                }
-                            }
-
-                            OutlinedTextField(
-                                value = newServer,
-                                onValueChange = {
-                                    newServer = it.trim()
-                                    formError = null
-                                },
-                                label = { Text("SIP server", style = t.caption1) },
-                                placeholder = { Text(SIP_DEFAULT_DOMAIN, style = t.monoBodySm, color = c.inkTertiary) },
-                                textStyle = t.monoBodySm.copy(color = c.inkPrimary),
-                                singleLine = true,
-                                keyboardOptions = KeyboardOptions(
-                                    keyboardType = KeyboardType.Uri,
-                                    imeAction = ImeAction.Next
-                                ),
-                                shape = RoundedCornerShape(AppRadius.nested(AppRadius.xxl, AppSpacing.s200).coerceAtLeast(AppRadius.md)),
-                                colors = fieldColors,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .testTag("add_account_server_input")
+                            Icon(
+                                imageVector = PhosphorIcons.CheckCircle,
+                                contentDescription = null,
+                                tint = c.mintOnSoft,
+                                modifier = Modifier.size(18.dp)
                             )
-
-                            OutlinedTextField(
-                                value = newName,
-                                onValueChange = { newName = it.take(24) },
-                                label = { Text("Account name (optional)", style = t.caption1) },
-                                placeholder = { Text("Default: last 3 digits", style = t.body6, color = c.inkTertiary) },
-                                textStyle = t.body3.copy(color = c.inkPrimary),
-                                singleLine = true,
-                                keyboardOptions = KeyboardOptions(
-                                    keyboardType = KeyboardType.Text,
-                                    imeAction = ImeAction.Next
-                                ),
-                                shape = RoundedCornerShape(AppRadius.nested(AppRadius.xxl, AppSpacing.s200).coerceAtLeast(AppRadius.md)),
-                                colors = fieldColors,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .testTag("add_account_name_input")
+                            Text(
+                                text = stringResource(R.string.calling_accounts_limit_reached),
+                                style = t.caption4,
+                                color = c.mintOnSoft
                             )
-
-                            OutlinedTextField(
-                                value = newUsername,
-                                onValueChange = { raw ->
-                                    newUsername = raw.filter { !it.isWhitespace() }.take(24)
-                                    formError = null
-                                },
-                                label = { Text("Username", style = t.caption1) },
-                                placeholder = { Text("096********", style = t.monoBodySm, color = c.inkTertiary) },
-                                textStyle = t.monoBody.copy(color = c.inkPrimary),
-                                singleLine = true,
-                                keyboardOptions = KeyboardOptions(
-                                    keyboardType = KeyboardType.Phone,
-                                    imeAction = ImeAction.Next
-                                ),
-                                shape = RoundedCornerShape(AppRadius.nested(AppRadius.xxl, AppSpacing.s200).coerceAtLeast(AppRadius.md)),
-                                colors = fieldColors,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .testTag("add_account_username_input")
-                            )
-
-                            OutlinedTextField(
-                                value = newPassword,
-                                onValueChange = {
-                                    newPassword = it
-                                    formError = null
-                                },
-                                label = { Text("Auth secret", style = t.caption1) },
-                                textStyle = t.body3.copy(color = c.inkPrimary),
-                                singleLine = true,
-                                visualTransformation = if (passwordVisible) {
-                                    VisualTransformation.None
-                                } else {
-                                    PasswordVisualTransformation()
-                                },
-                                trailingIcon = {
-                                    IconButton(onClick = { passwordVisible = !passwordVisible }) {
-                                        Icon(
-                                            imageVector = if (passwordVisible) PhosphorIcons.EyeSlash else PhosphorIcons.Eye,
-                                            contentDescription = "Toggle auth secret",
-                                            tint = c.inkSecondary,
-                                            modifier = Modifier.size(20.dp)
-                                        )
-                                    }
-                                },
-                                keyboardOptions = KeyboardOptions(
-                                    keyboardType = KeyboardType.Password,
-                                    imeAction = ImeAction.Done
-                                ),
-                                shape = RoundedCornerShape(AppRadius.nested(AppRadius.xxl, AppSpacing.s200).coerceAtLeast(AppRadius.md)),
-                                colors = fieldColors,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .testTag("add_account_password_input")
-                            )
-
-                            if (!formError.isNullOrBlank()) {
-                                Text(
-                                    text = formError.orEmpty(),
-                                    style = t.caption5,
-                                    color = c.destructive
-                                )
-                            }
-
-                            Button(
-                                onClick = {
-                                    val err = onAddAccount(newServer, newName, newUsername, newPassword)
-                                    if (err == null) {
-                                        newName = ""
-                                        newUsername = ""
-                                        newPassword = ""
-                                        formError = null
-                                    } else {
-                                        formError = err
-                                    }
-                                },
-                                contentPadding = PaddingValues(horizontal = AppSpacing.s100, vertical = AppSpacing.s75),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .heightIn(min = metrics.primaryButtonMinHeight)
-                                    .pressScale()
-                                    .testTag("add_account_submit_button"),
-                                shape = CircleShape,
-                                colors = ButtonDefaults.buttonColors(
-                                    containerColor = c.mint,
-                                    contentColor = c.onAccent
-                                )
-                            ) {
-                                Icon(
-                                    imageVector = PhosphorIcons.Plus,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                                Spacer(modifier = Modifier.width(AppSpacing.s75))
-                                Text("Save and register UDP", style = t.buttonMd)
-                            }
                         }
                     }
                 }
@@ -1217,9 +1021,9 @@ fun CallingAccountsScreen(
                 ) {
                     Text(
                         text = if (callingMode == AppCallingMode.DEFAULT_DIALER_PLUS_SIP) {
-                            "Swipe up on the dialpad call button to access SIP calling: 1 account shows 1 call button • 2 accounts show 2 side by side buttons • 3 accounts open the SIP options picker."
+                            "Swipe up on the dialpad call button to access SIP calling: 1 account shows 1 call button • 2 accounts show 2 side by side buttons • 3–5 accounts open the SIP options picker."
                         } else {
-                            "Dialpad behavior: 1 account shows 1 call button • 2 accounts show 2 side by side buttons • 3 accounts open the calling account picker. Drag handles up or down to set Slot 1 priority."
+                            "Dialpad behavior: 1 account shows 1 call button • 2 accounts show 2 side by side buttons • 3–5 accounts open the calling account picker. Drag handles up or down to set Slot 1 priority."
                         },
                         style = t.caption5,
                         color = c.inkSecondary,
@@ -1230,6 +1034,72 @@ fun CallingAccountsScreen(
                 Spacer(modifier = Modifier.height(AppSpacing.s200))
             }
         }
+        }
+
+        // Swipeable Add SIP account bottom sheet (compact 3 fields -> swipe up to expand all options)
+        AddSipAccountBottomSheet(
+            visible = showAddAccountSheet,
+            draft = addAccountDraft,
+            onDraftChange = { addAccountDraft = it },
+            accounts = accounts,
+            displayNameHistory = displayNameHistory,
+            serverSuggestionHistory = serverSuggestionHistory,
+            onDismiss = { showAddAccountSheet = false },
+            onOpenFullPage = {
+                showAddAccountSheet = false
+                showAddAccountFullScreen = true
+            },
+            onSave = { submitted ->
+                val error = onAddAccount(
+                    submitted.displayName,
+                    submitted.username,
+                    submitted.authUsername,
+                    submitted.password,
+                    submitted.server,
+                    submitted.port,
+                    submitted.transport,
+                    submitted.outboundProxy
+                )
+                if (error == null) {
+                    showAddAccountSheet = false
+                    addAccountDraft = defaultAddSipAccountDraft(accounts)
+                }
+                error
+            }
+        )
+
+        // Dedicated full-screen Add SIP account page ("More options" from bottom sheet)
+        AnimatedVisibility(
+            visible = showAddAccountFullScreen,
+            enter = AppMotion.screenEnter(reducedMotion),
+            exit = AppMotion.screenExit(reducedMotion)
+        ) {
+            AddSipAccountFullScreen(
+                draft = addAccountDraft,
+                onDraftChange = { addAccountDraft = it },
+                accounts = accounts,
+                displayNameHistory = displayNameHistory,
+                serverSuggestionHistory = serverSuggestionHistory,
+                onBack = { showAddAccountFullScreen = false },
+                onSave = { submitted ->
+                    val error = onAddAccount(
+                        submitted.displayName,
+                        submitted.username,
+                        submitted.authUsername,
+                        submitted.password,
+                        submitted.server,
+                        submitted.port,
+                        submitted.transport,
+                        submitted.outboundProxy
+                    )
+                    if (error == null) {
+                        showAddAccountFullScreen = false
+                        addAccountDraft = defaultAddSipAccountDraft(accounts)
+                    }
+                    error
+                }
+            )
+        }
     }
 
     // Edit saved account dialog
@@ -1237,8 +1107,18 @@ fun CallingAccountsScreen(
         EditSipAccountDialog(
             account = account,
             onDismiss = { editingAccount = null },
-            onSave = { server, name, username, password ->
-                val error = onEditAccount(account.id, server, name, username, password)
+            onSave = { name, username, authUsername, password, server, rawPort, transport, outboundProxy ->
+                val error = onEditAccount(
+                    account.id,
+                    name,
+                    username,
+                    authUsername,
+                    password,
+                    server,
+                    rawPort,
+                    transport,
+                    outboundProxy
+                )
                 if (error == null) {
                     editingAccount = null
                 }
@@ -1316,17 +1196,116 @@ fun CallingAccountsScreen(
 }
 
 @Composable
-private fun EditSipAccountDialog(
-    account: SipAccountConfig,
-    onDismiss: () -> Unit,
-    onSave: (server: String, name: String, username: String, password: String) -> String?
+internal fun SuggestionChipPill(
+    text: String,
+    onClick: () -> Unit,
+    testTag: String
 ) {
     val c = LocalAppColors.current
     val t = LocalAppTextStyles.current
-    var server by remember(account.id) { mutableStateOf(account.serverDomain) }
+    Surface(
+        modifier = Modifier
+            .heightIn(min = 34.dp)
+            .clip(CircleShape)
+            .pressScale()
+            .clickable(onClick = onClick)
+            .testTag(testTag),
+        shape = CircleShape,
+        color = c.mintSoft,
+        border = BorderStroke(1.dp, c.mint.copy(alpha = 0.35f))
+    ) {
+        Box(
+            modifier = Modifier.padding(horizontal = AppSpacing.s100, vertical = AppSpacing.s50),
+            contentAlignment = Alignment.Center
+        ) {
+            Text(
+                text = text,
+                style = t.caption4,
+                color = c.mintOnSoft,
+                maxLines = 1,
+                softWrap = false
+            )
+        }
+    }
+}
+
+@Composable
+internal fun SipTransportSelectorRow(
+    selected: SipTransportProtocol,
+    onSelect: (SipTransportProtocol) -> Unit,
+    radius: androidx.compose.ui.unit.Dp,
+    tagPrefix: String
+) {
+    val c = LocalAppColors.current
+    val t = LocalAppTextStyles.current
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(radius))
+            .background(c.surfaceMuted)
+            .padding(3.dp),
+        horizontalArrangement = Arrangement.spacedBy(3.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        SipTransportProtocol.entries.forEach { proto ->
+            val isSelected = selected == proto
+            Surface(
+                modifier = Modifier
+                    .weight(1f)
+                    .heightIn(min = 44.dp)
+                    .clip(RoundedCornerShape(AppRadius.md))
+                    .pressScale()
+                    .clickable { onSelect(proto) }
+                    .testTag("${tagPrefix}_${proto.name.lowercase()}"),
+                shape = RoundedCornerShape(AppRadius.md),
+                color = if (isSelected) c.mintSoft else Color.Transparent,
+                border = if (isSelected) BorderStroke(1.dp, c.mint.copy(alpha = 0.45f)) else null
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Text(
+                        text = proto.label,
+                        style = if (isSelected) t.caption3 else t.caption4,
+                        color = if (isSelected) c.mintOnSoft else c.inkSecondary,
+                        maxLines = 1,
+                        softWrap = false
+                    )
+                }
+            }
+        }
+    }
+}
+
+
+
+@Composable
+private fun EditSipAccountDialog(
+    account: SipAccountConfig,
+    onDismiss: () -> Unit,
+    onSave: (
+        name: String,
+        username: String,
+        authUsername: String,
+        password: String,
+        server: String,
+        rawPort: String,
+        transport: SipTransportProtocol,
+        outboundProxy: String
+    ) -> String?
+) {
+    val c = LocalAppColors.current
+    val t = LocalAppTextStyles.current
     var name by remember(account.id) { mutableStateOf(account.displayName) }
     var username by remember(account.id) { mutableStateOf(account.username) }
+    var authUsername by remember(account.id) { mutableStateOf(account.authUsername) }
     var password by remember(account.id) { mutableStateOf(account.password) }
+    var server by remember(account.id) { mutableStateOf(account.serverDomain) }
+    var transport by remember(account.id) { mutableStateOf(account.transport) }
+    var rawPort by remember(account.id) {
+        mutableStateOf(
+            if (account.effectivePort == account.transport.defaultPort) "" else account.effectivePort.toString()
+        )
+    }
+    var outboundProxy by remember(account.id) { mutableStateOf(account.outboundProxy) }
     var passwordVisible by remember { mutableStateOf(false) }
     var errorText by remember { mutableStateOf<String?>(null) }
 
@@ -1352,34 +1331,14 @@ private fun EditSipAccountDialog(
             )
         },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(AppSpacing.s100)) {
-                Text(
-                    text = "Transport: UDP $SIP_DEFAULT_PORT only",
-                    style = t.monoCaption,
-                    color = c.inkSecondary
-                )
-
-                OutlinedTextField(
-                    value = server,
-                    onValueChange = {
-                        server = it.trim()
-                        errorText = null
-                    },
-                    label = { Text("SIP server", style = t.caption1) },
-                    placeholder = { Text(SIP_DEFAULT_DOMAIN, style = t.monoBodySm, color = c.inkTertiary) },
-                    textStyle = t.monoBodySm.copy(color = c.inkPrimary),
-                    singleLine = true,
-                    shape = RoundedCornerShape(AppRadius.lg),
-                    colors = fieldColors,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("edit_account_server_input")
-                )
-
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(AppSpacing.s100)
+            ) {
                 OutlinedTextField(
                     value = name,
                     onValueChange = { name = it.take(24) },
-                    label = { Text("Account name (optional)", style = t.caption1) },
+                    label = { Text(stringResource(R.string.sip_account_name_label), style = t.caption1) },
                     placeholder = { Text("Default: last 3 digits", style = t.body6, color = c.inkTertiary) },
                     textStyle = t.body3.copy(color = c.inkPrimary),
                     singleLine = true,
@@ -1393,14 +1352,14 @@ private fun EditSipAccountDialog(
                 OutlinedTextField(
                     value = username,
                     onValueChange = { raw ->
-                        username = raw.filter { !it.isWhitespace() }.take(24)
+                        username = raw.filter { !it.isWhitespace() }.take(32)
                         errorText = null
                     },
-                    label = { Text("Username", style = t.caption1) },
+                    label = { Text(stringResource(R.string.sip_username_label), style = t.caption1) },
                     textStyle = t.monoBody.copy(color = c.inkPrimary),
                     singleLine = true,
                     keyboardOptions = KeyboardOptions(
-                        keyboardType = KeyboardType.Phone,
+                        keyboardType = KeyboardType.Text,
                         imeAction = ImeAction.Next
                     ),
                     shape = RoundedCornerShape(AppRadius.lg),
@@ -1411,12 +1370,36 @@ private fun EditSipAccountDialog(
                 )
 
                 OutlinedTextField(
+                    value = authUsername,
+                    onValueChange = { raw ->
+                        authUsername = raw.filter { !it.isWhitespace() }.take(48)
+                        errorText = null
+                    },
+                    label = { Text(stringResource(R.string.sip_auth_username_label), style = t.caption1) },
+                    placeholder = { Text(stringResource(R.string.sip_auth_username_hint), style = t.body6, color = c.inkTertiary) },
+                    supportingText = {
+                        Text(
+                            text = stringResource(R.string.sip_auth_username_hint),
+                            style = t.caption5,
+                            color = c.inkTertiary
+                        )
+                    },
+                    textStyle = t.monoBodySm.copy(color = c.inkPrimary),
+                    singleLine = true,
+                    shape = RoundedCornerShape(AppRadius.lg),
+                    colors = fieldColors,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("edit_account_auth_username_input")
+                )
+
+                OutlinedTextField(
                     value = password,
                     onValueChange = {
                         password = it
                         errorText = null
                     },
-                    label = { Text("Auth secret", style = t.caption1) },
+                    label = { Text(stringResource(R.string.sip_password_label), style = t.caption1) },
                     textStyle = t.body3.copy(color = c.inkPrimary),
                     singleLine = true,
                     visualTransformation = if (passwordVisible) {
@@ -1428,7 +1411,7 @@ private fun EditSipAccountDialog(
                         IconButton(onClick = { passwordVisible = !passwordVisible }) {
                             Icon(
                                 imageVector = if (passwordVisible) PhosphorIcons.EyeSlash else PhosphorIcons.Eye,
-                                contentDescription = "Toggle auth secret",
+                                contentDescription = "Toggle password",
                                 tint = c.inkSecondary,
                                 modifier = Modifier.size(20.dp)
                             )
@@ -1436,13 +1419,90 @@ private fun EditSipAccountDialog(
                     },
                     keyboardOptions = KeyboardOptions(
                         keyboardType = KeyboardType.Password,
-                        imeAction = ImeAction.Done
+                        imeAction = ImeAction.Next
                     ),
                     shape = RoundedCornerShape(AppRadius.lg),
                     colors = fieldColors,
                     modifier = Modifier
                         .fillMaxWidth()
                         .testTag("edit_account_password_input")
+                )
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(AppSpacing.s75),
+                    verticalAlignment = Alignment.Top
+                ) {
+                    OutlinedTextField(
+                        value = server,
+                        onValueChange = {
+                            server = it.trim()
+                            errorText = null
+                        },
+                        label = { Text(stringResource(R.string.sip_server_label), style = t.caption1) },
+                        placeholder = { Text(SIP_DEFAULT_DOMAIN, style = t.monoBodySm, color = c.inkTertiary) },
+                        textStyle = t.monoBodySm.copy(color = c.inkPrimary),
+                        singleLine = true,
+                        shape = RoundedCornerShape(AppRadius.lg),
+                        colors = fieldColors,
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("edit_account_server_input")
+                    )
+                    OutlinedTextField(
+                        value = rawPort,
+                        onValueChange = { raw ->
+                            rawPort = raw.filter { it.isDigit() }.take(5)
+                            errorText = null
+                        },
+                        label = { Text(stringResource(R.string.sip_port_label), style = t.caption1) },
+                        placeholder = { Text(transport.defaultPort.toString(), style = t.monoBodySm, color = c.inkTertiary) },
+                        textStyle = t.monoBodySm.copy(color = c.inkPrimary),
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(
+                            keyboardType = KeyboardType.Number,
+                            imeAction = ImeAction.Next
+                        ),
+                        shape = RoundedCornerShape(AppRadius.lg),
+                        colors = fieldColors,
+                        modifier = Modifier
+                            .width(88.dp)
+                            .testTag("edit_account_port_input")
+                    )
+                }
+
+                Column(verticalArrangement = Arrangement.spacedBy(AppSpacing.s50)) {
+                    Text(
+                        text = stringResource(R.string.sip_transport_label),
+                        style = t.caption4,
+                        color = c.inkSecondary
+                    )
+                    SipTransportSelectorRow(
+                        selected = transport,
+                        onSelect = {
+                            transport = it
+                            errorText = null
+                        },
+                        radius = AppRadius.lg,
+                        tagPrefix = "edit_account_transport"
+                    )
+                }
+
+                OutlinedTextField(
+                    value = outboundProxy,
+                    onValueChange = {
+                        outboundProxy = it.trim().take(96)
+                        errorText = null
+                    },
+                    label = { Text(stringResource(R.string.sip_outbound_proxy_label), style = t.caption1) },
+                    placeholder = { Text(stringResource(R.string.sip_outbound_proxy_placeholder), style = t.monoBodySm, color = c.inkTertiary) },
+                    textStyle = t.monoBodySm.copy(color = c.inkPrimary),
+                    singleLine = true,
+                    shape = RoundedCornerShape(AppRadius.lg),
+                    colors = fieldColors,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("edit_account_outbound_proxy_input")
                 )
 
                 if (!errorText.isNullOrBlank()) {
@@ -1457,7 +1517,16 @@ private fun EditSipAccountDialog(
         confirmButton = {
             Button(
                 onClick = {
-                    val err = onSave(server, name, username, password)
+                    val err = onSave(
+                        name,
+                        username,
+                        authUsername,
+                        password,
+                        server,
+                        rawPort,
+                        transport,
+                        outboundProxy
+                    )
                     if (err != null) {
                         errorText = err
                     }
@@ -1663,7 +1732,7 @@ fun AccountPickerBottomSheet(
                                         .background(dotColor)
                                 )
                                 Text(
-                                    text = "${acc.username} • ${acc.serverDomain}",
+                                    text = "${acc.username} • ${acc.formattedServerEndpoint()}",
                                     style = t.monoCaption,
                                     color = c.inkSecondary,
                                     maxLines = 1,
@@ -1744,7 +1813,9 @@ fun SipAccountDialDialog(
         },
         text = {
             Column(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(AppSpacing.s100)
             ) {
                 accounts.forEachIndexed { idx, acc ->

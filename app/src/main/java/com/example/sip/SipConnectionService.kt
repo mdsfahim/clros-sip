@@ -57,7 +57,11 @@ class SipConnectionService : ConnectionService() {
         }
 
         val conn = SipCallConnection(token).apply {
-            setupCommonSelfManagedProperties(number = number, displayName = displayName)
+            setupCommonSelfManagedProperties(
+                number = number,
+                displayName = displayName,
+                enableVoipAudioImmediately = false
+            )
             setRinging()
         }
         SipTelecomBridge.attachConnection(token, conn)
@@ -91,7 +95,11 @@ class SipConnectionService : ConnectionService() {
         }
 
         val conn = SipCallConnection(token).apply {
-            setupCommonSelfManagedProperties(number = number, displayName = displayName)
+            setupCommonSelfManagedProperties(
+                number = number,
+                displayName = displayName,
+                enableVoipAudioImmediately = true
+            )
             setDialing()
         }
         SipTelecomBridge.attachConnection(token, conn)
@@ -122,9 +130,13 @@ internal class SipCallConnection(
     private val token: String
 ) : Connection() {
 
-    fun setupCommonSelfManagedProperties(number: String, displayName: String) {
+    fun setupCommonSelfManagedProperties(
+        number: String,
+        displayName: String,
+        enableVoipAudioImmediately: Boolean = true
+    ) {
         connectionProperties = PROPERTY_SELF_MANAGED
-        audioModeIsVoip = true
+        audioModeIsVoip = enableVoipAudioImmediately
         connectionCapabilities = CAPABILITY_HOLD or CAPABILITY_SUPPORT_HOLD or CAPABILITY_MUTE
         val safeNumber = number.trim().ifBlank { "sip" }
         setAddress(Uri.fromParts(PhoneAccount.SCHEME_SIP, safeNumber, null), TelecomManager.PRESENTATION_ALLOWED)
@@ -365,6 +377,9 @@ object SipTelecomBridge {
     fun markConnected() {
         uiFallbackJob?.cancel()
         activeConnection?.let { conn ->
+            if (!conn.audioModeIsVoip) {
+                runCatching { conn.audioModeIsVoip = true }
+            }
             if (conn.state != Connection.STATE_ACTIVE) {
                 conn.setActive()
             }

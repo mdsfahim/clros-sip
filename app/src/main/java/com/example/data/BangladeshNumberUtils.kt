@@ -20,84 +20,87 @@ object BangladeshNumberUtils {
     private data class CountryPrefixEntry(
         val prefix: String,
         val shortName: String,
-        val fullName: String = shortName
+        val fullName: String = shortName,
+        val minTotalDigits: Int,
+        val maxTotalDigits: Int = minTotalDigits
     )
 
     // Sorted longest-prefix first for unambiguous longest-prefix international lookup.
+    // minTotalDigits..maxTotalDigits represent total international digits (country code + subscriber number).
     private val InternationalCountryPrefixes: List<CountryPrefixEntry> = listOf(
-        CountryPrefixEntry("880", "Bangladesh"),
-        CountryPrefixEntry("971", "UAE", "United Arab Emirates"),
-        CountryPrefixEntry("966", "Saudi Arabia"),
-        CountryPrefixEntry("974", "Qatar"),
-        CountryPrefixEntry("968", "Oman"),
-        CountryPrefixEntry("965", "Kuwait"),
-        CountryPrefixEntry("973", "Bahrain"),
-        CountryPrefixEntry("977", "Nepal"),
-        CountryPrefixEntry("975", "Bhutan"),
-        CountryPrefixEntry("960", "Maldives"),
-        CountryPrefixEntry("962", "Jordan"),
-        CountryPrefixEntry("961", "Lebanon"),
-        CountryPrefixEntry("964", "Iraq"),
-        CountryPrefixEntry("967", "Yemen"),
-        CountryPrefixEntry("852", "Hong Kong"),
-        CountryPrefixEntry("853", "Macau"),
-        CountryPrefixEntry("886", "Taiwan"),
-        CountryPrefixEntry("855", "Cambodia"),
-        CountryPrefixEntry("856", "Laos"),
-        CountryPrefixEntry("673", "Brunei"),
-        CountryPrefixEntry("353", "Ireland"),
-        CountryPrefixEntry("351", "Portugal"),
-        CountryPrefixEntry("358", "Finland"),
-        CountryPrefixEntry("420", "Czechia"),
-        CountryPrefixEntry("380", "Ukraine"),
-        CountryPrefixEntry("234", "Nigeria"),
-        CountryPrefixEntry("254", "Kenya"),
-        CountryPrefixEntry("212", "Morocco"),
-        CountryPrefixEntry("213", "Algeria"),
-        CountryPrefixEntry("216", "Tunisia"),
-        CountryPrefixEntry("91", "India"),
-        CountryPrefixEntry("92", "Pakistan"),
-        CountryPrefixEntry("94", "Sri Lanka"),
-        CountryPrefixEntry("95", "Myanmar"),
-        CountryPrefixEntry("93", "Afghanistan"),
-        CountryPrefixEntry("98", "Iran"),
-        CountryPrefixEntry("90", "Turkey"),
-        CountryPrefixEntry("44", "UK", "United Kingdom"),
-        CountryPrefixEntry("60", "Malaysia"),
-        CountryPrefixEntry("65", "Singapore"),
-        CountryPrefixEntry("61", "Australia"),
-        CountryPrefixEntry("64", "New Zealand"),
-        CountryPrefixEntry("62", "Indonesia"),
-        CountryPrefixEntry("63", "Philippines"),
-        CountryPrefixEntry("66", "Thailand"),
-        CountryPrefixEntry("84", "Vietnam"),
-        CountryPrefixEntry("86", "China"),
-        CountryPrefixEntry("81", "Japan"),
-        CountryPrefixEntry("82", "South Korea"),
-        CountryPrefixEntry("49", "Germany"),
-        CountryPrefixEntry("33", "France"),
-        CountryPrefixEntry("39", "Italy"),
-        CountryPrefixEntry("34", "Spain"),
-        CountryPrefixEntry("31", "Netherlands"),
-        CountryPrefixEntry("32", "Belgium"),
-        CountryPrefixEntry("41", "Switzerland"),
-        CountryPrefixEntry("43", "Austria"),
-        CountryPrefixEntry("45", "Denmark"),
-        CountryPrefixEntry("46", "Sweden"),
-        CountryPrefixEntry("47", "Norway"),
-        CountryPrefixEntry("48", "Poland"),
-        CountryPrefixEntry("30", "Greece"),
-        CountryPrefixEntry("40", "Romania"),
-        CountryPrefixEntry("36", "Hungary"),
-        CountryPrefixEntry("20", "Egypt"),
-        CountryPrefixEntry("27", "South Africa"),
-        CountryPrefixEntry("55", "Brazil"),
-        CountryPrefixEntry("52", "Mexico"),
-        CountryPrefixEntry("54", "Argentina"),
-        CountryPrefixEntry("57", "Colombia"),
-        CountryPrefixEntry("56", "Chile"),
-        CountryPrefixEntry("1", "USA / Canada"),
-        CountryPrefixEntry("7", "Russia")
+        CountryPrefixEntry("880", "Bangladesh", "Bangladesh", 13, 13),
+        CountryPrefixEntry("971", "UAE", "United Arab Emirates", 12, 12),
+        CountryPrefixEntry("966", "Saudi Arabia", "Saudi Arabia", 12, 12),
+        CountryPrefixEntry("974", "Qatar", "Qatar", 11, 11),
+        CountryPrefixEntry("968", "Oman", "Oman", 11, 11),
+        CountryPrefixEntry("965", "Kuwait", "Kuwait", 11, 11),
+        CountryPrefixEntry("973", "Bahrain", "Bahrain", 11, 11),
+        CountryPrefixEntry("977", "Nepal", "Nepal", 13, 13),
+        CountryPrefixEntry("975", "Bhutan", "Bhutan", 11, 11),
+        CountryPrefixEntry("960", "Maldives", "Maldives", 10, 10),
+        CountryPrefixEntry("962", "Jordan", "Jordan", 12, 12),
+        CountryPrefixEntry("961", "Lebanon", "Lebanon", 10, 11),
+        CountryPrefixEntry("964", "Iraq", "Iraq", 13, 13),
+        CountryPrefixEntry("967", "Yemen", "Yemen", 12, 12),
+        CountryPrefixEntry("852", "Hong Kong", "Hong Kong", 11, 11),
+        CountryPrefixEntry("853", "Macau", "Macau", 11, 11),
+        CountryPrefixEntry("886", "Taiwan", "Taiwan", 12, 12),
+        CountryPrefixEntry("855", "Cambodia", "Cambodia", 11, 12),
+        CountryPrefixEntry("856", "Laos", "Laos", 11, 13),
+        CountryPrefixEntry("673", "Brunei", "Brunei", 10, 10),
+        CountryPrefixEntry("353", "Ireland", "Ireland", 12, 12),
+        CountryPrefixEntry("351", "Portugal", "Portugal", 12, 12),
+        CountryPrefixEntry("358", "Finland", "Finland", 12, 13),
+        CountryPrefixEntry("420", "Czechia", "Czechia", 12, 12),
+        CountryPrefixEntry("380", "Ukraine", "Ukraine", 12, 12),
+        CountryPrefixEntry("234", "Nigeria", "Nigeria", 13, 13),
+        CountryPrefixEntry("254", "Kenya", "Kenya", 12, 12),
+        CountryPrefixEntry("212", "Morocco", "Morocco", 12, 12),
+        CountryPrefixEntry("213", "Algeria", "Algeria", 12, 12),
+        CountryPrefixEntry("216", "Tunisia", "Tunisia", 11, 11),
+        CountryPrefixEntry("91", "India", "India", 12, 12),
+        CountryPrefixEntry("92", "Pakistan", "Pakistan", 12, 12),
+        CountryPrefixEntry("94", "Sri Lanka", "Sri Lanka", 11, 11),
+        CountryPrefixEntry("95", "Myanmar", "Myanmar", 10, 12),
+        CountryPrefixEntry("93", "Afghanistan", "Afghanistan", 11, 11),
+        CountryPrefixEntry("98", "Iran", "Iran", 12, 12),
+        CountryPrefixEntry("90", "Turkey", "Turkey", 12, 12),
+        CountryPrefixEntry("44", "UK", "United Kingdom", 12, 12),
+        CountryPrefixEntry("60", "Malaysia", "Malaysia", 11, 12),
+        CountryPrefixEntry("65", "Singapore", "Singapore", 10, 10),
+        CountryPrefixEntry("61", "Australia", "Australia", 11, 11),
+        CountryPrefixEntry("64", "New Zealand", "New Zealand", 10, 12),
+        CountryPrefixEntry("62", "Indonesia", "Indonesia", 11, 14),
+        CountryPrefixEntry("63", "Philippines", "Philippines", 12, 12),
+        CountryPrefixEntry("66", "Thailand", "Thailand", 11, 11),
+        CountryPrefixEntry("84", "Vietnam", "Vietnam", 11, 12),
+        CountryPrefixEntry("86", "China", "China", 13, 13),
+        CountryPrefixEntry("81", "Japan", "Japan", 11, 12),
+        CountryPrefixEntry("82", "South Korea", "South Korea", 11, 12),
+        CountryPrefixEntry("49", "Germany", "Germany", 12, 13),
+        CountryPrefixEntry("33", "France", "France", 11, 11),
+        CountryPrefixEntry("39", "Italy", "Italy", 11, 12),
+        CountryPrefixEntry("34", "Spain", "Spain", 11, 11),
+        CountryPrefixEntry("31", "Netherlands", "Netherlands", 11, 11),
+        CountryPrefixEntry("32", "Belgium", "Belgium", 10, 11),
+        CountryPrefixEntry("41", "Switzerland", "Switzerland", 11, 11),
+        CountryPrefixEntry("43", "Austria", "Austria", 12, 13),
+        CountryPrefixEntry("45", "Denmark", "Denmark", 10, 10),
+        CountryPrefixEntry("46", "Sweden", "Sweden", 11, 11),
+        CountryPrefixEntry("47", "Norway", "Norway", 10, 10),
+        CountryPrefixEntry("48", "Poland", "Poland", 11, 11),
+        CountryPrefixEntry("30", "Greece", "Greece", 12, 12),
+        CountryPrefixEntry("40", "Romania", "Romania", 11, 11),
+        CountryPrefixEntry("36", "Hungary", "Hungary", 10, 11),
+        CountryPrefixEntry("20", "Egypt", "Egypt", 11, 12),
+        CountryPrefixEntry("27", "South Africa", "South Africa", 11, 11),
+        CountryPrefixEntry("55", "Brazil", "Brazil", 12, 13),
+        CountryPrefixEntry("52", "Mexico", "Mexico", 12, 12),
+        CountryPrefixEntry("54", "Argentina", "Argentina", 12, 13),
+        CountryPrefixEntry("57", "Colombia", "Colombia", 12, 12),
+        CountryPrefixEntry("56", "Chile", "Chile", 11, 11),
+        CountryPrefixEntry("1", "USA / Canada", "USA / Canada", 11, 11),
+        CountryPrefixEntry("7", "Russia", "Russia", 11, 11)
     ).sortedByDescending { it.prefix.length }
 
     /**
@@ -139,8 +142,10 @@ object BangladeshNumberUtils {
 
     /**
      * Compact label for Recent Calls & Dialpad:
-     * - Bangladesh numbers: `GP • BD`, `BL • BD`, `Teletalk • BD`, `Circle • BD`, `ROBI • BD`, `SIP • BD`
-     * - Non-Bangladesh international numbers (`+...` or `00...`): country name only (e.g., `India`, `USA / Canada`, `UK`, `UAE`).
+     * - Bangladesh numbers (exact complete length only: 11 local, 13 with +880/880, 15 with 00880):
+     *   `GP • BD`, `BL • BD`, `Teletalk • BD`, `Circle • BD`, `ROBI • BD`, `SIP • BD`
+     * - Non-Bangladesh international numbers (`+...` or `00...` matching standard country length):
+     *   country name only (e.g., `India`, `USA / Canada`, `UK`, `UAE`).
      */
     fun detectOperatorBadge(raw: String): String? {
         val bdShort = detectBangladeshCarrier(raw, fullName = false)
@@ -150,8 +155,10 @@ object BangladeshNumberUtils {
 
     /**
      * Expanded label for Contact Details & Call Details pages:
-     * - Bangladesh numbers: `Grameenphone • BD`, `Banglalink • BD`, `Teletalk • BD`, `Circle • BD`, `Robi • BD`, `SIP • BD`
-     * - Non-Bangladesh international numbers (`+...` or `00...`): full country name (e.g., `India`, `United Kingdom`, `United Arab Emirates`).
+     * - Bangladesh numbers (exact complete length only):
+     *   `Grameenphone • BD`, `Banglalink • BD`, `Teletalk • BD`, `Circle • BD`, `Robi • BD`, `SIP • BD`
+     * - Non-Bangladesh international numbers (`+...` or `00...` matching standard country length):
+     *   full country name (e.g., `India`, `United Kingdom`, `United Arab Emirates`).
      */
     fun detectFullOperatorBadge(raw: String): String? {
         val bdFull = detectBangladeshCarrier(raw, fullName = true)
@@ -162,22 +169,29 @@ object BangladeshNumberUtils {
     private fun detectBangladeshCarrier(raw: String, fullName: Boolean): String? {
         val trimmed = raw.trim()
         val digits = trimmed.filter { it.isDigit() }
-        if (digits.length < 3) return null
 
+        // Require exact complete digit count so incomplete or over-length numbers show no badge:
+        // - Local 01XXXXXXXXX or 096XXXXXXXX: exactly 11 digits
+        // - +8801XXXXXXXXX / 8801XXXXXXXXX / +88096XXXXXXXX: exactly 13 digits
+        // - 008801XXXXXXXXX / 0088096XXXXXXXX: exactly 15 digits
         val local = when {
-            digits.startsWith("00880") -> "0" + digits.drop(5)
-            digits.startsWith("880") -> "0" + digits.drop(3)
+            !trimmed.startsWith("+") && digits.startsWith("00880") -> {
+                if (digits.length != 15) return null
+                "0" + digits.drop(5)
+            }
+            digits.startsWith("880") -> {
+                if (digits.length != 13) return null
+                "0" + digits.drop(3)
+            }
             trimmed.startsWith("+") || digits.startsWith("00") -> return null
-            digits.startsWith("0") -> digits
-            digits.length == 10 && (
-                (digits.startsWith("1") && digits[1] in '3'..'9') ||
-                    digits.startsWith("96")
-                ) -> "0$digits"
+            digits.startsWith("0") -> {
+                if (digits.length != 11) return null
+                digits
+            }
             else -> return null
         }
 
-        // Standard Bangladesh mobile & IPTSP numbers have 11 local digits (allow partial typing 3..11)
-        if (local.length !in 3..11) return null
+        if (local.length != 11) return null
 
         return when {
             local.startsWith("013") || local.startsWith("017") ->
@@ -198,14 +212,16 @@ object BangladeshNumberUtils {
         val digits = trimmed.filter { it.isDigit() }
         val intlDigits = when {
             trimmed.startsWith("+") -> digits
-            digits.startsWith("00") && digits.length >= 5 -> digits.drop(2)
+            digits.startsWith("00") -> digits.drop(2)
             else -> return null
         }
-        if (intlDigits.length < 4 || intlDigits.startsWith("880")) return null
+        if (intlDigits.isEmpty() || intlDigits.startsWith("880")) return null
 
         val match = InternationalCountryPrefixes.firstOrNull { entry ->
             intlDigits.startsWith(entry.prefix)
         } ?: return null
+
+        if (intlDigits.length !in match.minTotalDigits..match.maxTotalDigits) return null
         return if (fullName) match.fullName else match.shortName
     }
 

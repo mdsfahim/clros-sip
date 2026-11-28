@@ -2,6 +2,7 @@ package com.example.ui.screens
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -17,6 +18,7 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -52,6 +54,7 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.example.R
+import com.example.sip.SipTransportProtocol
 import com.example.ui.LoginUiState
 import com.example.ui.theme.AppRadius
 import com.example.ui.theme.AppSpacing
@@ -62,16 +65,21 @@ import com.example.ui.theme.PhosphorIcons
 import com.example.ui.theme.pressScale
 
 /**
- * Login SIP Account screen using flat non-pure surfaces, Manrope + Geist Mono typography,
- * Phosphor geometric icons, strict nested radii, and adaptive Light/Dark tokens.
+ * Login SIP Account screen with Display Name, Username, Authentication Username ("If needed"),
+ * Password, Server + right-side Port (optional, default 5060/5061), Transport Protocol selector
+ * (UDP default, TCP, TLS), and optional Outbound Proxy.
  */
 @Composable
 fun LoginScreen(
     state: LoginUiState,
-    onServerChange: (String) -> Unit,
     onAccountNameChange: (String) -> Unit,
     onUsernameChange: (String) -> Unit,
+    onAuthUsernameChange: (String) -> Unit,
     onPasswordChange: (String) -> Unit,
+    onServerChange: (String) -> Unit,
+    onPortChange: (String) -> Unit,
+    onTransportChange: (SipTransportProtocol) -> Unit,
+    onOutboundProxyChange: (String) -> Unit,
     onRememberMeChange: (Boolean) -> Unit,
     onSubmit: () -> Unit,
     onSwitchToDefaultDialer: () -> Unit,
@@ -156,51 +164,9 @@ fun LoginScreen(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(AppSpacing.s200),
-                    verticalArrangement = Arrangement.spacedBy(AppSpacing.s200)
+                    verticalArrangement = Arrangement.spacedBy(AppSpacing.s100 + AppSpacing.s50)
                 ) {
-                    // 1. SIP Server Input
-                    Column(verticalArrangement = Arrangement.spacedBy(AppSpacing.s50)) {
-                        Text(
-                            text = stringResource(R.string.sip_server_label),
-                            style = t.caption4,
-                            color = c.inkSecondary
-                        )
-                        OutlinedTextField(
-                            value = state.serverDomain,
-                            onValueChange = onServerChange,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("sip_server_input"),
-                            textStyle = t.monoBodySm,
-                            placeholder = {
-                                Text(
-                                    text = stringResource(R.string.sip_server_placeholder),
-                                    style = t.monoBodySm,
-                                    color = c.inkTertiary
-                                )
-                            },
-                            singleLine = true,
-                            isError = state.serverError != null,
-                            keyboardOptions = KeyboardOptions(
-                                keyboardType = KeyboardType.Uri,
-                                imeAction = ImeAction.Next
-                            ),
-                            shape = RoundedCornerShape(innerFieldRadius),
-                            colors = fieldColors
-                        )
-                        if (state.serverError != null) {
-                            Text(
-                                text = state.serverError,
-                                style = t.caption5,
-                                color = c.destructive,
-                                modifier = Modifier
-                                    .padding(start = AppSpacing.s50)
-                                    .testTag("sip_server_error")
-                            )
-                        }
-                    }
-
-                    // 2. Optional Account Name Field
+                    // 1. Display name (optional)
                     Column(verticalArrangement = Arrangement.spacedBy(AppSpacing.s50)) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -208,12 +174,12 @@ fun LoginScreen(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Text(
-                                text = "Account name (optional)",
+                                text = stringResource(R.string.sip_account_name_label),
                                 style = t.caption4,
                                 color = c.inkSecondary
                             )
                             Text(
-                                text = "Default: last 3 digits",
+                                text = "Optional · default last 3 digits",
                                 style = t.caption5,
                                 color = c.inkTertiary
                             )
@@ -242,7 +208,7 @@ fun LoginScreen(
                         )
                     }
 
-                    // 3. Username Input
+                    // 2. Username
                     Column(verticalArrangement = Arrangement.spacedBy(AppSpacing.s50)) {
                         Text(
                             text = stringResource(R.string.sip_username_label),
@@ -266,7 +232,7 @@ fun LoginScreen(
                             singleLine = true,
                             isError = state.usernameError != null,
                             keyboardOptions = KeyboardOptions(
-                                keyboardType = KeyboardType.Phone,
+                                keyboardType = KeyboardType.Text,
                                 imeAction = ImeAction.Next
                             ),
                             shape = RoundedCornerShape(innerFieldRadius),
@@ -284,7 +250,49 @@ fun LoginScreen(
                         }
                     }
 
-                    // 4. Auth Secret Input with Visibility Toggle
+                    // 3. Authentication username (If needed)
+                    Column(verticalArrangement = Arrangement.spacedBy(AppSpacing.s50)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = stringResource(R.string.sip_auth_username_label),
+                                style = t.caption4,
+                                color = c.inkSecondary
+                            )
+                            Text(
+                                text = stringResource(R.string.sip_auth_username_hint),
+                                style = t.caption5,
+                                color = c.inkTertiary
+                            )
+                        }
+                        OutlinedTextField(
+                            value = state.authUsername,
+                            onValueChange = onAuthUsernameChange,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("sip_auth_username_input"),
+                            textStyle = t.monoBodySm,
+                            placeholder = {
+                                Text(
+                                    text = stringResource(R.string.sip_auth_username_hint),
+                                    style = t.body6,
+                                    color = c.inkTertiary
+                                )
+                            },
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(
+                                keyboardType = KeyboardType.Text,
+                                imeAction = ImeAction.Next
+                            ),
+                            shape = RoundedCornerShape(innerFieldRadius),
+                            colors = fieldColors
+                        )
+                    }
+
+                    // 4. Password with visibility toggle
                     Column(verticalArrangement = Arrangement.spacedBy(AppSpacing.s50)) {
                         Text(
                             text = stringResource(R.string.sip_password_label),
@@ -324,9 +332,9 @@ fun LoginScreen(
                                             PhosphorIcons.Eye
                                         },
                                         contentDescription = if (passwordVisible) {
-                                            "Hide auth secret"
+                                            "Hide password"
                                         } else {
-                                            "Show auth secret"
+                                            "Show password"
                                         },
                                         tint = c.inkSecondary,
                                         modifier = Modifier.size(20.dp)
@@ -335,9 +343,8 @@ fun LoginScreen(
                             },
                             keyboardOptions = KeyboardOptions(
                                 keyboardType = KeyboardType.Password,
-                                imeAction = ImeAction.Done
+                                imeAction = ImeAction.Next
                             ),
-                            keyboardActions = KeyboardActions(onDone = { onSubmit() }),
                             shape = RoundedCornerShape(innerFieldRadius),
                             colors = fieldColors
                         )
@@ -353,7 +360,185 @@ fun LoginScreen(
                         }
                     }
 
-                    // 5. Remember Toggle
+                    // 5. Server (left) + Port (right, optional, default 5060 / 5061)
+                    Column(verticalArrangement = Arrangement.spacedBy(AppSpacing.s50)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(AppSpacing.s75)
+                        ) {
+                            Text(
+                                text = stringResource(R.string.sip_server_label),
+                                style = t.caption4,
+                                color = c.inkSecondary,
+                                modifier = Modifier.weight(1f)
+                            )
+                            Text(
+                                text = stringResource(R.string.sip_port_label),
+                                style = t.caption4,
+                                color = c.inkSecondary,
+                                modifier = Modifier.width(96.dp)
+                            )
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(AppSpacing.s75),
+                            verticalAlignment = Alignment.Top
+                        ) {
+                            OutlinedTextField(
+                                value = state.serverDomain,
+                                onValueChange = onServerChange,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("sip_server_input"),
+                                textStyle = t.monoBodySm,
+                                placeholder = {
+                                    Text(
+                                        text = stringResource(R.string.sip_server_placeholder),
+                                        style = t.monoBodySm,
+                                        color = c.inkTertiary
+                                    )
+                                },
+                                singleLine = true,
+                                isError = state.serverError != null,
+                                keyboardOptions = KeyboardOptions(
+                                    keyboardType = KeyboardType.Uri,
+                                    imeAction = ImeAction.Next
+                                ),
+                                shape = RoundedCornerShape(innerFieldRadius),
+                                colors = fieldColors
+                            )
+                            OutlinedTextField(
+                                value = state.serverPort,
+                                onValueChange = onPortChange,
+                                modifier = Modifier
+                                    .width(96.dp)
+                                    .testTag("sip_port_input"),
+                                textStyle = t.monoBodySm,
+                                placeholder = {
+                                    Text(
+                                        text = state.transport.defaultPort.toString(),
+                                        style = t.monoBodySm,
+                                        color = c.inkTertiary
+                                    )
+                                },
+                                singleLine = true,
+                                isError = state.portError != null,
+                                keyboardOptions = KeyboardOptions(
+                                    keyboardType = KeyboardType.Number,
+                                    imeAction = ImeAction.Next
+                                ),
+                                shape = RoundedCornerShape(innerFieldRadius),
+                                colors = fieldColors
+                            )
+                        }
+                        if (state.serverError != null) {
+                            Text(
+                                text = state.serverError,
+                                style = t.caption5,
+                                color = c.destructive,
+                                modifier = Modifier
+                                    .padding(start = AppSpacing.s50)
+                                    .testTag("sip_server_error")
+                            )
+                        }
+                        if (state.portError != null) {
+                            Text(
+                                text = state.portError,
+                                style = t.caption5,
+                                color = c.destructive,
+                                modifier = Modifier
+                                    .padding(start = AppSpacing.s50)
+                                    .testTag("sip_port_error")
+                            )
+                        }
+                    }
+
+                    // 6. Transport protocol selector (UDP default, TCP, TLS)
+                    Column(verticalArrangement = Arrangement.spacedBy(AppSpacing.s50)) {
+                        Text(
+                            text = stringResource(R.string.sip_transport_label),
+                            style = t.caption4,
+                            color = c.inkSecondary
+                        )
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(innerFieldRadius))
+                                .background(c.surfaceMuted)
+                                .padding(3.dp),
+                            horizontalArrangement = Arrangement.spacedBy(3.dp)
+                        ) {
+                            SipTransportProtocol.entries.forEach { proto ->
+                                val selected = state.transport == proto
+                                Surface(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .heightIn(min = 44.dp)
+                                        .clip(RoundedCornerShape(AppRadius.md))
+                                        .pressScale()
+                                        .clickable { onTransportChange(proto) }
+                                        .testTag("login_transport_${proto.name.lowercase()}"),
+                                    shape = RoundedCornerShape(AppRadius.md),
+                                    color = if (selected) c.mintSoft else Color.Transparent,
+                                    border = if (selected) BorderStroke(1.dp, c.mint.copy(alpha = 0.45f)) else null
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Text(
+                                            text = proto.label,
+                                            style = if (selected) t.caption3 else t.caption4,
+                                            color = if (selected) c.mintOnSoft else c.inkSecondary,
+                                            maxLines = 1
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // 7. Outbound proxy (optional)
+                    Column(verticalArrangement = Arrangement.spacedBy(AppSpacing.s50)) {
+                        Text(
+                            text = stringResource(R.string.sip_outbound_proxy_label),
+                            style = t.caption4,
+                            color = c.inkSecondary
+                        )
+                        OutlinedTextField(
+                            value = state.outboundProxy,
+                            onValueChange = onOutboundProxyChange,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("sip_outbound_proxy_input"),
+                            textStyle = t.monoBodySm,
+                            placeholder = {
+                                Text(
+                                    text = stringResource(R.string.sip_outbound_proxy_placeholder),
+                                    style = t.monoBodySm,
+                                    color = c.inkTertiary
+                                )
+                            },
+                            singleLine = true,
+                            isError = state.outboundProxyError != null,
+                            keyboardOptions = KeyboardOptions(
+                                keyboardType = KeyboardType.Uri,
+                                imeAction = ImeAction.Done
+                            ),
+                            keyboardActions = KeyboardActions(onDone = { onSubmit() }),
+                            shape = RoundedCornerShape(innerFieldRadius),
+                            colors = fieldColors
+                        )
+                        if (state.outboundProxyError != null) {
+                            Text(
+                                text = state.outboundProxyError,
+                                style = t.caption5,
+                                color = c.destructive,
+                                modifier = Modifier
+                                    .padding(start = AppSpacing.s50)
+                                    .testTag("sip_outbound_proxy_error")
+                            )
+                        }
+                    }
+
+                    // 8. Remember Toggle
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
@@ -378,7 +563,7 @@ fun LoginScreen(
                         )
                     }
 
-                    // 6. Primary Sign In Button
+                    // 9. Primary Sign In Button
                     Button(
                         onClick = onSubmit,
                         modifier = Modifier
@@ -397,7 +582,7 @@ fun LoginScreen(
                         )
                     ) {
                         Text(
-                            text = stringResource(R.string.sip_sign_in_button),
+                            text = "${stringResource(R.string.sip_sign_in_button)} (${state.transport.label})",
                             style = t.buttonSm
                         )
                     }

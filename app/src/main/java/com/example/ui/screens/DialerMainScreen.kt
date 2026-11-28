@@ -1,8 +1,14 @@
 package com.example.ui.screens
 
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -62,17 +68,27 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.changedToDown
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.DpOffset
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
@@ -584,7 +600,11 @@ fun DialerMainScreen(
                 }
 
                 // Default Phone App change detector banner (shown only when Default mode lost role)
-                AnimatedVisibility(visible = uiState.showSetDefaultDialerBanner) {
+                AnimatedVisibility(
+                    visible = uiState.showSetDefaultDialerBanner,
+                    enter = AppMotion.gentleExpandEnter(reducedMotion),
+                    exit = AppMotion.gentleExpandExit(reducedMotion)
+                ) {
                     Surface(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -665,47 +685,56 @@ fun DialerMainScreen(
                     when (page) {
                         0 -> {
                             val showT9Suggestions = uiState.isDialpadOpen && uiState.dialedNumber.isNotEmpty()
-                            if (showT9Suggestions) {
-                                T9DialpadSuggestionsContent(
-                                    dialedNumber = uiState.dialedNumber,
-                                    matches = t9Matches,
-                                    matchingLogs = filteredCallLogs,
-                                    onClearDial = onDialClear,
-                                    onCallSuggestion = { number, name ->
-                                        onCallClick(number, name)
-                                    },
-                                    onFillNumber = onFillDialpadNumber,
-                                    onAddNewContact = onOpenAddContact,
-                                    onScrollToCollapseDialpad = onCloseDialpad
-                                )
-                            } else {
-                                PhoneRecentsTabContent(
-                                    logs = filteredCallLogs,
-                                    contacts = contacts,
-                                    missedCount = missedCount,
-                                    activeFilter = uiState.callHistoryFilter,
-                                    dialFilterActive = uiState.dialedNumber.isNotEmpty(),
-                                    isEditMode = uiState.isEditMode,
-                                    selectedIds = uiState.selectedLogIds,
-                                    isDialpadOpen = uiState.isDialpadOpen,
-                                    onCloseDialpad = onCloseDialpad,
-                                    onSelectFilter = onSelectCallHistoryFilter,
-                                    onClearDialFilter = onDialClear,
-                                    onToggleSelectAll = {
-                                        onToggleSelectAllLogs(filteredCallLogs.map { it.id }.toSet())
-                                    },
-                                    onDeleteSelected = onDeleteSelectedLogs,
-                                    onToggleSelectLogGroup = onToggleLogGroupSelection,
-                                    onCallLogClick = onCallClick,
-                                    onCallLogInfoClick = onOpenCallDetails,
-                                    onEditBeforeCalling = onEditBeforeCalling,
-                                    onNewContact = onOpenAddContact,
-                                    onExistingContact = onAddToExistingContact,
-                                    onToggleContactFavorite = onToggleContactFavorite,
-                                    onAddToBlocklist = onAddToBlocklist,
-                                    onDeleteCallLogGroup = onDeleteCallLogGroup,
-                                    onNotify = onNotify
-                                )
+                            AnimatedContent(
+                                targetState = showT9Suggestions,
+                                transitionSpec = {
+                                    fadeIn(animationSpec = AppMotion.stateSpec()) togetherWith
+                                        fadeOut(animationSpec = AppMotion.stateSpec())
+                                },
+                                label = "recents_or_t9_content"
+                            ) { showingT9 ->
+                                if (showingT9) {
+                                    T9DialpadSuggestionsContent(
+                                        dialedNumber = uiState.dialedNumber,
+                                        matches = t9Matches,
+                                        matchingLogs = filteredCallLogs,
+                                        onClearDial = onDialClear,
+                                        onCallSuggestion = { number, name ->
+                                            onCallClick(number, name)
+                                        },
+                                        onFillNumber = onFillDialpadNumber,
+                                        onAddNewContact = onOpenAddContact,
+                                        onScrollToCollapseDialpad = onCloseDialpad
+                                    )
+                                } else {
+                                    PhoneRecentsTabContent(
+                                        logs = filteredCallLogs,
+                                        contacts = contacts,
+                                        missedCount = missedCount,
+                                        activeFilter = uiState.callHistoryFilter,
+                                        dialFilterActive = uiState.dialedNumber.isNotEmpty(),
+                                        isEditMode = uiState.isEditMode,
+                                        selectedIds = uiState.selectedLogIds,
+                                        isDialpadOpen = uiState.isDialpadOpen,
+                                        onCloseDialpad = onCloseDialpad,
+                                        onSelectFilter = onSelectCallHistoryFilter,
+                                        onClearDialFilter = onDialClear,
+                                        onToggleSelectAll = {
+                                            onToggleSelectAllLogs(filteredCallLogs.map { it.id }.toSet())
+                                        },
+                                        onDeleteSelected = onDeleteSelectedLogs,
+                                        onToggleSelectLogGroup = onToggleLogGroupSelection,
+                                        onCallLogClick = onCallClick,
+                                        onCallLogInfoClick = onOpenCallDetails,
+                                        onEditBeforeCalling = onEditBeforeCalling,
+                                        onNewContact = onOpenAddContact,
+                                        onExistingContact = onAddToExistingContact,
+                                        onToggleContactFavorite = onToggleContactFavorite,
+                                        onAddToBlocklist = onAddToBlocklist,
+                                        onDeleteCallLogGroup = onDeleteCallLogGroup,
+                                        onNotify = onNotify
+                                    )
+                                }
                             }
                         }
 
@@ -726,11 +755,22 @@ fun DialerMainScreen(
                 }
             }
 
+            // Coordinated circular FAB <-> full Dialpad expand/shrink morph progress
+            val dialpadMorphProgress by animateFloatAsState(
+                targetValue = if (uiState.isDialpadOpen) 1f else 0f,
+                animationSpec = AppMotion.dialpadMorphSpec(reducedMotion),
+                label = "dialpad_circle_morph"
+            )
+            val density = LocalDensity.current
+            val fabAnchorOffsetXPx = with(density) { 20.dp.toPx() }
+            val fabAnchorOffsetYPx = with(density) { 22.dp.toPx() }
+
             // Bottom-Right Mint Floating Dialpad Button on Recents Tab
+            val showDialpadFab = pagerState.currentPage == 0 && !uiState.isEditMode && dialpadMorphProgress < 0.08f
             AnimatedVisibility(
-                visible = pagerState.currentPage == 0 && !uiState.isDialpadOpen && !uiState.isEditMode,
+                visible = showDialpadFab,
                 enter = AppMotion.fabEnter(reducedMotion),
-                exit = AppMotion.fabExit(reducedMotion),
+                exit = fadeOut(animationSpec = AppMotion.dialpadMorphSpec(reducedMotion = true)),
                 modifier = Modifier
                     .align(Alignment.BottomEnd)
                     .navigationBarsPadding()
@@ -790,30 +830,78 @@ fun DialerMainScreen(
                 }
             }
 
-            // Slide-Up T9 Dialpad Sheet with Swipeable SIM + SIP Call Pill
-            AnimatedVisibility(
-                visible = uiState.isDialpadOpen,
-                enter = AppMotion.sheetEnter(reducedMotion),
-                exit = AppMotion.sheetExit(reducedMotion),
-                modifier = Modifier.align(Alignment.BottomCenter)
-            ) {
-                DialpadSheet(
-                    callingMode = uiState.callingMode,
-                    dialedNumber = uiState.dialedNumber,
-                    matchedContactLabel = matchedDialContact,
-                    activeSims = activeSims,
-                    accounts = accounts,
-                    showSipSwipeHint = uiState.showSipSwipeHint,
-                    onDismissSipSwipeHint = onDismissSipSwipeHint,
-                    onDigitPress = onDialDigit,
-                    onBackspace = onDialBackspace,
-                    onClearAll = onDialClear,
-                    onCallWithSim = onCallSimFromDialpad,
-                    onCallWithAccount = onCallFromDialpad,
-                    onAddSipAccountClick = onAddSipAccountFromDialpad,
-                    onCollapseClick = onCloseDialpad,
-                    onSaveNumberClick = onOpenAddContact
+            // Circular Expand / Shrink Morphing Dialpad Sheet anchored at bottom-right FAB
+            if (uiState.isDialpadOpen || dialpadMorphProgress > 0.005f) {
+                val p = dialpadMorphProgress.coerceIn(0f, 1f)
+                val morphScaleX = if (reducedMotion) 1f else (0.17f + 0.83f * p)
+                val morphScaleY = if (reducedMotion) 1f else (0.14f + 0.86f * p)
+                val topCornerRadius = if (reducedMotion) AppRadius.xxl else (140f - 116f * p).dp
+                val bottomCornerRadius = if (reducedMotion) 0.dp else (140f * (1f - p)).dp
+                val sheetContentAlpha = if (reducedMotion) p else ((p - 0.14f) / 0.86f).coerceIn(0f, 1f)
+                val circleVeilAlpha = if (reducedMotion) 0f else (1f - p * 1.65f).coerceIn(0f, 1f)
+                val morphShape = RoundedCornerShape(
+                    topStart = topCornerRadius,
+                    topEnd = topCornerRadius,
+                    bottomStart = bottomCornerRadius,
+                    bottomEnd = bottomCornerRadius
                 )
+
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .fillMaxWidth()
+                        .graphicsLayer {
+                            transformOrigin = TransformOrigin(0.91f, 0.92f)
+                            scaleX = morphScaleX
+                            scaleY = morphScaleY
+                            translationX = if (reducedMotion) 0f else -fabAnchorOffsetXPx * (1f - p)
+                            translationY = if (reducedMotion) 0f else -fabAnchorOffsetYPx * (1f - p)
+                            shape = morphShape
+                            clip = true
+                            alpha = if (reducedMotion) p else (p * 3.5f).coerceIn(0f, 1f)
+                        }
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .graphicsLayer { alpha = sheetContentAlpha }
+                    ) {
+                        DialpadSheet(
+                            callingMode = uiState.callingMode,
+                            dialedNumber = uiState.dialedNumber,
+                            matchedContactLabel = matchedDialContact,
+                            activeSims = activeSims,
+                            accounts = accounts,
+                            showSipSwipeHint = uiState.showSipSwipeHint,
+                            onDismissSipSwipeHint = onDismissSipSwipeHint,
+                            onDigitPress = onDialDigit,
+                            onBackspace = onDialBackspace,
+                            onClearAll = onDialClear,
+                            onCallWithSim = onCallSimFromDialpad,
+                            onCallWithAccount = onCallFromDialpad,
+                            onAddSipAccountClick = onAddSipAccountFromDialpad,
+                            onCollapseClick = onCloseDialpad,
+                            onSaveNumberClick = onOpenAddContact
+                        )
+                    }
+
+                    // Mint circular handoff veil so expansion starts from the mint FAB and shrinks cleanly back into it
+                    if (circleVeilAlpha > 0.01f) {
+                        Box(
+                            modifier = Modifier
+                                .matchParentSize()
+                                .background(c.mint.copy(alpha = circleVeilAlpha)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = PhosphorIcons.Keypad,
+                                contentDescription = null,
+                                tint = c.onAccent.copy(alpha = circleVeilAlpha),
+                                modifier = Modifier.size(64.dp)
+                            )
+                        }
+                    }
+                }
             }
         }
     }
@@ -873,6 +961,7 @@ private fun SipStatusPill(
                 totalCount = totalCount,
                 fallbackState = accountStatus.state,
                 isNetworkAvailable = networkAvailable,
+                pillBgColor = bgColor,
                 c = c
             )
             Text(
@@ -890,6 +979,7 @@ private fun SipAccountIndicatorGlyph(
     totalCount: Int,
     fallbackState: SipConnectionState,
     isNetworkAvailable: Boolean,
+    pillBgColor: Color,
     c: AppColorPalette
 ) {
     fun colorForRuntime(acc: SipAccountRuntimeState?): Color = when {
@@ -907,7 +997,79 @@ private fun SipAccountIndicatorGlyph(
     }
 
     when {
-        totalCount >= 3 -> {
+        totalCount >= 5 -> {
+            val barColors = List(5) { idx -> colorForRuntime(accountStates.getOrNull(idx)) }
+            Canvas(
+                modifier = Modifier
+                    .size(width = 16.dp, height = 12.dp)
+                    .testTag("sip_pill_indicator_tally_5")
+            ) {
+                val strokePx = 1.9.dp.toPx()
+                val padX = strokePx * 0.9f
+                val topY = strokePx * 0.65f
+                val bottomY = size.height - strokePx * 0.65f
+                val usableW = (size.width - padX * 2f).coerceAtLeast(1f)
+                val step = usableW / 3f
+
+                // 4 vertical tally strokes (||||) for accounts 1..4
+                for (i in 0 until 4) {
+                    val x = padX + step * i
+                    drawLine(
+                        color = barColors[i],
+                        start = Offset(x, topY),
+                        end = Offset(x, bottomY),
+                        strokeWidth = strokePx,
+                        cap = StrokeCap.Round
+                    )
+                }
+
+                // 5th diagonal slash (/) crossing over the 4 tally strokes for account 5
+                val slashStart = Offset(padX * 0.35f, bottomY - strokePx * 0.15f)
+                val slashEnd = Offset(size.width - padX * 0.35f, topY + strokePx * 0.15f)
+                drawLine(
+                    color = pillBgColor,
+                    start = slashStart,
+                    end = slashEnd,
+                    strokeWidth = strokePx * 1.95f,
+                    cap = StrokeCap.Round
+                )
+                drawLine(
+                    color = barColors[4],
+                    start = slashStart,
+                    end = slashEnd,
+                    strokeWidth = strokePx,
+                    cap = StrokeCap.Round
+                )
+            }
+        }
+        totalCount == 4 -> {
+            val barColors = List(4) { idx -> colorForRuntime(accountStates.getOrNull(idx)) }
+            Canvas(
+                modifier = Modifier
+                    .size(width = 15.dp, height = 12.dp)
+                    .testTag("sip_pill_indicator_tally_4")
+            ) {
+                val strokePx = 2.0.dp.toPx()
+                val padX = strokePx * 0.85f
+                val topY = strokePx * 0.65f
+                val bottomY = size.height - strokePx * 0.65f
+                val usableW = (size.width - padX * 2f).coerceAtLeast(1f)
+                val step = usableW / 3f
+
+                // 4 vertical tally strokes (||||) for accounts 1..4
+                for (i in 0 until 4) {
+                    val x = padX + step * i
+                    drawLine(
+                        color = barColors[i],
+                        start = Offset(x, topY),
+                        end = Offset(x, bottomY),
+                        strokeWidth = strokePx,
+                        cap = StrokeCap.Round
+                    )
+                }
+            }
+        }
+        totalCount == 3 -> {
             Column(
                 verticalArrangement = Arrangement.spacedBy(2.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
@@ -1145,6 +1307,33 @@ private fun PhoneRecentsTabContent(
                     CallHistoryFilter.INCOMING -> stringResource(R.string.filter_incoming)
                     CallHistoryFilter.OUTGOING -> stringResource(R.string.filter_outgoing)
                 }
+                val chipBg by animateColorAsState(
+                    targetValue = when {
+                        selected && filter == CallHistoryFilter.MISSED -> c.destructiveSoft
+                        selected -> c.mintSoft
+                        else -> c.surfaceMuted
+                    },
+                    animationSpec = AppMotion.stateSpec(),
+                    label = "filter_chip_bg"
+                )
+                val chipBorder by animateColorAsState(
+                    targetValue = when {
+                        selected && filter == CallHistoryFilter.MISSED -> c.destructive.copy(alpha = 0.45f)
+                        selected -> c.mint
+                        else -> c.outline
+                    },
+                    animationSpec = AppMotion.stateSpec(),
+                    label = "filter_chip_border"
+                )
+                val chipText by animateColorAsState(
+                    targetValue = when {
+                        selected && filter == CallHistoryFilter.MISSED -> c.destructive
+                        selected -> c.mintOnSoft
+                        else -> c.inkSecondary
+                    },
+                    animationSpec = AppMotion.stateSpec(),
+                    label = "filter_chip_text"
+                )
                 Surface(
                     modifier = Modifier
                         .height(30.dp)
@@ -1153,19 +1342,8 @@ private fun PhoneRecentsTabContent(
                         .clickable { onSelectFilter(filter) }
                         .testTag("history_filter_${filter.name.lowercase()}"),
                     shape = CircleShape,
-                    color = when {
-                        selected && filter == CallHistoryFilter.MISSED -> c.destructiveSoft
-                        selected -> c.mintSoft
-                        else -> c.surfaceMuted
-                    },
-                    border = BorderStroke(
-                        width = 1.dp,
-                        color = when {
-                            selected && filter == CallHistoryFilter.MISSED -> c.destructive.copy(alpha = 0.45f)
-                            selected -> c.mint
-                            else -> c.outline
-                        }
-                    )
+                    color = chipBg,
+                    border = BorderStroke(width = 1.dp, color = chipBorder)
                 ) {
                     Box(
                         modifier = Modifier.padding(horizontal = 11.dp),
@@ -1174,11 +1352,7 @@ private fun PhoneRecentsTabContent(
                         Text(
                             text = label,
                             style = if (selected) t.caption4 else t.caption5,
-                            color = when {
-                                selected && filter == CallHistoryFilter.MISSED -> c.destructive
-                                selected -> c.mintOnSoft
-                                else -> c.inkSecondary
-                            },
+                            color = chipText,
                             maxLines = 1,
                             softWrap = false
                         )
@@ -1188,7 +1362,12 @@ private fun PhoneRecentsTabContent(
         }
 
         // Edit Mode Bulk Action Bar
-        AnimatedVisibility(visible = isEditMode) {
+        val reducedMotionLocal = remember(context) { AppMotion.isReducedMotion(context) }
+        AnimatedVisibility(
+            visible = isEditMode,
+            enter = AppMotion.gentleExpandEnter(reducedMotionLocal),
+            exit = AppMotion.gentleExpandExit(reducedMotionLocal)
+        ) {
             Surface(
                 modifier = Modifier.fillMaxWidth(),
                 color = c.mintSoft
@@ -1342,12 +1521,30 @@ private fun PhoneRecentsTabContent(
                         }
                         val isMissed = log.callDirection == CallDirection.MISSED
                         val isIncoming = log.callDirection == CallDirection.INCOMING
+                        val density = LocalDensity.current
                         var rowMenuExpanded by remember(group.groupKey) { mutableStateOf(false) }
+                        var lastPressOffsetPx by remember(group.groupKey) { mutableStateOf(Offset.Unspecified) }
+                        var rowSizePx by remember(group.groupKey) { mutableStateOf(IntSize.Zero) }
 
-                        Box(modifier = Modifier.fillMaxWidth()) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .onSizeChanged { rowSizePx = it }
+                        ) {
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
+                                .pointerInput(group.groupKey) {
+                                    awaitPointerEventScope {
+                                        while (true) {
+                                            val event = awaitPointerEvent(PointerEventPass.Initial)
+                                            val down = event.changes.firstOrNull { it.changedToDown() }
+                                            if (down != null) {
+                                                lastPressOffsetPx = down.position
+                                            }
+                                        }
+                                    }
+                                }
                                 .combinedClickable(
                                     onClick = {
                                         if (isEditMode) {
@@ -1549,6 +1746,11 @@ private fun PhoneRecentsTabContent(
                         DropdownMenu(
                             expanded = rowMenuExpanded,
                             onDismissRequest = { rowMenuExpanded = false },
+                            offset = computeTouchMenuOffset(
+                                touchOffsetPx = lastPressOffsetPx,
+                                rowSizePx = rowSizePx,
+                                density = density.density
+                            ),
                             containerColor = c.surface,
                             shape = RoundedCornerShape(AppRadius.xl),
                             border = BorderStroke(1.dp, c.outline),
@@ -2377,3 +2579,37 @@ private fun findFirstBanglaSectionForGroup(
         key.first() >= group.range.first
     } ?: banglaKeys.last()
 }
+
+/**
+ * Converts a row-local pointer-down position into a [DpOffset] relative to [DropdownMenu]'s
+ * bottom-left anchor so the context popup opens directly at the user's touch-and-hold location.
+ */
+internal fun computeTouchMenuOffset(
+    touchOffsetPx: Offset,
+    rowSizePx: IntSize,
+    density: Float
+): DpOffset {
+    if (density <= 0f || rowSizePx.width <= 0 || rowSizePx.height <= 0) {
+        return DpOffset(16.dp, 0.dp)
+    }
+    val edgeMarginPx = 8f * density
+    val maxX = (rowSizePx.width - edgeMarginPx).coerceAtLeast(edgeMarginPx)
+    val rawX = if (touchOffsetPx == Offset.Unspecified) {
+        rowSizePx.width * 0.25f
+    } else {
+        touchOffsetPx.x
+    }
+    val rawY = if (touchOffsetPx == Offset.Unspecified) {
+        rowSizePx.height * 0.5f
+    } else {
+        touchOffsetPx.y
+    }
+    val clampedX = rawX.coerceIn(edgeMarginPx, maxX)
+    val clampedY = rawY.coerceIn(0f, rowSizePx.height.toFloat())
+    val anchorOffsetY = clampedY - rowSizePx.height.toFloat()
+    return DpOffset(
+        x = (clampedX / density).dp,
+        y = (anchorOffsetY / density).dp
+    )
+}
+

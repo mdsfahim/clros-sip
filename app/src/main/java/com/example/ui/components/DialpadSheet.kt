@@ -209,10 +209,16 @@ fun DialpadSheet(
                         Spacer(modifier = Modifier.size(AppSpacing.s600))
                     }
 
+                    val context = LocalContext.current
+                    val reducedMotion = remember(context) { AppMotion.isReducedMotion(context) }
                     val carrierBadge = remember(dialedNumber) {
                         BangladeshNumberUtils.detectOperatorBadge(dialedNumber)
                     }
-                    if (!matchedContactLabel.isNullOrBlank() || carrierBadge != null) {
+                    AnimatedVisibility(
+                        visible = !matchedContactLabel.isNullOrBlank() || carrierBadge != null,
+                        enter = AppMotion.gentleExpandEnter(reducedMotion),
+                        exit = AppMotion.gentleExpandExit(reducedMotion)
+                    ) {
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -403,7 +409,7 @@ fun DialpadSheet(
                     ) {
                         SipCallPillPage(
                             accounts = accounts,
-                            endInset = AppSpacing.s0,
+                            hasEdgeDots = false,
                             onCallWithAccount = onCallWithAccount,
                             onAddSipAccountClick = onAddSipAccountClick
                         )
@@ -546,7 +552,7 @@ private fun SwipeableSimSipCallPill(
         ) {
             SipCallPillPage(
                 accounts = accounts,
-                endInset = 20.dp,
+                hasEdgeDots = true,
                 onCallWithAccount = onCallWithAccount,
                 onAddSipAccountClick = {
                     if (showDiscoveryPeek) onDismissHint()
@@ -555,12 +561,13 @@ private fun SwipeableSimSipCallPill(
             )
         }
 
-        // Tappable Vertical 2-Dot Page Indicator on right edge
+        // Slim Tappable Vertical 2-Dot Page Indicator tucked cleanly on right edge
         Box(
             modifier = Modifier
                 .align(Alignment.CenterEnd)
                 .fillMaxHeight()
-                .width(AppSpacing.s300)
+                .width(16.dp)
+                .padding(end = 3.dp)
                 .clickable { animateToPage(if (currentPage == 0) 1 else 0) }
                 .testTag("swipeable_call_pill_toggle"),
             contentAlignment = Alignment.Center
@@ -596,14 +603,16 @@ private fun SimCallPillPage(
     val sims = activeSims.ifEmpty {
         listOf(TelecomSimInfo(slotIndex = 1, subscriptionId = -1, displayName = "SIM 1", carrierName = "SIM 1"))
     }
+    val visibleSims = sims.take(2)
+    val isSplit = visibleSims.size == 2
 
     Row(
         modifier = Modifier
             .fillMaxSize()
-            .padding(end = 20.dp),
+            .then(if (!isSplit) Modifier.padding(horizontal = 16.dp) else Modifier),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        sims.take(2).forEachIndexed { idx, sim ->
+        visibleSims.forEachIndexed { idx, sim ->
             if (idx > 0) {
                 Box(
                     modifier = Modifier
@@ -618,7 +627,10 @@ private fun SimCallPillPage(
                     .fillMaxHeight()
                     .pressScale()
                     .clickable { onCallWithSim(sim) }
-                    .padding(horizontal = AppSpacing.s75)
+                    .padding(
+                        start = if (isSplit && idx == 0) 12.dp else AppSpacing.s75,
+                        end = if (isSplit && idx == 1) 14.dp else AppSpacing.s75
+                    )
                     .testTag("dialpad_sim_call_${sim.slotIndex}"),
                 horizontalArrangement = Arrangement.Center,
                 verticalAlignment = Alignment.CenterVertically
@@ -665,22 +677,22 @@ private fun SimSlotPhoneIcon(slotNumber: Int) {
 @Composable
 private fun SipCallPillPage(
     accounts: List<SipAccountConfig>,
-    endInset: Dp,
+    hasEdgeDots: Boolean,
     onCallWithAccount: (Int) -> Unit,
     onAddSipAccountClick: () -> Unit
 ) {
     val c = LocalAppColors.current
     val t = LocalAppTextStyles.current
+    val singleSymmetricInset = if (hasEdgeDots) 16.dp else AppSpacing.s100
 
     when {
         accounts.isEmpty() -> {
             Row(
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(end = endInset)
                     .pressScale()
                     .clickable(onClick = onAddSipAccountClick)
-                    .padding(horizontal = AppSpacing.s100)
+                    .padding(horizontal = singleSymmetricInset)
                     .testTag("dialpad_add_sip_account_button"),
                 horizontalArrangement = Arrangement.Center,
                 verticalAlignment = Alignment.CenterVertically
@@ -707,10 +719,9 @@ private fun SipCallPillPage(
             Row(
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(end = endInset)
                     .pressScale()
                     .clickable { onCallWithAccount(0) }
-                    .padding(horizontal = AppSpacing.s100)
+                    .padding(horizontal = singleSymmetricInset)
                     .testTag("dialpad_call_button"),
                 horizontalArrangement = Arrangement.Center,
                 verticalAlignment = Alignment.CenterVertically
@@ -734,9 +745,7 @@ private fun SipCallPillPage(
 
         accounts.size == 2 -> {
             Row(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(end = endInset),
+                modifier = Modifier.fillMaxSize(),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 accounts.forEachIndexed { idx, acc ->
@@ -754,7 +763,10 @@ private fun SipCallPillPage(
                             .fillMaxHeight()
                             .pressScale()
                             .clickable { onCallWithAccount(idx) }
-                            .padding(horizontal = AppSpacing.s75)
+                            .padding(
+                                start = if (idx == 0) 12.dp else AppSpacing.s75,
+                                end = if (idx == 1 && hasEdgeDots) 14.dp else if (idx == 1) 12.dp else AppSpacing.s75
+                            )
                             .testTag("dialpad_call_account_${idx + 1}"),
                         horizontalArrangement = Arrangement.Center,
                         verticalAlignment = Alignment.CenterVertically
@@ -782,10 +794,9 @@ private fun SipCallPillPage(
             Row(
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(end = endInset)
                     .pressScale()
                     .clickable { onCallWithAccount(-1) }
-                    .padding(horizontal = AppSpacing.s100)
+                    .padding(horizontal = singleSymmetricInset)
                     .testTag("dialpad_call_picker_button"),
                 horizontalArrangement = Arrangement.Center,
                 verticalAlignment = Alignment.CenterVertically

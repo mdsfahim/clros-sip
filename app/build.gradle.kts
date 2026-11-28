@@ -16,8 +16,8 @@ android {
     applicationId = "mdsfahim.app.clrosphone"
     minSdk = 29
     targetSdk = 36
-    versionCode = 15
-    versionName = "1.1.2.3-test"
+    versionCode = 16
+    versionName = "1.1.2.4-test"
 
     buildConfigField("String", "SIP_PROVIDER_NAME", "\"CLros Phone\"")
     buildConfigField("String", "SIP_DEFAULT_DOMAIN", "\"sip.example.com\"")
@@ -28,6 +28,8 @@ android {
 
   androidResources {
     localeFilters += listOf("en")
+    // Strip ~9 MB of unused Linphone demo .mkv/.wav sounds while keeping Belr grammars & rootca.pem
+    ignoreAssetsPattern = "!.svn:!.git:!.ds_store:!*.scc:.*:!CVS:!thumbs.db:!picasa.ini:!*~:!*dont_wait_too_long.mkv:!*its_a_game.mkv:!*soft_as_snow.mkv:!*house_keeping.mkv:!*four_hands_together.mkv:!*notes_of_the_optimistic.mkv:!*leaving_dreams.mkv:!*silence.mkv:!*toy-mono.wav:!*hello16000.wav:!*hello8000.wav:!*oldphone-mono.wav:!*incoming_chat.wav:!*ringback.wav"
   }
 
   // Do not remove or modify these signingConfigs. They are necessary for building, installing,
@@ -87,7 +89,7 @@ android {
   }
   packaging {
     jniLibs {
-      useLegacyPackaging = false
+      useLegacyPackaging = true
     }
     resources {
       excludes += setOf(

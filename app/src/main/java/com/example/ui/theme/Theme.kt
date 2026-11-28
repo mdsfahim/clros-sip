@@ -1,11 +1,15 @@
 package com.example.ui.theme
 
+import android.os.Build
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
+import androidx.compose.material3.dynamicDarkColorScheme
+import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.platform.LocalContext
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -20,15 +24,29 @@ enum class AppThemeMode(val label: String) {
 }
 
 /**
- * Process-wide reactive holder for [AppThemeMode] so MainActivity and CallActivity
- * update immediately when the user changes theme in Settings.
+ * Process-wide reactive holder for [AppThemeMode], [AppColorSource], and [AppCustomColorShade]
+ * so MainActivity and CallActivity update immediately when the user changes theme in Settings.
  */
 object ThemePreferenceController {
     private val _themeMode = MutableStateFlow(AppThemeMode.SYSTEM)
     val themeMode: StateFlow<AppThemeMode> = _themeMode.asStateFlow()
 
+    private val _colorSource = MutableStateFlow(AppColorSource.DEFAULT)
+    val colorSource: StateFlow<AppColorSource> = _colorSource.asStateFlow()
+
+    private val _customColorShade = MutableStateFlow(AppCustomColorShade.OCEAN)
+    val customColorShade: StateFlow<AppCustomColorShade> = _customColorShade.asStateFlow()
+
     fun setThemeMode(mode: AppThemeMode) {
         _themeMode.value = mode
+    }
+
+    fun setColorSource(source: AppColorSource) {
+        _colorSource.value = source
+    }
+
+    fun setCustomColorShade(shade: AppCustomColorShade) {
+        _customColorShade.value = shade
     }
 }
 
@@ -69,7 +87,7 @@ private fun buildLightMaterialScheme(c: AppColorPalette) = lightColorScheme(
 
 private fun buildDarkMaterialScheme(c: AppColorPalette) = darkColorScheme(
     primary = c.mint,
-    onPrimary = c.background,
+    onPrimary = c.onAccent,
     primaryContainer = c.mintSoft,
     onPrimaryContainer = c.mintOnSoft,
     secondary = c.mintOnSoft,
@@ -95,10 +113,28 @@ private fun buildDarkMaterialScheme(c: AppColorPalette) = darkColorScheme(
 @Composable
 fun CLrosSipTheme(
     darkTheme: Boolean = isSystemInDarkTheme(),
+    colorSource: AppColorSource = AppColorSource.DEFAULT,
+    customColorShade: AppCustomColorShade = AppCustomColorShade.OCEAN,
     content: @Composable () -> Unit
 ) {
-    val palette = if (darkTheme) DarkAppColors else LightAppColors
-    val colorScheme = if (darkTheme) buildDarkMaterialScheme(palette) else buildLightMaterialScheme(palette)
+    val useSystemDynamic = colorSource == AppColorSource.SYSTEM && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+    val context = LocalContext.current
+    val (colorScheme, palette) = when {
+        useSystemDynamic -> {
+            val dynamicScheme = if (darkTheme) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
+            dynamicScheme to buildDynamicAppColors(dynamicScheme, darkTheme)
+        }
+        colorSource == AppColorSource.CUSTOM -> {
+            val customPalette = buildCustomAppColors(customColorShade, darkTheme)
+            val scheme = if (darkTheme) buildDarkMaterialScheme(customPalette) else buildLightMaterialScheme(customPalette)
+            scheme to customPalette
+        }
+        else -> {
+            val defaultPalette = if (darkTheme) DarkAppColors else LightAppColors
+            val scheme = if (darkTheme) buildDarkMaterialScheme(defaultPalette) else buildLightMaterialScheme(defaultPalette)
+            scheme to defaultPalette
+        }
+    }
     val displayMetrics = rememberAppDisplayMetrics()
 
     CompositionLocalProvider(

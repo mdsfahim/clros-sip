@@ -3,8 +3,8 @@
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
     android:orientation="vertical"
-    android:paddingTop="2dp"
-    android:paddingBottom="4dp">
+    android:paddingTop="1dp"
+    android:paddingBottom="2dp">
 
     <!-- Header -->
     <LinearLayout
@@ -31,7 +31,7 @@
             android:maxLines="1"
             android:singleLine="true"
             android:textAppearance="@style/TextAppearance.Compat.Notification.Title"
-            android:textSize="13.5sp" />
+            android:textSize="13sp" />
     </LinearLayout>
 
     <!-- Single-account detail line -->
@@ -39,7 +39,7 @@
         android:id="@+id/sip_big_single_body"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:layout_marginTop="3dp"
+        android:layout_marginTop="2dp"
         android:ellipsize="end"
         android:maxLines="2"
         android:textAppearance="@style/TextAppearance.Compat.Notification.Info"
@@ -51,16 +51,16 @@
         android:id="@+id/sip_big_row_1"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:layout_marginTop="4dp"
+        android:layout_marginTop="3dp"
         android:gravity="center_vertical"
         android:orientation="horizontal"
         android:visibility="gone">
 
         <ImageView
             android:id="@+id/sip_big_row_1_icon"
-            android:layout_width="12dp"
-            android:layout_height="12dp"
-            android:layout_marginEnd="6dp"
+            android:layout_width="11dp"
+            android:layout_height="11dp"
+            android:layout_marginEnd="5dp"
             android:contentDescription="@null"
             android:scaleType="fitCenter"
             android:src="@drawable/ic_sip_status_online" />
@@ -73,7 +73,7 @@
             android:maxLines="1"
             android:singleLine="true"
             android:textAppearance="@style/TextAppearance.Compat.Notification.Info"
-            android:textSize="12sp" />
+            android:textSize="11.5sp" />
     </LinearLayout>
 
     <!-- Expanded Account Row 2 -->
@@ -81,16 +81,16 @@
         android:id="@+id/sip_big_row_2"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:layout_marginTop="3dp"
+        android:layout_marginTop="2dp"
         android:gravity="center_vertical"
         android:orientation="horizontal"
         android:visibility="gone">
 
         <ImageView
             android:id="@+id/sip_big_row_2_icon"
-            android:layout_width="12dp"
-            android:layout_height="12dp"
-            android:layout_marginEnd="6dp"
+            android:layout_width="11dp"
+            android:layout_height="11dp"
+            android:layout_marginEnd="5dp"
             android:contentDescription="@null"
             android:scaleType="fitCenter"
             android:src="@drawable/ic_sip_status_online" />
@@ -103,7 +103,7 @@
             android:maxLines="1"
             android:singleLine="true"
             android:textAppearance="@style/TextAppearance.Compat.Notification.Info"
-            android:textSize="12sp" />
+            android:textSize="11.5sp" />
     </LinearLayout>
 
     <!-- Expanded Account Row 3 -->
@@ -111,16 +111,16 @@
         android:id="@+id/sip_big_row_3"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:layout_marginTop="3dp"
+        android:layout_marginTop="2dp"
         android:gravity="center_vertical"
         android:orientation="horizontal"
         android:visibility="gone">
 
         <ImageView
             android:id="@+id/sip_big_row_3_icon"
-            android:layout_width="12dp"
-            android:layout_height="12dp"
-            android:layout_marginEnd="6dp"
+            android:layout_width="11dp"
+            android:layout_height="11dp"
+            android:layout_marginEnd="5dp"
             android:contentDescription="@null"
             android:scaleType="fitCenter"
             android:src="@drawable/ic_sip_status_online" />
@@ -133,6 +133,66 @@
             android:maxLines="1"
             android:singleLine="true"
             android:textAppearance="@style/TextAppearance.Compat.Notification.Info"
-            android:textSize="12sp" />
+            android:textSize="11.5sp" />
+    </LinearLayout>
+
+    <!-- Expanded Account Row 4 -->
+    <LinearLayout
+        android:id="@+id/sip_big_row_4"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="2dp"
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:visibility="gone">
+
+        <ImageView
+            android:id="@+id/sip_big_row_4_icon"
+            android:layout_width="11dp"
+            android:layout_height="11dp"
+            android:layout_marginEnd="5dp"
+            android:contentDescription="@null"
+            android:scaleType="fitCenter"
+            android:src="@drawable/ic_sip_status_online" />
+
+        <TextView
+            android:id="@+id/sip_big_row_4_text"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:ellipsize="end"
+            android:maxLines="1"
+            android:singleLine="true"
+            android:textAppearance="@style/TextAppearance.Compat.Notification.Info"
+            android:textSize="11.5sp" />
+    </LinearLayout>
+
+    <!-- Expanded Account Row 5 -->
+    <LinearLayout
+        android:id="@+id/sip_big_row_5"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="2dp"
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:visibility="gone">
+
+        <ImageView
+            android:id="@+id/sip_big_row_5_icon"
+            android:layout_width="11dp"
+            android:layout_height="11dp"
+            android:layout_marginEnd="5dp"
+            android:contentDescription="@null"
+            android:scaleType="fitCenter"
+            android:src="@drawable/ic_sip_status_online" />
+
+        <TextView
+            android:id="@+id/sip_big_row_5_text"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:ellipsize="end"
+            android:maxLines="1"
+            android:singleLine="true"
+            android:textAppearance="@style/TextAppearance.Compat.Notification.Info"
+            android:textSize="11.5sp" />
     </LinearLayout>
 </LinearLayout>

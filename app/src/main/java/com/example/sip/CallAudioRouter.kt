@@ -25,20 +25,25 @@ class CallAudioRouter(context: Context) {
 
     private var focusRequest: AudioFocusRequest? = null
     private var isSessionActive: Boolean = false
+    private var preparedIncomingCall: Call? = null
 
     /**
-     * Ensures [AudioManager] stays strictly in [AudioManager.MODE_NORMAL] and Linphone's mic/call
-     * streams remain dormant during incoming SIP ringing so the system Ringtone player is never
-     * compressed by voice-communication DSP pipelines.
+     * Ensures Linphone's mic/call streams remain dormant during incoming SIP ringing without
+     * overriding Telecom's [AudioManager.MODE_RINGTONE] or thrashing the audio HAL on repeated
+     * incoming callbacks (such as `IncomingEarlyMedia`).
      */
     fun prepareForIncomingRing(core: Core?, call: Call?) {
         isSessionActive = false
+        if (call != null && preparedIncomingCall === call) {
+            return
+        }
+        preparedIncomingCall = call
         runCatching {
             focusRequest?.let { req ->
                 audioManager.abandonAudioFocusRequest(req)
             }
             focusRequest = null
-            if (audioManager.mode != AudioManager.MODE_NORMAL) {
+            if (shouldResetAudioModeForRing(audioManager.mode)) {
                 audioManager.mode = AudioManager.MODE_NORMAL
             }
             audioManager.isMicrophoneMute = false
@@ -61,6 +66,7 @@ class CallAudioRouter(context: Context) {
         speakerOn: Boolean,
         micMuted: Boolean
     ) {
+        preparedIncomingCall = null
         requestVoiceAudioFocus()
         isSessionActive = true
 
@@ -121,6 +127,7 @@ class CallAudioRouter(context: Context) {
      */
     fun releaseCallAudio() {
         isSessionActive = false
+        preparedIncomingCall = null
         runCatching {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                 audioManager.clearCommunicationDevice()
@@ -176,7 +183,9 @@ class CallAudioRouter(context: Context) {
 
     private fun routeSystemAudio(speakerOn: Boolean) {
         runCatching {
-            audioManager.mode = AudioManager.MODE_IN_COMMUNICATION
+            if (audioManager.mode != AudioManager.MODE_IN_COMMUNICATION) {
+                audioManager.mode = AudioManager.MODE_IN_COMMUNICATION
+            }
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                 val available = audioManager.availableCommunicationDevices
                 val targetDevice = if (speakerOn) {
@@ -196,13 +205,17 @@ class CallAudioRouter(context: Context) {
                         ?: available.firstOrNull { it.type == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER }
                 }
                 if (targetDevice != null) {
-                    audioManager.setCommunicationDevice(targetDevice)
-                } else if (!speakerOn) {
+                    if (audioManager.communicationDevice?.id != targetDevice.id) {
+                        audioManager.setCommunicationDevice(targetDevice)
+                    }
+                } else if (!speakerOn && audioManager.communicationDevice != null) {
                     audioManager.clearCommunicationDevice()
                 }
             } else {
                 @Suppress("DEPRECATION")
-                audioManager.isSpeakerphoneOn = speakerOn
+                if (audioManager.isSpeakerphoneOn != speakerOn) {
+                    audioManager.isSpeakerphoneOn = speakerOn
+                }
             }
         }.onFailure {
             Log.w(TAG, "Failed to route system audio (speakerOn=$speakerOn)", it)
@@ -238,9 +251,15 @@ class CallAudioRouter(context: Context) {
             }
 
             if (preferredInput != null) {
-                linphoneCore.defaultInputAudioDevice = preferredInput
-                linphoneCore.inputAudioDevice = preferredInput
-                call?.inputAudioDevice = preferredInput
+                if (linphoneCore.defaultInputAudioDevice?.id != preferredInput.id) {
+                    linphoneCore.defaultInputAudioDevice = preferredInput
+                }
+                if (linphoneCore.inputAudioDevice?.id != preferredInput.id) {
+                    linphoneCore.inputAudioDevice = preferredInput
+                }
+                if (call != null && call.inputAudioDevice?.id != preferredInput.id) {
+                    call.inputAudioDevice = preferredInput
+                }
             }
 
             // 2. Bind Earpiece / Bluetooth / Speaker Playback AudioDevice
@@ -261,15 +280,27 @@ class CallAudioRouter(context: Context) {
             }
 
             if (preferredOutput != null) {
-                linphoneCore.defaultOutputAudioDevice = preferredOutput
-                linphoneCore.outputAudioDevice = preferredOutput
-                call?.outputAudioDevice = preferredOutput
+                if (linphoneCore.defaultOutputAudioDevice?.id != preferredOutput.id) {
+                    linphoneCore.defaultOutputAudioDevice = preferredOutput
+                }
+                if (linphoneCore.outputAudioDevice?.id != preferredOutput.id) {
+                    linphoneCore.outputAudioDevice = preferredOutput
+                }
+                if (call != null && call.outputAudioDevice?.id != preferredOutput.id) {
+                    call.outputAudioDevice = preferredOutput
+                }
             }
 
             // 3. Guarantee unmuted speaker output and synchronized mic state
-            call?.speakerMuted = false
-            call?.microphoneMuted = micMuted
-            linphoneCore.isMicEnabled = !micMuted
+            if (call?.speakerMuted == true) {
+                call.speakerMuted = false
+            }
+            if (call != null && call.microphoneMuted != micMuted) {
+                call.microphoneMuted = micMuted
+            }
+            if (linphoneCore.isMicEnabled != !micMuted) {
+                linphoneCore.isMicEnabled = !micMuted
+            }
         }.onFailure {
             Log.w(TAG, "Failed to route Linphone audio devices (speakerOn=$speakerOn)", it)
         }
@@ -277,5 +308,15 @@ class CallAudioRouter(context: Context) {
 
     companion object {
         private const val TAG = "CallAudioRouter"
+
+        /**
+         * Returns true only when [AudioManager] is stuck in a voice-call DSP mode that would
+         * compress or distort an incoming ringtone. Preserves [AudioManager.MODE_NORMAL] and
+         * [AudioManager.MODE_RINGTONE] to prevent AudioFlinger mode-switch glitches.
+         */
+        fun shouldResetAudioModeForRing(currentMode: Int): Boolean {
+            return currentMode == AudioManager.MODE_IN_COMMUNICATION ||
+                currentMode == AudioManager.MODE_IN_CALL
+        }
     }
 }

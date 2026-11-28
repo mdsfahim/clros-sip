@@ -36,6 +36,8 @@ class CLrosSipApplication : Application() {
         super.onCreate()
         val sessionStore = SecureSessionStore(applicationContext)
         ThemePreferenceController.setThemeMode(sessionStore.getAppThemeMode())
+        ThemePreferenceController.setColorSource(sessionStore.getAppColorSource())
+        ThemePreferenceController.setCustomColorShade(sessionStore.getCustomColorShade())
         val repository = DialerRepository(applicationContext)
         val sipManager = SipManager.getInstance(applicationContext)
 

@@ -59,6 +59,12 @@ object LaunchLogoTimeline {
 
     const val START_T: Float = 0.22f
     const val END_T: Float = 10.2f
+    const val MOBILE_SCALE_FACTOR: Float = 0.70f
+
+    fun computeViewportScale(widthPx: Float, heightPx: Float): Float {
+        if (widthPx <= 0f || heightPx <= 0f) return 0f
+        return minOf(widthPx / 760f, heightPx / 860f) * MOBILE_SCALE_FACTOR
+    }
 
     private const val SQUARE_START = 0.30f
     private const val SQUARE_END = 1.35f
@@ -603,7 +609,7 @@ fun LaunchSplashScreen(
         if (geom != null) {
             Canvas(modifier = Modifier.fillMaxSize()) {
                 val t = timelineT
-                val scale = minOf(size.width / 760f, size.height / 860f)
+                val scale = LaunchLogoTimeline.computeViewportScale(size.width, size.height)
                 if (scale <= 0f) return@Canvas
 
                 drawIntoCanvas { composeCanvas ->

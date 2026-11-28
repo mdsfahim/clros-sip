@@ -13,8 +13,10 @@
 -keep class com.example.MainActivity { *; }
 -keep class com.example.CallActivity { *; }
 -keep class com.example.telecom.CLrosInCallService { *; }
+-keep class com.example.telecom.MissedCallNotificationReceiver { *; }
 -keep class com.example.telecom.SimCallActionReceiver { *; }
 -keep class com.example.telecom.SimRecordingForegroundService { *; }
+-keep class com.example.sip.SipConnectionService { *; }
 -keep class com.example.sip.SipForegroundService { *; }
 
 # Linphone SDK (audio-only JNI bridge, Core/Call listeners, and native mediastreamer callbacks)

@@ -9,8 +9,12 @@ import com.example.sip.AppCallingMode
 import com.example.sip.MAX_SIP_ACCOUNTS
 import com.example.sip.SIP_DEFAULT_DOMAIN
 import com.example.sip.SipAccountConfig
+import com.example.sip.SipServerSuggestion
+import com.example.sip.SipTransportProtocol
 import com.example.sip.resolveAccountDisplayName
 import com.example.telecom.SimRecordAudioSource
+import com.example.ui.theme.AppColorSource
+import com.example.ui.theme.AppCustomColorShade
 import com.example.ui.theme.AppThemeMode
 import org.json.JSONArray
 import org.json.JSONObject
@@ -21,8 +25,9 @@ data class SavedMultiSipSession(
 )
 
 /**
- * Persists ordered CLros Sip UDP accounts (up to 3), calling mode preference, auto-record setting,
- * and onboarding hints using AES-256 EncryptedSharedPreferences backed by Android Keystore.
+ * Persists ordered CLros Phone SIP accounts (up to 5), calling mode preference, dynamic color
+ * setting, suggestion history, auto-record setting, and onboarding hints using AES-256
+ * EncryptedSharedPreferences backed by Android Keystore.
  */
 class SecureSessionStore(context: Context) {
 
@@ -72,6 +77,7 @@ class SecureSessionStore(context: Context) {
 
     fun saveAccounts(accounts: List<SipAccountConfig>, rememberMe: Boolean) {
         val trimmed = accounts.take(MAX_SIP_ACCOUNTS)
+        trimmed.forEach { recordAccountSuggestionHistory(it) }
         prefs.edit().apply {
             if (rememberMe && trimmed.isNotEmpty()) {
                 val jsonArray = JSONArray()
@@ -80,8 +86,12 @@ class SecureSessionStore(context: Context) {
                     obj.put("id", acc.id)
                     obj.put("displayName", acc.displayName)
                     obj.put("username", acc.username)
+                    obj.put("authUsername", acc.authUsername)
                     obj.put("password", acc.password)
                     obj.put("serverDomain", acc.serverDomain)
+                    obj.put("serverPort", acc.effectivePort)
+                    obj.put("outboundProxy", acc.outboundProxy)
+                    obj.put("transport", acc.transport.name)
                     jsonArray.put(obj)
                 }
                 putString(KEY_ACCOUNTS_JSON, jsonArray.toString())
@@ -97,6 +107,86 @@ class SecureSessionStore(context: Context) {
             remove(LEGACY_KEY_TRANSPORT)
             apply()
         }
+    }
+
+    fun recordAccountSuggestionHistory(account: SipAccountConfig) {
+        val cleanName = account.displayName.trim()
+        if (cleanName.isNotEmpty()) {
+            val existingNames = getDisplayNameHistory().toMutableList()
+            existingNames.removeAll { it.equals(cleanName, ignoreCase = true) }
+            existingNames.add(0, cleanName)
+            val arr = JSONArray()
+            existingNames.take(12).forEach { arr.put(it) }
+            prefs.edit().putString(KEY_DISPLAY_NAME_HISTORY, arr.toString()).apply()
+        }
+
+        val cleanServer = account.serverDomain.trim()
+        if (cleanServer.isNotEmpty()) {
+            val entry = SipServerSuggestion(
+                serverDomain = cleanServer,
+                serverPort = account.effectivePort,
+                outboundProxy = account.outboundProxy.trim(),
+                transport = account.transport
+            )
+            val existingServers = getServerSuggestionHistory().toMutableList()
+            existingServers.removeAll {
+                it.serverDomain.equals(entry.serverDomain, ignoreCase = true) &&
+                    it.serverPort == entry.serverPort &&
+                    it.transport == entry.transport &&
+                    it.outboundProxy.equals(entry.outboundProxy, ignoreCase = true)
+            }
+            existingServers.add(0, entry)
+            val arr = JSONArray()
+            existingServers.take(12).forEach { item ->
+                arr.put(
+                    JSONObject()
+                        .put("s", item.serverDomain)
+                        .put("p", item.serverPort)
+                        .put("o", item.outboundProxy)
+                        .put("t", item.transport.name)
+                )
+            }
+            prefs.edit().putString(KEY_SERVER_HISTORY, arr.toString()).apply()
+        }
+    }
+
+    fun getDisplayNameHistory(): List<String> {
+        val raw = prefs.getString(KEY_DISPLAY_NAME_HISTORY, null) ?: return emptyList()
+        return runCatching {
+            val arr = JSONArray(raw)
+            buildList {
+                for (i in 0 until arr.length()) {
+                    val v = arr.optString(i, "").trim()
+                    if (v.isNotEmpty()) add(v)
+                }
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    fun getServerSuggestionHistory(): List<SipServerSuggestion> {
+        val raw = prefs.getString(KEY_SERVER_HISTORY, null) ?: return emptyList()
+        return runCatching {
+            val arr = JSONArray(raw)
+            buildList {
+                for (i in 0 until arr.length()) {
+                    val obj = arr.optJSONObject(i) ?: continue
+                    val srv = obj.optString("s", "").trim()
+                    if (srv.isEmpty()) continue
+                    val transport = SipTransportProtocol.fromNameOrDefault(obj.optString("t", ""))
+                    val port = obj.optInt("p", transport.defaultPort).takeIf { it in 1..65535 }
+                        ?: transport.defaultPort
+                    val proxy = obj.optString("o", "").trim()
+                    add(
+                        SipServerSuggestion(
+                            serverDomain = srv,
+                            serverPort = port,
+                            outboundProxy = proxy,
+                            transport = transport
+                        )
+                    )
+                }
+            }
+        }.getOrDefault(emptyList())
     }
 
     fun getSavedSession(): SavedMultiSipSession? {
@@ -263,6 +353,29 @@ class SecureSessionStore(context: Context) {
         prefs.edit().putString(KEY_APP_THEME_MODE, mode.name).apply()
     }
 
+    fun getAppColorSource(): AppColorSource {
+        val raw = prefs.getString(KEY_COLOR_SOURCE, null)
+        if (!raw.isNullOrBlank()) {
+            return runCatching { AppColorSource.valueOf(raw) }.getOrDefault(AppColorSource.DEFAULT)
+        }
+        return AppColorSource.DEFAULT
+    }
+
+    fun setAppColorSource(source: AppColorSource) {
+        prefs.edit()
+            .putString(KEY_COLOR_SOURCE, source.name)
+            .putBoolean(KEY_DYNAMIC_COLOR_ENABLED, source == AppColorSource.SYSTEM)
+            .apply()
+    }
+
+    fun getCustomColorShade(): AppCustomColorShade {
+        return AppCustomColorShade.fromNameOrDefault(prefs.getString(KEY_CUSTOM_COLOR_SHADE, null))
+    }
+
+    fun setCustomColorShade(shade: AppCustomColorShade) {
+        prefs.edit().putString(KEY_CUSTOM_COLOR_SHADE, shade.name).apply()
+    }
+
     /**
      * Records observed ring duration (in seconds) when an incoming SIM call ends unanswered while
      * CLros Sip is active, so system SIM call logs can display `Missed (rang for X s)`.
@@ -316,6 +429,11 @@ class SecureSessionStore(context: Context) {
                     if (username.isEmpty() || password.isEmpty()) continue
                     val id = obj.optString("id", "").ifBlank { "acc_${i}_$username" }
                     val serverDomain = obj.optString("serverDomain", "").trim().ifBlank { SIP_DEFAULT_DOMAIN }
+                    val transport = SipTransportProtocol.fromNameOrDefault(obj.optString("transport", ""))
+                    val parsedPort = obj.optInt("serverPort", transport.defaultPort)
+                        .takeIf { it in 1..65535 } ?: transport.defaultPort
+                    val authUsername = obj.optString("authUsername", "").trim()
+                    val outboundProxy = obj.optString("outboundProxy", "").trim()
                     val displayName = resolveAccountDisplayName(
                         obj.optString("displayName", ""),
                         username
@@ -325,8 +443,12 @@ class SecureSessionStore(context: Context) {
                             id = id,
                             displayName = displayName,
                             username = username,
+                            authUsername = authUsername,
                             password = password,
-                            serverDomain = serverDomain
+                            serverDomain = serverDomain,
+                            serverPort = parsedPort,
+                            outboundProxy = outboundProxy,
+                            transport = transport
                         )
                     )
                 }
@@ -349,6 +471,11 @@ class SecureSessionStore(context: Context) {
         private const val KEY_SIM_RECORD_SOURCE = "pref_sim_record_audio_source"
         private const val KEY_OEM_REC_FOLDER_URI = "pref_oem_recordings_folder_uri"
         private const val KEY_APP_THEME_MODE = "pref_app_theme_mode_v1"
+        private const val KEY_DYNAMIC_COLOR_ENABLED = "pref_dynamic_color_enabled_v1"
+        private const val KEY_COLOR_SOURCE = "pref_app_color_source_v1"
+        private const val KEY_CUSTOM_COLOR_SHADE = "pref_app_custom_color_shade_v1"
+        private const val KEY_DISPLAY_NAME_HISTORY = "pref_sip_display_name_history_v1"
+        private const val KEY_SERVER_HISTORY = "pref_sip_server_history_v1"
         private const val KEY_SIM_MISSED_RING_CACHE = "pref_sim_missed_ring_cache_v1"
         private const val KEY_PAUSED_SIP_ACCOUNT_IDS = "pref_paused_sip_account_ids_v1"
         private const val KEY_BLOCKED_NUMBERS = "pref_blocked_sip_numbers_v1"

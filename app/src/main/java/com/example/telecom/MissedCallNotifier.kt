@@ -4,6 +4,7 @@ import android.Manifest
 import android.annotation.SuppressLint
 import android.app.NotificationManager
 import android.app.PendingIntent
+import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -55,7 +56,13 @@ object MissedCallNotifier {
     private const val REQ_DISMISS_SIM = 4206
     private const val REQ_DISMISS_SIP = 4207
 
-    private val sipLock = Any()
+    private const val PREFS_NAME = "clros_missed_badge_prefs"
+    private const val KEY_UNREAD_SIM_COUNT = "unread_sim_missed_count"
+    private const val KEY_UNREAD_SIP_COUNT = "unread_sip_missed_count"
+
+    private val countLock = Any()
+    private var countsHydrated: Boolean = false
+    private var unreadSimMissedCount: Int = 0
     private var unreadSipMissedCount: Int = 0
     private var unreadSipSingleCallerCanonical: String? = null
     private var unreadSipHasMultipleCallers: Boolean = false
@@ -63,22 +70,58 @@ object MissedCallNotifier {
     private var latestSipName: String? = null
     private var latestSipSlot: Int = 1
 
+    private fun hydrateCountsLocked(appCtx: Context) {
+        if (countsHydrated) return
+        val prefs = appCtx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        unreadSimMissedCount = prefs.getInt(KEY_UNREAD_SIM_COUNT, 0).coerceAtLeast(0)
+        unreadSipMissedCount = prefs.getInt(KEY_UNREAD_SIP_COUNT, 0).coerceAtLeast(0)
+        countsHydrated = true
+    }
+
+    private fun persistCountsLocked(appCtx: Context): Int {
+        val prefs = appCtx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        prefs.edit()
+            .putInt(KEY_UNREAD_SIM_COUNT, unreadSimMissedCount)
+            .putInt(KEY_UNREAD_SIP_COUNT, unreadSipMissedCount)
+            .apply()
+        return LauncherBadgeHelper.normalizeBadgeCount(unreadSimMissedCount, unreadSipMissedCount)
+    }
+
+    fun getUnreadMissedCount(context: Context): Int {
+        val appCtx = context.applicationContext
+        return synchronized(countLock) {
+            hydrateCountsLocked(appCtx)
+            LauncherBadgeHelper.normalizeBadgeCount(unreadSimMissedCount, unreadSipMissedCount)
+        }
+    }
+
     fun showOrUpdateSimMissedCall(
         context: Context,
         count: Int,
         rawPhoneNumber: String?
     ) {
         val appCtx = context.applicationContext
-        val notificationManager =
-            appCtx.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
-        CallNotificationBuilder.ensureChannels(appCtx, notificationManager)
+        val safeSimCount = count.coerceAtLeast(0)
+        val totalBadgeCount = synchronized(countLock) {
+            hydrateCountsLocked(appCtx)
+            unreadSimMissedCount = safeSimCount
+            persistCountsLocked(appCtx)
+        }
 
-        if (count <= 0) {
-            notificationManager.cancel(NOTIFICATION_ID_SIM_MISSED)
+        val notificationManager =
+            appCtx.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+        if (notificationManager != null) {
+            CallNotificationBuilder.ensureChannels(appCtx, notificationManager)
+        }
+
+        if (safeSimCount <= 0) {
+            notificationManager?.cancel(NOTIFICATION_ID_SIM_MISSED)
+            LauncherBadgeHelper.applyLauncherBadgeCount(appCtx, totalBadgeCount)
             return
         }
 
-        if (!canPostNotifications(appCtx)) return
+        LauncherBadgeHelper.applyLauncherBadgeCount(appCtx, totalBadgeCount)
+        if (notificationManager == null || !canPostNotifications(appCtx)) return
 
         val cleanNumber = rawPhoneNumber?.trim().orEmpty()
         val resolvedName = if (cleanNumber.isNotBlank()) {
@@ -132,21 +175,23 @@ object MissedCallNotifier {
         )
 
         val builder = NotificationCompat.Builder(appCtx, CallNotificationBuilder.CHANNEL_MISSED_CALL_ID)
-            .setSmallIcon(R.drawable.ic_stat_clros_sip)
+            .setSmallIcon(R.drawable.ic_stat_missed_call)
+            .setColor(ContextCompat.getColor(appCtx, R.color.missed_call_notification_accent))
             .setContentTitle(title)
             .setContentText(contentText)
             .setCategory(NotificationCompat.CATEGORY_MISSED_CALL)
             .setPriority(NotificationCompat.PRIORITY_DEFAULT)
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
             .setAutoCancel(true)
-            .setNumber(count)
+            .setNumber(safeSimCount)
+            .setBadgeIconType(NotificationCompat.BADGE_ICON_SMALL)
             .setShowWhen(true)
             .setWhen(System.currentTimeMillis())
             .setContentIntent(openMissedIntent)
             .setDeleteIntent(dismissIntent)
 
         // Single SIM missed call with a dialable number -> "Call back" and "Message"
-        if (count == 1 && cleanNumber.isNotBlank()) {
+        if (safeSimCount == 1 && cleanNumber.isNotBlank()) {
             val callbackIntent = createActionPendingIntent(
                 context = appCtx,
                 requestCode = REQ_CALLBACK_SIM,
@@ -173,7 +218,9 @@ object MissedCallNotifier {
             )
         }
 
-        notificationManager.notify(NOTIFICATION_ID_SIM_MISSED, builder.build())
+        val notification = builder.build()
+        LauncherBadgeHelper.applyNotificationBadgeCount(notification, safeSimCount)
+        notificationManager.notify(NOTIFICATION_ID_SIM_MISSED, notification)
     }
 
     fun recordAndShowSipMissedCall(
@@ -189,10 +236,12 @@ object MissedCallNotifier {
         val canonical = BangladeshNumberUtils.canonicalKey(cleanNumber).ifBlank { cleanNumber }
 
         val count: Int
+        val totalBadgeCount: Int
         val sameCallerOnly: Boolean
         val slot = accountSlot.coerceAtLeast(1)
 
-        synchronized(sipLock) {
+        synchronized(countLock) {
+            hydrateCountsLocked(appCtx)
             if (unreadSipMissedCount == 0) {
                 unreadSipSingleCallerCanonical = canonical.takeIf { it.isNotBlank() }
                 unreadSipHasMultipleCallers = false
@@ -205,7 +254,10 @@ object MissedCallNotifier {
             latestSipSlot = slot
             count = unreadSipMissedCount
             sameCallerOnly = !unreadSipHasMultipleCallers
+            totalBadgeCount = persistCountsLocked(appCtx)
         }
+
+        LauncherBadgeHelper.applyLauncherBadgeCount(appCtx, totalBadgeCount)
 
         val notificationManager =
             appCtx.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
@@ -243,7 +295,8 @@ object MissedCallNotifier {
         )
 
         val builder = NotificationCompat.Builder(appCtx, CallNotificationBuilder.CHANNEL_MISSED_CALL_ID)
-            .setSmallIcon(R.drawable.ic_stat_clros_sip)
+            .setSmallIcon(R.drawable.ic_stat_missed_call)
+            .setColor(ContextCompat.getColor(appCtx, R.color.missed_call_notification_accent))
             .setContentTitle(title)
             .setContentText(contentText)
             .setCategory(NotificationCompat.CATEGORY_MISSED_CALL)
@@ -251,6 +304,7 @@ object MissedCallNotifier {
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
             .setAutoCancel(true)
             .setNumber(count)
+            .setBadgeIconType(NotificationCompat.BADGE_ICON_SMALL)
             .setShowWhen(true)
             .setWhen(System.currentTimeMillis())
             .setContentIntent(openMissedIntent)
@@ -273,7 +327,9 @@ object MissedCallNotifier {
             )
         }
 
-        notificationManager.notify(NOTIFICATION_ID_SIP_MISSED, builder.build())
+        val notification = builder.build()
+        LauncherBadgeHelper.applyNotificationBadgeCount(notification, count)
+        notificationManager.notify(NOTIFICATION_ID_SIP_MISSED, notification)
     }
 
     @SuppressLint("MissingPermission")
@@ -282,6 +338,11 @@ object MissedCallNotifier {
         cancelTelecomCounter: Boolean = true
     ) {
         val appCtx = context.applicationContext
+        val totalRemaining = synchronized(countLock) {
+            hydrateCountsLocked(appCtx)
+            unreadSimMissedCount = 0
+            persistCountsLocked(appCtx)
+        }
         val notificationManager =
             appCtx.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
         notificationManager?.cancel(NOTIFICATION_ID_SIM_MISSED)
@@ -292,21 +353,26 @@ object MissedCallNotifier {
                 telecomManager?.cancelMissedCallsNotification()
             }
         }
+        markSystemMissedCallsAsRead(appCtx)
+        LauncherBadgeHelper.applyLauncherBadgeCount(appCtx, totalRemaining)
     }
 
     fun clearSipMissedNotification(context: Context) {
-        synchronized(sipLock) {
+        val appCtx = context.applicationContext
+        val totalRemaining = synchronized(countLock) {
+            hydrateCountsLocked(appCtx)
             unreadSipMissedCount = 0
             unreadSipSingleCallerCanonical = null
             unreadSipHasMultipleCallers = false
             latestSipNumber = ""
             latestSipName = null
             latestSipSlot = 1
+            persistCountsLocked(appCtx)
         }
-        val appCtx = context.applicationContext
         val notificationManager =
             appCtx.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
         notificationManager?.cancel(NOTIFICATION_ID_SIP_MISSED)
+        LauncherBadgeHelper.applyLauncherBadgeCount(appCtx, totalRemaining)
     }
 
     fun clearAllMissedNotifications(
@@ -315,6 +381,27 @@ object MissedCallNotifier {
     ) {
         clearSimMissedNotification(context, cancelTelecomCounter = cancelTelecomCounter)
         clearSipMissedNotification(context)
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun markSystemMissedCallsAsRead(context: Context) {
+        if (ContextCompat.checkSelfPermission(context, Manifest.permission.WRITE_CALL_LOG) !=
+            PackageManager.PERMISSION_GRANTED
+        ) {
+            return
+        }
+        runCatching {
+            val values = ContentValues().apply {
+                put(CallLog.Calls.IS_READ, 1)
+                put(CallLog.Calls.NEW, 0)
+            }
+            context.contentResolver.update(
+                CallLog.Calls.CONTENT_URI,
+                values,
+                "${CallLog.Calls.TYPE} = ? AND (${CallLog.Calls.IS_READ} = 0 OR ${CallLog.Calls.NEW} = 1)",
+                arrayOf(CallLog.Calls.MISSED_TYPE.toString())
+            )
+        }
     }
 
     private fun canPostNotifications(context: Context): Boolean {

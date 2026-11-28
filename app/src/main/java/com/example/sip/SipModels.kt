@@ -12,12 +12,25 @@ enum class AppCallingMode {
 }
 
 /**
- * CLros Sip accounts register exclusively over UDP port 5060 (no TCP/TLS).
+ * Supported SIP signaling transport protocols (UDP selected by default).
  */
-enum class SipTransportProtocol(val label: String, val port: Int) {
-    UDP("UDP 5060", 5060);
+enum class SipTransportProtocol(val label: String, val defaultPort: Int) {
+    UDP("UDP", 5060),
+    TCP("TCP", 5060),
+    TLS("TLS", 5061);
 
-    fun toLinphoneTransport(): TransportType = TransportType.Udp
+    fun toLinphoneTransport(): TransportType = when (this) {
+        UDP -> TransportType.Udp
+        TCP -> TransportType.Tcp
+        TLS -> TransportType.Tls
+    }
+
+    companion object {
+        fun fromNameOrDefault(raw: String?): SipTransportProtocol {
+            if (raw.isNullOrBlank()) return UDP
+            return entries.firstOrNull { it.name.equals(raw.trim(), ignoreCase = true) } ?: UDP
+        }
+    }
 }
 
 enum class SipConnectionState {
@@ -31,11 +44,41 @@ data class SipAccountConfig(
     val id: String,
     val displayName: String,
     val username: String,
+    val authUsername: String = "",
     val password: String,
-    val serverDomain: String = SIP_DEFAULT_DOMAIN
+    val serverDomain: String = SIP_DEFAULT_DOMAIN,
+    val serverPort: Int = SIP_DEFAULT_PORT,
+    val outboundProxy: String = "",
+    val transport: SipTransportProtocol = SipTransportProtocol.UDP
 ) {
+    val effectivePort: Int
+        get() = serverPort.takeIf { it in 1..65535 } ?: transport.defaultPort
+
+    fun formattedServerEndpoint(): String {
+        val host = serverDomain.trim().ifBlank { SIP_DEFAULT_DOMAIN }
+        return if (effectivePort == transport.defaultPort) {
+            host
+        } else {
+            "$host:$effectivePort"
+        }
+    }
+
     fun callLineLabel(slotIndex: Int): String =
         formatSipCallLineLabel(slotIndex = slotIndex, displayName = displayName, username = username)
+}
+
+data class SipServerSuggestion(
+    val serverDomain: String,
+    val serverPort: Int = SIP_DEFAULT_PORT,
+    val transport: SipTransportProtocol = SipTransportProtocol.UDP,
+    val outboundProxy: String = ""
+) {
+    fun displayLabel(): String {
+        val host = serverDomain.trim()
+        val portSuffix = if (serverPort in 1..65535 && serverPort != transport.defaultPort) ":$serverPort" else ""
+        val transportSuffix = if (transport != SipTransportProtocol.UDP) " • ${transport.label}" else ""
+        return "$host$portSuffix$transportSuffix"
+    }
 }
 
 data class SipAccountRuntimeState(
@@ -44,6 +87,9 @@ data class SipAccountRuntimeState(
     val displayName: String,
     val username: String,
     val serverDomain: String = SIP_DEFAULT_DOMAIN,
+    val serverPort: Int = SIP_DEFAULT_PORT,
+    val outboundProxy: String = "",
+    val transport: SipTransportProtocol = SipTransportProtocol.UDP,
     val state: SipConnectionState = SipConnectionState.OFFLINE,
     val isPaused: Boolean = false,
     val statusMessage: String = "Offline"
@@ -230,7 +276,121 @@ fun isValidSipServer(server: String): Boolean {
     return trimmed.length >= 3 && trimmed.none { it.isWhitespace() }
 }
 
-const val MAX_SIP_ACCOUNTS = 3
+fun parseSipPort(rawPort: String, transport: SipTransportProtocol = SipTransportProtocol.UDP): Int? {
+    val trimmed = rawPort.trim()
+    if (trimmed.isEmpty()) return transport.defaultPort
+    val parsed = trimmed.toIntOrNull() ?: return null
+    return parsed.takeIf { it in 1..65535 }
+}
+
+fun isValidOutboundProxy(proxy: String): Boolean {
+    val trimmed = proxy.trim()
+    if (trimmed.isEmpty()) return true
+    if (trimmed.any { it.isWhitespace() }) return false
+    val stripped = trimmed
+        .removePrefix("sip:")
+        .removePrefix("sips:")
+        .substringBefore(";")
+    return stripped.length >= 3
+}
+
+/**
+ * Generates tap-to-fill display name suggestions for the 2nd+ SIP account based on previously
+ * entered account display names (e.g., if "Office" or "Office 1" exists, suggests "Office 2").
+ */
+fun buildDisplayNameSuggestions(
+    existingAccounts: List<SipAccountConfig>,
+    historyNames: List<String> = emptyList(),
+    query: String = ""
+): List<String> {
+    if (existingAccounts.isEmpty() && historyNames.isEmpty()) return emptyList()
+    val existingLower = existingAccounts.map { it.displayName.trim().lowercase() }.toSet()
+    val suggestions = LinkedHashSet<String>()
+    val trailingNumRegex = Regex("^(.*?)(\\s*\\d+)$")
+
+    // First suggest next numbered increment from the most recently added accounts
+    existingAccounts.asReversed().forEach { acc ->
+        val raw = acc.displayName.trim()
+        if (raw.isEmpty() || raw.all { it.isDigit() }) return@forEach
+        val match = trailingNumRegex.matchEntire(raw)
+        val base = (match?.groupValues?.get(1) ?: raw).trim()
+        if (base.isNotEmpty()) {
+            var nextNum = (match?.groupValues?.get(2)?.trim()?.toIntOrNull() ?: 1) + 1
+            while (nextNum <= 9) {
+                val candidate = "$base $nextNum".take(18)
+                if (candidate.lowercase() !in existingLower) {
+                    suggestions.add(candidate)
+                    break
+                }
+                nextNum++
+            }
+        }
+    }
+
+    // Then include distinct previously used names not currently duplicated verbatim
+    (existingAccounts.asReversed().map { it.displayName.trim() } + historyNames.map { it.trim() })
+        .filter { it.isNotEmpty() && !it.all { ch -> ch.isDigit() } }
+        .forEach { name ->
+            suggestions.add(name.take(18))
+        }
+
+    val q = query.trim()
+    val filtered = if (q.isEmpty()) {
+        suggestions.toList()
+    } else {
+        suggestions.filter { it.contains(q, ignoreCase = true) && !it.equals(q, ignoreCase = true) }
+            .ifEmpty { suggestions.toList() }
+    }
+    return filtered.take(6)
+}
+
+/**
+ * Generates tap-to-fill server suggestions (domain + port + transport + outbound proxy)
+ * based on previously configured accounts and remembered history.
+ */
+fun buildServerSuggestions(
+    existingAccounts: List<SipAccountConfig>,
+    historyServers: List<SipServerSuggestion> = emptyList(),
+    query: String = ""
+): List<SipServerSuggestion> {
+    if (existingAccounts.isEmpty() && historyServers.isEmpty()) return emptyList()
+    val seen = LinkedHashMap<String, SipServerSuggestion>()
+    existingAccounts.asReversed().forEach { acc ->
+        val host = acc.serverDomain.trim()
+        if (host.isNotEmpty()) {
+            val port = acc.effectivePort
+            val key = "${host.lowercase()}:$port:${acc.transport.name}:${acc.outboundProxy.trim().lowercase()}"
+            seen.putIfAbsent(
+                key,
+                SipServerSuggestion(
+                    serverDomain = host,
+                    serverPort = port,
+                    transport = acc.transport,
+                    outboundProxy = acc.outboundProxy.trim()
+                )
+            )
+        }
+    }
+    historyServers.forEach { item ->
+        val host = item.serverDomain.trim()
+        if (host.isNotEmpty()) {
+            val port = item.serverPort.takeIf { it in 1..65535 } ?: item.transport.defaultPort
+            val key = "${host.lowercase()}:$port:${item.transport.name}:${item.outboundProxy.trim().lowercase()}"
+            seen.putIfAbsent(key, item.copy(serverDomain = host, serverPort = port, outboundProxy = item.outboundProxy.trim()))
+        }
+    }
+    val all = seen.values.toList()
+    val q = query.trim()
+    val filtered = if (q.isEmpty()) {
+        all
+    } else {
+        all.filter { it.serverDomain.contains(q, ignoreCase = true) }
+            .ifEmpty { all }
+    }
+    return filtered.take(6)
+}
+
+const val MAX_SIP_ACCOUNTS = 5
 val SIP_PROVIDER_NAME: String = com.example.BuildConfig.SIP_PROVIDER_NAME
 val SIP_DEFAULT_DOMAIN: String = com.example.BuildConfig.SIP_DEFAULT_DOMAIN
 val SIP_DEFAULT_PORT: Int = com.example.BuildConfig.SIP_DEFAULT_PORT

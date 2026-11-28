@@ -135,6 +135,9 @@ class SipForegroundService : Service() {
                 // Popup hidden visually; ringtone keeps playing and call remains in notification shade
             }
         )
+        sipManager.setBeforeCallAudioTransitionListener {
+            stopIncomingRinging()
+        }
         promoteToForeground(
             notificationId = SERVICE_NOTIFICATION_ID,
             notification = buildServiceNotification(sipManager.accountStatus.value)
@@ -187,6 +190,7 @@ class SipForegroundService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onDestroy() {
+        sipManager.setBeforeCallAudioTransitionListener(null)
         stopIncomingRinging()
         overlayController.dismiss()
         clearIncomingOrActiveCallNotification()
@@ -269,19 +273,13 @@ class SipForegroundService : Service() {
                 val suppressedBannerAfterSwipe = popupDismissed && incomingPopupShownForCall
                 val useBannerChannel = lockedOrOff || (!overlayActive && !suppressedBannerAfterSwipe)
 
-                if (!call.isRingerMuted) {
-                    if (telecomIncomingUiReady) {
-                        startIncomingRinging()
-                    }
-                } else {
-                    stopIncomingRinging()
-                }
-
                 val callKey = "INCOMING|${call.remoteNumber}|${call.title}|${call.accountSlot}|$useBannerChannel|$useFullScreen"
                 if (callKey != lastCallKey) {
                     lastCallKey = callKey
                     lastServiceKey = null
                     acquireWakeLock(timeoutMs = 90_000L)
+                    // Promote the silent CallStyle notification FIRST so NotificationManager
+                    // finishes channel evaluation before ringtone playback begins.
                     promoteToForeground(
                         notificationId = CALL_NOTIFICATION_ID,
                         notification = CallNotificationBuilder.buildIncomingCallNotification(
@@ -295,6 +293,14 @@ class SipForegroundService : Service() {
                         )
                     )
                     runCatching { notificationManager.cancel(SERVICE_NOTIFICATION_ID) }
+                }
+
+                if (!call.isRingerMuted) {
+                    if (telecomIncomingUiReady) {
+                        startIncomingRinging()
+                    }
+                } else {
+                    stopIncomingRinging()
                 }
             }
 
@@ -352,15 +358,14 @@ class SipForegroundService : Service() {
         }.getOrDefault(-1)
         registerHardwareSilenceReceiver()
 
-        // Acquire exclusive transient ringtone focus so incoming app notifications cannot duck ringtone volume
-        requestExclusiveRingAudioFocus()
+        requestRingAudioFocus()
 
         val ringerMode = runCatching { audioManager.ringerMode }.getOrDefault(AudioManager.RINGER_MODE_NORMAL)
         if (ringerMode == AudioManager.RINGER_MODE_NORMAL) {
-            // Keep AudioManager strictly in MODE_NORMAL so Android's system Ringtone player renders
-            // at full clarity & exact STREAM_RING volume without OEM voice-ring HAL compression.
+            // Only clear stuck VoIP/in-call modes; never override MODE_RINGTONE -> MODE_NORMAL
+            // mid-ring, which causes AudioFlinger HAL routing glitches on Android 10–16.
             runCatching {
-                if (audioManager.mode != AudioManager.MODE_NORMAL) {
+                if (CallAudioRouter.shouldResetAudioModeForRing(audioManager.mode)) {
                     audioManager.mode = AudioManager.MODE_NORMAL
                 }
             }
@@ -399,21 +404,24 @@ class SipForegroundService : Service() {
 
         runCatching {
             fallbackMediaPlayer?.apply {
+                setOnPreparedListener(null)
+                setOnErrorListener(null)
                 if (isPlaying) stop()
+                reset()
                 release()
             }
         }
         fallbackMediaPlayer = null
     }
 
-    private fun requestExclusiveRingAudioFocus() {
+    private fun requestRingAudioFocus() {
         if (ringAudioFocusRequest != null) return
         runCatching {
             val attrs = AudioAttributes.Builder()
                 .setUsage(AudioAttributes.USAGE_NOTIFICATION_RINGTONE)
                 .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
                 .build()
-            val req = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_EXCLUSIVE)
+            val req = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT)
                 .setAudioAttributes(attrs)
                 .setWillPauseWhenDucked(false)
                 .setAcceptsDelayedFocusGain(false)
@@ -442,44 +450,58 @@ class SipForegroundService : Service() {
             .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
             .build()
 
-        // Primary: System IRingtonePlayer handles decoding & looping off the app UI thread, matching
-        // native SIM ringtone volume and clarity even while the floating overlay window attaches.
-        val systemRingtoneStarted = runCatching {
-            val ringtone = RingtoneManager.getRingtone(applicationContext, ringUri) ?: return@runCatching false
+        // Primary: Async MediaPlayer decodes off the main UI thread with PARTIAL_WAKE_LOCK so
+        // overlay/notification UI work or screen-off power states never starve the audio buffer.
+        val mediaPlayerStarted = runCatching {
+            val player = MediaPlayer().apply {
+                setAudioAttributes(attrs)
+                setWakeMode(applicationContext, PowerManager.PARTIAL_WAKE_LOCK)
+                setDataSource(applicationContext, ringUri)
+                isLooping = true
+                setVolume(1.0f, 1.0f)
+                setOnPreparedListener { prepared ->
+                    if (isIncomingRingingActive &&
+                        activeRingSessionToken == sessionToken &&
+                        fallbackMediaPlayer === prepared
+                    ) {
+                        runCatching { prepared.start() }
+                    } else {
+                        runCatching { prepared.release() }
+                    }
+                }
+                setOnErrorListener { errored, _, _ ->
+                    if (fallbackMediaPlayer === errored) {
+                        fallbackMediaPlayer = null
+                    }
+                    runCatching { errored.release() }
+                    if (isIncomingRingingActive && activeRingSessionToken == sessionToken) {
+                        startSystemRingtoneFallback(ringUri, attrs)
+                    }
+                    true
+                }
+            }
+            fallbackMediaPlayer = player
+            player.prepareAsync()
+            true
+        }.getOrDefault(false)
+
+        if (mediaPlayerStarted) return
+
+        startSystemRingtoneFallback(ringUri, attrs)
+    }
+
+    private fun startSystemRingtoneFallback(
+        ringUri: android.net.Uri,
+        attrs: AudioAttributes
+    ) {
+        runCatching {
+            val ringtone = RingtoneManager.getRingtone(applicationContext, ringUri) ?: return
             ringtone.audioAttributes = attrs
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
                 ringtone.isLooping = true
             }
             ringtone.play()
             activeRingtone = ringtone
-            true
-        }.getOrDefault(false)
-
-        if (systemRingtoneStarted) return
-
-        // Secondary fallback only if OEM RingtoneManager returned null/failed
-        runCatching {
-            val player = MediaPlayer()
-            player.setAudioAttributes(attrs)
-            player.setDataSource(applicationContext, ringUri)
-            player.isLooping = true
-            player.setVolume(1.0f, 1.0f)
-            player.setOnPreparedListener { prepared ->
-                if (isIncomingRingingActive && activeRingSessionToken == sessionToken && fallbackMediaPlayer === prepared) {
-                    runCatching { prepared.start() }
-                } else {
-                    runCatching { prepared.release() }
-                }
-            }
-            player.setOnErrorListener { errored, _, _ ->
-                if (fallbackMediaPlayer === errored) {
-                    fallbackMediaPlayer = null
-                }
-                runCatching { errored.release() }
-                true
-            }
-            fallbackMediaPlayer = player
-            player.prepareAsync()
         }.onFailure {
             Log.w(TAG, "Unable to start fallback ringtone playback", it)
         }
@@ -575,7 +597,7 @@ class SipForegroundService : Service() {
 
     private fun buildServiceNotificationKey(account: SipAccountStatus): String {
         val perAccount = account.accounts.joinToString(";") { acc ->
-            "${acc.id}:${acc.displayName}:${acc.username}:${acc.serverDomain}:${acc.state}:${acc.isPaused}"
+            "${acc.id}:${acc.displayName}:${acc.username}:${acc.serverDomain}:${acc.serverPort}:${acc.transport.name}:${acc.state}:${acc.isPaused}"
         }
         return "${account.state}|${account.isNetworkAvailable}|${account.isManuallyOffline}|" +
             "${account.registeredCount}/${account.configuredCount}|$perAccount"
@@ -589,7 +611,7 @@ class SipForegroundService : Service() {
         )
 
         val providerName = getString(R.string.provider_name)
-        val runtimeAccounts = account.accounts
+        val runtimeAccounts = account.accounts.take(MAX_SIP_ACCOUNTS)
         val collapsedViews = RemoteViews(packageName, R.layout.notification_sip_status_collapsed)
         val expandedViews = RemoteViews(packageName, R.layout.notification_sip_status_expanded)
 
@@ -621,6 +643,8 @@ class SipForegroundService : Service() {
             expandedViews.setViewVisibility(R.id.sip_big_row_1, View.GONE)
             expandedViews.setViewVisibility(R.id.sip_big_row_2, View.GONE)
             expandedViews.setViewVisibility(R.id.sip_big_row_3, View.GONE)
+            expandedViews.setViewVisibility(R.id.sip_big_row_4, View.GONE)
+            expandedViews.setViewVisibility(R.id.sip_big_row_5, View.GONE)
 
             fallbackTitle = headerText
             fallbackBody = bodyText
@@ -628,11 +652,12 @@ class SipForegroundService : Service() {
             val single = runtimeAccounts.first()
             val accName = single.displayName.trim().ifBlank { single.username.ifBlank { providerName } }
             val server = single.serverDomain.trim().ifBlank { SIP_DEFAULT_DOMAIN }
+            val endpoint = if (single.serverPort != single.transport.defaultPort) "$server:${single.serverPort}" else server
             val statusLabel = statusLabelFor(single.state, single.isPaused, account.isNetworkAvailable)
             val iconRes = iconResForState(single.state, single.isPaused, account.isNetworkAvailable)
 
             val headerText = "$providerName • $accName ($statusLabel)"
-            val bodyText = "${single.username} • $server"
+            val bodyText = "${single.username} • $endpoint (${single.transport.label})"
 
             collapsedViews.setViewVisibility(R.id.sip_notif_header_icon, View.VISIBLE)
             collapsedViews.setImageViewResource(R.id.sip_notif_header_icon, iconRes)
@@ -649,6 +674,8 @@ class SipForegroundService : Service() {
             expandedViews.setViewVisibility(R.id.sip_big_row_1, View.GONE)
             expandedViews.setViewVisibility(R.id.sip_big_row_2, View.GONE)
             expandedViews.setViewVisibility(R.id.sip_big_row_3, View.GONE)
+            expandedViews.setViewVisibility(R.id.sip_big_row_4, View.GONE)
+            expandedViews.setViewVisibility(R.id.sip_big_row_5, View.GONE)
 
             fallbackTitle = headerText
             fallbackBody = bodyText
@@ -683,10 +710,15 @@ class SipForegroundService : Service() {
             val (bodyTextSizeSp, maxNameChars) = when {
                 runtimeAccounts.size == 2 && totalChars <= 22 -> 11.5f to 14
                 runtimeAccounts.size == 2 -> 10.5f to 10
-                runtimeAccounts.size >= 3 && totalChars <= 18 -> 11.0f to 9
-                runtimeAccounts.size >= 3 && totalChars <= 26 -> 10.0f to 7
-                else -> 9.5f to 5
+                runtimeAccounts.size == 3 && totalChars <= 18 -> 11.0f to 9
+                runtimeAccounts.size == 3 && totalChars <= 26 -> 10.0f to 7
+                runtimeAccounts.size == 3 -> 9.5f to 5
+                runtimeAccounts.size == 4 && totalChars <= 20 -> 9.5f to 6
+                runtimeAccounts.size == 4 -> 9.0f to 4
+                totalChars <= 18 -> 9.0f to 4
+                else -> 8.5f to 3
             }
+            val expandedRowTextSp = if (runtimeAccounts.size >= 4) 11.0f else 11.5f
 
             val slotIds = listOf(
                 CollapsedSlotViews(
@@ -709,18 +741,40 @@ class SipForegroundService : Service() {
                     nameId = R.id.sip_slot_3_name,
                     iconId = R.id.sip_slot_3_icon,
                     closeId = R.id.sip_slot_3_close
+                ),
+                CollapsedSlotViews(
+                    groupId = R.id.sip_slot_4_group,
+                    openId = R.id.sip_slot_4_open,
+                    nameId = R.id.sip_slot_4_name,
+                    iconId = R.id.sip_slot_4_icon,
+                    closeId = R.id.sip_slot_4_close
+                ),
+                CollapsedSlotViews(
+                    groupId = R.id.sip_slot_5_group,
+                    openId = R.id.sip_slot_5_open,
+                    nameId = R.id.sip_slot_5_name,
+                    iconId = R.id.sip_slot_5_icon,
+                    closeId = R.id.sip_slot_5_close
                 )
             )
             val expandedRowIds = listOf(
                 ExpandedRowViews(R.id.sip_big_row_1, R.id.sip_big_row_1_icon, R.id.sip_big_row_1_text),
                 ExpandedRowViews(R.id.sip_big_row_2, R.id.sip_big_row_2_icon, R.id.sip_big_row_2_text),
-                ExpandedRowViews(R.id.sip_big_row_3, R.id.sip_big_row_3_icon, R.id.sip_big_row_3_text)
+                ExpandedRowViews(R.id.sip_big_row_3, R.id.sip_big_row_3_icon, R.id.sip_big_row_3_text),
+                ExpandedRowViews(R.id.sip_big_row_4, R.id.sip_big_row_4_icon, R.id.sip_big_row_4_text),
+                ExpandedRowViews(R.id.sip_big_row_5, R.id.sip_big_row_5_icon, R.id.sip_big_row_5_text)
             )
 
-            collapsedViews.setViewVisibility(R.id.sip_sep_1_2, if (runtimeAccounts.size >= 2) View.VISIBLE else View.GONE)
-            collapsedViews.setViewVisibility(R.id.sip_sep_2_3, if (runtimeAccounts.size >= 3) View.VISIBLE else View.GONE)
-            collapsedViews.setTextViewTextSize(R.id.sip_sep_1_2, TypedValue.COMPLEX_UNIT_SP, bodyTextSizeSp)
-            collapsedViews.setTextViewTextSize(R.id.sip_sep_2_3, TypedValue.COMPLEX_UNIT_SP, bodyTextSizeSp)
+            val sepIds = listOf(
+                R.id.sip_sep_1_2 to 2,
+                R.id.sip_sep_2_3 to 3,
+                R.id.sip_sep_3_4 to 4,
+                R.id.sip_sep_4_5 to 5
+            )
+            sepIds.forEach { (sepId, minCount) ->
+                collapsedViews.setViewVisibility(sepId, if (runtimeAccounts.size >= minCount) View.VISIBLE else View.GONE)
+                collapsedViews.setTextViewTextSize(sepId, TypedValue.COMPLEX_UNIT_SP, bodyTextSizeSp)
+            }
 
             val fallbackParts = mutableListOf<String>()
             for (idx in 0 until MAX_SIP_ACCOUNTS) {
@@ -745,11 +799,14 @@ class SipForegroundService : Service() {
 
                     expandedViews.setViewVisibility(exp.rowId, View.VISIBLE)
                     expandedViews.setImageViewResource(exp.iconId, iconRes)
+                    expandedViews.setTextViewTextSize(exp.textId, TypedValue.COMPLEX_UNIT_SP, expandedRowTextSp)
+                    val protoTag = if (acc.transport != SipTransportProtocol.UDP) " ${acc.transport.label}" else ""
                     val expandedLine = if (sharedServer != null) {
-                        "$fullName (${acc.username}) • $statusLabel"
+                        "$fullName (${acc.username}$protoTag) • $statusLabel"
                     } else {
                         val srv = acc.serverDomain.trim().ifBlank { SIP_DEFAULT_DOMAIN }
-                        "$fullName (${acc.username}@$srv) • $statusLabel"
+                        val endpoint = if (acc.serverPort != acc.transport.defaultPort) "$srv:${acc.serverPort}" else srv
+                        "$fullName (${acc.username}@$endpoint$protoTag) • $statusLabel"
                     }
                     expandedViews.setTextViewText(exp.textId, expandedLine)
                     fallbackParts.add("($compactName: $statusLabel)")

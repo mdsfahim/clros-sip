@@ -47,7 +47,7 @@
         android:textSize="12sp"
         android:visibility="visible" />
 
-    <!-- Row 2B: Multi-account compact (<name+icon>)•(<name+icon>)•(<name+icon>) row -->
+    <!-- Row 2B: Multi-account compact row supporting 2 to 5 SIP accounts -->
     <LinearLayout
         android:id="@+id/sip_notif_multi_row"
         android:layout_width="match_parent"
@@ -71,7 +71,7 @@
                 android:layout_height="wrap_content"
                 android:text="("
                 android:textAppearance="@style/TextAppearance.Compat.Notification.Info"
-                android:textSize="11.5sp" />
+                android:textSize="11sp" />
 
             <TextView
                 android:id="@+id/sip_slot_1_name"
@@ -81,13 +81,13 @@
                 android:maxLines="1"
                 android:singleLine="true"
                 android:textAppearance="@style/TextAppearance.Compat.Notification.Info"
-                android:textSize="11.5sp" />
+                android:textSize="11sp" />
 
             <ImageView
                 android:id="@+id/sip_slot_1_icon"
-                android:layout_width="11dp"
-                android:layout_height="11dp"
-                android:layout_marginStart="3dp"
+                android:layout_width="10dp"
+                android:layout_height="10dp"
+                android:layout_marginStart="2dp"
                 android:contentDescription="@null"
                 android:scaleType="fitCenter"
                 android:src="@drawable/ic_sip_status_online" />
@@ -98,18 +98,18 @@
                 android:layout_height="wrap_content"
                 android:text=")"
                 android:textAppearance="@style/TextAppearance.Compat.Notification.Info"
-                android:textSize="11.5sp" />
+                android:textSize="11sp" />
         </LinearLayout>
 
         <TextView
             android:id="@+id/sip_sep_1_2"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:paddingStart="3dp"
-            android:paddingEnd="3dp"
+            android:paddingStart="2dp"
+            android:paddingEnd="2dp"
             android:text="•"
             android:textAppearance="@style/TextAppearance.Compat.Notification.Info"
-            android:textSize="11.5sp"
+            android:textSize="11sp"
             android:visibility="gone" />
 
         <!-- Account 2 -->
@@ -127,7 +127,7 @@
                 android:layout_height="wrap_content"
                 android:text="("
                 android:textAppearance="@style/TextAppearance.Compat.Notification.Info"
-                android:textSize="11.5sp" />
+                android:textSize="11sp" />
 
             <TextView
                 android:id="@+id/sip_slot_2_name"
@@ -137,13 +137,13 @@
                 android:maxLines="1"
                 android:singleLine="true"
                 android:textAppearance="@style/TextAppearance.Compat.Notification.Info"
-                android:textSize="11.5sp" />
+                android:textSize="11sp" />
 
             <ImageView
                 android:id="@+id/sip_slot_2_icon"
-                android:layout_width="11dp"
-                android:layout_height="11dp"
-                android:layout_marginStart="3dp"
+                android:layout_width="10dp"
+                android:layout_height="10dp"
+                android:layout_marginStart="2dp"
                 android:contentDescription="@null"
                 android:scaleType="fitCenter"
                 android:src="@drawable/ic_sip_status_online" />
@@ -154,18 +154,18 @@
                 android:layout_height="wrap_content"
                 android:text=")"
                 android:textAppearance="@style/TextAppearance.Compat.Notification.Info"
-                android:textSize="11.5sp" />
+                android:textSize="11sp" />
         </LinearLayout>
 
         <TextView
             android:id="@+id/sip_sep_2_3"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:paddingStart="3dp"
-            android:paddingEnd="3dp"
+            android:paddingStart="2dp"
+            android:paddingEnd="2dp"
             android:text="•"
             android:textAppearance="@style/TextAppearance.Compat.Notification.Info"
-            android:textSize="11.5sp"
+            android:textSize="11sp"
             android:visibility="gone" />
 
         <!-- Account 3 -->
@@ -183,7 +183,7 @@
                 android:layout_height="wrap_content"
                 android:text="("
                 android:textAppearance="@style/TextAppearance.Compat.Notification.Info"
-                android:textSize="11.5sp" />
+                android:textSize="11sp" />
 
             <TextView
                 android:id="@+id/sip_slot_3_name"
@@ -193,13 +193,13 @@
                 android:maxLines="1"
                 android:singleLine="true"
                 android:textAppearance="@style/TextAppearance.Compat.Notification.Info"
-                android:textSize="11.5sp" />
+                android:textSize="11sp" />
 
             <ImageView
                 android:id="@+id/sip_slot_3_icon"
-                android:layout_width="11dp"
-                android:layout_height="11dp"
-                android:layout_marginStart="3dp"
+                android:layout_width="10dp"
+                android:layout_height="10dp"
+                android:layout_marginStart="2dp"
                 android:contentDescription="@null"
                 android:scaleType="fitCenter"
                 android:src="@drawable/ic_sip_status_online" />
@@ -210,7 +210,119 @@
                 android:layout_height="wrap_content"
                 android:text=")"
                 android:textAppearance="@style/TextAppearance.Compat.Notification.Info"
-                android:textSize="11.5sp" />
+                android:textSize="11sp" />
+        </LinearLayout>
+
+        <TextView
+            android:id="@+id/sip_sep_3_4"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:paddingStart="2dp"
+            android:paddingEnd="2dp"
+            android:text="•"
+            android:textAppearance="@style/TextAppearance.Compat.Notification.Info"
+            android:textSize="11sp"
+            android:visibility="gone" />
+
+        <!-- Account 4 -->
+        <LinearLayout
+            android:id="@+id/sip_slot_4_group"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:visibility="gone">
+
+            <TextView
+                android:id="@+id/sip_slot_4_open"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="("
+                android:textAppearance="@style/TextAppearance.Compat.Notification.Info"
+                android:textSize="11sp" />
+
+            <TextView
+                android:id="@+id/sip_slot_4_name"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:ellipsize="end"
+                android:maxLines="1"
+                android:singleLine="true"
+                android:textAppearance="@style/TextAppearance.Compat.Notification.Info"
+                android:textSize="11sp" />
+
+            <ImageView
+                android:id="@+id/sip_slot_4_icon"
+                android:layout_width="10dp"
+                android:layout_height="10dp"
+                android:layout_marginStart="2dp"
+                android:contentDescription="@null"
+                android:scaleType="fitCenter"
+                android:src="@drawable/ic_sip_status_online" />
+
+            <TextView
+                android:id="@+id/sip_slot_4_close"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text=")"
+                android:textAppearance="@style/TextAppearance.Compat.Notification.Info"
+                android:textSize="11sp" />
+        </LinearLayout>
+
+        <TextView
+            android:id="@+id/sip_sep_4_5"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:paddingStart="2dp"
+            android:paddingEnd="2dp"
+            android:text="•"
+            android:textAppearance="@style/TextAppearance.Compat.Notification.Info"
+            android:textSize="11sp"
+            android:visibility="gone" />
+
+        <!-- Account 5 -->
+        <LinearLayout
+            android:id="@+id/sip_slot_5_group"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:visibility="gone">
+
+            <TextView
+                android:id="@+id/sip_slot_5_open"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="("
+                android:textAppearance="@style/TextAppearance.Compat.Notification.Info"
+                android:textSize="11sp" />
+
+            <TextView
+                android:id="@+id/sip_slot_5_name"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:ellipsize="end"
+                android:maxLines="1"
+                android:singleLine="true"
+                android:textAppearance="@style/TextAppearance.Compat.Notification.Info"
+                android:textSize="11sp" />
+
+            <ImageView
+                android:id="@+id/sip_slot_5_icon"
+                android:layout_width="10dp"
+                android:layout_height="10dp"
+                android:layout_marginStart="2dp"
+                android:contentDescription="@null"
+                android:scaleType="fitCenter"
+                android:src="@drawable/ic_sip_status_online" />
+
+            <TextView
+                android:id="@+id/sip_slot_5_close"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text=")"
+                android:textAppearance="@style/TextAppearance.Compat.Notification.Info"
+                android:textSize="11sp" />
         </LinearLayout>
     </LinearLayout>
 </LinearLayout>

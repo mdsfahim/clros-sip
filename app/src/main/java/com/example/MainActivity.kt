@@ -34,9 +34,7 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -74,6 +72,9 @@ import com.example.telecom.TelecomHelper
 import com.example.telecom.TelecomSimInfo
 import com.example.ui.DialerTab
 import com.example.ui.DialerViewModel
+import com.example.ui.components.AppBottomSnackbarHost
+import com.example.ui.components.TranslucentBottomBannerSurface
+import com.example.ui.components.collectDeduplicatedBottomMessages
 import com.example.ui.screens.AccountPickerBottomSheet
 import com.example.ui.screens.CallDetailsScreen
 import com.example.ui.screens.CallRecordingScreen
@@ -83,12 +84,14 @@ import com.example.ui.screens.ContactDetailsScreen
 import com.example.ui.screens.DeleteContactConfirmDialog
 import com.example.ui.screens.DialerMainScreen
 import com.example.ui.screens.EditContactDialog
+import com.example.ui.screens.FloatingOverlaySettingsScreen
 import com.example.ui.screens.LaunchSplashScreen
 import com.example.ui.screens.LoginScreen
 import com.example.ui.screens.NewContactBottomSheet
 import com.example.ui.screens.OverlayPermissionDialog
 import com.example.ui.screens.SettingsScreen
 import com.example.ui.screens.SipAccountDialDialog
+import com.example.ui.screens.ThemeSettingsScreen
 import com.example.ui.theme.AppMotion
 import com.example.ui.theme.AppRadius
 import com.example.ui.theme.AppSpacing
@@ -132,6 +135,8 @@ class MainActivity : ComponentActivity() {
 
         setContent {
             val themeMode by ThemePreferenceController.themeMode.collectAsStateWithLifecycle()
+            val colorSource by ThemePreferenceController.colorSource.collectAsStateWithLifecycle()
+            val customColorShade by ThemePreferenceController.customColorShade.collectAsStateWithLifecycle()
             val isDark = resolveDarkTheme(themeMode)
             SideEffect {
                 val barStyle = if (isDark) {
@@ -147,7 +152,11 @@ class MainActivity : ComponentActivity() {
                     navigationBarStyle = barStyle
                 )
             }
-            CLrosSipTheme(darkTheme = isDark) {
+            CLrosSipTheme(
+                darkTheme = isDark,
+                colorSource = colorSource,
+                customColorShade = customColorShade
+            ) {
                 val pendingDial by incomingDialNumber.collectAsStateWithLifecycle()
                 val missedAction by pendingMissedAction.collectAsStateWithLifecycle()
                 val splashVisible by showLaunchSplash.collectAsStateWithLifecycle()
@@ -638,6 +647,7 @@ private fun CLrosSipApp(
                 viewModel.refreshTelecomEnvironment()
                 viewModel.refreshOemRecordingReadiness()
                 viewModel.refreshDeviceContacts()
+                viewModel.clearMissedCallBadgesIfViewingRecents()
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -929,15 +939,18 @@ private fun CLrosSipApp(
     }
 
     LaunchedEffect(Unit) {
-        viewModel.messages.collect { message ->
-            snackbarHostState.showSnackbar(message)
-        }
+        collectDeduplicatedBottomMessages(
+            messages = viewModel.messages,
+            snackbarHostState = snackbarHostState
+        )
     }
 
     // Handle system Back gestures cleanly for Dialpad
     BackHandler(
         enabled = uiState.isDialpadOpen &&
             !uiState.showSettingsScreen &&
+            !uiState.showThemeSettingsScreen &&
+            !uiState.showFloatingOverlayScreen &&
             !uiState.showCallingAccountsScreen &&
             !uiState.showCallRecordingScreen &&
             uiState.callDetailNumber == null &&
@@ -1000,10 +1013,14 @@ private fun CLrosSipApp(
             uiState.callingMode == AppCallingMode.ONLY_SIP && !uiState.isLoggedIn -> {
                 LoginScreen(
                     state = loginState,
-                    onServerChange = viewModel::onLoginServerChange,
                     onAccountNameChange = viewModel::onLoginAccountNameChange,
                     onUsernameChange = viewModel::onLoginUsernameChange,
+                    onAuthUsernameChange = viewModel::onLoginAuthUsernameChange,
                     onPasswordChange = viewModel::onLoginPasswordChange,
+                    onServerChange = viewModel::onLoginServerChange,
+                    onPortChange = viewModel::onLoginPortChange,
+                    onTransportChange = viewModel::onLoginTransportChange,
+                    onOutboundProxyChange = viewModel::onLoginOutboundProxyChange,
                     onRememberMeChange = viewModel::onRememberMeToggle,
                     onSubmit = viewModel::submitLogin,
                     onSwitchToDefaultDialer = {
@@ -1157,6 +1174,8 @@ private fun CLrosSipApp(
                 ) {
                     SettingsScreen(
                         themeMode = uiState.themeMode,
+                        colorSource = uiState.colorSource,
+                        customColorShade = uiState.customColorShade,
                         callingMode = uiState.callingMode,
                         isDefaultDialer = uiState.isDefaultDialer,
                         configuredAccountCount = configuredAccounts.size,
@@ -1165,7 +1184,7 @@ private fun CLrosSipApp(
                         hasOverlayPermission = uiState.hasOverlayPermission,
                         isFloatingOverlayEnabled = uiState.isFloatingOverlayEnabled,
                         onBack = viewModel::closeSettingsScreen,
-                        onSelectThemeMode = viewModel::setThemeMode,
+                        onOpenThemeSettings = viewModel::openThemeSettingsScreen,
                         onSelectCallingMode = { newMode ->
                             when (newMode) {
                                 AppCallingMode.DEFAULT_DIALER_PLUS_SIP -> {
@@ -1182,19 +1201,51 @@ private fun CLrosSipApp(
                         },
                         onOpenCallingAccounts = { viewModel.openCallingAccountsScreen(fromSettings = true) },
                         onOpenCallRecording = viewModel::openCallRecordingScreen,
-                        onToggleFloatingOverlay = viewModel::toggleFloatingOverlay,
-                        onOpenOverlaySettings = {
-                            if (!uiState.hasOverlayPermission) {
-                                viewModel.markOverlayPromptVisited()
-                            }
-                            launchOverlayPermissionSettings()
-                        },
+                        onOpenFloatingOverlay = viewModel::openFloatingOverlayScreen,
                         onOpenBlocklist = ::openSystemBlocklist,
                         onOpenAdditionalSettings = ::openSystemCallSettings
                     )
                 }
 
-                // Calling Accounts Screen (Multi-SIP UDP + Editable SIP Server + Drag-to-Reorder + Edit)
+                // Theme Settings Section (Brightness + Default / System / Custom 8-shade palette)
+                AnimatedVisibility(
+                    visible = uiState.showThemeSettingsScreen,
+                    enter = AppMotion.screenEnter(reducedMotion),
+                    exit = AppMotion.screenExit(reducedMotion)
+                ) {
+                    ThemeSettingsScreen(
+                        themeMode = uiState.themeMode,
+                        colorSource = uiState.colorSource,
+                        customColorShade = uiState.customColorShade,
+                        onBack = viewModel::closeThemeSettingsScreen,
+                        onSelectThemeMode = viewModel::setThemeMode,
+                        onSelectColorSource = viewModel::setColorSource,
+                        onSelectCustomShade = viewModel::setCustomColorShade
+                    )
+                }
+
+                // Dedicated Floating Call Overlay Section (Enable + Permission Checker + In-Page Live Preview)
+                AnimatedVisibility(
+                    visible = uiState.showFloatingOverlayScreen,
+                    enter = AppMotion.screenEnter(reducedMotion),
+                    exit = AppMotion.screenExit(reducedMotion)
+                ) {
+                    FloatingOverlaySettingsScreen(
+                        hasOverlayPermission = uiState.hasOverlayPermission,
+                        isFloatingOverlayEnabled = uiState.isFloatingOverlayEnabled,
+                        onBack = viewModel::closeFloatingOverlayScreen,
+                        onToggleFloatingOverlay = viewModel::toggleFloatingOverlay,
+                        onRequestOverlayPermission = {
+                            if (!uiState.hasOverlayPermission) {
+                                viewModel.markOverlayPromptVisited()
+                            }
+                            launchOverlayPermissionSettings()
+                        },
+                        onRecheckPermission = viewModel::recheckOverlayPermissionWithFeedback
+                    )
+                }
+
+                // Calling Accounts Screen (Multi-SIP UDP/TCP/TLS + Custom Port/Proxy + Drag-to-Reorder + Edit)
                 AnimatedVisibility(
                     visible = uiState.showCallingAccountsScreen,
                     enter = AppMotion.screenEnter(reducedMotion),
@@ -1204,6 +1255,8 @@ private fun CLrosSipApp(
                         callingMode = uiState.callingMode,
                         accounts = configuredAccounts,
                         accountStates = accountStates,
+                        displayNameHistory = uiState.displayNameHistory,
+                        serverSuggestionHistory = uiState.serverSuggestionHistory,
                         onBack = viewModel::closeCallingAccountsScreen,
                         onAddAccount = viewModel::addCallingAccount,
                         onEditAccount = viewModel::updateCallingAccount,
@@ -1357,14 +1410,8 @@ private fun CLrosSipApp(
             uiState.undoDeleteContact?.let { deletedContact ->
                 val c = LocalAppColors.current
                 val t = LocalAppTextStyles.current
-                Surface(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .widthIn(max = 560.dp)
-                        .testTag("undo_delete_contact_bar"),
-                    shape = RoundedCornerShape(AppRadius.xl),
-                    color = c.surface,
-                    border = BorderStroke(1.dp, c.outline)
+                TranslucentBottomBannerSurface(
+                    modifier = Modifier.testTag("undo_delete_contact_bar")
                 ) {
                     Row(
                         modifier = Modifier
@@ -1381,7 +1428,7 @@ private fun CLrosSipApp(
                         Text(
                             text = "Deleted ${deletedContact.name}",
                             style = t.body4,
-                            color = c.inkPrimary,
+                            color = c.bannerText,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.weight(1f)
@@ -1404,8 +1451,8 @@ private fun CLrosSipApp(
             }
         }
 
-        // Snackbar Host
-        SnackbarHost(
+        // Translucent Rounded Snackbar Host
+        AppBottomSnackbarHost(
             hostState = snackbarHostState,
             modifier = Modifier
                 .align(Alignment.BottomCenter)

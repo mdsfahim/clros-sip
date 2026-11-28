@@ -1,14 +1,48 @@
 package com.example
 
+import android.media.AudioManager
 import android.media.MediaRecorder
+import androidx.compose.material3.darkColorScheme
+import androidx.compose.material3.lightColorScheme
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.unit.DpOffset
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.dp
+import com.example.data.BangladeshNumberUtils
+import com.example.sip.CallAudioRouter
+import com.example.sip.MAX_SIP_ACCOUNTS
+import com.example.sip.SipAccountConfig
+import com.example.sip.SipServerSuggestion
+import com.example.sip.SipTransportProtocol
+import com.example.sip.buildDisplayNameSuggestions
+import com.example.sip.buildServerSuggestions
+import com.example.sip.isValidOutboundProxy
+import com.example.sip.parseSipPort
+import com.example.telecom.LauncherBadgeHelper
 import com.example.telecom.OemRecordingHelper
 import com.example.telecom.OemRomFamily
 import com.example.telecom.SimRecordAudioSource
 import com.example.telecom.TelecomHelper
 import com.example.telecom.TelecomSimInfo
+import com.example.ui.components.BottomMessageBannerDefaults
+import com.example.ui.components.BottomMessageDeduplicator
+import com.example.ui.screens.AddSipAccountDraft
 import com.example.ui.screens.LaunchLogoTimeline
+import com.example.ui.screens.OverlayPreviewPhase
+import com.example.ui.screens.OverlayPreviewState
+import com.example.ui.screens.computeTouchMenuOffset
+import com.example.ui.theme.AppColorSource
+import com.example.ui.theme.AppCustomColorShade
+import com.example.ui.theme.AppThemeMode
+import com.example.ui.theme.DarkAppColors
+import com.example.ui.theme.LightAppColors
+import com.example.ui.theme.ThemePreferenceController
+import com.example.ui.theme.buildCustomAppColors
+import com.example.ui.theme.buildDynamicAppColors
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -34,6 +68,21 @@ class ExampleUnitTest {
             assertEquals(0f, LaunchLogoTimeline.letterProgress(5.0f, i), 0.001f)
             assertEquals(1f, LaunchLogoTimeline.letterProgress(LaunchLogoTimeline.END_T, i), 0.001f)
         }
+
+        // Launch logo scale is 30% smaller (0.70x) for balanced mobile proportions
+        assertEquals(0.70f, LaunchLogoTimeline.MOBILE_SCALE_FACTOR, 0.0001f)
+        assertEquals(
+            (1080f / 760f) * 0.70f,
+            LaunchLogoTimeline.computeViewportScale(1080f, 2400f),
+            0.0001f
+        )
+        assertEquals(0f, LaunchLogoTimeline.computeViewportScale(0f, 2400f), 0.0001f)
+    }
+
+    @Test
+    fun themePreferenceController_defaultsToAppDefaultColorsAndSystemAppearance() {
+        assertEquals(AppColorSource.DEFAULT, ThemePreferenceController.colorSource.value)
+        assertEquals(AppThemeMode.SYSTEM, ThemePreferenceController.themeMode.value)
     }
 
     @Test
@@ -91,5 +140,354 @@ class ExampleUnitTest {
             hasPrivilegedVoiceCallGrant = false
         )
         assertEquals(MediaRecorder.AudioSource.VOICE_CALL, explicitVoiceCall.first())
+    }
+
+    @Test
+    fun sipModels_fiveAccountsTransportPortAndProxyValidation() {
+        assertEquals(5, MAX_SIP_ACCOUNTS)
+
+        assertEquals(SipTransportProtocol.UDP, SipTransportProtocol.fromNameOrDefault(null))
+        assertEquals(SipTransportProtocol.UDP, SipTransportProtocol.fromNameOrDefault(""))
+        assertEquals(SipTransportProtocol.UDP, SipTransportProtocol.fromNameOrDefault("unknown"))
+        assertEquals(SipTransportProtocol.TCP, SipTransportProtocol.fromNameOrDefault("tcp"))
+        assertEquals(SipTransportProtocol.TLS, SipTransportProtocol.fromNameOrDefault("TLS"))
+
+        assertEquals(5060, SipTransportProtocol.UDP.defaultPort)
+        assertEquals(5060, SipTransportProtocol.TCP.defaultPort)
+        assertEquals(5061, SipTransportProtocol.TLS.defaultPort)
+
+        assertEquals(5060, parseSipPort("", SipTransportProtocol.UDP))
+        assertEquals(5060, parseSipPort("  ", SipTransportProtocol.TCP))
+        assertEquals(5061, parseSipPort("", SipTransportProtocol.TLS))
+        assertEquals(5080, parseSipPort("5080", SipTransportProtocol.UDP))
+        assertNull(parseSipPort("0", SipTransportProtocol.UDP))
+        assertNull(parseSipPort("70000", SipTransportProtocol.UDP))
+        assertNull(parseSipPort("abc", SipTransportProtocol.UDP))
+
+        assertTrue(isValidOutboundProxy(""))
+        assertTrue(isValidOutboundProxy("proxy.example.com"))
+        assertTrue(isValidOutboundProxy("sip:proxy.example.com:5060"))
+        assertTrue(isValidOutboundProxy("sips:edge.example.com:5061;transport=tls"))
+        assertFalse(isValidOutboundProxy("bad proxy.com"))
+        assertFalse(isValidOutboundProxy("ab"))
+    }
+
+    @Test
+    fun sipModels_buildsSecondAccountDisplayNameAndServerSuggestions() {
+        val existing = listOf(
+            SipAccountConfig(
+                id = "a1",
+                displayName = "Office",
+                username = "1001",
+                password = "secret",
+                serverDomain = "sip.company.com",
+                serverPort = 5060,
+                outboundProxy = "edge.company.com",
+                transport = SipTransportProtocol.UDP
+            ),
+            SipAccountConfig(
+                id = "a2",
+                displayName = "Support 1",
+                username = "1002",
+                password = "secret",
+                serverDomain = "tls.company.com",
+                serverPort = 5061,
+                outboundProxy = "",
+                transport = SipTransportProtocol.TLS
+            )
+        )
+
+        val nameSuggestions = buildDisplayNameSuggestions(
+            existingAccounts = existing,
+            historyNames = listOf("Personal", "Office")
+        )
+        assertTrue(nameSuggestions.contains("Support 2"))
+        assertTrue(nameSuggestions.contains("Office 2"))
+        assertTrue(nameSuggestions.contains("Personal"))
+
+        val serverSuggestions = buildServerSuggestions(
+            existingAccounts = existing,
+            historyServers = listOf(
+                SipServerSuggestion(
+                    serverDomain = "sip.company.com",
+                    serverPort = 5060,
+                    transport = SipTransportProtocol.UDP,
+                    outboundProxy = "edge.company.com"
+                ),
+                SipServerSuggestion(
+                    serverDomain = "pbx.branch.net",
+                    serverPort = 5080,
+                    transport = SipTransportProtocol.TCP,
+                    outboundProxy = "proxy.branch.net"
+                )
+            )
+        )
+        assertEquals(3, serverSuggestions.size)
+        assertEquals("tls.company.com", serverSuggestions[0].serverDomain)
+        assertEquals(SipTransportProtocol.TLS, serverSuggestions[0].transport)
+        assertEquals("tls.company.com • TLS", serverSuggestions[0].displayLabel())
+        assertEquals("pbx.branch.net:5080 • TCP", serverSuggestions[2].displayLabel())
+        assertEquals("proxy.branch.net", serverSuggestions[2].outboundProxy)
+    }
+
+    @Test
+    fun buildDynamicAppColors_replacesAccentWhilePreservingSafetyColors() {
+        val customPrimary = Color(0xFF3366CC)
+        val customContainer = Color(0xFFD8E2FF)
+        val customOnContainer = Color(0xFF001A41)
+
+        val lightDynamic = buildDynamicAppColors(
+            scheme = lightColorScheme(
+                primary = customPrimary,
+                primaryContainer = customContainer,
+                onPrimaryContainer = customOnContainer
+            ),
+            darkTheme = false
+        )
+        assertEquals(customPrimary, lightDynamic.mint)
+        assertEquals(customContainer, lightDynamic.mintSoft)
+        assertEquals(customOnContainer, lightDynamic.mintOnSoft)
+        assertEquals(LightAppColors.destructive, lightDynamic.destructive)
+        assertEquals(LightAppColors.warning, lightDynamic.warning)
+        assertEquals(LightAppColors.partialGreen, lightDynamic.partialGreen)
+        assertEquals(LightAppColors.favoriteGold, lightDynamic.favoriteGold)
+
+        val darkDynamic = buildDynamicAppColors(
+            scheme = darkColorScheme(primary = customPrimary),
+            darkTheme = true
+        )
+        assertTrue(darkDynamic.isDark)
+        assertEquals(customPrimary, darkDynamic.mint)
+        assertEquals(DarkAppColors.destructive, darkDynamic.destructive)
+        assertEquals(DarkAppColors.warning, darkDynamic.warning)
+        assertEquals(DarkAppColors.partialGreen, darkDynamic.partialGreen)
+        assertEquals(DarkAppColors.favoriteGold, darkDynamic.favoriteGold)
+    }
+
+    @Test
+    fun buildCustomAppColors_supportsEightShadesAndPreservesSafetyColors() {
+        assertEquals(8, AppCustomColorShade.entries.size)
+        assertEquals(AppCustomColorShade.OCEAN, AppCustomColorShade.fromNameOrDefault(null))
+        assertEquals(AppCustomColorShade.VIOLET, AppCustomColorShade.fromNameOrDefault("violet"))
+        assertEquals(AppCustomColorShade.OCEAN, AppCustomColorShade.fromNameOrDefault("nonexistent"))
+
+        AppCustomColorShade.entries.forEach { shade ->
+            val light = buildCustomAppColors(shade, darkTheme = false)
+            assertFalse(light.isDark)
+            assertEquals(shade.lightPrimary, light.mint)
+            assertEquals(shade.lightSoft, light.mintSoft)
+            assertEquals(shade.lightOnSoft, light.mintOnSoft)
+            assertEquals(LightAppColors.destructive, light.destructive)
+            assertEquals(LightAppColors.warning, light.warning)
+            assertEquals(LightAppColors.partialGreen, light.partialGreen)
+            assertEquals(LightAppColors.favoriteGold, light.favoriteGold)
+
+            val dark = buildCustomAppColors(shade, darkTheme = true)
+            assertTrue(dark.isDark)
+            assertEquals(shade.darkPrimary, dark.mint)
+            assertEquals(shade.darkSoft, dark.mintSoft)
+            assertEquals(shade.darkOnSoft, dark.mintOnSoft)
+            assertEquals(DarkAppColors.destructive, dark.destructive)
+            assertEquals(DarkAppColors.warning, dark.warning)
+            assertEquals(DarkAppColors.partialGreen, dark.partialGreen)
+            assertEquals(DarkAppColors.favoriteGold, dark.favoriteGold)
+        }
+    }
+
+    @Test
+    fun callAudioRouter_resetsAudioModeOnlyWhenStuckInVoiceCallMode() {
+        assertTrue(CallAudioRouter.shouldResetAudioModeForRing(AudioManager.MODE_IN_COMMUNICATION))
+        assertTrue(CallAudioRouter.shouldResetAudioModeForRing(AudioManager.MODE_IN_CALL))
+        assertFalse(CallAudioRouter.shouldResetAudioModeForRing(AudioManager.MODE_NORMAL))
+        assertFalse(CallAudioRouter.shouldResetAudioModeForRing(AudioManager.MODE_RINGTONE))
+    }
+
+    @Test
+    fun overlayPreviewState_runsFullInteractiveMockupLifecycle() {
+        val initial = OverlayPreviewState()
+        assertEquals(OverlayPreviewPhase.READY, initial.phase)
+        assertEquals("00:00", initial.formattedTimer())
+        assertEquals(initial, initial.tickSecond())
+        assertEquals(initial, initial.toggleSpeaker())
+
+        val incoming = initial.startLiveTest()
+        assertEquals(OverlayPreviewPhase.INCOMING, incoming.phase)
+        assertFalse(incoming.speakerOn)
+        assertEquals(0, incoming.elapsedSeconds)
+        assertEquals(incoming, incoming.tickSecond())
+
+        val swipedIncoming = incoming.swipeUp()
+        assertEquals(OverlayPreviewPhase.SWIPED_AWAY, swipedIncoming.phase)
+        assertTrue(swipedIncoming.wasIncomingBeforeSwipe)
+        assertEquals(swipedIncoming, swipedIncoming.tickSecond())
+        assertEquals(OverlayPreviewPhase.INCOMING, swipedIncoming.restoreFromSwipe().phase)
+
+        val active = incoming.answer()
+        assertEquals(OverlayPreviewPhase.ACTIVE, active.phase)
+        val afterTicks = active.tickSecond().tickSecond()
+        assertEquals("00:02", afterTicks.formattedTimer())
+
+        val speakerEnabled = afterTicks.toggleSpeaker()
+        assertTrue(speakerEnabled.speakerOn)
+
+        val swipedActive = speakerEnabled.swipeUp()
+        assertEquals(OverlayPreviewPhase.SWIPED_AWAY, swipedActive.phase)
+        assertFalse(swipedActive.wasIncomingBeforeSwipe)
+        val swipedTicked = swipedActive.tickSecond()
+        assertEquals("00:03", swipedTicked.formattedTimer())
+        assertEquals(OverlayPreviewPhase.ACTIVE, swipedTicked.restoreFromSwipe().phase)
+
+        val expanded = swipedTicked.restoreFromSwipe().expandFullScreen()
+        assertEquals(OverlayPreviewPhase.EXPANDED, expanded.phase)
+        val expandedSpeakerOff = expanded.toggleSpeaker()
+        assertFalse(expandedSpeakerOff.speakerOn)
+        assertEquals(OverlayPreviewPhase.ACTIVE, expandedSpeakerOff.minimizeToPill().phase)
+
+        val ended = expandedSpeakerOff.declineOrHangup()
+        assertEquals(OverlayPreviewPhase.ENDED, ended.phase)
+        assertFalse(ended.speakerOn)
+    }
+
+    @Test
+    fun bangladeshNumberUtils_showsOperatorBadgeOnlyForExactCompleteLengths() {
+        // Bangladesh local 01 mobile: must be exactly 11 digits
+        assertNull(BangladeshNumberUtils.detectOperatorBadge("017"))
+        assertNull(BangladeshNumberUtils.detectOperatorBadge("0171234567"))
+        assertEquals("GP • BD", BangladeshNumberUtils.detectOperatorBadge("01712345678"))
+        assertEquals("Grameenphone • BD", BangladeshNumberUtils.detectFullOperatorBadge("01712345678"))
+        assertEquals("ROBI • BD", BangladeshNumberUtils.detectOperatorBadge("01846567655"))
+        assertEquals("BL • BD", BangladeshNumberUtils.detectOperatorBadge("01912345678"))
+        assertNull(BangladeshNumberUtils.detectOperatorBadge("017123456789"))
+
+        // Bangladesh 096 SIP/IPTSP: must be exactly 11 local digits or 13 with +880
+        assertNull(BangladeshNumberUtils.detectOperatorBadge("0964920061"))
+        assertEquals("SIP • BD", BangladeshNumberUtils.detectOperatorBadge("09649200610"))
+        assertNull(BangladeshNumberUtils.detectOperatorBadge("096492006109"))
+        assertEquals("SIP • BD", BangladeshNumberUtils.detectOperatorBadge("+8809649200610"))
+        assertNull(BangladeshNumberUtils.detectOperatorBadge("+88096492006109"))
+
+        // Bangladesh with +880 / 880 country code: must be exactly 13 digits
+        assertNull(BangladeshNumberUtils.detectOperatorBadge("+880171234567"))
+        assertEquals("GP • BD", BangladeshNumberUtils.detectOperatorBadge("+8801712345678"))
+        assertEquals("ROBI • BD", BangladeshNumberUtils.detectOperatorBadge("8801846567655"))
+        assertNull(BangladeshNumberUtils.detectOperatorBadge("+88017123456789"))
+        assertNull(BangladeshNumberUtils.detectOperatorBadge("88018465676550"))
+
+        // Bangladesh with 00880 prefix: must be exactly 15 digits
+        assertNull(BangladeshNumberUtils.detectOperatorBadge("00880171234567"))
+        assertEquals("GP • BD", BangladeshNumberUtils.detectOperatorBadge("008801712345678"))
+        assertNull(BangladeshNumberUtils.detectOperatorBadge("0088017123456789"))
+
+        // International numbers: only show within standard country length bounds
+        assertNull(BangladeshNumberUtils.detectOperatorBadge("+1415555123"))
+        assertEquals("USA / Canada", BangladeshNumberUtils.detectOperatorBadge("+14155551234"))
+        assertNull(BangladeshNumberUtils.detectOperatorBadge("+141555512345"))
+
+        assertNull(BangladeshNumberUtils.detectOperatorBadge("+91987654321"))
+        assertEquals("India", BangladeshNumberUtils.detectOperatorBadge("+919876543210"))
+        assertNull(BangladeshNumberUtils.detectOperatorBadge("+9198765432109"))
+
+        assertEquals("UK", BangladeshNumberUtils.detectOperatorBadge("+447911123456"))
+        assertEquals("United Kingdom", BangladeshNumberUtils.detectFullOperatorBadge("+447911123456"))
+        assertNull(BangladeshNumberUtils.detectOperatorBadge("+44791112345"))
+
+        assertEquals("UAE", BangladeshNumberUtils.detectOperatorBadge("+971501234567"))
+        assertEquals("United Arab Emirates", BangladeshNumberUtils.detectFullOperatorBadge("+971501234567"))
+        assertNull(BangladeshNumberUtils.detectOperatorBadge("+9715012345678"))
+    }
+
+    @Test
+    fun addSipAccountDraft_tracksQuickFieldsAndServerSuggestions() {
+        val emptyDraft = AddSipAccountDraft(server = "sip.example.com")
+        assertFalse(emptyDraft.hasQuickRequiredFields)
+
+        val quickDraft = emptyDraft.copy(username = "1001", password = "secret")
+        assertTrue(quickDraft.hasQuickRequiredFields)
+
+        val applied = quickDraft.applyServerSuggestion(
+            SipServerSuggestion(
+                serverDomain = "tls.pbx.net",
+                serverPort = 5061,
+                transport = SipTransportProtocol.TLS,
+                outboundProxy = "edge.pbx.net"
+            )
+        )
+        assertEquals("1001", applied.username)
+        assertEquals("secret", applied.password)
+        assertEquals("tls.pbx.net", applied.server)
+        assertEquals(SipTransportProtocol.TLS, applied.transport)
+        assertEquals("", applied.port)
+        assertEquals("edge.pbx.net", applied.outboundProxy)
+    }
+
+    @Test
+    fun computeTouchMenuOffset_anchorsMenuAtPressCoordinatesWithSafeClamping() {
+        val density = 2f
+        val rowSize = IntSize(width = 800, height = 160) // 400dp x 80dp
+
+        // Center touch (400px, 80px) -> x = 200dp, y = -40dp relative to bottom-left origin
+        val center = computeTouchMenuOffset(Offset(400f, 80f), rowSize, density)
+        assertEquals(200f, center.x.value, 0.01f)
+        assertEquals(-40f, center.y.value, 0.01f)
+
+        // Far-left edge touch clamps to 8dp inset; top edge maps to -80dp
+        val farLeft = computeTouchMenuOffset(Offset(0f, 0f), rowSize, density)
+        assertEquals(8f, farLeft.x.value, 0.01f)
+        assertEquals(-80f, farLeft.y.value, 0.01f)
+
+        // Far-right edge touch clamps to width - 8dp (392dp); bottom edge maps to 0dp
+        val farRight = computeTouchMenuOffset(Offset(800f, 160f), rowSize, density)
+        assertEquals(392f, farRight.x.value, 0.01f)
+        assertEquals(0f, farRight.y.value, 0.01f)
+
+        // Accessibility fallback (Offset.Unspecified) lands neatly at 25% width, 50% height
+        val a11yFallback = computeTouchMenuOffset(Offset.Unspecified, rowSize, density)
+        assertEquals(100f, a11yFallback.x.value, 0.01f)
+        assertEquals(-40f, a11yFallback.y.value, 0.01f)
+
+        // Zero-sized row returns clean default offset
+        assertEquals(DpOffset(16.dp, 0.dp), computeTouchMenuOffset(Offset(50f, 20f), IntSize.Zero, density))
+    }
+
+    @Test
+    fun launcherBadgeHelper_combinesSimAndSipMissedCountsSafely() {
+        assertEquals(0, LauncherBadgeHelper.normalizeBadgeCount(0, 0))
+        assertEquals(0, LauncherBadgeHelper.normalizeBadgeCount(-2, -1))
+        assertEquals(3, LauncherBadgeHelper.normalizeBadgeCount(2, 1))
+        assertEquals(5, LauncherBadgeHelper.normalizeBadgeCount(0, 5))
+        assertEquals(
+            LauncherBadgeHelper.MAX_BADGE_COUNT,
+            LauncherBadgeHelper.normalizeBadgeCount(700, 500)
+        )
+    }
+
+    @Test
+    fun bottomMessageDeduplicator_suppressesShortDuplicatesAndReplacesDistinctMessages() {
+        val deduplicator = BottomMessageDeduplicator(cooldownMs = 2_500L)
+
+        // Blank messages are ignored
+        assertNull(deduplicator.offer("   ", nowMs = 1_000L))
+
+        // First trigger is accepted; repeated triggers while active are suppressed
+        assertEquals("Enter a number to call", deduplicator.offer("Enter a number to call", nowMs = 1_000L))
+        assertNull(deduplicator.offer("Enter a number to call", nowMs = 1_100L))
+        assertNull(deduplicator.offer("  Enter a number to call  ", nowMs = 1_500L))
+
+        // Even right after dismissal, re-triggering within the short cooldown stays suppressed
+        deduplicator.onDismissed("Enter a number to call")
+        assertNull(deduplicator.offer("Enter a number to call", nowMs = 3_400L))
+
+        // Once the cooldown has elapsed, the same message can be shown again
+        assertEquals("Enter a number to call", deduplicator.offer("Enter a number to call", nowMs = 3_500L))
+
+        // A different message is accepted immediately while the first is still active
+        assertEquals("Saved to Contacts", deduplicator.offer("Saved to Contacts", nowMs = 3_600L))
+
+        // Late dismissal callback from the replaced message must not clear the new active message
+        deduplicator.onDismissed("Enter a number to call")
+        assertNull(deduplicator.offer("Saved to Contacts", nowMs = 3_700L))
+
+        // Confirm default translucency constant matches ~82% subtle translucency
+        assertEquals(0.82f, BottomMessageBannerDefaults.SURFACE_ALPHA, 0.001f)
     }
 }

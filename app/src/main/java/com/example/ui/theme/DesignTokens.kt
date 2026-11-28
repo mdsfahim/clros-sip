@@ -8,10 +8,12 @@ import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.TweenSpec
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutHorizontally
@@ -69,16 +71,17 @@ object AppRadius {
 }
 
 /**
- * B7 weighted motion primitives:
- * - Decelerating curve cubic-bezier(0.22, 1, 0.36, 1)
- * - 500ms layout/position transitions
- * - 300ms color/opacity/micro-interaction shifts (never < 200ms)
- * - Transform and opacity only, with Android reduced-motion support
+ * Gentle, responsive motion primitives:
+ * - Decelerating curves with zero harsh bounce/overshoot
+ * - Snappy yet smooth layout (~320ms) and state (~220ms) shifts
+ * - Transform and opacity only, honoring Android reduced-motion settings
  */
 object AppMotion {
     val EaseOutExpo = CubicBezierEasing(0.22f, 1f, 0.36f, 1f)
-    const val LayoutDurationMs = 500
-    const val StateDurationMs = 300
+    val GentleDecelerate = CubicBezierEasing(0.2f, 0f, 0f, 1f)
+    const val LayoutDurationMs = 340
+    const val StateDurationMs = 220
+    const val DialpadMorphDurationMs = 300
 
     fun isReducedMotion(context: Context): Boolean {
         return runCatching {
@@ -97,6 +100,11 @@ object AppMotion {
 
     fun <T> stateSpec(): TweenSpec<T> = tween(
         durationMillis = StateDurationMs,
+        easing = GentleDecelerate
+    )
+
+    fun <T> dialpadMorphSpec(reducedMotion: Boolean = false): TweenSpec<T> = tween(
+        durationMillis = if (reducedMotion) 0 else DialpadMorphDurationMs,
         easing = EaseOutExpo
     )
 
@@ -106,7 +114,7 @@ object AppMotion {
         } else {
             slideInHorizontally(
                 animationSpec = layoutSpec(),
-                initialOffsetX = { (it * 0.16f).toInt() }
+                initialOffsetX = { (it * 0.08f).toInt() }
             ) + fadeIn(animationSpec = stateSpec())
         }
     }
@@ -117,7 +125,7 @@ object AppMotion {
         } else {
             slideOutHorizontally(
                 animationSpec = layoutSpec(),
-                targetOffsetX = { (it * 0.16f).toInt() }
+                targetOffsetX = { (it * 0.08f).toInt() }
             ) + fadeOut(animationSpec = stateSpec())
         }
     }
@@ -179,6 +187,38 @@ object AppMotion {
                 animationSpec = stateSpec(),
                 targetOffsetY = { it / 2 }
             ) + fadeOut(animationSpec = stateSpec())
+        }
+    }
+
+    fun gentleExpandEnter(reducedMotion: Boolean = false): EnterTransition {
+        return if (reducedMotion) {
+            fadeIn(animationSpec = stateSpec())
+        } else {
+            expandVertically(animationSpec = stateSpec()) + fadeIn(animationSpec = stateSpec())
+        }
+    }
+
+    fun gentleExpandExit(reducedMotion: Boolean = false): ExitTransition {
+        return if (reducedMotion) {
+            fadeOut(animationSpec = stateSpec())
+        } else {
+            shrinkVertically(animationSpec = stateSpec()) + fadeOut(animationSpec = stateSpec())
+        }
+    }
+
+    fun subtlePopupEnter(reducedMotion: Boolean = false): EnterTransition {
+        return if (reducedMotion) {
+            fadeIn(animationSpec = stateSpec())
+        } else {
+            scaleIn(animationSpec = stateSpec(), initialScale = 0.96f) + fadeIn(animationSpec = stateSpec())
+        }
+    }
+
+    fun subtlePopupExit(reducedMotion: Boolean = false): ExitTransition {
+        return if (reducedMotion) {
+            fadeOut(animationSpec = stateSpec())
+        } else {
+            scaleOut(animationSpec = stateSpec(), targetScale = 0.96f) + fadeOut(animationSpec = stateSpec())
         }
     }
 }

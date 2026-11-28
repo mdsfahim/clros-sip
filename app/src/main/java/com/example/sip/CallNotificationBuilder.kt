@@ -56,6 +56,7 @@ object CallNotificationBuilder {
         ).apply {
             description = context.getString(R.string.notification_channel_incoming_desc)
             lockscreenVisibility = Notification.VISIBILITY_PUBLIC
+            setShowBadge(false)
             enableVibration(false)
             setSound(null, null)
         }
@@ -68,6 +69,7 @@ object CallNotificationBuilder {
         ).apply {
             description = context.getString(R.string.notification_channel_incoming_desc)
             lockscreenVisibility = Notification.VISIBILITY_PUBLIC
+            setShowBadge(false)
             enableVibration(false)
             setSound(null, null)
         }
@@ -80,6 +82,7 @@ object CallNotificationBuilder {
         ).apply {
             description = context.getString(R.string.notification_channel_incoming_shade_desc)
             lockscreenVisibility = Notification.VISIBILITY_PUBLIC
+            setShowBadge(false)
             enableVibration(false)
             setSound(null, null)
         }
@@ -196,7 +199,8 @@ object CallNotificationBuilder {
                 if (useBannerChannel) NotificationCompat.PRIORITY_MAX
                 else NotificationCompat.PRIORITY_DEFAULT
             )
-            .setOnlyAlertOnce(!useBannerChannel)
+            .setOnlyAlertOnce(true)
+            .setSilent(true)
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
             .setContentIntent(openCallIntent)
             .setStyle(
@@ -206,10 +210,6 @@ object CallNotificationBuilder {
                     answerIntent
                 )
             )
-
-        if (!useBannerChannel) {
-            builder.setSilent(true)
-        }
 
         if (useFullScreenIntent) {
             builder.setFullScreenIntent(openCallIntent, true)

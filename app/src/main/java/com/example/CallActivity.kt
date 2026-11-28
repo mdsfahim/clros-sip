@@ -18,7 +18,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
-import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -38,6 +37,8 @@ import com.example.sip.CallPhase
 import com.example.sip.CallUiState
 import com.example.sip.SipManager
 import com.example.telecom.SimCallBridge
+import com.example.ui.components.AppBottomSnackbarHost
+import com.example.ui.components.collectDeduplicatedBottomMessages
 import com.example.ui.screens.ActiveCallScreen
 import com.example.ui.screens.IncomingCallScreen
 import com.example.ui.theme.CLrosSipTheme
@@ -76,8 +77,14 @@ class CallActivity : ComponentActivity() {
         val sipManager = SipManager.getInstance(applicationContext)
         setContent {
             val themeMode by ThemePreferenceController.themeMode.collectAsState()
+            val colorSource by ThemePreferenceController.colorSource.collectAsState()
+            val customColorShade by ThemePreferenceController.customColorShade.collectAsState()
             val isDark = resolveDarkTheme(themeMode)
-            CLrosSipTheme(darkTheme = isDark) {
+            CLrosSipTheme(
+                darkTheme = isDark,
+                colorSource = colorSource,
+                customColorShade = customColorShade
+            ) {
                 StandaloneCallScreenHost(
                     sipManager = sipManager,
                     isAppDark = isDark,
@@ -180,9 +187,10 @@ private fun StandaloneCallScreenHost(
     }
 
     LaunchedEffect(sipManager) {
-        merge(sipManager.feedbackMessages, SimCallBridge.feedbackMessages).collect { msg ->
-            snackbarHostState.showSnackbar(msg)
-        }
+        collectDeduplicatedBottomMessages(
+            messages = merge(sipManager.feedbackMessages, SimCallBridge.feedbackMessages),
+            snackbarHostState = snackbarHostState
+        )
     }
 
     val micPermissionLauncher = rememberLauncherForActivityResult(
@@ -302,7 +310,7 @@ private fun StandaloneCallScreenHost(
             )
         }
 
-        SnackbarHost(
+        AppBottomSnackbarHost(
             hostState = snackbarHostState,
             modifier = Modifier
                 .align(Alignment.BottomCenter)

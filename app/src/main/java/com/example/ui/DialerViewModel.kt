@@ -24,8 +24,12 @@ import com.example.sip.SipAccountRuntimeState
 import com.example.sip.SipAccountStatus
 import com.example.sip.SipConnectionState
 import com.example.sip.SipManager
+import com.example.sip.SipServerSuggestion
+import com.example.sip.SipTransportProtocol
+import com.example.sip.isValidOutboundProxy
 import com.example.sip.isValidSipServer
 import com.example.sip.isValidSipUsername
+import com.example.sip.parseSipPort
 import com.example.sip.resolveAccountDisplayName
 import android.net.Uri
 import com.example.telecom.MissedCallNotifier
@@ -35,6 +39,8 @@ import com.example.telecom.SimCallBridge
 import com.example.telecom.SimRecordAudioSource
 import com.example.telecom.TelecomHelper
 import com.example.telecom.TelecomSimInfo
+import com.example.ui.theme.AppColorSource
+import com.example.ui.theme.AppCustomColorShade
 import com.example.ui.theme.AppThemeMode
 import com.example.ui.theme.ThemePreferenceController
 import kotlinx.coroutines.CoroutineScope
@@ -78,11 +84,17 @@ data class AccountPickerTarget(
 
 data class LoginUiState(
     val serverDomain: String = SIP_DEFAULT_DOMAIN,
+    val serverPort: String = "",
+    val transport: SipTransportProtocol = SipTransportProtocol.UDP,
+    val outboundProxy: String = "",
     val accountName: String = "",
     val username: String = "",
+    val authUsername: String = "",
     val password: String = "",
     val rememberMe: Boolean = true,
     val serverError: String? = null,
+    val portError: String? = null,
+    val outboundProxyError: String? = null,
     val usernameError: String? = null,
     val passwordError: String? = null
 )
@@ -104,6 +116,8 @@ data class DialerUiState(
     val callDetailNumber: String? = null,
     val contactDetailId: String? = null,
     val showSettingsScreen: Boolean = false,
+    val showThemeSettingsScreen: Boolean = false,
+    val showFloatingOverlayScreen: Boolean = false,
     val showCallingAccountsScreen: Boolean = false,
     val showCallRecordingScreen: Boolean = false,
     val showOverlayPermissionDialog: Boolean = false,
@@ -121,6 +135,10 @@ data class DialerUiState(
     val oemRecordingReadiness: OemRecordingReadiness = OemRecordingReadiness(),
     val hasLinkedOemRecordingsFolder: Boolean = false,
     val themeMode: AppThemeMode = AppThemeMode.SYSTEM,
+    val colorSource: AppColorSource = AppColorSource.DEFAULT,
+    val customColorShade: AppCustomColorShade = AppCustomColorShade.OCEAN,
+    val displayNameHistory: List<String> = emptyList(),
+    val serverSuggestionHistory: List<SipServerSuggestion> = emptyList(),
     val pendingAccountPickerTarget: AccountPickerTarget? = null
 )
 
@@ -205,7 +223,11 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
             simRecordAudioSource = sessionStore.getSimRecordAudioSource(),
             oemRecordingReadiness = OemRecordingHelper.readReadiness(application),
             hasLinkedOemRecordingsFolder = !sessionStore.getOemRecordingsFolderUri().isNullOrBlank(),
-            themeMode = sessionStore.getAppThemeMode()
+            themeMode = sessionStore.getAppThemeMode(),
+            colorSource = sessionStore.getAppColorSource(),
+            customColorShade = sessionStore.getCustomColorShade(),
+            displayNameHistory = sessionStore.getDisplayNameHistory(),
+            serverSuggestionHistory = sessionStore.getServerSuggestionHistory()
         )
     )
     val uiState: StateFlow<DialerUiState> = _uiState.asStateFlow()
@@ -222,6 +244,8 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
         val speakerAssist = sessionStore.isSimSpeakerAssistEnabled()
         val audioSource = sessionStore.getSimRecordAudioSource()
         ThemePreferenceController.setThemeMode(sessionStore.getAppThemeMode())
+        ThemePreferenceController.setColorSource(sessionStore.getAppColorSource())
+        ThemePreferenceController.setCustomColorShade(sessionStore.getCustomColorShade())
         sipManager.setAutoRecordEnabled(autoRecord)
         SimCallBridge.init(appContext)
         SimCallBridge.setAutoRecordEnabled(autoRecord)
@@ -295,8 +319,12 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
             _loginState.update {
                 it.copy(
                     serverDomain = primary.serverDomain,
+                    serverPort = if (primary.effectivePort == primary.transport.defaultPort) "" else primary.effectivePort.toString(),
+                    transport = primary.transport,
+                    outboundProxy = primary.outboundProxy,
                     accountName = primary.displayName,
                     username = primary.username,
+                    authUsername = primary.authUsername,
                     password = primary.password,
                     rememberMe = saved.rememberMe
                 )
@@ -551,7 +579,7 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
-    // --- Login Actions (UDP 5060 Only) ---
+    // --- Login Actions (UDP / TCP / TLS) ---
 
     fun onLoginServerChange(value: String) {
         _loginState.update {
@@ -562,14 +590,43 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
+    fun onLoginPortChange(raw: String) {
+        val digits = raw.filter { it.isDigit() }.take(5)
+        _loginState.update {
+            it.copy(serverPort = digits, portError = null)
+        }
+    }
+
+    fun onLoginTransportChange(transport: SipTransportProtocol) {
+        _loginState.update {
+            it.copy(transport = transport, portError = null)
+        }
+    }
+
+    fun onLoginOutboundProxyChange(value: String) {
+        _loginState.update {
+            it.copy(
+                outboundProxy = value.trim().take(96),
+                outboundProxyError = null
+            )
+        }
+    }
+
     fun onLoginAccountNameChange(value: String) {
         _loginState.update { it.copy(accountName = value.take(24)) }
     }
 
     fun onLoginUsernameChange(raw: String) {
-        val cleaned = raw.trim().take(32)
+        val cleaned = raw.filter { !it.isWhitespace() }.take(32)
         _loginState.update {
             it.copy(username = cleaned, usernameError = null)
+        }
+    }
+
+    fun onLoginAuthUsernameChange(raw: String) {
+        val cleaned = raw.filter { !it.isWhitespace() }.take(48)
+        _loginState.update {
+            it.copy(authUsername = cleaned)
         }
     }
 
@@ -587,28 +644,41 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
         val form = _loginState.value
         val server = form.serverDomain.trim()
         val username = form.username.trim()
+        val authUser = form.authUsername.trim()
+        val proxy = form.outboundProxy.trim()
+        val parsedPort = parseSipPort(form.serverPort, form.transport)
+
         val validServer = isValidSipServer(server)
+        val validPort = parsedPort != null
+        val validProxy = isValidOutboundProxy(proxy)
         val validUser = isValidSipUsername(username)
         val validPass = form.password.isNotBlank()
 
-        if (!validServer || !validUser || !validPass) {
+        if (!validServer || !validPort || !validProxy || !validUser || !validPass) {
             _loginState.update {
                 it.copy(
                     serverError = if (!validServer) "Enter a valid SIP server host or IP (e.g., sip.example.com)." else null,
+                    portError = if (!validPort) "Port 1–65535" else null,
+                    outboundProxyError = if (!validProxy) "Enter a valid outbound proxy host or URI." else null,
                     usernameError = if (!validUser) "Enter a valid SIP username (min 3 characters, no spaces)." else null,
-                    passwordError = if (!validPass) "Please enter your SIP auth secret." else null
+                    passwordError = if (!validPass) "Please enter your password." else null
                 )
             }
             return
         }
 
         val resolvedName = resolveAccountDisplayName(form.accountName, username)
+        val effectivePort = parsedPort ?: form.transport.defaultPort
         val firstAccount = SipAccountConfig(
             id = "acc_${UUID.randomUUID().toString().take(8)}",
             displayName = resolvedName,
             username = username,
+            authUsername = authUser,
             password = form.password,
-            serverDomain = server
+            serverDomain = server,
+            serverPort = effectivePort,
+            outboundProxy = proxy,
+            transport = form.transport
         )
         val list = listOf(firstAccount)
         rememberMeSession = form.rememberMe
@@ -627,11 +697,15 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
             it.copy(
                 callingMode = effectiveMode,
                 isLoggedIn = true,
-                showOverlayPermissionDialog = false
+                showOverlayPermissionDialog = false,
+                displayNameHistory = sessionStore.getDisplayNameHistory(),
+                serverSuggestionHistory = sessionStore.getServerSuggestionHistory()
             )
         }
         viewModelScope.launch {
-            _messages.emit("Registering $resolvedName ($username@$server) over UDP 5060…")
+            _messages.emit(
+                "Registering $resolvedName ($username@${firstAccount.formattedServerEndpoint()}) over ${form.transport.label}…"
+            )
         }
     }
 
@@ -741,6 +815,17 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
+    fun recheckOverlayPermissionWithFeedback() {
+        syncOverlayPermission(clearPendingIfDenied = false)
+        val granted = Settings.canDrawOverlays(appContext)
+        viewModelScope.launch {
+            _messages.emit(
+                if (granted) "Display over other apps permission is granted"
+                else "Display over other apps permission is not granted yet"
+            )
+        }
+    }
+
     fun dismissOverlayPermissionDialog() {
         pendingOverlayOptIn = false
         pendingFirstOpenOverlayPrompt = false
@@ -786,21 +871,32 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
                 isFloatingOverlayEnabled = hasOverlay && _uiState.value.isFloatingOverlayEnabled,
                 hasContactsPermission = _uiState.value.hasContactsPermission,
                 autoRecordCalls = _uiState.value.autoRecordCalls,
-                themeMode = _uiState.value.themeMode
+                themeMode = _uiState.value.themeMode,
+                colorSource = _uiState.value.colorSource,
+                customColorShade = _uiState.value.customColorShade,
+                displayNameHistory = _uiState.value.displayNameHistory,
+                serverSuggestionHistory = _uiState.value.serverSuggestionHistory
             )
         }
         _loginState.update {
-            it.copy(password = "", serverError = null, usernameError = null, passwordError = null)
+            it.copy(
+                password = "",
+                serverError = null,
+                portError = null,
+                outboundProxyError = null,
+                usernameError = null,
+                passwordError = null
+            )
         }
     }
 
-    // --- Account Status Popup & Multi-Account UDP Management ---
+    // --- Account Status Popup & Multi-Account SIP Management ---
 
     fun toggleSipOnline() {
         val nowOnline = sipManager.toggleOnline()
         viewModelScope.launch {
             _messages.emit(
-                if (nowOnline) "Registering all SIP accounts over UDP 5060…"
+                if (nowOnline) "Registering all SIP accounts…"
                 else "SIP accounts set Offline"
             )
         }
@@ -814,7 +910,7 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
         viewModelScope.launch {
             _messages.emit(
                 if (nowPaused) "$label paused (offline)"
-                else "Resuming $label over UDP 5060…"
+                else "Resuming $label over ${account.transport.label}…"
             )
         }
     }
@@ -823,6 +919,8 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
         _uiState.update {
             it.copy(
                 showSettingsScreen = true,
+                showThemeSettingsScreen = false,
+                showFloatingOverlayScreen = false,
                 showCallingAccountsScreen = false,
                 showCallRecordingScreen = false,
                 isDialpadOpen = false
@@ -834,10 +932,47 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
         _uiState.update {
             it.copy(
                 showSettingsScreen = false,
+                showThemeSettingsScreen = false,
+                showFloatingOverlayScreen = false,
                 showCallingAccountsScreen = false,
                 showCallRecordingScreen = false
             )
         }
+    }
+
+    fun openThemeSettingsScreen() {
+        _uiState.update {
+            it.copy(
+                showSettingsScreen = true,
+                showThemeSettingsScreen = true,
+                showFloatingOverlayScreen = false,
+                showCallingAccountsScreen = false,
+                showCallRecordingScreen = false,
+                isDialpadOpen = false
+            )
+        }
+    }
+
+    fun closeThemeSettingsScreen() {
+        _uiState.update { it.copy(showThemeSettingsScreen = false) }
+    }
+
+    fun openFloatingOverlayScreen() {
+        syncOverlayPermission(clearPendingIfDenied = false)
+        _uiState.update {
+            it.copy(
+                showSettingsScreen = true,
+                showFloatingOverlayScreen = true,
+                showThemeSettingsScreen = false,
+                showCallingAccountsScreen = false,
+                showCallRecordingScreen = false,
+                isDialpadOpen = false
+            )
+        }
+    }
+
+    fun closeFloatingOverlayScreen() {
+        _uiState.update { it.copy(showFloatingOverlayScreen = false) }
     }
 
     fun setThemeMode(mode: AppThemeMode) {
@@ -846,11 +981,32 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
         _uiState.update { it.copy(themeMode = mode) }
     }
 
+    fun setColorSource(source: AppColorSource) {
+        sessionStore.setAppColorSource(source)
+        ThemePreferenceController.setColorSource(source)
+        _uiState.update { it.copy(colorSource = source) }
+    }
+
+    fun setCustomColorShade(shade: AppCustomColorShade) {
+        sessionStore.setCustomColorShade(shade)
+        sessionStore.setAppColorSource(AppColorSource.CUSTOM)
+        ThemePreferenceController.setCustomColorShade(shade)
+        ThemePreferenceController.setColorSource(AppColorSource.CUSTOM)
+        _uiState.update {
+            it.copy(
+                colorSource = AppColorSource.CUSTOM,
+                customColorShade = shade
+            )
+        }
+    }
+
     fun openCallingAccountsScreen(fromSettings: Boolean = false) {
         _uiState.update {
             it.copy(
                 showSettingsScreen = fromSettings || it.showSettingsScreen,
                 showCallingAccountsScreen = true,
+                showThemeSettingsScreen = false,
+                showFloatingOverlayScreen = false,
                 showCallRecordingScreen = false,
                 isDialpadOpen = false
             )
@@ -867,6 +1023,8 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
             it.copy(
                 showSettingsScreen = true,
                 showCallRecordingScreen = true,
+                showThemeSettingsScreen = false,
+                showFloatingOverlayScreen = false,
                 showCallingAccountsScreen = false
             )
         }
@@ -878,28 +1036,44 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun addCallingAccount(
-        serverDomain: String,
         customName: String,
         rawUsername: String,
-        password: String
+        rawAuthUsername: String,
+        password: String,
+        serverDomain: String,
+        rawPort: String,
+        transport: SipTransportProtocol,
+        rawOutboundProxy: String
     ): String? {
         val current = _configuredAccounts.value
         if (current.size >= MAX_SIP_ACCOUNTS) {
             return "Maximum $MAX_SIP_ACCOUNTS calling accounts reached."
-        }
-        val cleanServer = serverDomain.trim()
-        if (!isValidSipServer(cleanServer)) {
-            return "Enter a valid SIP server host or IP."
         }
         val cleanUser = rawUsername.trim()
         if (!isValidSipUsername(cleanUser)) {
             return "Enter a valid SIP username (min 3 characters, no spaces)."
         }
         if (password.isBlank()) {
-            return "Please enter the SIP auth secret."
+            return "Please enter the password."
         }
-        if (current.any { it.username == cleanUser && it.serverDomain.equals(cleanServer, ignoreCase = true) }) {
-            return "Account $cleanUser@$cleanServer is already added."
+        val cleanServer = serverDomain.trim()
+        if (!isValidSipServer(cleanServer)) {
+            return "Enter a valid SIP server host or IP."
+        }
+        val parsedPort = parseSipPort(rawPort, transport)
+            ?: return "Enter a valid SIP port (1–65535)."
+        val cleanProxy = rawOutboundProxy.trim()
+        if (!isValidOutboundProxy(cleanProxy)) {
+            return "Enter a valid outbound proxy host or URI."
+        }
+        if (current.any {
+                it.username == cleanUser &&
+                    it.serverDomain.equals(cleanServer, ignoreCase = true) &&
+                    it.effectivePort == parsedPort &&
+                    it.transport == transport
+            }
+        ) {
+            return "Account $cleanUser@$cleanServer:$parsedPort (${transport.label}) is already added."
         }
 
         val resolvedName = resolveAccountDisplayName(customName, cleanUser)
@@ -907,48 +1081,70 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
             id = "acc_${UUID.randomUUID().toString().take(8)}",
             displayName = resolvedName,
             username = cleanUser,
+            authUsername = rawAuthUsername.trim(),
             password = password,
-            serverDomain = cleanServer
+            serverDomain = cleanServer,
+            serverPort = parsedPort,
+            outboundProxy = cleanProxy,
+            transport = transport
         )
         val updated = current + newAccount
         _configuredAccounts.value = updated
         sessionStore.saveAccounts(updated, rememberMeSession)
+        _uiState.update {
+            it.copy(
+                displayNameHistory = sessionStore.getDisplayNameHistory(),
+                serverSuggestionHistory = sessionStore.getServerSuggestionHistory()
+            )
+        }
         sipManager.syncAccounts(updated, goOnline = true)
         viewModelScope.launch {
-            _messages.emit("Added $resolvedName ($cleanUser) — SIP calling enabled")
+            _messages.emit("Added $resolvedName ($cleanUser) over ${transport.label} — SIP calling enabled")
         }
         return null
     }
 
     fun updateCallingAccount(
         accountId: String,
-        serverDomain: String,
         customName: String,
         rawUsername: String,
-        password: String
+        rawAuthUsername: String,
+        password: String,
+        serverDomain: String,
+        rawPort: String,
+        transport: SipTransportProtocol,
+        rawOutboundProxy: String
     ): String? {
         val current = _configuredAccounts.value
         val existingIdx = current.indexOfFirst { it.id == accountId }
         if (existingIdx < 0) return "Account not found."
 
-        val cleanServer = serverDomain.trim()
-        if (!isValidSipServer(cleanServer)) {
-            return "Enter a valid SIP server host or IP."
-        }
         val cleanUser = rawUsername.trim()
         if (!isValidSipUsername(cleanUser)) {
             return "Enter a valid SIP username (min 3 characters, no spaces)."
         }
         if (password.isBlank()) {
-            return "Please enter the SIP auth secret."
+            return "Please enter the password."
+        }
+        val cleanServer = serverDomain.trim()
+        if (!isValidSipServer(cleanServer)) {
+            return "Enter a valid SIP server host or IP."
+        }
+        val parsedPort = parseSipPort(rawPort, transport)
+            ?: return "Enter a valid SIP port (1–65535)."
+        val cleanProxy = rawOutboundProxy.trim()
+        if (!isValidOutboundProxy(cleanProxy)) {
+            return "Enter a valid outbound proxy host or URI."
         }
         if (current.any {
                 it.id != accountId &&
                     it.username == cleanUser &&
-                    it.serverDomain.equals(cleanServer, ignoreCase = true)
+                    it.serverDomain.equals(cleanServer, ignoreCase = true) &&
+                    it.effectivePort == parsedPort &&
+                    it.transport == transport
             }
         ) {
-            return "Another saved account already uses $cleanUser@$cleanServer."
+            return "Another saved account already uses $cleanUser@$cleanServer:$parsedPort (${transport.label})."
         }
 
         val resolvedName = resolveAccountDisplayName(customName, cleanUser)
@@ -956,15 +1152,25 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
             id = accountId,
             displayName = resolvedName,
             username = cleanUser,
+            authUsername = rawAuthUsername.trim(),
             password = password,
-            serverDomain = cleanServer
+            serverDomain = cleanServer,
+            serverPort = parsedPort,
+            outboundProxy = cleanProxy,
+            transport = transport
         )
         val updatedList = current.map { if (it.id == accountId) updatedAccount else it }
         _configuredAccounts.value = updatedList
         sessionStore.saveAccounts(updatedList, rememberMeSession)
+        _uiState.update {
+            it.copy(
+                displayNameHistory = sessionStore.getDisplayNameHistory(),
+                serverSuggestionHistory = sessionStore.getServerSuggestionHistory()
+            )
+        }
         sipManager.syncAccounts(updatedList, goOnline = true)
         viewModelScope.launch {
-            _messages.emit("Updated $resolvedName ($cleanUser) — re-registering UDP 5060")
+            _messages.emit("Updated $resolvedName ($cleanUser) — re-registering ${transport.label}")
         }
         return null
     }
@@ -1132,6 +1338,24 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
                 isEditMode = if (tab == DialerTab.CONTACTS) false else it.isEditMode,
                 selectedLogIds = if (tab == DialerTab.CONTACTS) emptySet() else it.selectedLogIds
             )
+        }
+        if (tab == DialerTab.PHONE && MissedCallNotifier.getUnreadMissedCount(appContext) > 0) {
+            MissedCallNotifier.clearAllMissedNotifications(appContext)
+        }
+    }
+
+    fun clearMissedCallBadgesIfViewingRecents() {
+        val state = _uiState.value
+        val viewingRecents = state.activeTab == DialerTab.PHONE &&
+            !state.showSettingsScreen &&
+            !state.showThemeSettingsScreen &&
+            !state.showFloatingOverlayScreen &&
+            !state.showCallingAccountsScreen &&
+            !state.showCallRecordingScreen &&
+            state.callDetailNumber == null &&
+            state.contactDetailId == null
+        if (viewingRecents && MissedCallNotifier.getUnreadMissedCount(appContext) > 0) {
+            MissedCallNotifier.clearAllMissedNotifications(appContext)
         }
     }
 
