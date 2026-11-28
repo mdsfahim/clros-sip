@@ -161,6 +161,21 @@
             android:foregroundServiceType="microphone"
             android:stopWithTask="false" />
 
+        <!-- Optional privacy-locked Accessibility Helper (canRetrieveWindowContent=false) for
+             Android 10-17 concurrent SIM voice capture on direct/sideloaded APK installs -->
+        <service
+            android:name=".telecom.CallRecordingAccessibilityService"
+            android:exported="true"
+            android:label="@string/accessibility_call_recording_helper_label"
+            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
+            <intent-filter>
+                <action android:name="android.accessibilityservice.AccessibilityService" />
+            </intent-filter>
+            <meta-data
+                android:name="android.accessibilityservice"
+                android:resource="@xml/call_recording_accessibility_service" />
+        </service>
+
         <receiver
             android:name=".telecom.SimCallActionReceiver"
             android:exported="false" />

@@ -3,6 +3,17 @@
 All notable changes to **CLros Sip** are documented in this file.
 The GitHub Release workflow automatically pulls the matching version section below as Release Highlights and appends the git commit changelog.
 
+## [1.1.2.5]
+
+### Highlights
+- **Android 10–17 SIM Call Recording Helper & Telephony Audio Pipeline:** Added an optional, privacy-locked Call Recording Helper (Accessibility Service with screen reading disabled) with one-tap Android 13–17 Restricted Settings App Info shortcut, dual-context attribution fallback, `16 kHz` / `8 kHz` telephony-native capture, `VOICE_RECOGNITION` prioritization, dynamic voice gain leveling, and stabilized `16 kHz` AAC fallback.
+- **Swipeable Add SIP Account Sheet & Full-Screen Form:** Adding a SIP account now opens a clean bottom sheet (Username, Password, Server) that expands smoothly to full height on swipe-up, with a dedicated full-screen page for all advanced options.
+- **Dialpad Polish & Exact-Length Carrier Badges:** Bangladesh (`01`/`096`) and international carrier/country badges now appear only once a complete valid number length is entered, and the split dual-call button divides into two strictly equal 50/50 halves.
+- **Touch-Anchored Recent Calls Long-Press Menu:** Holding any Recent Calls entry opens the context popup right where your finger presses, staying neatly clamped inside screen edges.
+- **Launcher Missed-Call Badge & Custom Missed-Call Notification Icon:** Added a launcher app icon badge counting unread SIM and SIP missed calls (auto-clearing when Recent Calls is opened or notifications are dismissed), paired with the custom CLros missed-call vector glyph and `#E53935` red notification shade accent.
+- **Rounded Translucent Bottom Messages & Duplicate Suppression:** Updated all in-app snackbars and the Undo delete contact bar to a unified `16dp` rounded-corner, subtly translucent (`82%` opacity) floating style that prevents duplicate message queuing and immediately replaces active banners when a different message arrives.
+- **Theme Default, Compact Launch Animation & Cleaner Contact Labels:** Set fresh installs to the App Default color style (keeping Light/Dark appearance on System), reduced the launch animation logo size by 30% for mobile screens, and simplified contact actions to `Add` / `Edit` / `Delete contact`.
+
 ## [1.1.2.2-test]
 
 ### Highlights

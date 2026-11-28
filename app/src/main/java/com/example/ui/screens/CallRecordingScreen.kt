@@ -1,5 +1,6 @@
 package com.example.ui.screens
 
+import android.os.Build
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
@@ -90,6 +91,8 @@ fun CallRecordingScreen(
     onRequestDefaultDialer: () -> Unit,
     onRequestMicPermission: () -> Unit,
     onOpenOemBackgroundPermissions: () -> Unit,
+    onOpenAccessibilityHelper: () -> Unit,
+    onOpenAppInfoForRestrictedSettings: () -> Unit,
     onPickOemRecordingsFolder: () -> Unit,
     onResyncOemRecordingsFolder: () -> Unit,
     onTogglePlay: (CallRecordingEntity) -> Unit,
@@ -251,14 +254,17 @@ fun CallRecordingScreen(
                     }
                 }
 
-                // 2. SIP vs SIM recording status & OEM auto-sync setup
+                // 2. SIP vs SIM recording status & Android 10-17 Helper / OEM setup
                 item(key = "oem_setup_card") {
                     val simStatusLabel = when {
                         oemReadiness.hasPrivilegedVoiceCallGrant -> "Direct Line"
+                        oemReadiness.isAccessibilityHelperEnabled -> "Helper Active"
                         hasLinkedOemFolder -> "Auto-Sync"
                         else -> "OS-Restricted"
                     }
-                    val simStatusPositive = oemReadiness.hasPrivilegedVoiceCallGrant || hasLinkedOemFolder
+                    val simStatusPositive = oemReadiness.hasPrivilegedVoiceCallGrant ||
+                        oemReadiness.isAccessibilityHelperEnabled ||
+                        hasLinkedOemFolder
 
                     Surface(
                         modifier = Modifier.fillMaxWidth(),
@@ -360,10 +366,12 @@ fun CallRecordingScreen(
                                             text = when {
                                                 oemReadiness.hasPrivilegedVoiceCallGrant ->
                                                     "Direct system VOICE_CALL line capture active"
+                                                oemReadiness.isAccessibilityHelperEnabled ->
+                                                    "Call Recording Helper active — unblocked 16 kHz VOICE_RECOGNITION capture on Android 10–17"
                                                 hasLinkedOemFolder ->
                                                     "Auto-sync active — new built-in recordings import after every SIM call"
                                                 else ->
-                                                    "Android 10–16 silences third-party cellular mic capture on most retail phones; silent files are automatically discarded"
+                                                    "Android 10–17 silences standard SIM mic capture — enable Call Recording Helper below to unblock direct recording"
                                             },
                                             style = t.caption5,
                                             color = c.inkSecondary
@@ -468,6 +476,61 @@ fun CallRecordingScreen(
                             }
 
                             HorizontalDivider(color = c.outline)
+
+                            OemPermissionCheckRow(
+                                title = "Call Recording Helper (Android 10–17)",
+                                subtitle = if (oemReadiness.isAccessibilityHelperEnabled) {
+                                    "Active • Privacy-locked (never reads screen content)"
+                                } else {
+                                    "Unblocks OS-silenced SIM call recording (never reads screen content)"
+                                },
+                                granted = oemReadiness.isAccessibilityHelperEnabled,
+                                actionLabel = "Enable",
+                                onAction = onOpenAccessibilityHelper,
+                                testTag = "oem_perm_accessibility_helper"
+                            )
+
+                            if (!oemReadiness.isAccessibilityHelperEnabled && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                                Surface(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    shape = RoundedCornerShape(AppRadius.lg),
+                                    color = c.surfaceMuted,
+                                    border = BorderStroke(1.dp, c.outline)
+                                ) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(
+                                                horizontal = AppSpacing.s100,
+                                                vertical = AppSpacing.s75
+                                            ),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween
+                                    ) {
+                                        Text(
+                                            text = "Android 13–17 shows \"Restricted setting\"? Open App Info → ⋮ → Allow restricted settings, then enable Helper.",
+                                            style = t.caption5,
+                                            color = c.inkSecondary,
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .padding(end = AppSpacing.s75)
+                                        )
+                                        TextButton(
+                                            onClick = onOpenAppInfoForRestrictedSettings,
+                                            modifier = Modifier
+                                                .heightIn(min = 48.dp)
+                                                .pressScale()
+                                                .testTag("open_app_info_restricted_settings_button")
+                                        ) {
+                                            Text(
+                                                text = "App Info",
+                                                style = t.buttonSm,
+                                                color = c.mintOnSoft
+                                            )
+                                        }
+                                    }
+                                }
+                            }
 
                             OemPermissionCheckRow(
                                 title = "Default phone app",

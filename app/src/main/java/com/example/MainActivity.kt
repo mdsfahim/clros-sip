@@ -66,6 +66,7 @@ import com.example.data.DialerRepository
 import com.example.sip.AppCallingMode
 import com.example.sip.SipForegroundService
 import com.example.sip.SipManager
+import com.example.telecom.CallRecordingAccessibilityService
 import com.example.telecom.MissedCallNotifier
 import com.example.telecom.OemRecordingHelper
 import com.example.telecom.TelecomHelper
@@ -1291,6 +1292,18 @@ private fun CLrosSipApp(
                         },
                         onOpenOemBackgroundPermissions = {
                             OemRecordingHelper.openOemBackgroundPermissions(context)
+                        },
+                        onOpenAccessibilityHelper = {
+                            val opened = CallRecordingAccessibilityService.openAccessibilitySettings(context)
+                            if (!opened) {
+                                viewModel.notifyMessage("Unable to open Accessibility settings on this device")
+                            }
+                        },
+                        onOpenAppInfoForRestrictedSettings = {
+                            val opened = CallRecordingAccessibilityService.openAppInfoSettings(context)
+                            if (!opened) {
+                                viewModel.notifyMessage("Unable to open App Info settings on this device")
+                            }
                         },
                         onPickOemRecordingsFolder = {
                             runCatching {

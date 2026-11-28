@@ -22,6 +22,7 @@ import com.example.sip.parseSipPort
 import com.example.telecom.LauncherBadgeHelper
 import com.example.telecom.OemRecordingHelper
 import com.example.telecom.OemRomFamily
+import com.example.telecom.SimCallRecorder
 import com.example.telecom.SimRecordAudioSource
 import com.example.telecom.TelecomHelper
 import com.example.telecom.TelecomSimInfo
@@ -489,5 +490,36 @@ class ExampleUnitTest {
 
         // Confirm default translucency constant matches ~82% subtle translucency
         assertEquals(0.82f, BottomMessageBannerDefaults.SURFACE_ALPHA, 0.001f)
+    }
+
+    @Test
+    fun oemRecordingHelper_prioritizesVoiceRecognitionAcrossAllRomsWhenAccessibilityHelperEnabled() {
+        for (rom in OemRomFamily.entries) {
+            val sources = OemRecordingHelper.preferredAudioSources(
+                romFamily = rom,
+                selectedSource = SimRecordAudioSource.AUTO,
+                hasPrivilegedVoiceCallGrant = false,
+                hasAccessibilityHelper = true
+            )
+            assertEquals(
+                "Expected VOICE_RECOGNITION first for $rom when Accessibility Helper is active",
+                MediaRecorder.AudioSource.VOICE_RECOGNITION,
+                sources.first()
+            )
+        }
+    }
+
+    @Test
+    fun simCallRecorder_dynamicSoftLevelPcm16BoostsQuietVoiceWithoutOverflowingLoudPeaks() {
+        // Quiet remote voice sample gets cleanly amplified by 4.0x
+        assertEquals(4000, SimCallRecorder.dynamicSoftLevelPcm16(1000, 4.0f))
+        assertEquals(-4000, SimCallRecorder.dynamicSoftLevelPcm16(-1000, 4.0f))
+
+        // Loud local voice sample gets soft-knee compressed safely within 16-bit PCM bounds
+        val loudPos = SimCallRecorder.dynamicSoftLevelPcm16(20000, 4.0f)
+        val loudNeg = SimCallRecorder.dynamicSoftLevelPcm16(-20000, 4.0f)
+        assertTrue(loudPos in 25001..32767)
+        assertTrue(loudNeg in -32767..-25001)
+        assertEquals(loudPos, -loudNeg)
     }
 }

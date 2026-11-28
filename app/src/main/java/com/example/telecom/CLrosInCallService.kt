@@ -598,9 +598,13 @@ object SimCallBridge {
                 return@launch
             }
 
+            val helperContext = CallRecordingAccessibilityService.activeServiceContext()
+            val helperActive = helperContext != null || CallRecordingAccessibilityService.isHelperEnabled(ctx)
             val result = withContext(Dispatchers.IO) {
                 recorder.start(
-                    captureContext = fgsContext,
+                    captureContext = helperContext ?: fgsContext,
+                    secondaryCaptureContext = if (helperContext != null) fgsContext else null,
+                    hasAccessibilityHelper = helperActive,
                     remoteNumber = remoteNumber,
                     preferredSource = preferredAudioSource,
                     onFallbackFromDirectLine = { sourceLabel ->
@@ -709,9 +713,13 @@ object SimCallBridge {
                 _feedbackMessages.tryEmit("Call recording saved")
             }
         } else if (stopResult?.wasSilencedByOs == true || stopResult?.hadAudibleAudio == false) {
-            _feedbackMessages.tryEmit(
-                "Android silenced SIM direct capture — silent file discarded. Link Built-in Recorder folder for automatic SIM sync or use SIP."
-            )
+            val helperEnabled = appContext?.let { CallRecordingAccessibilityService.isHelperEnabled(it) } == true
+            val silenceHint = if (!helperEnabled) {
+                "Android silenced SIM capture — enable Call Recording Helper in Call Recording settings to unblock Android 10–17 SIM recording"
+            } else {
+                "Device silenced direct SIM capture — try enabling Speaker Assist or linking your Built-in Recorder folder in Call Recording settings"
+            }
+            _feedbackMessages.tryEmit(silenceHint)
         } else if (emitToast) {
             _feedbackMessages.tryEmit("Recording too short — discarded")
         }

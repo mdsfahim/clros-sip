@@ -105,8 +105,15 @@ class SimCallRecorder(context: Context) {
         ) == PackageManager.PERMISSION_GRANTED
     }
 
+    private data class CaptureCandidate(
+        val context: Context,
+        val source: Int
+    )
+
     fun start(
         captureContext: Context = appContext,
+        secondaryCaptureContext: Context? = null,
+        hasAccessibilityHelper: Boolean = CallRecordingAccessibilityService.isServiceConnected(),
         remoteNumber: String,
         preferredSource: SimRecordAudioSource = SimRecordAudioSource.AUTO,
         onFallbackFromDirectLine: ((activeSourceLabel: String) -> Unit)? = null,
@@ -130,7 +137,13 @@ class SimCallRecorder(context: Context) {
         val orderedSources = OemRecordingHelper.preferredAudioSources(
             romFamily = romFamily,
             selectedSource = preferredSource,
-            hasPrivilegedVoiceCallGrant = hasPrivilegedGrant
+            hasPrivilegedVoiceCallGrant = hasPrivilegedGrant,
+            hasAccessibilityHelper = hasAccessibilityHelper
+        )
+        val candidates = buildCaptureCandidates(
+            primaryContext = captureContext,
+            secondaryContext = secondaryCaptureContext,
+            orderedSources = orderedSources
         )
         val recDir = File(appContext.filesDir, "recordings").apply { mkdirs() }
         val safeNum = remoteNumber.filter { it.isDigit() }.takeLast(11).ifBlank { "sim" }
@@ -145,11 +158,22 @@ class SimCallRecorder(context: Context) {
 
         registerRecordingSilenceCallback()
 
-        // 1. Try native AudioRecord PCM -> WAV engine first (allows live silence probing & gain boost)
+        val mediaRecorderFallbackSources = buildMediaRecorderFallbackOrder(
+            preferredSource = preferredSource,
+            hasAccessibilityHelper = hasAccessibilityHelper
+        )
+        val mediaRecorderCandidates = buildCaptureCandidates(
+            primaryContext = captureContext,
+            secondaryContext = secondaryCaptureContext,
+            orderedSources = mediaRecorderFallbackSources
+        )
+
+        // 1. Try native AudioRecord PCM -> WAV engine first (telephony 16 kHz / 8 kHz + dynamic gain)
         val wavFile = File(recDir, "clros_sim_${safeNum}_$stamp.wav")
-        val initialOpen = openFirstWorkingAudioRecord(captureContext, orderedSources)
+        val initialOpen = openFirstWorkingAudioRecord(candidates)
         if (initialOpen != null) {
-            val (firstRecord, firstSource, firstIdx) = initialOpen
+            val (firstRecord, firstCandidate, firstIdx) = initialOpen
+            val firstSource = firstCandidate.source
             val isDirect = OemRecordingHelper.isDirectLineSource(firstSource)
             activeSourceLabel = OemRecordingHelper.audioSourceLabel(firstSource)
             compactSourceLabel = OemRecordingHelper.compactAudioSourceLabel(firstSource)
@@ -158,20 +182,18 @@ class SimCallRecorder(context: Context) {
             refreshSilencedStateForSession(firstRecord.audioSessionId)
             recordingFlag.set(true)
 
-            val remainingSources = orderedSources.drop(firstIdx + 1)
+            val remainingCandidates = candidates.drop(firstIdx + 1)
             val m4aFallbackFile = File(recDir, "clros_sim_${safeNum}_${stamp}_fb.m4a")
-            val mediaRecorderFallbackSources = buildMediaRecorderFallbackOrder(preferredSource)
 
             val thread = Thread(
                 {
                     runPcmCaptureLoop(
-                        captureContext = captureContext,
                         initialRecord = firstRecord,
                         initialSource = firstSource,
-                        fallbackSources = remainingSources,
+                        fallbackCandidates = remainingCandidates,
                         outputFile = wavFile,
                         m4aFallbackFile = m4aFallbackFile,
-                        mediaRecorderFallbackSources = mediaRecorderFallbackSources,
+                        mediaRecorderCandidates = mediaRecorderCandidates,
                         onFallbackFromDirectLine = onFallbackFromDirectLine,
                         onCaptureTelemetry = onCaptureTelemetry
                     )
@@ -192,10 +214,10 @@ class SimCallRecorder(context: Context) {
 
         // 2. Direct fallback to MediaRecorder MPEG-4/AAC if AudioRecord cannot open any source
         val m4aFile = File(recDir, "clros_sim_${safeNum}_$stamp.m4a")
-        val mediaRecorderSources = buildMediaRecorderFallbackOrder(preferredSource)
-        val openedMr = openFirstWorkingMediaRecorder(captureContext, mediaRecorderSources, m4aFile)
+        val openedMr = openFirstWorkingMediaRecorder(mediaRecorderCandidates, m4aFile)
         if (openedMr != null) {
-            val (recorder, source, mrIdx) = openedMr
+            val (recorder, candidate, mrIdx) = openedMr
+            val source = candidate.source
             synchronized(mediaRecorderLock) {
                 activeMediaRecorder = recorder
             }
@@ -209,13 +231,12 @@ class SimCallRecorder(context: Context) {
                 onFallbackFromDirectLine?.invoke(activeSourceLabel)
             }
 
-            val remainingMrSources = mediaRecorderSources.drop(mrIdx + 1)
+            val remainingMrCandidates = mediaRecorderCandidates.drop(mrIdx + 1)
             val thread = Thread(
                 {
                     runMediaRecorderMonitorLoop(
-                        captureContext = captureContext,
                         initialSource = source,
-                        remainingSources = remainingMrSources,
+                        remainingCandidates = remainingMrCandidates,
                         outputFile = m4aFile,
                         onCaptureTelemetry = onCaptureTelemetry
                     )
@@ -237,6 +258,25 @@ class SimCallRecorder(context: Context) {
         unregisterRecordingSilenceCallback()
         runCatching { if (m4aFile.exists()) m4aFile.delete() }
         return SimRecordingStartResult(started = false)
+    }
+
+    private fun buildCaptureCandidates(
+        primaryContext: Context,
+        secondaryContext: Context?,
+        orderedSources: List<Int>
+    ): List<CaptureCandidate> {
+        val list = mutableListOf<CaptureCandidate>()
+        orderedSources.forEach { src ->
+            list.add(CaptureCandidate(primaryContext, src))
+        }
+        if (secondaryContext != null && secondaryContext !== primaryContext) {
+            // Dual-context fallback for Android 14-17 OEMs where FGS microphone attribution may
+            // behave differently from AccessibilityService attribution.
+            orderedSources.take(2).forEach { src ->
+                list.add(CaptureCandidate(secondaryContext, src))
+            }
+        }
+        return list
     }
 
     fun stop(): SimRecordingStopResult {
@@ -356,14 +396,27 @@ class SimCallRecorder(context: Context) {
         }.getOrDefault(false)
     }
 
-    private fun buildMediaRecorderFallbackOrder(preferredSource: SimRecordAudioSource): List<Int> {
-        val base = listOf(
-            MediaRecorder.AudioSource.VOICE_COMMUNICATION,
-            MediaRecorder.AudioSource.MIC,
-            MediaRecorder.AudioSource.VOICE_RECOGNITION,
-            MediaRecorder.AudioSource.UNPROCESSED,
-            MediaRecorder.AudioSource.DEFAULT
-        )
+    private fun buildMediaRecorderFallbackOrder(
+        preferredSource: SimRecordAudioSource,
+        hasAccessibilityHelper: Boolean
+    ): List<Int> {
+        val base = if (hasAccessibilityHelper) {
+            listOf(
+                MediaRecorder.AudioSource.VOICE_RECOGNITION,
+                MediaRecorder.AudioSource.VOICE_COMMUNICATION,
+                MediaRecorder.AudioSource.MIC,
+                MediaRecorder.AudioSource.UNPROCESSED,
+                MediaRecorder.AudioSource.DEFAULT
+            )
+        } else {
+            listOf(
+                MediaRecorder.AudioSource.VOICE_RECOGNITION,
+                MediaRecorder.AudioSource.VOICE_COMMUNICATION,
+                MediaRecorder.AudioSource.MIC,
+                MediaRecorder.AudioSource.UNPROCESSED,
+                MediaRecorder.AudioSource.DEFAULT
+            )
+        }
         val pinned = when (preferredSource) {
             SimRecordAudioSource.AUTO -> null
             SimRecordAudioSource.VOICE_CALL -> MediaRecorder.AudioSource.VOICE_CALL
@@ -377,10 +430,9 @@ class SimCallRecorder(context: Context) {
 
     @SuppressLint("MissingPermission")
     private fun openFirstWorkingAudioRecord(
-        captureContext: Context,
-        sources: List<Int>
-    ): Triple<AudioRecord, Int, Int>? {
-        for ((index, source) in sources.withIndex()) {
+        candidates: List<CaptureCandidate>
+    ): Triple<AudioRecord, CaptureCandidate, Int>? {
+        for ((index, candidate) in candidates.withIndex()) {
             for (sampleRate in CANDIDATE_SAMPLE_RATES) {
                 val minBuf = AudioRecord.getMinBufferSize(
                     sampleRate,
@@ -398,14 +450,14 @@ class SimCallRecorder(context: Context) {
 
                 val record = runCatching {
                     val builder = AudioRecord.Builder()
-                        .setAudioSource(source)
+                        .setAudioSource(candidate.source)
                         .setAudioFormat(audioFormat)
                         .setBufferSizeInBytes(bufferSizeBytes)
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
                         builder.setPrivacySensitive(false)
                     }
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                        builder.setContext(captureContext)
+                        builder.setContext(candidate.context)
                     }
                     builder.build()
                 }.getOrNull() ?: continue
@@ -422,7 +474,7 @@ class SimCallRecorder(context: Context) {
 
                 if (started) {
                     activeSampleRateHz = sampleRate
-                    return Triple(record, source, index)
+                    return Triple(record, candidate, index)
                 }
                 runCatching { record.stop() }
                 runCatching { record.release() }
@@ -432,34 +484,36 @@ class SimCallRecorder(context: Context) {
     }
 
     private fun openFirstWorkingMediaRecorder(
-        captureContext: Context,
-        sources: List<Int>,
+        candidates: List<CaptureCandidate>,
         outputFile: File
-    ): Triple<MediaRecorder, Int, Int>? {
-        for ((index, source) in sources.withIndex()) {
+    ): Triple<MediaRecorder, CaptureCandidate, Int>? {
+        for ((index, candidate) in candidates.withIndex()) {
             runCatching { if (outputFile.exists()) outputFile.delete() }
-            val recorder = createMediaRecorderInstance(captureContext)
+            val recorder = createMediaRecorderInstance(candidate.context)
             val started = runCatching {
-                recorder.setAudioSource(source)
+                recorder.setAudioSource(candidate.source)
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
                     recorder.setPrivacySensitive(false)
                 }
                 recorder.setOutputFormat(MediaRecorder.OutputFormat.MPEG_4)
                 recorder.setAudioEncoder(MediaRecorder.AudioEncoder.AAC)
-                recorder.setAudioSamplingRate(activeSampleRateHz)
+                // Always use telephony wideband 16 kHz for MediaRecorder AAC fallback
+                recorder.setAudioSamplingRate(DEFAULT_SAMPLE_RATE_HZ)
                 recorder.setAudioEncodingBitRate(64000)
                 recorder.setOutputFile(outputFile.absolutePath)
                 recorder.prepare()
                 recorder.start()
+                // Prime MediaRecorder's peak meter (first getMaxAmplitude() always returns 0)
+                runCatching { recorder.maxAmplitude }
                 true
             }.onFailure { err ->
-                Log.w(TAG, "MediaRecorder failed with source $source", err)
+                Log.w(TAG, "MediaRecorder failed with source ${candidate.source}", err)
                 runCatching { recorder.reset() }
                 runCatching { recorder.release() }
             }.getOrDefault(false)
 
             if (started) {
-                return Triple(recorder, source, index)
+                return Triple(recorder, candidate, index)
             }
         }
         return null
@@ -480,13 +534,12 @@ class SimCallRecorder(context: Context) {
     }
 
     private fun runPcmCaptureLoop(
-        captureContext: Context,
         initialRecord: AudioRecord,
         initialSource: Int,
-        fallbackSources: List<Int>,
+        fallbackCandidates: List<CaptureCandidate>,
         outputFile: File,
         m4aFallbackFile: File,
-        mediaRecorderFallbackSources: List<Int>,
+        mediaRecorderCandidates: List<CaptureCandidate>,
         onFallbackFromDirectLine: ((activeSourceLabel: String) -> Unit)?,
         onCaptureTelemetry: ((level: Float, compactSourceLabel: String, isSilencedByOs: Boolean) -> Unit)?
     ) {
@@ -494,7 +547,7 @@ class SimCallRecorder(context: Context) {
 
         var currentRecord: AudioRecord = initialRecord
         var currentSource = initialSource
-        val remainingFallbacks = ArrayDeque(fallbackSources)
+        val remainingFallbacks = ArrayDeque(fallbackCandidates)
         var totalPcmBytesWritten = 0L
         var fallbackNotified = false
         var switchToMediaRecorder = false
@@ -513,6 +566,7 @@ class SimCallRecorder(context: Context) {
         var osSilencedSinceMs = 0L
         var lastTelemetryEmitMs = 0L
         var smoothedLevel = 0f
+        var dynamicGain = SOFT_VOICE_GAIN_MIN
 
         onCaptureTelemetry?.invoke(
             0f,
@@ -532,7 +586,6 @@ class SimCallRecorder(context: Context) {
 
                     if (readCount <= 0) {
                         val switched = trySwitchToNextFallback(
-                            captureContext = captureContext,
                             currentRecord = currentRecord,
                             remainingFallbacks = remainingFallbacks
                         )
@@ -564,16 +617,33 @@ class SimCallRecorder(context: Context) {
                         }
                     }
 
-                    val applySoftGain = !OemRecordingHelper.isDirectLineSource(currentSource)
                     var framePeak = 0
+                    for (i in 0 until readCount) {
+                        val absVal = abs(pcmShorts[i].toInt())
+                        if (absVal > framePeak) framePeak = absVal
+                    }
+
+                    val applySoftGain = !OemRecordingHelper.isDirectLineSource(currentSource)
+                    if (applySoftGain) {
+                        // Gentle dynamic auto-gain: lift quiet remote earpiece voice (up to 4.2x)
+                        // while backing off quickly on loud near-end speech to prevent distortion.
+                        val targetGain = when {
+                            framePeak <= SILENCE_PEAK_THRESHOLD -> dynamicGain
+                            framePeak > 9000 -> SOFT_VOICE_GAIN_MIN
+                            else -> (14000f / framePeak.toFloat()).coerceIn(SOFT_VOICE_GAIN_MIN, SOFT_VOICE_GAIN_MAX)
+                        }
+                        dynamicGain = if (targetGain < dynamicGain) {
+                            dynamicGain * 0.45f + targetGain * 0.55f // fast attack on loud voice
+                        } else {
+                            dynamicGain * 0.90f + targetGain * 0.10f // smooth release on quiet voice
+                        }
+                    }
+
                     var byteIndex = 0
                     for (i in 0 until readCount) {
                         val rawSample = pcmShorts[i].toInt()
-                        val absVal = abs(rawSample)
-                        if (absVal > framePeak) framePeak = absVal
-
                         val processed = if (applySoftGain) {
-                            softAmplifyPcm16(rawSample, SOFT_VOICE_GAIN)
+                            dynamicSoftLevelPcm16(rawSample, dynamicGain)
                         } else {
                             rawSample
                         }
@@ -618,7 +688,7 @@ class SimCallRecorder(context: Context) {
                         )
                     }
 
-                    // Universal silence probe across EVERY source (not just VOICE_CALL)
+                    // Universal silence probe across EVERY candidate (source + attribution context)
                     if (!sourceAudibleConfirmed) {
                         checkSamplesAccumulated += readCount
                         if (framePeak > checkMaxPeak) checkMaxPeak = framePeak
@@ -633,10 +703,9 @@ class SimCallRecorder(context: Context) {
                             if (remainingFallbacks.isNotEmpty()) {
                                 Log.w(
                                     TAG,
-                                    "AudioRecord source $currentSource silenced (osSilenced=$isSilencedNow, peak=$checkMaxPeak) — switching to next fallback"
+                                    "AudioRecord source $currentSource silenced (osSilenced=$isSilencedNow, peak=$checkMaxPeak) — switching to next candidate"
                                 )
                                 val switched = trySwitchToNextFallback(
-                                    captureContext = captureContext,
                                     currentRecord = currentRecord,
                                     remainingFallbacks = remainingFallbacks
                                 )
@@ -659,7 +728,7 @@ class SimCallRecorder(context: Context) {
                                         fallbackNotified = true
                                         onFallbackFromDirectLine?.invoke(activeSourceLabel)
                                     }
-                                    onCaptureTelemetry?.invoke(0f, compactSourceLabel, true)
+                                    onCaptureTelemetry?.invoke(0f, compactSourceLabel, isSilencedNow)
                                 } else if (!anyAudibleCapturedFlag.get()) {
                                     switchToMediaRecorder = true
                                     break
@@ -667,7 +736,7 @@ class SimCallRecorder(context: Context) {
                             } else if (!anyAudibleCapturedFlag.get()) {
                                 Log.w(
                                     TAG,
-                                    "All AudioRecord sources delivered silence — falling back to MediaRecorder"
+                                    "All AudioRecord candidates delivered silence — falling back to MediaRecorder"
                                 )
                                 switchToMediaRecorder = true
                                 break
@@ -691,15 +760,15 @@ class SimCallRecorder(context: Context) {
             }
         }
 
-        // Seamless runtime fallback into MediaRecorder if every AudioRecord source was silenced
+        // Seamless runtime fallback into MediaRecorder if every AudioRecord candidate was silenced
         if (switchToMediaRecorder && recordingFlag.get()) {
             val openedMr = openFirstWorkingMediaRecorder(
-                captureContext = captureContext,
-                sources = mediaRecorderFallbackSources,
+                candidates = mediaRecorderCandidates,
                 outputFile = m4aFallbackFile
             )
             if (openedMr != null) {
-                val (recorder, source, mrIdx) = openedMr
+                val (recorder, candidate, mrIdx) = openedMr
+                val source = candidate.source
                 synchronized(mediaRecorderLock) {
                     activeMediaRecorder = recorder
                 }
@@ -708,9 +777,8 @@ class SimCallRecorder(context: Context) {
                 compactSourceLabel = "${OemRecordingHelper.compactAudioSourceLabel(source)} AAC"
                 onCaptureTelemetry?.invoke(0f, compactSourceLabel, false)
                 runMediaRecorderMonitorLoop(
-                    captureContext = captureContext,
                     initialSource = source,
-                    remainingSources = mediaRecorderFallbackSources.drop(mrIdx + 1),
+                    remainingCandidates = mediaRecorderCandidates.drop(mrIdx + 1),
                     outputFile = m4aFallbackFile,
                     onCaptureTelemetry = onCaptureTelemetry
                 )
@@ -721,15 +789,15 @@ class SimCallRecorder(context: Context) {
     }
 
     private fun runMediaRecorderMonitorLoop(
-        captureContext: Context,
         initialSource: Int,
-        remainingSources: List<Int>,
+        remainingCandidates: List<CaptureCandidate>,
         outputFile: File,
         onCaptureTelemetry: ((level: Float, compactSourceLabel: String, isSilencedByOs: Boolean) -> Unit)?
     ) {
-        val queue = ArrayDeque(remainingSources)
+        val queue = ArrayDeque(remainingCandidates)
         var currentSource = initialSource
         var silentTicks = 0
+        var osSilencedTicks = 0
         var sourceAudibleConfirmed = false
         var smoothedLevel = 0f
 
@@ -743,8 +811,10 @@ class SimCallRecorder(context: Context) {
                 sourceAudibleConfirmed = true
                 anyAudibleCapturedFlag.set(true)
                 silentTicks = 0
+                osSilencedTicks = 0
             } else {
                 silentTicks++
+                if (osSilenced) osSilencedTicks++ else osSilencedTicks = 0
             }
 
             val rawNorm = if (osSilenced) 0f else normalizePeakToLevel(amp)
@@ -761,23 +831,27 @@ class SimCallRecorder(context: Context) {
                 silencedIndicator
             )
 
-            // If this MediaRecorder source is silent after ~1.8s and more sources exist, cycle!
-            if (!sourceAudibleConfirmed && silentTicks >= MR_SILENCE_TICKS_THRESHOLD && queue.isNotEmpty()) {
-                Log.w(TAG, "MediaRecorder source $currentSource silent — trying next source")
+            // Switch promptly on confirmed OS silencing (~0.55s) or after ~2.5s of total zero audio
+            val shouldCycle = !sourceAudibleConfirmed &&
+                queue.isNotEmpty() &&
+                (osSilencedTicks >= MR_OS_SILENCE_FAST_TICKS || silentTicks >= MR_SILENCE_TICKS_THRESHOLD)
+            if (shouldCycle) {
+                Log.w(TAG, "MediaRecorder source $currentSource silent (osSilenced=$osSilenced) — trying next candidate")
                 stopAndReleaseActiveMediaRecorder()
                 val nextList = queue.toList()
                 queue.clear()
-                val reopened = openFirstWorkingMediaRecorder(captureContext, nextList, outputFile)
+                val reopened = openFirstWorkingMediaRecorder(nextList, outputFile)
                 if (reopened != null) {
-                    val (mr, newSrc, idx) = reopened
+                    val (mr, newCandidate, idx) = reopened
                     synchronized(mediaRecorderLock) {
                         activeMediaRecorder = mr
                     }
-                    currentSource = newSrc
+                    currentSource = newCandidate.source
                     nextList.drop(idx + 1).forEach { queue.addLast(it) }
-                    activeSourceLabel = "${OemRecordingHelper.audioSourceLabel(newSrc)} (AAC)"
-                    compactSourceLabel = "${OemRecordingHelper.compactAudioSourceLabel(newSrc)} AAC"
+                    activeSourceLabel = "${OemRecordingHelper.audioSourceLabel(currentSource)} (AAC)"
+                    compactSourceLabel = "${OemRecordingHelper.compactAudioSourceLabel(currentSource)} AAC"
                     silentTicks = 0
+                    osSilencedTicks = 0
                     sourceAudibleConfirmed = false
                 } else {
                     break
@@ -808,31 +882,20 @@ class SimCallRecorder(context: Context) {
     }
 
     private fun trySwitchToNextFallback(
-        captureContext: Context,
         currentRecord: AudioRecord,
-        remainingFallbacks: ArrayDeque<Int>
+        remainingFallbacks: ArrayDeque<CaptureCandidate>
     ): Pair<AudioRecord, Int>? {
         runCatching { currentRecord.stop() }
         runCatching { currentRecord.release() }
 
         while (remainingFallbacks.isNotEmpty()) {
-            val nextSource = remainingFallbacks.removeFirst()
-            val opened = openFirstWorkingAudioRecord(captureContext, listOf(nextSource))
+            val nextCandidate = remainingFallbacks.removeFirst()
+            val opened = openFirstWorkingAudioRecord(listOf(nextCandidate))
             if (opened != null) {
-                return opened.first to opened.second
+                return opened.first to opened.second.source
             }
         }
         return null
-    }
-
-    private fun softAmplifyPcm16(sample: Int, gain: Float): Int {
-        val boosted = sample * gain
-        val limit = 32767f
-        return when {
-            boosted > limit -> 32767
-            boosted < -limit -> -32767
-            else -> boosted.roundToInt()
-        }
     }
 
     private fun writeWavHeader(file: File, pcmDataBytes: Long) {
@@ -875,19 +938,41 @@ class SimCallRecorder(context: Context) {
     companion object {
         private const val TAG = "SimCallRecorder"
         private const val DEFAULT_SAMPLE_RATE_HZ = 16000
-        private val CANDIDATE_SAMPLE_RATES = intArrayOf(48000, 44100, 16000, 8000)
+        // Telephony-native rates first (wideband 16 kHz / narrowband 8 kHz) for Android 10-17 HALs
+        private val CANDIDATE_SAMPLE_RATES = intArrayOf(16000, 8000, 44100, 48000)
         private const val CHANNELS = 1
         private const val BITS_PER_SAMPLE = 16
         private const val WAV_HEADER_SIZE = 44
         private const val READ_FRAME_SHORTS = 1024
-        private const val SILENCE_PROBE_MS = 900L
-        private const val OS_SILENCE_FAST_SWITCH_MS = 350L
+        private const val SILENCE_PROBE_MS = 1800L
+        private const val OS_SILENCE_FAST_SWITCH_MS = 400L
         private const val TELEMETRY_INTERVAL_MS = 100L
         private const val MR_POLL_INTERVAL_MS = 110L
-        private const val MR_SILENCE_TICKS_THRESHOLD = 9 // ~1.0 second
+        private const val MR_OS_SILENCE_FAST_TICKS = 5 // ~0.55 second on confirmed OS silence
+        private const val MR_SILENCE_TICKS_THRESHOLD = 22 // ~2.5 seconds of total zero audio
         private const val SILENCE_PEAK_THRESHOLD = 6
-        private const val SOFT_VOICE_GAIN = 2.4f
+        private const val SOFT_VOICE_GAIN_MIN = 1.8f
+        private const val SOFT_VOICE_GAIN_MAX = 4.2f
+        private const val SOFT_KNEE_THRESHOLD = 25000f
+        private const val PCM16_LIMIT = 32767f
         private const val MIN_VALID_WAV_BYTES = 2048L
         private const val MIN_VALID_M4A_BYTES = 1024L
+
+        /**
+         * Boosts quiet voice PCM samples with smooth soft-knee limiting above [SOFT_KNEE_THRESHOLD]
+         * so remote earpiece audio becomes clearer without harsh clipping on loud local speech.
+         */
+        internal fun dynamicSoftLevelPcm16(sample: Int, gain: Float): Int {
+            val boosted = sample * gain
+            val magnitude = abs(boosted)
+            if (magnitude <= SOFT_KNEE_THRESHOLD) {
+                return boosted.roundToInt()
+            }
+            val headroom = PCM16_LIMIT - SOFT_KNEE_THRESHOLD
+            val excess = magnitude - SOFT_KNEE_THRESHOLD
+            val compressed = SOFT_KNEE_THRESHOLD + (headroom * (excess / (excess + headroom)))
+            val clamped = compressed.coerceAtMost(PCM16_LIMIT)
+            return if (boosted >= 0f) clamped.roundToInt() else -clamped.roundToInt()
+        }
     }
 }

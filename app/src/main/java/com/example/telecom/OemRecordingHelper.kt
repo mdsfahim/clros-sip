@@ -88,10 +88,11 @@ data class OemRecordingReadiness(
     val isDefaultDialer: Boolean = false,
     val hasMicPermission: Boolean = false,
     val isBatteryUnrestricted: Boolean = false,
+    val isAccessibilityHelperEnabled: Boolean = false,
     val hasPrivilegedVoiceCallGrant: Boolean = false
 ) {
     val allUserPermissionsReady: Boolean
-        get() = isDefaultDialer && hasMicPermission && isBatteryUnrestricted
+        get() = isDefaultDialer && hasMicPermission && isBatteryUnrestricted && isAccessibilityHelperEnabled
 }
 
 data class ImportedOemRecording(
@@ -147,6 +148,7 @@ object OemRecordingHelper {
         val batteryUnrestricted = runCatching {
             powerManager?.isIgnoringBatteryOptimizations(appContext.packageName) == true
         }.getOrDefault(false)
+        val accessibilityHelperEnabled = CallRecordingAccessibilityService.isHelperEnabled(appContext)
         val privilegedAudio = hasPrivilegedVoiceCallGrant(appContext)
 
         return OemRecordingReadiness(
@@ -154,6 +156,7 @@ object OemRecordingHelper {
             isDefaultDialer = defaultDialer,
             hasMicPermission = micGranted,
             isBatteryUnrestricted = batteryUnrestricted,
+            isAccessibilityHelperEnabled = accessibilityHelperEnabled,
             hasPrivilegedVoiceCallGrant = privilegedAudio
         )
     }
@@ -167,45 +170,56 @@ object OemRecordingHelper {
 
     /**
      * Returns the manufacturer-tuned prioritized list of [MediaRecorder.AudioSource] values.
-     * In [SimRecordAudioSource.AUTO] mode, privileged sources (`VOICE_CALL`, `VOICE_DOWNLINK`)
-     * are only included when [hasPrivilegedVoiceCallGrant] is true, eliminating multi-second
-     * dead-air probing on standard retail Android 10–16 devices.
+     * - When [hasPrivilegedVoiceCallGrant] is true, `VOICE_CALL` is attempted first.
+     * - When [hasAccessibilityHelper] is true, `VOICE_RECOGNITION` is always prioritized first
+     *   across all ROM families to satisfy Android 10–17's `AudioPolicyService` concurrent-capture
+     *   exemption for Accessibility Services during active cellular calls.
      */
     fun preferredAudioSources(
         romFamily: OemRomFamily,
         selectedSource: SimRecordAudioSource,
-        hasPrivilegedVoiceCallGrant: Boolean = false
+        hasPrivilegedVoiceCallGrant: Boolean = false,
+        hasAccessibilityHelper: Boolean = false
     ): List<Int> {
-        val unprivilegedChain = when (romFamily) {
-            OemRomFamily.COLOR_OS,
-            OemRomFamily.REALME_UI,
-            OemRomFamily.OXYGEN_OS -> listOf(
-                MediaRecorder.AudioSource.VOICE_COMMUNICATION,
+        val unprivilegedChain = if (hasAccessibilityHelper) {
+            listOf(
                 MediaRecorder.AudioSource.VOICE_RECOGNITION,
+                MediaRecorder.AudioSource.VOICE_COMMUNICATION,
                 MediaRecorder.AudioSource.MIC,
                 MediaRecorder.AudioSource.UNPROCESSED
             )
+        } else {
+            when (romFamily) {
+                OemRomFamily.COLOR_OS,
+                OemRomFamily.REALME_UI,
+                OemRomFamily.OXYGEN_OS -> listOf(
+                    MediaRecorder.AudioSource.VOICE_COMMUNICATION,
+                    MediaRecorder.AudioSource.VOICE_RECOGNITION,
+                    MediaRecorder.AudioSource.MIC,
+                    MediaRecorder.AudioSource.UNPROCESSED
+                )
 
-            OemRomFamily.HYPER_OS -> listOf(
-                MediaRecorder.AudioSource.VOICE_RECOGNITION,
-                MediaRecorder.AudioSource.VOICE_COMMUNICATION,
-                MediaRecorder.AudioSource.MIC,
-                MediaRecorder.AudioSource.UNPROCESSED
-            )
+                OemRomFamily.HYPER_OS -> listOf(
+                    MediaRecorder.AudioSource.VOICE_RECOGNITION,
+                    MediaRecorder.AudioSource.VOICE_COMMUNICATION,
+                    MediaRecorder.AudioSource.MIC,
+                    MediaRecorder.AudioSource.UNPROCESSED
+                )
 
-            OemRomFamily.ONE_UI -> listOf(
-                MediaRecorder.AudioSource.VOICE_RECOGNITION,
-                MediaRecorder.AudioSource.VOICE_COMMUNICATION,
-                MediaRecorder.AudioSource.MIC,
-                MediaRecorder.AudioSource.UNPROCESSED
-            )
+                OemRomFamily.ONE_UI -> listOf(
+                    MediaRecorder.AudioSource.VOICE_RECOGNITION,
+                    MediaRecorder.AudioSource.VOICE_COMMUNICATION,
+                    MediaRecorder.AudioSource.MIC,
+                    MediaRecorder.AudioSource.UNPROCESSED
+                )
 
-            OemRomFamily.STOCK -> listOf(
-                MediaRecorder.AudioSource.VOICE_COMMUNICATION,
-                MediaRecorder.AudioSource.VOICE_RECOGNITION,
-                MediaRecorder.AudioSource.MIC,
-                MediaRecorder.AudioSource.UNPROCESSED
-            )
+                OemRomFamily.STOCK -> listOf(
+                    MediaRecorder.AudioSource.VOICE_COMMUNICATION,
+                    MediaRecorder.AudioSource.VOICE_RECOGNITION,
+                    MediaRecorder.AudioSource.MIC,
+                    MediaRecorder.AudioSource.UNPROCESSED
+                )
+            }
         }
 
         val oemAutoChain = if (hasPrivilegedVoiceCallGrant) {

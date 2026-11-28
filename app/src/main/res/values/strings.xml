@@ -214,4 +214,6 @@
     <string name="floating_overlay_preview_gestures">Tap Answer or Speaker • Tap caller to expand • Swipe pill up to hide</string>
     <string name="settings_developer_credit_label">Developed by</string>
     <string name="settings_developer_credit_name">MD SHAMSUZZAMAN FAHIM</string>
+    <string name="accessibility_call_recording_helper_label">CLros Phone Call Recording Helper</string>
+    <string name="accessibility_call_recording_helper_desc">Optional helper used only to keep cellular SIM call audio recording un-silenced on Android 10–17. Does not read screen content, messages, or passwords.</string>
 </resources>
