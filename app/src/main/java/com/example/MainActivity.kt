@@ -957,18 +957,26 @@ private fun CLrosSipApp(
         )
     }
 
-    // Handle system Back gestures cleanly for Dialpad
-    BackHandler(
-        enabled = uiState.isDialpadOpen &&
-            !uiState.showSettingsScreen &&
-            !uiState.showThemeSettingsScreen &&
-            !uiState.showFloatingOverlayScreen &&
-            !uiState.showCallingAccountsScreen &&
-            !uiState.showCallRecordingScreen &&
-            uiState.callDetailNumber == null &&
-            uiState.contactDetailId == null
-    ) {
+    // Handle system Back gestures cleanly for Dialpad and minimized T9 search
+    val isOnMainDialerRoot = !uiState.showSettingsScreen &&
+        !uiState.showThemeSettingsScreen &&
+        !uiState.showFloatingOverlayScreen &&
+        !uiState.showCallingAccountsScreen &&
+        !uiState.showCallRecordingScreen &&
+        uiState.callDetailNumber == null &&
+        uiState.contactDetailId == null
+
+    BackHandler(enabled = uiState.isDialpadOpen && isOnMainDialerRoot) {
         viewModel.closeDialpad()
+    }
+
+    BackHandler(
+        enabled = !uiState.isDialpadOpen &&
+            uiState.activeTab == DialerTab.PHONE &&
+            uiState.dialedNumber.isNotEmpty() &&
+            isOnMainDialerRoot
+    ) {
+        viewModel.clearDialedNumber()
     }
 
     val callDetailLogs = remember(callLogs, uiState.callDetailNumber) {
@@ -1199,6 +1207,7 @@ private fun CLrosSipApp(
                         customColorShade = uiState.customColorShade,
                         callingMode = uiState.callingMode,
                         isDefaultDialer = uiState.isDefaultDialer,
+                        sipFeatureEnabled = uiState.effectiveSipEnabled,
                         activeSimCount = activeSims.size,
                         configuredAccountCount = configuredAccounts.size,
                         autoRecordEnabled = uiState.autoRecordCalls,
@@ -1280,13 +1289,39 @@ private fun CLrosSipApp(
                 ) {
                     CallingAccountsScreen(
                         callingMode = uiState.callingMode,
+                        sipFeatureEnabled = uiState.isSipFeatureEnabled,
                         accounts = configuredAccounts,
                         accountStates = accountStates,
                         displayNameHistory = uiState.displayNameHistory,
                         serverSuggestionHistory = uiState.serverSuggestionHistory,
                         onBack = viewModel::closeCallingAccountsScreen,
-                        onAddAccount = viewModel::addCallingAccount,
-                        onEditAccount = viewModel::updateCallingAccount,
+                        onSetSipFeatureEnabled = viewModel::setSipFeatureEnabled,
+                        onUpdateAccountCallOptions = viewModel::updateSipAccountCallOptions,
+                        onAddAccount = { customName, username, authUsername, password, serverDomain, rawPort, transport, outboundProxy ->
+                            viewModel.addCallingAccount(
+                                customName = customName,
+                                rawUsername = username,
+                                rawAuthUsername = authUsername,
+                                password = password,
+                                serverDomain = serverDomain,
+                                rawPort = rawPort,
+                                transport = transport,
+                                rawOutboundProxy = outboundProxy
+                            )
+                        },
+                        onEditAccount = { accountId, customName, username, authUsername, password, serverDomain, rawPort, transport, outboundProxy ->
+                            viewModel.updateCallingAccount(
+                                accountId = accountId,
+                                customName = customName,
+                                rawUsername = username,
+                                rawAuthUsername = authUsername,
+                                password = password,
+                                serverDomain = serverDomain,
+                                rawPort = rawPort,
+                                transport = transport,
+                                rawOutboundProxy = outboundProxy
+                            )
+                        },
                         onRemoveAccount = viewModel::removeCallingAccount,
                         onReorderAccounts = viewModel::reorderCallingAccounts
                     )
@@ -1352,10 +1387,11 @@ private fun CLrosSipApp(
 
         // Account Picker: Centered 3-Account Dial Dialog (from dialpad SIP pill) or SIM+SIP Bottom Sheet
         uiState.pendingAccountPickerTarget?.let { target ->
+            val activeSipAccounts = if (uiState.effectiveSipEnabled) configuredAccounts else emptyList()
             if (target.useCenteredDialog) {
                 SipAccountDialDialog(
                     target = target,
-                    accounts = configuredAccounts,
+                    accounts = activeSipAccounts,
                     accountStates = accountStates,
                     onSelectAccount = { idx ->
                         runWithSipMicPermission(PendingCallAction.PickerSipConfirm(idx))
@@ -1366,7 +1402,7 @@ private fun CLrosSipApp(
                 AccountPickerBottomSheet(
                     target = target,
                     activeSims = activeSims,
-                    accounts = configuredAccounts,
+                    accounts = activeSipAccounts,
                     accountStates = accountStates,
                     onSelectSim = { simInfo ->
                         runWithSimCallPermission(PendingCallAction.PickerSimConfirm(simInfo))

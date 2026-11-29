@@ -69,6 +69,12 @@ class SecureSessionStore(context: Context) {
         prefs.edit().putString(KEY_CALLING_MODE, mode.name).apply()
     }
 
+    fun isSipFeatureEnabled(): Boolean = prefs.getBoolean(KEY_SIP_FEATURE_ENABLED, true)
+
+    fun setSipFeatureEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_SIP_FEATURE_ENABLED, enabled).apply()
+    }
+
     fun hasSeenSipSwipeHint(): Boolean = prefs.getBoolean(KEY_SIP_SWIPE_HINT_SHOWN, false)
 
     fun markSipSwipeHintShown() {
@@ -92,6 +98,8 @@ class SecureSessionStore(context: Context) {
                     obj.put("serverPort", acc.effectivePort)
                     obj.put("outboundProxy", acc.outboundProxy)
                     obj.put("transport", acc.transport.name)
+                    obj.put("receiveIncomingCalls", acc.receiveIncomingCalls)
+                    obj.put("keepAliveInBackground", acc.keepAliveInBackground)
                     jsonArray.put(obj)
                 }
                 putString(KEY_ACCOUNTS_JSON, jsonArray.toString())
@@ -534,6 +542,8 @@ class SecureSessionStore(context: Context) {
                         obj.optString("displayName", ""),
                         username
                     )
+                    val receiveIncoming = obj.optBoolean("receiveIncomingCalls", true)
+                    val keepAliveBg = obj.optBoolean("keepAliveInBackground", true)
                     add(
                         SipAccountConfig(
                             id = id,
@@ -544,7 +554,9 @@ class SecureSessionStore(context: Context) {
                             serverDomain = serverDomain,
                             serverPort = parsedPort,
                             outboundProxy = outboundProxy,
-                            transport = transport
+                            transport = transport,
+                            receiveIncomingCalls = receiveIncoming,
+                            keepAliveInBackground = keepAliveBg
                         )
                     )
                 }
@@ -555,6 +567,7 @@ class SecureSessionStore(context: Context) {
     companion object {
         private const val PREFS_FILE_NAME = "clros_sip_secure_session"
         private const val KEY_CALLING_MODE = "pref_calling_mode_v1"
+        private const val KEY_SIP_FEATURE_ENABLED = "pref_sip_feature_enabled_v1"
         private const val KEY_SIP_SWIPE_HINT_SHOWN = "pref_sip_swipe_hint_shown"
         private const val KEY_ACCOUNTS_JSON = "sip_accounts_udp_v2"
         private const val KEY_REMEMBER_ME = "sip_remember_me"

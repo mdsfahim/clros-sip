@@ -67,6 +67,9 @@ fun T9DialpadSuggestionsContent(
     dialedNumber: String,
     matches: List<T9ContactMatch>,
     matchingLogs: List<CallLogEntity>,
+    isDialpadOpen: Boolean = true,
+    dialpadBottomPaddingDp: Float = 410f,
+    onOpenDialpad: () -> Unit = {},
     onClearDial: () -> Unit,
     onCallSuggestion: (number: String, displayName: String?) -> Unit,
     onFillNumber: (String) -> Unit,
@@ -98,7 +101,7 @@ fun T9DialpadSuggestionsContent(
         matchingLogs.filter { log ->
             val key = DialerRepository.canonicalNumberKey(log.number)
             key.isNotEmpty() && !coveredNumbers.contains(key) && seenLogNumbers.add(key)
-        }.take(6)
+        }
     }
 
     val hasExactNumberMatch = remember(dialedNumber, matches) {
@@ -107,43 +110,114 @@ fun T9DialpadSuggestionsContent(
         }
     }
 
+    val totalMatchCount = matches.size + extraRecentMatches.size
+
     Column(
         modifier = modifier
             .fillMaxSize()
             .testTag("t9_suggestions_container")
     ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(
-                    start = metrics.horizontalGutter,
-                    end = AppSpacing.s100,
-                    top = AppSpacing.s25,
-                    bottom = AppSpacing.s25
-                ),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Text(
-                text = if (matches.isNotEmpty()) {
-                    "${stringResource(R.string.t9_matching_contacts)} (${matches.size})"
-                } else {
-                    stringResource(R.string.t9_matching_contacts)
-                },
-                style = t.title4,
-                color = c.inkSecondary
-            )
-            TextButton(
-                onClick = onClearDial,
+        if (!isDialpadOpen) {
+            // Compact typed-number pill shown when user scrolls to minimize the dialpad
+            Surface(
                 modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(
+                        horizontal = metrics.horizontalGutter,
+                        vertical = AppSpacing.s50
+                    )
+                    .clip(RoundedCornerShape(AppRadius.xl))
                     .pressScale()
-                    .testTag("t9_clear_dial_button")
+                    .clickable(onClick = onOpenDialpad)
+                    .testTag("t9_minimized_query_bar"),
+                shape = RoundedCornerShape(AppRadius.xl),
+                color = c.surface,
+                border = BorderStroke(1.dp, c.outline)
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = AppSpacing.s100, end = AppSpacing.s25),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(AppSpacing.s75)
+                ) {
+                    Icon(
+                        imageVector = PhosphorIcons.Keypad,
+                        contentDescription = stringResource(R.string.t9_minimized_open_dialpad),
+                        tint = c.mint,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Text(
+                        text = dialedNumber,
+                        style = t.monoBody,
+                        color = c.inkPrimary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Surface(
+                        shape = CircleShape,
+                        color = c.mintSoft
+                    ) {
+                        Text(
+                            text = stringResource(R.string.t9_minimized_matches_count, totalMatchCount),
+                            style = t.caption5,
+                            color = c.mintOnSoft,
+                            maxLines = 1,
+                            softWrap = false,
+                            modifier = Modifier.padding(horizontal = AppSpacing.s75, vertical = AppSpacing.s25)
+                        )
+                    }
+                    IconButton(
+                        onClick = onClearDial,
+                        modifier = Modifier
+                            .size(48.dp)
+                            .pressScale()
+                            .testTag("t9_clear_dial_button")
+                    ) {
+                        Icon(
+                            imageVector = PhosphorIcons.X,
+                            contentDescription = stringResource(R.string.t9_minimized_clear_number),
+                            tint = c.inkSecondary,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                }
+            }
+        } else {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(
+                        start = metrics.horizontalGutter,
+                        end = AppSpacing.s100,
+                        top = AppSpacing.s25,
+                        bottom = AppSpacing.s25
+                    ),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = "Clear",
-                    style = t.buttonSm,
-                    color = c.mintOnSoft
+                    text = if (matches.isNotEmpty()) {
+                        "${stringResource(R.string.t9_matching_contacts)} (${matches.size})"
+                    } else {
+                        stringResource(R.string.t9_matching_contacts)
+                    },
+                    style = t.title4,
+                    color = c.inkSecondary
                 )
+                TextButton(
+                    onClick = onClearDial,
+                    modifier = Modifier
+                        .pressScale()
+                        .testTag("t9_clear_dial_button")
+                ) {
+                    Text(
+                        text = "Clear",
+                        style = t.buttonSm,
+                        color = c.mintOnSoft
+                    )
+                }
             }
         }
 
@@ -151,7 +225,10 @@ fun T9DialpadSuggestionsContent(
             modifier = Modifier
                 .fillMaxSize()
                 .nestedScroll(collapseOnScrollConnection),
-            contentPadding = PaddingValues(top = AppSpacing.s25, bottom = 410.dp)
+            contentPadding = PaddingValues(
+                top = AppSpacing.s25,
+                bottom = if (isDialpadOpen) dialpadBottomPaddingDp.dp else 112.dp
+            )
         ) {
             items(matches, key = { "t9_${it.contact.id}_${it.matchedPhoneNumber}" }) { match ->
                 T9ContactSuggestionRow(
@@ -274,7 +351,8 @@ private fun T9ContactSuggestionRow(
         CallerWaveAvatar(
             spec = avatarSpec,
             seedKey = match.contact.name,
-            size = AppSpacing.s500
+            size = AppSpacing.s500,
+            photoUri = match.contact.photoUri
         )
 
         Spacer(modifier = Modifier.width(AppSpacing.s100))

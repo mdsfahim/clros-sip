@@ -88,6 +88,8 @@ class SipManager private constructor(context: Context) {
     @Volatile
     private var lastNetworkIdentity: String? = null
     private var networkCallbackRegistered: Boolean = false
+    @Volatile private var isSipFeatureEnabled: Boolean = true
+    @Volatile private var isAppInForeground: Boolean = true
 
     // Active call recording & ring duration tracking
     private var autoRecordEnabled: Boolean = SecureSessionStore(appContext).isAutoRecordEnabled()
@@ -231,9 +233,31 @@ class SipManager private constructor(context: Context) {
                         (accUser.isNotBlank() && item.username == accUser)
                     if (matches) {
                         val pausedNow = pausedAccountIds.contains(item.id)
-                        val effectiveState = if (pausedNow) SipConnectionState.OFFLINE else effectiveMapped
-                        val effectiveMsg = if (pausedNow) "Paused" else statusMsg
-                        item.copy(state = effectiveState, isPaused = pausedNow, statusMessage = effectiveMsg)
+                        val outboundOnly = !pausedNow && isSipFeatureEnabled &&
+                            (matchedConfig?.receiveIncomingCalls == false)
+                        val bgSleep = !pausedNow && isSipFeatureEnabled &&
+                            !isAppInForeground &&
+                            (matchedConfig?.keepAliveInBackground == false)
+                        val effectiveState = when {
+                            !isSipFeatureEnabled || pausedNow -> SipConnectionState.OFFLINE
+                            outboundOnly -> if (isNetworkAvailable) SipConnectionState.REGISTERED else SipConnectionState.OFFLINE
+                            bgSleep -> SipConnectionState.OFFLINE
+                            else -> effectiveMapped
+                        }
+                        val effectiveMsg = when {
+                            !isSipFeatureEnabled -> "SIP off"
+                            pausedNow -> "Paused"
+                            outboundOnly -> if (isNetworkAvailable) "Outbound only" else "No internet"
+                            bgSleep -> "App backgrounded"
+                            else -> statusMsg
+                        }
+                        item.copy(
+                            state = effectiveState,
+                            isPaused = pausedNow,
+                            receiveIncomingCalls = matchedConfig?.receiveIncomingCalls ?: item.receiveIncomingCalls,
+                            keepAliveInBackground = matchedConfig?.keepAliveInBackground ?: item.keepAliveInBackground,
+                            statusMessage = effectiveMsg
+                        )
                     } else {
                         item
                     }
@@ -277,6 +301,14 @@ class SipManager private constructor(context: Context) {
 
             when (state) {
                 Call.State.IncomingReceived, Call.State.IncomingEarlyMedia -> {
+                    val incomingCfg = resolveIncomingAccountConfig(call)
+                    if (!isSipFeatureEnabled ||
+                        (incomingCfg != null && (!incomingCfg.receiveIncomingCalls || pausedAccountIds.contains(incomingCfg.id)))
+                    ) {
+                        Log.i(TAG, "Auto-declining incoming SIP call (SIP disabled or Receive calls off) from $remoteNum")
+                        runCatching { call.decline(Reason.Declined) }
+                        return
+                    }
                     val isBlocked = SecureSessionStore(appContext).isNumberBlocked(remoteNum) ||
                         TelecomHelper.isNumberSystemBlocked(appContext, remoteNum)
                     if (isBlocked) {
@@ -493,6 +525,7 @@ class SipManager private constructor(context: Context) {
                         recordingCapturedAudio = false
                         recordingFinalizedForCall = false
                         _callState.value = CallUiState()
+                        updateForegroundServicePolicy()
                     }
                 }
 
@@ -660,6 +693,21 @@ class SipManager private constructor(context: Context) {
                 nextPaused.addAll(validIds)
             }
 
+            if (!isSipFeatureEnabled) {
+                configuredAccounts = limited
+                pausedAccountIds.clear()
+                pausedAccountIds.addAll(nextPaused)
+                SecureSessionStore(appContext).setPausedSipAccountIds(pausedAccountIds)
+                _accountStates.value = emptyList()
+                _connectionState.value = SipConnectionState.OFFLINE
+                _accountStatus.value = SipAccountStatus(
+                    state = SipConnectionState.OFFLINE,
+                    statusMessage = "SIP off"
+                )
+                updateForegroundServicePolicy()
+                return@runOnMain
+            }
+
             if (limited.isNotEmpty() &&
                 configuredAccounts == limited &&
                 nextPaused == pausedAccountIds &&
@@ -668,13 +716,13 @@ class SipManager private constructor(context: Context) {
             ) {
                 val onlineNow = isNetworkCurrentlyAvailable()
                 isNetworkAvailable = onlineNow
-                if (onlineNow && !isManuallyOffline) {
+                if (onlineNow && !isManuallyOffline && limited.any { shouldRegisterAccount(it) }) {
                     runCatching {
                         core?.isNetworkReachable = true
                         core?.refreshRegisters()
                     }
                 }
-                SipForegroundService.start(appContext)
+                updateForegroundServicePolicy()
                 return@runOnMain
             }
 
@@ -747,7 +795,8 @@ class SipManager private constructor(context: Context) {
                         }
                     }
 
-                    accountParams.isRegisterEnabled = !isAccPaused
+                    val registerNow = shouldRegisterAccount(acc)
+                    accountParams.isRegisterEnabled = registerNow
                     accountParams.expires = 900
                     accountParams.avpfMode = AVPFMode.Disabled
                     accountParams.isRtpBundleEnabled = false
@@ -765,11 +814,15 @@ class SipManager private constructor(context: Context) {
 
                     val initConnState = when {
                         isAccPaused || !onlineNow -> SipConnectionState.OFFLINE
+                        !acc.receiveIncomingCalls -> SipConnectionState.REGISTERED
+                        !registerNow -> SipConnectionState.OFFLINE
                         else -> SipConnectionState.CONNECTING
                     }
                     val initStatusMsg = when {
                         isAccPaused -> "Paused"
                         !onlineNow -> "No internet"
+                        !acc.receiveIncomingCalls -> "Outbound only"
+                        !registerNow -> "App backgrounded"
                         else -> "Registering ${acc.transport.label}…"
                     }
                     initialStates.add(
@@ -784,6 +837,8 @@ class SipManager private constructor(context: Context) {
                             transport = acc.transport,
                             state = initConnState,
                             isPaused = isAccPaused,
+                            receiveIncomingCalls = acc.receiveIncomingCalls,
+                            keepAliveInBackground = acc.keepAliveInBackground,
                             statusMessage = initStatusMsg
                         )
                     )
@@ -792,7 +847,7 @@ class SipManager private constructor(context: Context) {
                 primaryAccount?.let { linphoneCore.defaultAccount = it }
                 _accountStates.value = initialStates
                 recomputeAggregateStatus()
-                SipForegroundService.start(appContext)
+                updateForegroundServicePolicy()
             } catch (t: Throwable) {
                 Log.e(TAG, "Multi-account SIP sync failed", t)
                 _connectionState.value = SipConnectionState.ERROR
@@ -829,6 +884,8 @@ class SipManager private constructor(context: Context) {
                     transport = acc.transport,
                     state = if (pausedNow) SipConnectionState.OFFLINE else (existing?.state ?: SipConnectionState.OFFLINE),
                     isPaused = pausedNow,
+                    receiveIncomingCalls = acc.receiveIncomingCalls,
+                    keepAliveInBackground = acc.keepAliveInBackground,
                     statusMessage = if (pausedNow) "Paused" else (existing?.statusMessage ?: "Offline")
                 )
             }
@@ -843,11 +900,137 @@ class SipManager private constructor(context: Context) {
     }
 
     /**
+     * Enables or disables the entire SIP subsystem (used by the Default Phone master SIP toggle).
+     * When turned off, saved accounts stay intact in [SecureSessionStore] while Linphone
+     * registrations are torn down and [SipForegroundService] is stopped.
+     */
+    fun setSipFeatureEnabled(enabled: Boolean, savedAccounts: List<SipAccountConfig> = emptyList()) {
+        runOnMain {
+            isSipFeatureEnabled = enabled
+            if (!enabled) {
+                if (!_callState.value.isActive) {
+                    core?.let { linphoneCore ->
+                        runCatching {
+                            linphoneAccountsById.values.forEach { account ->
+                                val params = account.params.clone()
+                                params.isRegisterEnabled = false
+                                account.params = params
+                            }
+                            linphoneCore.clearAccounts()
+                            linphoneCore.clearAllAuthInfo()
+                        }
+                    }
+                    linphoneAccountsById.clear()
+                }
+                _accountStates.value = emptyList()
+                _connectionState.value = SipConnectionState.OFFLINE
+                _accountStatus.value = SipAccountStatus(
+                    state = SipConnectionState.OFFLINE,
+                    statusMessage = "SIP off"
+                )
+                updateForegroundServicePolicy()
+            } else {
+                val targetAccounts = savedAccounts.ifEmpty { configuredAccounts }
+                if (targetAccounts.isNotEmpty()) {
+                    syncAccounts(
+                        accounts = targetAccounts,
+                        goOnline = true,
+                        pausedIds = SecureSessionStore(appContext).getPausedSipAccountIds()
+                    )
+                }
+            }
+        }
+    }
+
+    /**
+     * Tracks app foreground/background transitions so accounts with `keepAliveInBackground = false`
+     * unregister cleanly when backgrounded and stop [SipForegroundService] if no active account
+     * requires background keep-alive.
+     */
+    fun setAppInForeground(inForeground: Boolean) {
+        runOnMain {
+            val changed = isAppInForeground != inForeground
+            isAppInForeground = inForeground
+            if (!isSipFeatureEnabled || configuredAccounts.isEmpty()) {
+                updateForegroundServicePolicy()
+                return@runOnMain
+            }
+            val linphoneCore = core
+            if (linphoneCore != null && linphoneAccountsById.isNotEmpty()) {
+                var needsRefresh = false
+                configuredAccounts.forEach { acc ->
+                    val target = linphoneAccountsById[acc.id] ?: return@forEach
+                    val shouldReg = shouldRegisterAccount(acc)
+                    if (target.params.isRegisterEnabled != shouldReg) {
+                        runCatching {
+                            val params = target.params.clone()
+                            params.isRegisterEnabled = shouldReg
+                            target.params = params
+                        }
+                        if (shouldReg) needsRefresh = true
+                    }
+                }
+                if (inForeground && (needsRefresh || changed)) {
+                    val hasAnyRegisteredTarget = configuredAccounts.any { shouldRegisterAccount(it) }
+                    if (hasAnyRegisteredTarget && isNetworkCurrentlyAvailable()) {
+                        runCatching {
+                            linphoneCore.isNetworkReachable = true
+                            linphoneCore.refreshRegisters()
+                        }
+                    }
+                }
+                if (!inForeground) {
+                    _accountStates.update { list ->
+                        list.map { item ->
+                            val cfg = configuredAccounts.firstOrNull { it.id == item.id }
+                            if (cfg != null && !item.isPaused && cfg.receiveIncomingCalls && !cfg.keepAliveInBackground) {
+                                item.copy(
+                                    state = SipConnectionState.OFFLINE,
+                                    statusMessage = "App backgrounded"
+                                )
+                            } else {
+                                item
+                            }
+                        }
+                    }
+                    recomputeAggregateStatus()
+                }
+            }
+            updateForegroundServicePolicy()
+        }
+    }
+
+    fun shouldKeepBackgroundServiceAliveNow(): Boolean {
+        return shouldKeepServiceAliveInBackground(
+            sipFeatureEnabled = isSipFeatureEnabled,
+            accounts = configuredAccounts,
+            pausedIds = pausedAccountIds,
+            hasActiveCall = _callState.value.isActive
+        )
+    }
+
+    private fun shouldRegisterAccount(acc: SipAccountConfig): Boolean {
+        if (!isSipFeatureEnabled) return false
+        if (pausedAccountIds.contains(acc.id)) return false
+        if (!acc.receiveIncomingCalls) return false
+        return isAppInForeground || acc.keepAliveInBackground
+    }
+
+    private fun updateForegroundServicePolicy() {
+        val keepAlive = shouldKeepBackgroundServiceAliveNow()
+        if (keepAlive) {
+            SipForegroundService.start(appContext)
+        } else {
+            SipForegroundService.stop(appContext)
+        }
+    }
+
+    /**
      * Pauses (takes offline) or resumes a single configured SIP account independently.
      */
     fun setAccountPaused(accountId: String, paused: Boolean) {
         runOnMain {
-            if (configuredAccounts.none { it.id == accountId }) return@runOnMain
+            val accCfg = configuredAccounts.firstOrNull { it.id == accountId } ?: return@runOnMain
             if (paused) {
                 pausedAccountIds.add(accountId)
             } else {
@@ -860,25 +1043,35 @@ class SipManager private constructor(context: Context) {
             val linphoneCore = core
             val targetAccount = linphoneAccountsById[accountId]
             if (linphoneCore == null || targetAccount == null) {
-                if (configuredAccounts.isNotEmpty()) {
+                if (configuredAccounts.isNotEmpty() && isSipFeatureEnabled) {
                     syncAccounts(configuredAccounts, goOnline = true, pausedIds = pausedAccountIds.toSet())
                 }
                 return@runOnMain
             }
 
+            val shouldReg = shouldRegisterAccount(accCfg)
             runCatching {
                 val params = targetAccount.params.clone()
-                params.isRegisterEnabled = !paused
+                params.isRegisterEnabled = shouldReg
                 targetAccount.params = params
             }
 
             _accountStates.update { list ->
                 list.map { item ->
                     if (item.id == accountId) {
+                        val outboundOnly = !paused && !accCfg.receiveIncomingCalls
                         item.copy(
                             isPaused = paused,
-                            state = if (paused) SipConnectionState.OFFLINE else SipConnectionState.CONNECTING,
-                            statusMessage = if (paused) "Paused" else "Registering ${item.transport.label}…"
+                            state = when {
+                                paused -> SipConnectionState.OFFLINE
+                                outboundOnly -> if (isNetworkAvailable) SipConnectionState.REGISTERED else SipConnectionState.OFFLINE
+                                else -> SipConnectionState.CONNECTING
+                            },
+                            statusMessage = when {
+                                paused -> "Paused"
+                                outboundOnly -> if (isNetworkAvailable) "Outbound only" else "No internet"
+                                else -> "Registering ${item.transport.label}…"
+                            }
                         )
                     } else {
                         item
@@ -886,7 +1079,8 @@ class SipManager private constructor(context: Context) {
                 }
             }
             recomputeAggregateStatus()
-            if (!paused) {
+            updateForegroundServicePolicy()
+            if (shouldReg) {
                 runCatching { linphoneCore.refreshRegisters() }
             }
         }
@@ -912,31 +1106,44 @@ class SipManager private constructor(context: Context) {
             isManuallyOffline = !online
             val linphoneCore = core
             if (linphoneCore == null || linphoneAccountsById.isEmpty()) {
-                if (online && configuredAccounts.isNotEmpty()) {
+                if (online && isSipFeatureEnabled && configuredAccounts.isNotEmpty()) {
                     syncAccounts(configuredAccounts, goOnline = true, pausedIds = emptySet())
                 }
                 return@runOnMain
             }
 
-            linphoneAccountsById.values.forEach { account ->
+            configuredAccounts.forEach { acc ->
+                val account = linphoneAccountsById[acc.id] ?: return@forEach
+                val shouldReg = online && shouldRegisterAccount(acc)
                 runCatching {
                     val params = account.params.clone()
-                    params.isRegisterEnabled = online
+                    params.isRegisterEnabled = shouldReg
                     account.params = params
                 }
             }
 
             _accountStates.update { list ->
                 list.map { item ->
+                    val cfg = configuredAccounts.firstOrNull { it.id == item.id }
+                    val outboundOnly = online && cfg?.receiveIncomingCalls == false
                     item.copy(
                         isPaused = !online,
-                        state = if (online) SipConnectionState.CONNECTING else SipConnectionState.OFFLINE,
-                        statusMessage = if (online) "Registering ${item.transport.label}…" else "Paused"
+                        state = when {
+                            !online -> SipConnectionState.OFFLINE
+                            outboundOnly -> if (isNetworkAvailable) SipConnectionState.REGISTERED else SipConnectionState.OFFLINE
+                            else -> SipConnectionState.CONNECTING
+                        },
+                        statusMessage = when {
+                            !online -> "Paused"
+                            outboundOnly -> if (isNetworkAvailable) "Outbound only" else "No internet"
+                            else -> "Registering ${item.transport.label}…"
+                        }
                     )
                 }
             }
             recomputeAggregateStatus()
-            if (online) {
+            updateForegroundServicePolicy()
+            if (online && configuredAccounts.any { shouldRegisterAccount(it) }) {
                 runCatching { linphoneCore.refreshRegisters() }
             }
         }
@@ -950,9 +1157,9 @@ class SipManager private constructor(context: Context) {
 
     fun refreshRegistrationIfLoggedIn() {
         runOnMain {
-            if (isManuallyOffline) return@runOnMain
+            if (!isSipFeatureEnabled || isManuallyOffline) return@runOnMain
             val linphoneCore = core ?: return@runOnMain
-            if (configuredAccounts.isNotEmpty() && linphoneAccountsById.isNotEmpty()) {
+            if (configuredAccounts.any { shouldRegisterAccount(it) } && linphoneAccountsById.isNotEmpty()) {
                 runCatching { linphoneCore.refreshRegisters() }
             }
         }
@@ -1488,6 +1695,16 @@ class SipManager private constructor(context: Context) {
         }
     }
 
+    private fun resolveIncomingAccountConfig(call: Call): SipAccountConfig? {
+        val localUser = runCatching {
+            call.callLog.localAddress.username
+        }.getOrNull().orEmpty().ifBlank {
+            runCatching { call.toAddress.username }.getOrNull().orEmpty()
+        }
+        if (localUser.isBlank()) return configuredAccounts.firstOrNull()
+        return configuredAccounts.firstOrNull { it.username == localUser } ?: configuredAccounts.firstOrNull()
+    }
+
     private fun resolveIncomingAccountInfo(call: Call): Pair<Int, String> {
         val localUser = runCatching {
             call.callLog.localAddress.username
@@ -1890,6 +2107,25 @@ class SipManager private constructor(context: Context) {
         fun getInstance(context: Context): SipManager {
             return INSTANCE ?: synchronized(this) {
                 INSTANCE ?: SipManager(context.applicationContext).also { INSTANCE = it }
+            }
+        }
+
+        /**
+         * Pure policy helper determining whether [SipForegroundService] should remain alive in the
+         * background to maintain SIP registrations. Returns true whenever a call is active, or when
+         * SIP calling is enabled and at least one unpaused account has both `receiveIncomingCalls`
+         * and `keepAliveInBackground` enabled.
+         */
+        fun shouldKeepServiceAliveInBackground(
+            sipFeatureEnabled: Boolean,
+            accounts: List<SipAccountConfig>,
+            pausedIds: Set<String>,
+            hasActiveCall: Boolean
+        ): Boolean {
+            if (hasActiveCall) return true
+            if (!sipFeatureEnabled) return false
+            return accounts.any { acc ->
+                !pausedIds.contains(acc.id) && acc.receiveIncomingCalls && acc.keepAliveInBackground
             }
         }
     }

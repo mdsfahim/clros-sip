@@ -60,6 +60,7 @@ import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
@@ -105,6 +106,7 @@ import com.example.ui.theme.SignalGoodMint
 import com.example.ui.theme.SignalPoorRed
 import com.example.ui.theme.pressScale
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import java.util.Locale
 
@@ -118,45 +120,94 @@ private val InCallDtmfRows = listOf(
 data class LiveDeviceNetworkStatus(
     val isConnected: Boolean = true,
     val transportLabel: String = "WiFi",
-    val cellularTechLabel: String = "4G VoLTE"
+    val cellularTechLabel: String = "4G VoLTE",
+    val cellularSignalLevel: Int? = null,
+    val wifiSignalLevel: Int? = null
 )
 
 data class CallNetworkPillState(
     val isConnected: Boolean,
+    val tier: NetworkQualityTier,
+    val bars: Int,
     val label: String
 )
 
+fun signalLevelToQualityTier(level: Int): NetworkQualityTier = when {
+    level >= 4 -> NetworkQualityTier.EXCELLENT
+    level == 3 -> NetworkQualityTier.GOOD
+    level == 2 -> NetworkQualityTier.FAIR
+    else -> NetworkQualityTier.POOR
+}
+
 /**
- * Computes the Active Call network status pill cleanly:
- * - SIM cellular calls NEVER display "WiFi" just because device Wi-Fi is turned on; they only
- *   display "VoWiFi" when Android Telecom explicitly reports [Call.Details.PROPERTY_WIFI],
- *   otherwise they display cellular voice tech (e.g. "4G VoLTE", "5G", "Cellular") and stay
- *   connected even when internet data is off.
- * - SIP VoIP calls display live IP transport ("WiFi", "Cellular", "Ethernet").
+ * Resolves the Active Call quality pill state (`{signal bars} Excellent / Good / Fair / Poor`):
+ * - SIP VoIP calls display real-time VoIP quality bars and tier from RTP/RTCP telemetry.
+ * - SIM cellular calls display live cellular signal strength bars and tier (or Wi-Fi signal bars
+ *   when Telecom explicitly reports VoWiFi via [Call.Details.PROPERTY_WIFI]).
  */
 fun resolveCallNetworkPill(
     isSimCall: Boolean,
     isWifiCalling: Boolean,
     tier: NetworkQualityTier,
-    liveNetwork: LiveDeviceNetworkStatus
+    liveNetwork: LiveDeviceNetworkStatus,
+    bars: Int = tier.defaultBars
 ): CallNetworkPillState {
     return if (isSimCall) {
-        val connected = tier != NetworkQualityTier.DISCONNECTED
-        val transport = if (isWifiCalling) {
-            "VoWiFi"
+        if (tier == NetworkQualityTier.DISCONNECTED) {
+            return CallNetworkPillState(
+                isConnected = false,
+                tier = NetworkQualityTier.DISCONNECTED,
+                bars = 0,
+                label = NetworkQualityTier.DISCONNECTED.label
+            )
+        }
+        if (tier == NetworkQualityTier.MEASURING) {
+            return CallNetworkPillState(
+                isConnected = true,
+                tier = NetworkQualityTier.MEASURING,
+                bars = 0,
+                label = NetworkQualityTier.MEASURING.label
+            )
+        }
+        val liveLevel = if (isWifiCalling) {
+            liveNetwork.wifiSignalLevel ?: liveNetwork.cellularSignalLevel
         } else {
-            liveNetwork.cellularTechLabel.ifBlank { "Cellular" }
+            liveNetwork.cellularSignalLevel
+        }
+        val resolvedTier = if (liveLevel != null) signalLevelToQualityTier(liveLevel) else tier
+        val resolvedBars = if (liveLevel != null) {
+            resolvedTier.defaultBars
+        } else {
+            bars.coerceIn(0, 4).takeIf { it > 0 } ?: resolvedTier.defaultBars
         }
         CallNetworkPillState(
-            isConnected = connected,
-            label = if (connected) "Connected • $transport" else "Disconnected"
+            isConnected = true,
+            tier = resolvedTier,
+            bars = resolvedBars,
+            label = resolvedTier.label
         )
     } else {
         val connected = liveNetwork.isConnected && tier != NetworkQualityTier.DISCONNECTED
-        CallNetworkPillState(
-            isConnected = connected,
-            label = if (connected) "Connected • ${liveNetwork.transportLabel}" else "Disconnected"
-        )
+        if (!connected) {
+            CallNetworkPillState(
+                isConnected = false,
+                tier = NetworkQualityTier.DISCONNECTED,
+                bars = 0,
+                label = NetworkQualityTier.DISCONNECTED.label
+            )
+        } else {
+            val resolvedBars = if (tier == NetworkQualityTier.MEASURING) {
+                0
+            } else {
+                bars.coerceIn(0, 4).takeIf { it > 0 } ?: tier.defaultBars
+            }
+            CallNetworkPillState(
+                isConnected = true,
+                tier = tier,
+                bars = resolvedBars,
+                label = tier.label
+            )
+        }
     }
 }
 
@@ -462,27 +513,27 @@ fun ActiveCallScreen(
 
                 Spacer(modifier = Modifier.height(AppSpacing.s75))
 
-                // Live Network Status Pill (moves Call Timer onto right side when dialpad opens)
+                // Live Quality Pill: {SignalStrengthBars} Excellent / Good / Fair / Poor (matching quality popup)
                 val networkPillState = remember(
                     state.isSimCall,
                     state.isWifiCalling,
                     state.networkQuality.tier,
+                    state.networkQuality.bars,
                     liveNetwork
                 ) {
                     resolveCallNetworkPill(
                         isSimCall = state.isSimCall,
                         isWifiCalling = state.isWifiCalling,
                         tier = state.networkQuality.tier,
-                        liveNetwork = liveNetwork
+                        liveNetwork = liveNetwork,
+                        bars = state.networkQuality.bars
                     )
                 }
-                val pillConnected = networkPillState.isConnected
-                val networkDotColor by animateColorAsState(
-                    targetValue = if (pillConnected) c.mint else c.destructive,
+                val pillTierColor by animateColorAsState(
+                    targetValue = signalTierColor(networkPillState.tier, c.inkSecondary),
                     animationSpec = AppMotion.stateSpec(),
-                    label = "live_network_dot"
+                    label = "live_quality_pill_color"
                 )
-                val networkPillLabel = networkPillState.label
 
                 Surface(
                     modifier = Modifier
@@ -493,7 +544,7 @@ fun ActiveCallScreen(
                         .testTag("active_call_network_quality_badge"),
                     shape = CircleShape,
                     color = c.surfaceMuted,
-                    border = BorderStroke(1.dp, c.outline)
+                    border = BorderStroke(1.dp, pillTierColor.copy(alpha = 0.45f))
                 ) {
                     Row(
                         modifier = Modifier.padding(
@@ -503,27 +554,23 @@ fun ActiveCallScreen(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(AppSpacing.s75)
                     ) {
-                        Box(
-                            modifier = Modifier
-                                .size(8.dp)
-                                .clip(CircleShape)
-                                .background(networkDotColor)
+                        SignalStrengthBars(
+                            bars = networkPillState.bars,
+                            activeColor = pillTierColor,
+                            inactiveColor = c.outline,
+                            isMeasuring = networkPillState.tier == NetworkQualityTier.MEASURING,
+                            reducedMotion = reducedMotion,
+                            barWidth = 3.dp,
+                            barSpacing = 2.dp,
+                            maxHeight = 13.dp
                         )
                         Text(
-                            text = networkPillLabel,
+                            text = networkPillState.label,
                             style = t.caption3,
-                            color = c.inkPrimary,
+                            color = pillTierColor,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
-                        if (!state.isSimCall) {
-                            Icon(
-                                imageVector = PhosphorIcons.Info,
-                                contentDescription = "Inspect VoIP connection stats",
-                                tint = c.inkSecondary,
-                                modifier = Modifier.size(14.dp)
-                            )
-                        }
                         AnimatedVisibility(
                             visible = state.isKeypadVisible,
                             enter = fadeIn(AppMotion.stateSpec()),
@@ -817,8 +864,26 @@ fun ActiveCallScreen(
     }
 
     if (showNetworkQualitySheet) {
+        val syncedPillState = remember(
+            state.isSimCall,
+            state.isWifiCalling,
+            state.networkQuality.tier,
+            state.networkQuality.bars,
+            liveNetwork
+        ) {
+            resolveCallNetworkPill(
+                isSimCall = state.isSimCall,
+                isWifiCalling = state.isWifiCalling,
+                tier = state.networkQuality.tier,
+                liveNetwork = liveNetwork,
+                bars = state.networkQuality.bars
+            )
+        }
         NetworkQualityDetailsSheet(
-            quality = state.networkQuality,
+            quality = state.networkQuality.copy(
+                tier = syncedPillState.tier,
+                bars = syncedPillState.bars
+            ),
             isSimCall = state.isSimCall,
             liveNetwork = liveNetwork,
             reducedMotion = reducedMotion,
@@ -1488,6 +1553,14 @@ private fun rememberLiveDeviceNetworkStatus(context: Context): LiveDeviceNetwork
             runCatching { cm.unregisterNetworkCallback(callback) }
         }
     }
+
+    // Periodically refresh cellular & Wi-Fi signal strength so SIM call quality bars stay live
+    LaunchedEffect(context) {
+        while (true) {
+            delay(3000L)
+            status = readCurrentNetworkStatus(context)
+        }
+    }
     return status
 }
 
@@ -1506,14 +1579,33 @@ private fun readCurrentNetworkStatus(context: Context): LiveDeviceNetworkStatus 
         else -> "Network"
     }
 
+    val wifiSignalLevel = if (caps != null && caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)) {
+        val rssi = caps.signalStrength
+        if (rssi != NetworkCapabilities.SIGNAL_STRENGTH_UNSPECIFIED && rssi < 0) {
+            when {
+                rssi >= -55 -> 4
+                rssi >= -67 -> 3
+                rssi >= -78 -> 2
+                else -> 1
+            }
+        } else {
+            null
+        }
+    } else {
+        null
+    }
+
+    val tm = context.getSystemService(Context.TELEPHONY_SERVICE) as? TelephonyManager
+    val cellularSignalLevel = runCatching {
+        tm?.signalStrength?.level?.coerceIn(0, 4)
+    }.getOrNull()
+
     val cellTech = runCatching {
         val hasPhoneState = ContextCompat.checkSelfPermission(
             context,
             Manifest.permission.READ_PHONE_STATE
         ) == PackageManager.PERMISSION_GRANTED
-        if (!hasPhoneState) return@runCatching "Cellular"
-        val tm = context.getSystemService(Context.TELEPHONY_SERVICE) as? TelephonyManager
-            ?: return@runCatching "Cellular"
+        if (!hasPhoneState || tm == null) return@runCatching "Cellular"
         when (tm.dataNetworkType) {
             TelephonyManager.NETWORK_TYPE_NR -> "5G"
             TelephonyManager.NETWORK_TYPE_LTE -> "4G VoLTE"
@@ -1532,7 +1624,9 @@ private fun readCurrentNetworkStatus(context: Context): LiveDeviceNetworkStatus 
     return LiveDeviceNetworkStatus(
         isConnected = hasInternet,
         transportLabel = transport,
-        cellularTechLabel = cellTech
+        cellularTechLabel = cellTech,
+        cellularSignalLevel = cellularSignalLevel,
+        wifiSignalLevel = wifiSignalLevel
     )
 }
 

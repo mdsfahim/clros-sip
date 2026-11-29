@@ -71,15 +71,15 @@ enum class SimRecordAudioSource(
     ),
     VOICE_COMMUNICATION(
         label = "Voice Communication",
-        subtitle = "Standard VoIP/call microphone pipeline (reliable on ColorOS)"
+        subtitle = "VoIP/call mic pipeline (applies echo cancellation — use only as fallback)"
     ),
     MIC(
         label = "Microphone (Raw)",
-        subtitle = "Direct device microphone capture"
+        subtitle = "Direct device microphone capture without call echo cancellation"
     ),
     UNPROCESSED(
         label = "Unprocessed (Raw)",
-        subtitle = "Raw microphone input without OEM voice cancellation"
+        subtitle = "Raw microphone input without OEM voice or echo cancellation"
     )
 }
 
@@ -175,9 +175,9 @@ object OemRecordingHelper {
     /**
      * Returns the manufacturer-tuned prioritized list of [MediaRecorder.AudioSource] values.
      * - When [hasPrivilegedVoiceCallGrant] is true, `VOICE_CALL` is attempted first.
-     * - When [hasAccessibilityHelper] is true, `VOICE_RECOGNITION` is always prioritized first
-     *   across all ROM families to satisfy Android 10–17's `AudioPolicyService` concurrent-capture
-     *   exemption for Accessibility Services during active cellular calls.
+     * - Across all ROM families, low-AEC sources (`VOICE_RECOGNITION`, `UNPROCESSED`, `MIC`)
+     *   are prioritized ahead of `VOICE_COMMUNICATION` so hardware Acoustic Echo Cancellation
+     *   does not erase the remote caller's voice from the recording.
      */
     fun preferredAudioSources(
         romFamily: OemRomFamily,
@@ -188,40 +188,22 @@ object OemRecordingHelper {
         val unprivilegedChain = if (hasAccessibilityHelper) {
             listOf(
                 MediaRecorder.AudioSource.VOICE_RECOGNITION,
-                MediaRecorder.AudioSource.VOICE_COMMUNICATION,
+                MediaRecorder.AudioSource.UNPROCESSED,
                 MediaRecorder.AudioSource.MIC,
-                MediaRecorder.AudioSource.UNPROCESSED
+                MediaRecorder.AudioSource.VOICE_COMMUNICATION
             )
         } else {
             when (romFamily) {
                 OemRomFamily.COLOR_OS,
                 OemRomFamily.REALME_UI,
-                OemRomFamily.OXYGEN_OS -> listOf(
-                    MediaRecorder.AudioSource.VOICE_COMMUNICATION,
-                    MediaRecorder.AudioSource.VOICE_RECOGNITION,
-                    MediaRecorder.AudioSource.MIC,
-                    MediaRecorder.AudioSource.UNPROCESSED
-                )
-
-                OemRomFamily.HYPER_OS -> listOf(
-                    MediaRecorder.AudioSource.VOICE_RECOGNITION,
-                    MediaRecorder.AudioSource.VOICE_COMMUNICATION,
-                    MediaRecorder.AudioSource.MIC,
-                    MediaRecorder.AudioSource.UNPROCESSED
-                )
-
-                OemRomFamily.ONE_UI -> listOf(
-                    MediaRecorder.AudioSource.VOICE_RECOGNITION,
-                    MediaRecorder.AudioSource.VOICE_COMMUNICATION,
-                    MediaRecorder.AudioSource.MIC,
-                    MediaRecorder.AudioSource.UNPROCESSED
-                )
-
+                OemRomFamily.OXYGEN_OS,
+                OemRomFamily.HYPER_OS,
+                OemRomFamily.ONE_UI,
                 OemRomFamily.STOCK -> listOf(
-                    MediaRecorder.AudioSource.VOICE_COMMUNICATION,
                     MediaRecorder.AudioSource.VOICE_RECOGNITION,
+                    MediaRecorder.AudioSource.UNPROCESSED,
                     MediaRecorder.AudioSource.MIC,
-                    MediaRecorder.AudioSource.UNPROCESSED
+                    MediaRecorder.AudioSource.VOICE_COMMUNICATION
                 )
             }
         }

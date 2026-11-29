@@ -3,6 +3,7 @@ package com.example.ui.components
 import android.os.SystemClock
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -18,16 +19,18 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -130,8 +133,10 @@ suspend fun collectDeduplicatedBottomMessages(
 }
 
 /**
- * Shared rounded-corner, subtly translucent (`82%` opacity) surface for all in-app bottom banners
- * (status snackbars and undo bars) so underlying UI stays softly visible while text stays crisp.
+ * Shared rounded-corner, subtly translucent (`82%` opacity) floating container for all in-app
+ * bottom banners. Intentionally built with a plain [Box] (no Material [Surface] pointer-input
+ * interceptor) so touches and scrolls pass straight through to the screen underneath, while any
+ * explicit interactive buttons placed inside remain tappable.
  */
 @Composable
 fun TranslucentBottomBannerSurface(
@@ -139,21 +144,30 @@ fun TranslucentBottomBannerSurface(
     content: @Composable () -> Unit
 ) {
     val c = LocalAppColors.current
-    Surface(
+    val shape = RoundedCornerShape(BottomMessageBannerDefaults.CornerRadius)
+    Box(
         modifier = modifier
             .fillMaxWidth()
-            .widthIn(max = BottomMessageBannerDefaults.MaxWidth),
-        shape = RoundedCornerShape(BottomMessageBannerDefaults.CornerRadius),
-        color = c.bannerBg.copy(alpha = BottomMessageBannerDefaults.SURFACE_ALPHA),
-        contentColor = c.bannerText,
-        border = BorderStroke(
-            width = 1.dp,
-            color = c.bannerText.copy(alpha = BottomMessageBannerDefaults.BORDER_ALPHA)
-        ),
-        tonalElevation = 0.dp,
-        shadowElevation = BottomMessageBannerDefaults.ShadowElevation,
-        content = content
-    )
+            .widthIn(max = BottomMessageBannerDefaults.MaxWidth)
+            .shadow(
+                elevation = BottomMessageBannerDefaults.ShadowElevation,
+                shape = shape,
+                clip = false
+            )
+            .clip(shape)
+            .background(c.bannerBg.copy(alpha = BottomMessageBannerDefaults.SURFACE_ALPHA))
+            .border(
+                border = BorderStroke(
+                    width = 1.dp,
+                    color = c.bannerText.copy(alpha = BottomMessageBannerDefaults.BORDER_ALPHA)
+                ),
+                shape = shape
+            )
+    ) {
+        CompositionLocalProvider(LocalContentColor provides c.bannerText) {
+            content()
+        }
+    }
 }
 
 /**

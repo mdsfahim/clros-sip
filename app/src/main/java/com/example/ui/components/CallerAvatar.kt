@@ -2,13 +2,16 @@ package com.example.ui.components
 
 import android.content.Context
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.Paint
 import android.graphics.Path as AndroidPath
 import android.graphics.PorterDuff
 import android.graphics.PorterDuffXfermode
 import android.graphics.Rect
 import android.graphics.Typeface
+import android.net.Uri
 import android.os.Build
+import android.util.LruCache
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Box
@@ -16,7 +19,11 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -51,6 +58,9 @@ import com.example.ui.theme.AppColorSource
 import com.example.ui.theme.LocalAppColorSource
 import com.example.ui.theme.LocalAppColors
 import com.example.ui.theme.avatarColorForName
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import java.util.Collections
 import java.util.concurrent.ConcurrentHashMap
 
 /**
@@ -457,6 +467,79 @@ private val srcAtopXfermode: PorterDuffXfermode by lazy {
 }
 
 /**
+ * Process-wide bounded memory cache for contact avatar bitmaps decoded from Android Contacts
+ * `photoUri` strings. Keeps list scrolling smooth (60fps) without allocating or re-decoding on
+ * the main thread.
+ */
+object ContactPhotoCache {
+    private const val MAX_CACHE_KB = 6 * 1024 // 6 MB cap
+
+    private val cache = object : LruCache<String, Bitmap>(MAX_CACHE_KB) {
+        override fun sizeOf(key: String, value: Bitmap): Int {
+            return (value.byteCount / 1024).coerceAtLeast(1)
+        }
+    }
+
+    private val missingUris: MutableSet<String> = Collections.newSetFromMap(ConcurrentHashMap())
+
+    fun getCached(uri: String): Bitmap? = cache.get(uri)
+
+    fun isKnownMissing(uri: String): Boolean = missingUris.contains(uri)
+
+    suspend fun load(context: Context, uriString: String, maxEdgePx: Int = 160): Bitmap? {
+        cache.get(uriString)?.let { return it }
+        if (missingUris.contains(uriString)) return null
+        val decoded = withContext(Dispatchers.IO) {
+            decodeSampledContactPhoto(context.applicationContext, uriString, maxEdgePx)
+        }
+        if (decoded != null) {
+            cache.put(uriString, decoded)
+            missingUris.remove(uriString)
+        } else {
+            missingUris.add(uriString)
+        }
+        return decoded
+    }
+
+    private fun decodeSampledContactPhoto(context: Context, uriString: String, maxEdgePx: Int): Bitmap? {
+        return runCatching {
+            val uri = Uri.parse(uriString)
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            context.contentResolver.openInputStream(uri)?.use { stream ->
+                BitmapFactory.decodeStream(stream, null, bounds)
+            }
+            var sampleSize = 1
+            val maxDim = maxOf(bounds.outWidth, bounds.outHeight)
+            if (maxDim > maxEdgePx && maxEdgePx > 0) {
+                while ((maxDim / (sampleSize * 2)) >= maxEdgePx) {
+                    sampleSize *= 2
+                }
+            }
+            val decodeOpts = BitmapFactory.Options().apply {
+                inSampleSize = sampleSize
+                inPreferredConfig = Bitmap.Config.ARGB_8888
+            }
+            context.contentResolver.openInputStream(uri)?.use { stream ->
+                BitmapFactory.decodeStream(stream, null, decodeOpts)
+            }
+        }.getOrNull()
+    }
+}
+
+@Composable
+fun rememberContactPhotoBitmap(photoUri: String?, maxEdgePx: Int = 160): Bitmap? {
+    val cleanUri = photoUri?.takeIf { it.isNotBlank() } ?: return null
+    val context = LocalContext.current
+    var bitmap by remember(cleanUri) { mutableStateOf(ContactPhotoCache.getCached(cleanUri)) }
+    LaunchedEffect(cleanUri) {
+        if (bitmap == null && !ContactPhotoCache.isKnownMissing(cleanUri)) {
+            bitmap = ContactPhotoCache.load(context, cleanUri, maxEdgePx)
+        }
+    }
+    return bitmap
+}
+
+/**
  * Renders the circular wave-motif caller avatar across Contacts, Recents, T9 Suggestions,
  * Call/Contact Details, and Active/Incoming Call screens.
  */
@@ -467,9 +550,16 @@ fun CallerWaveAvatar(
     size: Dp,
     modifier: Modifier = Modifier,
     photoBitmap: Bitmap? = null,
+    photoUri: String? = null,
     contentDescriptionText: String? = null
 ) {
     val context = LocalContext.current
+    val resolvedPhotoBitmap = photoBitmap
+        ?: if (spec.kind != CallerAvatarKind.SPAM && !photoUri.isNullOrBlank()) {
+            rememberContactPhotoBitmap(photoUri = photoUri)
+        } else {
+            null
+        }
     val c = LocalAppColors.current
     val colorSource = LocalAppColorSource.current
     val bgColor = remember(spec.kind, seedKey, colorSource, c.mint) {
@@ -512,9 +602,9 @@ fun CallerWaveAvatar(
             .semantics { contentDescription = desc },
         contentAlignment = Alignment.Center
     ) {
-        if (photoBitmap != null && spec.kind != CallerAvatarKind.SPAM) {
+        if (resolvedPhotoBitmap != null && spec.kind != CallerAvatarKind.SPAM) {
             Image(
-                bitmap = photoBitmap.asImageBitmap(),
+                bitmap = resolvedPhotoBitmap.asImageBitmap(),
                 contentDescription = null,
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.fillMaxSize()

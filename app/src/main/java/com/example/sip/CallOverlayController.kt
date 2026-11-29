@@ -509,14 +509,13 @@ class CallOverlayController(
         }
 
         fun formatMetaSubtitle(call: CallUiState): String {
-            val dir = if (call.isIncoming) "in" else "out"
             val carrierOrCountry = BangladeshNumberUtils.detectFullOperatorBadge(call.remoteNumber)
             val prefix = when (call.phase) {
-                CallPhase.INCOMING_RINGING -> "in"
-                CallPhase.OUTGOING_CALLING -> "out"
-                CallPhase.ON_HOLD -> "$dir • Hold ${call.formattedDuration()}"
-                CallPhase.CONNECTED -> "$dir • ${call.formattedDuration()}"
+                CallPhase.INCOMING_RINGING,
+                CallPhase.OUTGOING_CALLING,
                 CallPhase.IDLE -> ""
+                CallPhase.ON_HOLD -> "Hold ${call.formattedDuration()}"
+                CallPhase.CONNECTED -> call.formattedDuration()
             }
             if (prefix.isEmpty()) return carrierOrCountry.orEmpty()
             return if (!carrierOrCountry.isNullOrBlank()) {

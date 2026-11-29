@@ -179,8 +179,17 @@ class CLrosSipApplication : Application() {
             }
         }
 
+        val callingMode = sessionStore.getCallingMode()
+        val sipEffectivelyEnabled = callingMode != com.example.sip.AppCallingMode.DEFAULT_DIALER_PLUS_SIP ||
+            sessionStore.isSipFeatureEnabled()
+        sipManager.setSipFeatureEnabled(sipEffectivelyEnabled, savedAccounts = sessionStore.getSavedSession()?.accounts.orEmpty())
+
         val saved = sessionStore.getSavedSession()
-        if (saved != null && saved.accounts.isNotEmpty() && sipManager.accountStatus.value.configuredCount == 0) {
+        if (sipEffectivelyEnabled &&
+            saved != null &&
+            saved.accounts.isNotEmpty() &&
+            sipManager.accountStatus.value.configuredCount == 0
+        ) {
             sipManager.syncAccounts(
                 accounts = saved.accounts,
                 goOnline = true,
@@ -191,7 +200,11 @@ class CLrosSipApplication : Application() {
         ProcessLifecycleOwner.get().lifecycle.addObserver(
             object : DefaultLifecycleObserver {
                 override fun onStart(owner: LifecycleOwner) {
-                    sipManager.refreshRegistrationIfLoggedIn()
+                    sipManager.setAppInForeground(true)
+                }
+
+                override fun onStop(owner: LifecycleOwner) {
+                    sipManager.setAppInForeground(false)
                 }
             }
         )

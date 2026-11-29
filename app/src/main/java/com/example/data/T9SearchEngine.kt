@@ -39,7 +39,7 @@ object T9SearchEngine {
         else -> null
     }
 
-    fun search(rawQuery: String, contacts: List<ContactItem>, limit: Int = 30): List<T9ContactMatch> {
+    fun search(rawQuery: String, contacts: List<ContactItem>, limit: Int = Int.MAX_VALUE): List<T9ContactMatch> {
         val queryDigits = rawQuery.filter { it.isDigit() }
         if (queryDigits.isEmpty() || contacts.isEmpty()) return emptyList()
 

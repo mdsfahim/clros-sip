@@ -1092,9 +1092,9 @@ private fun MockupFloatingCallPill(
                         }
                         Text(
                             text = when (state.phase) {
-                                OverlayPreviewPhase.ACTIVE -> "in • ${state.formattedTimer()} • Robi • BD"
-                                OverlayPreviewPhase.INCOMING -> "in • Robi • BD"
-                                else -> "in • Robi • BD"
+                                OverlayPreviewPhase.ACTIVE -> "${state.formattedTimer()} • Robi • BD"
+                                OverlayPreviewPhase.INCOMING -> "Robi • BD"
+                                else -> "Robi • BD"
                             },
                             style = t.monoCaption,
                             color = Color(0xFFA5ABA8),

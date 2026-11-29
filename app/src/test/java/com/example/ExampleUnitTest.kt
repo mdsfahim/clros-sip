@@ -13,6 +13,7 @@ import androidx.compose.ui.unit.dp
 import com.example.data.BangladeshNumberUtils
 import com.example.data.ContactItem
 import com.example.data.DualSimCallButtonStyle
+import com.example.data.T9SearchEngine
 import com.example.data.local.CallDirection
 import com.example.data.local.CallLogEntity
 import com.example.sip.AppCallingMode
@@ -27,6 +28,7 @@ import com.example.sip.OverlayPermissionChecker
 import com.example.sip.OverlayPermissionSignals
 import com.example.sip.OverlayProbeResult
 import com.example.sip.SipAccountConfig
+import com.example.sip.SipManager
 import com.example.sip.SipServerSuggestion
 import com.example.sip.SipTransportProtocol
 import com.example.sip.buildDisplayNameSuggestions
@@ -66,6 +68,7 @@ import com.example.ui.screens.OverlayPreviewPhase
 import com.example.ui.screens.OverlayPreviewState
 import com.example.ui.screens.buildContactSections
 import com.example.ui.screens.buildContactsJumpRailEntries
+import com.example.ui.screens.computeSpotlightMenuTopPx
 import com.example.ui.screens.computeTouchMenuOffset
 import com.example.ui.screens.resolveCallNetworkPill
 import com.example.ui.theme.AppColorSource
@@ -398,10 +401,41 @@ class ExampleUnitTest {
 
         // Bangladesh 096 SIP/IPTSP: must be exactly 11 local digits or 13 with +880
         assertNull(BangladeshNumberUtils.detectOperatorBadge("0964920061"))
-        assertEquals("SIP • BD", BangladeshNumberUtils.detectOperatorBadge("09649200610"))
+        assertEquals("S. Com. • BD", BangladeshNumberUtils.detectOperatorBadge("09649200610"))
+        assertEquals("S. Com. (BanglaCall) • BD", BangladeshNumberUtils.detectFullOperatorBadge("09649200610"))
         assertNull(BangladeshNumberUtils.detectOperatorBadge("096492006109"))
-        assertEquals("SIP • BD", BangladeshNumberUtils.detectOperatorBadge("+8809649200610"))
+        assertEquals("S. Com. • BD", BangladeshNumberUtils.detectOperatorBadge("+8809649200610"))
         assertNull(BangladeshNumberUtils.detectOperatorBadge("+88096492006109"))
+
+        // Unknown 096 prefix still falls back cleanly to generic SIP • BD
+        assertEquals("SIP • BD", BangladeshNumberUtils.detectOperatorBadge("09691234567"))
+        assertEquals("SIP • BD", BangladeshNumberUtils.detectFullOperatorBadge("09691234567"))
+
+        // Known Bangladesh SIP / IPTSP providers (short in Recent Calls, full in Details)
+        assertEquals("Brilliant • BD", BangladeshNumberUtils.detectOperatorBadge("09638123456"))
+        assertEquals("Brilliant Connect • BD", BangladeshNumberUtils.detectFullOperatorBadge("09638123456"))
+        assertEquals("Brilliant • BD", BangladeshNumberUtils.detectOperatorBadge("09658123456"))
+        assertEquals("Brilliant Connect • BD", BangladeshNumberUtils.detectFullOperatorBadge("09658123456"))
+        assertEquals("LINK3 • BD", BangladeshNumberUtils.detectOperatorBadge("09678123456"))
+        assertEquals("LINK3 (DialIP) • BD", BangladeshNumberUtils.detectFullOperatorBadge("09678123456"))
+        assertEquals("Alo • BD", BangladeshNumberUtils.detectOperatorBadge("09699123456"))
+        assertEquals("Alo Communications • BD", BangladeshNumberUtils.detectFullOperatorBadge("09699123456"))
+        assertEquals("BTCL • BD", BangladeshNumberUtils.detectOperatorBadge("09695123456"))
+        assertEquals("BTCL • BD", BangladeshNumberUtils.detectOperatorBadge("09696123456"))
+        assertEquals("BTCL • BD", BangladeshNumberUtils.detectOperatorBadge("09697123456"))
+        assertEquals("BTCL • BD", BangladeshNumberUtils.detectOperatorBadge("09698123456"))
+        assertEquals("FUSIONNET • BD", BangladeshNumberUtils.detectOperatorBadge("16525"))
+        assertEquals("FUSIONNET • BD", BangladeshNumberUtils.detectFullOperatorBadge("16525"))
+        assertEquals("FUSIONNET • BD", BangladeshNumberUtils.detectOperatorBadge("+88016525"))
+        assertEquals("FUSIONNET • BD", BangladeshNumberUtils.detectOperatorBadge("09604123456"))
+        assertEquals("Stardust • BD", BangladeshNumberUtils.detectOperatorBadge("09645123456"))
+        assertEquals("STARDUST Telecom Ltd • BD", BangladeshNumberUtils.detectFullOperatorBadge("09645123456"))
+        assertEquals("Trust • BD", BangladeshNumberUtils.detectOperatorBadge("09660123456"))
+        assertEquals("Trust Innovation LTD • BD", BangladeshNumberUtils.detectFullOperatorBadge("09660123456"))
+        assertEquals("ADN • BD", BangladeshNumberUtils.detectOperatorBadge("09610123456"))
+        assertEquals("ADN, ADN2 • BD", BangladeshNumberUtils.detectFullOperatorBadge("09610123456"))
+        assertEquals("WEBLINK • BD", BangladeshNumberUtils.detectOperatorBadge("09647123456"))
+        assertEquals("AAMRA • BD", BangladeshNumberUtils.detectOperatorBadge("09653123456"))
 
         // Bangladesh with +880 / 880 country code: must be exactly 13 digits
         assertNull(BangladeshNumberUtils.detectOperatorBadge("+880171234567"))
@@ -529,19 +563,26 @@ class ExampleUnitTest {
     }
 
     @Test
-    fun oemRecordingHelper_prioritizesVoiceRecognitionAcrossAllRomsWhenAccessibilityHelperEnabled() {
+    fun oemRecordingHelper_prioritizesLowAecSourcesAheadOfVoiceCommunicationAcrossAllRoms() {
         for (rom in OemRomFamily.entries) {
-            val sources = OemRecordingHelper.preferredAudioSources(
-                romFamily = rom,
-                selectedSource = SimRecordAudioSource.AUTO,
-                hasPrivilegedVoiceCallGrant = false,
-                hasAccessibilityHelper = true
-            )
-            assertEquals(
-                "Expected VOICE_RECOGNITION first for $rom when Accessibility Helper is active",
-                MediaRecorder.AudioSource.VOICE_RECOGNITION,
-                sources.first()
-            )
+            for (helperOn in listOf(false, true)) {
+                val sources = OemRecordingHelper.preferredAudioSources(
+                    romFamily = rom,
+                    selectedSource = SimRecordAudioSource.AUTO,
+                    hasPrivilegedVoiceCallGrant = false,
+                    hasAccessibilityHelper = helperOn
+                )
+                assertEquals(
+                    "Expected VOICE_RECOGNITION first for $rom (helper=$helperOn) to avoid AEC erasing remote voice",
+                    MediaRecorder.AudioSource.VOICE_RECOGNITION,
+                    sources.first()
+                )
+                assertTrue(
+                    "Expected VOICE_COMMUNICATION after low-AEC sources for $rom",
+                    sources.indexOf(MediaRecorder.AudioSource.VOICE_COMMUNICATION) >
+                        sources.indexOf(MediaRecorder.AudioSource.MIC)
+                )
+            }
         }
     }
 
@@ -1075,62 +1116,86 @@ class ExampleUnitTest {
     }
 
     @Test
-    fun resolveCallNetworkPill_showsVoWiFiOnlyWhenTelecomReportsWifiCallingOnSimCalls() {
-        val wifiDevice = LiveDeviceNetworkStatus(
+    fun resolveCallNetworkPill_displaysLiveQualityBarsAndTierTextForSimAndSipCalls() {
+        val strongSimDevice = LiveDeviceNetworkStatus(
             isConnected = true,
             transportLabel = "WiFi",
-            cellularTechLabel = "4G VoLTE"
+            cellularTechLabel = "4G VoLTE",
+            cellularSignalLevel = 4,
+            wifiSignalLevel = 3
         )
-        val offlineDevice = LiveDeviceNetworkStatus(
+        val weakSimDevice = LiveDeviceNetworkStatus(
             isConnected = false,
             transportLabel = "Offline",
-            cellularTechLabel = "Cellular"
+            cellularTechLabel = "Cellular",
+            cellularSignalLevel = 1,
+            wifiSignalLevel = null
         )
 
-        // Regular SIM call while device Wi-Fi is ON -> NEVER shows "WiFi"
+        // Regular SIM call uses live cellular signal bars & quality tier (not Wi-Fi)
         val regularSim = resolveCallNetworkPill(
             isSimCall = true,
             isWifiCalling = false,
             tier = NetworkQualityTier.GOOD,
-            liveNetwork = wifiDevice
+            liveNetwork = strongSimDevice
         )
         assertTrue(regularSim.isConnected)
-        assertEquals("Connected • 4G VoLTE", regularSim.label)
-        assertFalse(regularSim.label.contains("WiFi"))
+        assertEquals(NetworkQualityTier.EXCELLENT, regularSim.tier)
+        assertEquals(4, regularSim.bars)
+        assertEquals("Excellent", regularSim.label)
 
-        // True VoWiFi SIM call -> shows "Connected • VoWiFi"
+        // VoWiFi SIM call uses live Wi-Fi signal bars & quality tier
         val vowifiSim = resolveCallNetworkPill(
             isSimCall = true,
             isWifiCalling = true,
             tier = NetworkQualityTier.EXCELLENT,
-            liveNetwork = wifiDevice
+            liveNetwork = strongSimDevice
         )
         assertTrue(vowifiSim.isConnected)
-        assertEquals("Connected • VoWiFi", vowifiSim.label)
+        assertEquals(NetworkQualityTier.GOOD, vowifiSim.tier)
+        assertEquals(3, vowifiSim.bars)
+        assertEquals("Good", vowifiSim.label)
 
-        // Cellular SIM call when internet data is OFF -> still connected over cellular voice
-        val simNoInternet = resolveCallNetworkPill(
+        // Cellular SIM call when internet data is OFF -> still connected with live cellular quality
+        val simWeak = resolveCallNetworkPill(
             isSimCall = true,
             isWifiCalling = false,
-            tier = NetworkQualityTier.GOOD,
-            liveNetwork = offlineDevice
+            tier = NetworkQualityTier.EXCELLENT,
+            liveNetwork = weakSimDevice
         )
-        assertTrue(simNoInternet.isConnected)
-        assertEquals("Connected • Cellular", simNoInternet.label)
+        assertTrue(simWeak.isConnected)
+        assertEquals(NetworkQualityTier.POOR, simWeak.tier)
+        assertEquals(1, simWeak.bars)
+        assertEquals("Poor", simWeak.label)
 
-        // SIP VoIP call on Wi-Fi -> shows "Connected • WiFi"
-        val sipWifi = resolveCallNetworkPill(
+        // SIP VoIP call uses VoIP tier and bars directly
+        val sipFair = resolveCallNetworkPill(
+            isSimCall = false,
+            isWifiCalling = false,
+            tier = NetworkQualityTier.FAIR,
+            liveNetwork = strongSimDevice,
+            bars = 2
+        )
+        assertTrue(sipFair.isConnected)
+        assertEquals(NetworkQualityTier.FAIR, sipFair.tier)
+        assertEquals(2, sipFair.bars)
+        assertEquals("Fair", sipFair.label)
+
+        // SIP VoIP call when device is offline -> Offline / 0 bars
+        val sipOffline = resolveCallNetworkPill(
             isSimCall = false,
             isWifiCalling = false,
             tier = NetworkQualityTier.EXCELLENT,
-            liveNetwork = wifiDevice
+            liveNetwork = weakSimDevice
         )
-        assertTrue(sipWifi.isConnected)
-        assertEquals("Connected • WiFi", sipWifi.label)
+        assertFalse(sipOffline.isConnected)
+        assertEquals(NetworkQualityTier.DISCONNECTED, sipOffline.tier)
+        assertEquals(0, sipOffline.bars)
+        assertEquals("Offline", sipOffline.label)
     }
 
     @Test
-    fun callOverlayController_formatsShortSimSlotMiniNumberAndCarrierCountryMetadata() {
+    fun callOverlayController_formatsShortSimSlotMiniNumberAndCarrierCountryMetadataWithoutInOut() {
         val savedRobiCall = CallUiState(
             phase = CallPhase.INCOMING_RINGING,
             displayName = "Sarah Rahman",
@@ -1142,7 +1207,13 @@ class ExampleUnitTest {
         )
         assertEquals("SIM1", CallOverlayController.formatSlotBadge(savedRobiCall))
         assertEquals("01846567655", CallOverlayController.formatMiniNumber(savedRobiCall))
-        assertEquals("in • Robi • BD", CallOverlayController.formatMetaSubtitle(savedRobiCall))
+        assertEquals("Robi • BD", CallOverlayController.formatMetaSubtitle(savedRobiCall))
+
+        val activeRobiCall = savedRobiCall.copy(phase = CallPhase.CONNECTED, durationSeconds = 65)
+        assertEquals("01:05 • Robi • BD", CallOverlayController.formatMetaSubtitle(activeRobiCall))
+
+        val heldRobiCall = savedRobiCall.copy(phase = CallPhase.ON_HOLD, durationSeconds = 12)
+        assertEquals("Hold 00:12 • Robi • BD", CallOverlayController.formatMetaSubtitle(heldRobiCall))
 
         val unsavedUkCall = CallUiState(
             phase = CallPhase.OUTGOING_CALLING,
@@ -1155,6 +1226,184 @@ class ExampleUnitTest {
         )
         assertEquals("SIM2", CallOverlayController.formatSlotBadge(unsavedUkCall))
         assertNull(CallOverlayController.formatMiniNumber(unsavedUkCall))
-        assertEquals("out • United Kingdom", CallOverlayController.formatMetaSubtitle(unsavedUkCall))
+        assertEquals("United Kingdom", CallOverlayController.formatMetaSubtitle(unsavedUkCall))
+    }
+
+    @Test
+    fun computeSpotlightMenuTopPx_opensBelowRowFlipsAboveNearBottomAndClampsSafely() {
+        val containerH = 2000f
+        val menuH = 420f
+        val gap = 16f
+        val topInset = 100f
+        val bottomInset = 120f
+
+        // Normal middle row -> opens directly below held row (rowBottom + gap)
+        val belowTop = computeSpotlightMenuTopPx(
+            rowTopPx = 500f,
+            rowBottomPx = 640f,
+            menuHeightPx = menuH,
+            containerHeightPx = containerH,
+            gapPx = gap,
+            topInsetPx = topInset,
+            bottomInsetPx = bottomInset
+        )
+        assertEquals(656f, belowTop, 0.01f)
+
+        // Bottom-area row where below would clip -> flips cleanly above held row (rowTop - gap - menuH)
+        val aboveTop = computeSpotlightMenuTopPx(
+            rowTopPx = 1580f,
+            rowBottomPx = 1720f,
+            menuHeightPx = menuH,
+            containerHeightPx = containerH,
+            gapPx = gap,
+            topInsetPx = topInset,
+            bottomInsetPx = bottomInset
+        )
+        assertEquals(1144f, aboveTop, 0.01f)
+
+        // Very tight viewport where neither side fits without overlap -> clamps within safe top/bottom insets
+        val clampedTop = computeSpotlightMenuTopPx(
+            rowTopPx = 300f,
+            rowBottomPx = 440f,
+            menuHeightPx = 500f,
+            containerHeightPx = 700f,
+            gapPx = gap,
+            topInsetPx = 80f,
+            bottomInsetPx = 80f
+        )
+        assertTrue(clampedTop >= 80f && clampedTop <= 120f)
+    }
+
+    @Test
+    fun sipManagerBackgroundKeepAlive_respectsMasterToggleReceiveCallsAndBackgroundAlive() {
+        val fullReceiveBg = SipAccountConfig(
+            id = "a1",
+            displayName = "Office",
+            username = "1001",
+            password = "secret",
+            receiveIncomingCalls = true,
+            keepAliveInBackground = true
+        )
+        val receiveForegroundOnly = SipAccountConfig(
+            id = "a2",
+            displayName = "Personal",
+            username = "1002",
+            password = "secret",
+            receiveIncomingCalls = true,
+            keepAliveInBackground = false
+        )
+        val outboundOnly = SipAccountConfig(
+            id = "a3",
+            displayName = "Outbound",
+            username = "1003",
+            password = "secret",
+            receiveIncomingCalls = false,
+            keepAliveInBackground = true
+        )
+
+        // Master SIP disabled -> never keep background service alive unless a call is active
+        assertFalse(
+            SipManager.shouldKeepServiceAliveInBackground(
+                sipFeatureEnabled = false,
+                accounts = listOf(fullReceiveBg),
+                pausedIds = emptySet(),
+                hasActiveCall = false
+            )
+        )
+        assertTrue(
+            SipManager.shouldKeepServiceAliveInBackground(
+                sipFeatureEnabled = false,
+                accounts = listOf(fullReceiveBg),
+                pausedIds = emptySet(),
+                hasActiveCall = true
+            )
+        )
+
+        // Receive=Yes + BackgroundAlive=On + unpaused -> keep service alive
+        assertTrue(
+            SipManager.shouldKeepServiceAliveInBackground(
+                sipFeatureEnabled = true,
+                accounts = listOf(fullReceiveBg),
+                pausedIds = emptySet(),
+                hasActiveCall = false
+            )
+        )
+
+        // Paused account -> do not keep service alive
+        assertFalse(
+            SipManager.shouldKeepServiceAliveInBackground(
+                sipFeatureEnabled = true,
+                accounts = listOf(fullReceiveBg),
+                pausedIds = setOf("a1"),
+                hasActiveCall = false
+            )
+        )
+
+        // Receive=Yes + BackgroundAlive=Off -> do not keep service alive in background
+        assertFalse(
+            SipManager.shouldKeepServiceAliveInBackground(
+                sipFeatureEnabled = true,
+                accounts = listOf(receiveForegroundOnly),
+                pausedIds = emptySet(),
+                hasActiveCall = false
+            )
+        )
+
+        // Receive=No (outbound-only) even if BackgroundAlive flag true -> do not keep service alive
+        assertFalse(
+            SipManager.shouldKeepServiceAliveInBackground(
+                sipFeatureEnabled = true,
+                accounts = listOf(outboundOnly),
+                pausedIds = emptySet(),
+                hasActiveCall = false
+            )
+        )
+    }
+
+    @Test
+    fun resolveDialpadCallButtonMode_returnsSimOnlyWhenSipFeatureDisabledInDefaultMode() {
+        assertEquals(
+            DialpadCallButtonMode.SIM_ONLY,
+            resolveDialpadCallButtonMode(
+                callingMode = AppCallingMode.DEFAULT_DIALER_PLUS_SIP,
+                activeSimCount = 1,
+                sipAccountCount = 2,
+                dualSimStyle = DualSimCallButtonStyle.AUTO,
+                sipFeatureEnabled = false
+            )
+        )
+        assertEquals(
+            DialpadCallButtonMode.SIM_ONLY,
+            resolveDialpadCallButtonMode(
+                callingMode = AppCallingMode.DEFAULT_DIALER_PLUS_SIP,
+                activeSimCount = 2,
+                sipAccountCount = 3,
+                dualSimStyle = DualSimCallButtonStyle.UNIFIED_BUTTON,
+                sipFeatureEnabled = false
+            )
+        )
+        assertEquals(
+            DialpadCallButtonMode.SIP_ONLY,
+            resolveDialpadCallButtonMode(
+                callingMode = AppCallingMode.ONLY_SIP,
+                activeSimCount = 1,
+                sipAccountCount = 1,
+                dualSimStyle = DualSimCallButtonStyle.AUTO,
+                sipFeatureEnabled = false
+            )
+        )
+    }
+
+    @Test
+    fun t9SearchEngine_returnsAllMatchingContactsWithoutThirtyItemTruncation() {
+        val contacts = (1..45).map { idx ->
+            ContactItem(
+                id = "c_$idx",
+                name = "Contact $idx",
+                phoneNumber = "01710000${idx.toString().padStart(3, '0')}"
+            )
+        }
+        val matches = T9SearchEngine.search("0171", contacts)
+        assertEquals(45, matches.size)
     }
 }

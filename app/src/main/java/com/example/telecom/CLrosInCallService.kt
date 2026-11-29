@@ -4,6 +4,7 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import android.media.AudioManager
 import android.os.Build
 import android.telecom.Call
 import android.telecom.CallAudioState
@@ -299,6 +300,7 @@ object SimCallBridge {
     private var simSpeakerAssistEnabled: Boolean = false
     private var preferredAudioSource: SimRecordAudioSource = SimRecordAudioSource.AUTO
     private var speakerActivatedByAssist: Boolean = false
+    private var savedVoiceCallVolumeBeforeRec: Int? = null
     private var autoRecordTriggeredForCall: Boolean = false
     private var incomingRingStartMillis: Long = 0L
     private var simCallWasConnected: Boolean = false
@@ -626,8 +628,13 @@ object SimCallBridge {
                                 runCatching { serviceRef?.setAudioRoute(CallAudioState.ROUTE_SPEAKER) }
                                 _callState.update { if (it.isActive) it.copy(isSpeakerOn = true) else it }
                                 _feedbackMessages.tryEmit("Direct line restricted by OS — switched to $sourceLabel + Speaker Assist")
-                            } else if (preferredAudioSource == SimRecordAudioSource.VOICE_CALL) {
-                                _feedbackMessages.tryEmit("OS restricted VOICE_CALL — switched to $sourceLabel")
+                            } else {
+                                if (!_callState.value.isSpeakerOn) {
+                                    boostEarpieceCallVolumeForRecording(ctx)
+                                }
+                                if (preferredAudioSource == SimRecordAudioSource.VOICE_CALL) {
+                                    _feedbackMessages.tryEmit("OS restricted VOICE_CALL — switched to $sourceLabel")
+                                }
                             }
                         }
                     },
@@ -694,6 +701,7 @@ object SimCallBridge {
             runCatching { serviceRef?.setAudioRoute(CallAudioState.ROUTE_EARPIECE) }
             _callState.update { if (it.isActive) it.copy(isSpeakerOn = false) else it }
         }
+        restoreEarpieceCallVolumeAfterRecording()
 
         if (!wasRecording || recorder == null) {
             appContext?.let { SimRecordingForegroundService.stop(it) }
@@ -976,6 +984,32 @@ object SimCallBridge {
                 callStartOrEndMillis = incomingRingStartMillis,
                 ringSeconds = elapsedSec
             )
+        }
+    }
+
+    private fun boostEarpieceCallVolumeForRecording(context: Context) {
+        runCatching {
+            val am = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return
+            val maxVol = am.getStreamMaxVolume(AudioManager.STREAM_VOICE_CALL)
+            if (maxVol <= 0) return
+            val currentVol = am.getStreamVolume(AudioManager.STREAM_VOICE_CALL)
+            val targetVol = ((maxVol * 9) / 10).coerceAtLeast(1).coerceAtMost(maxVol)
+            if (currentVol < targetVol) {
+                if (savedVoiceCallVolumeBeforeRec == null) {
+                    savedVoiceCallVolumeBeforeRec = currentVol
+                }
+                am.setStreamVolume(AudioManager.STREAM_VOICE_CALL, targetVol, 0)
+            }
+        }
+    }
+
+    private fun restoreEarpieceCallVolumeAfterRecording() {
+        val original = savedVoiceCallVolumeBeforeRec ?: return
+        savedVoiceCallVolumeBeforeRec = null
+        val ctx = appContext ?: return
+        runCatching {
+            val am = ctx.getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return
+            am.setStreamVolume(AudioManager.STREAM_VOICE_CALL, original, 0)
         }
     }
 

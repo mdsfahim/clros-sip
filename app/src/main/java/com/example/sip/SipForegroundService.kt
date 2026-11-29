@@ -174,6 +174,15 @@ class SipForegroundService : Service() {
 
     override fun onTaskRemoved(rootIntent: Intent?) {
         super.onTaskRemoved(rootIntent)
+        if (!sipManager.shouldKeepBackgroundServiceAliveNow()) {
+            stopIncomingRinging()
+            overlayController.dismiss()
+            clearIncomingOrActiveCallNotification()
+            releaseWakeLock()
+            stopForeground(STOP_FOREGROUND_REMOVE)
+            stopSelf()
+            return
+        }
         restoreSessionIfNeeded()
         sipManager.refreshRegistrationIfLoggedIn()
         val currentCall = sipManager.callState.value
@@ -200,9 +209,16 @@ class SipForegroundService : Service() {
     }
 
     private fun restoreSessionIfNeeded() {
+        val store = SecureSessionStore(applicationContext)
+        val sipDisabledInDefaultMode =
+            store.getCallingMode() == AppCallingMode.DEFAULT_DIALER_PLUS_SIP && !store.isSipFeatureEnabled()
+        if (sipDisabledInDefaultMode && !sipManager.callState.value.isActive) {
+            stopForeground(STOP_FOREGROUND_REMOVE)
+            stopSelf()
+            return
+        }
         val currentStatus = sipManager.accountStatus.value
         if (currentStatus.configuredCount == 0 && currentStatus.state == SipConnectionState.OFFLINE) {
-            val store = SecureSessionStore(applicationContext)
             val saved = store.getSavedSession()
             if (saved != null && saved.accounts.isNotEmpty()) {
                 sipManager.syncAccounts(

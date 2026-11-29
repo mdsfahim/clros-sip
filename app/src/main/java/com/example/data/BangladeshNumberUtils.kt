@@ -166,9 +166,82 @@ object BangladeshNumberUtils {
         return detectInternationalCountry(raw, fullName = true)
     }
 
+    private data class SipOperatorEntry(
+        val shortName: String,
+        val fullName: String
+    )
+
+    private val BangladeshSipPrefixMap: Map<String, SipOperatorEntry> = mapOf(
+        "09653" to SipOperatorEntry("AAMRA", "AAMRA"),
+        "09622" to SipOperatorEntry("ACCESSTEL", "ACCESSTEL"),
+        "09610" to SipOperatorEntry("ADN", "ADN, ADN2"),
+        "09606" to SipOperatorEntry("AGNI", "AGNI"),
+        "09699" to SipOperatorEntry("Alo", "Alo Communications"),
+        "09666" to SipOperatorEntry("BDCOM", "BDCOM"),
+        "09637" to SipOperatorEntry("BDIEX", "BDIEX"),
+        "09609" to SipOperatorEntry("BEXIMCO", "BEXIMCO"),
+        "09677" to SipOperatorEntry("BRACKNet", "BRACKNet Ltd."),
+        "09695" to SipOperatorEntry("BTCL", "BTCL"),
+        "09696" to SipOperatorEntry("BTCL", "BTCL"),
+        "09697" to SipOperatorEntry("BTCL", "BTCL"),
+        "09698" to SipOperatorEntry("BTCL", "BTCL"),
+        "09601" to SipOperatorEntry("BTS", "BTS"),
+        "09646" to SipOperatorEntry("CCL", "CCL"),
+        "09619" to SipOperatorEntry("COLBD", "COLBD"),
+        "09669" to SipOperatorEntry("Connect BD", "CONNECT BD"),
+        "09611" to SipOperatorEntry("DHAKACOM", "DHAKACOM"),
+        "09656" to SipOperatorEntry("Dot Net", "Dot Internet"),
+        "09604" to SipOperatorEntry("FUSIONNET", "FUSIONNET"),
+        "09650" to SipOperatorEntry("GLOVAL", "GLOVAL VOICE.COM"),
+        "09618" to SipOperatorEntry("Grameen", "GrameenCyberNet"),
+        "09613" to SipOperatorEntry("HRC", "HRC"),
+        "09639" to SipOperatorEntry("ICC", "ICC Communication"),
+        "09644" to SipOperatorEntry("ICON", "ICON"),
+        "09655" to SipOperatorEntry("Idea Tec", "Idea Tec Ltd"),
+        "09638" to SipOperatorEntry("Brilliant", "Brilliant Connect"),
+        "09658" to SipOperatorEntry("Brilliant", "Brilliant Connect"),
+        "09631" to SipOperatorEntry("IS Pros", "IS Pros Limited"),
+        "09602" to SipOperatorEntry("ISN", "ISN"),
+        "09652" to SipOperatorEntry("KS Net", "KS NETWORK Limited"),
+        "09678" to SipOperatorEntry("LINK3", "LINK3 (DialIP)"),
+        "09632" to SipOperatorEntry("Media", "Media & Multimedia"),
+        "09612" to SipOperatorEntry("METRO NET", "METRO NET"),
+        "09614" to SipOperatorEntry("NEXT", "NEXT ONLINE"),
+        "09636" to SipOperatorEntry("Nreach", "Nreach Net"),
+        "09648" to SipOperatorEntry("Premium", "Premium Connectivity"),
+        "09643" to SipOperatorEntry("Race", "Race Online Limited"),
+        "09617" to SipOperatorEntry("Ranks", "Ranks ITT"),
+        "09640" to SipOperatorEntry("RedData", "RedData"),
+        "09603" to SipOperatorEntry("Royal Green", "ROYAL GREEN"),
+        "09649" to SipOperatorEntry("S. Com.", "S. Com. (BanglaCall)"),
+        "09657" to SipOperatorEntry("Skyview", "Skyview Online Ltd"),
+        "09642" to SipOperatorEntry("SSD-TECH", "SSD-TECH"),
+        "09645" to SipOperatorEntry("Stardust", "STARDUST Telecom Ltd"),
+        "09660" to SipOperatorEntry("Trust", "Trust Innovation LTD"),
+        "09647" to SipOperatorEntry("WEBLINK", "WEBLINK")
+    )
+
+    private val BangladeshShortCodeSipMap: Map<String, SipOperatorEntry> = mapOf(
+        "16525" to SipOperatorEntry("FUSIONNET", "FUSIONNET")
+    )
+
     private fun detectBangladeshCarrier(raw: String, fullName: Boolean): String? {
         val trimmed = raw.trim()
         val digits = trimmed.filter { it.isDigit() }
+
+        // Check known Bangladesh IPTSP 5-digit short codes (e.g. 16525 -> FUSIONNET)
+        val shortCodeCandidate = when {
+            !trimmed.startsWith("+") && digits.startsWith("00880") && digits.length == 10 -> digits.drop(5)
+            digits.startsWith("880") && digits.length == 8 -> digits.drop(3)
+            !trimmed.startsWith("+") && !digits.startsWith("00") && digits.length == 5 -> digits
+            else -> null
+        }
+        if (shortCodeCandidate != null) {
+            BangladeshShortCodeSipMap[shortCodeCandidate]?.let { entry ->
+                val label = if (fullName) entry.fullName else entry.shortName
+                return "$label • BD"
+            }
+        }
 
         // Require exact complete digit count so incomplete or over-length numbers show no badge:
         // - Local 01XXXXXXXXX or 096XXXXXXXX: exactly 11 digits
@@ -202,7 +275,15 @@ object BangladeshNumberUtils {
             local.startsWith("016") -> "Circle • BD"
             local.startsWith("018") ->
                 if (fullName) "Robi • BD" else "ROBI • BD"
-            local.startsWith("096") -> "SIP • BD"
+            local.startsWith("096") -> {
+                val sipEntry = BangladeshSipPrefixMap[local.take(5)]
+                if (sipEntry != null) {
+                    val label = if (fullName) sipEntry.fullName else sipEntry.shortName
+                    "$label • BD"
+                } else {
+                    "SIP • BD"
+                }
+            }
             else -> null
         }
     }

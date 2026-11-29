@@ -249,4 +249,23 @@
     <string name="suggestion_floating_overlay_body">Answer and control calls from a compact top pill over other apps.</string>
     <string name="suggestion_floating_overlay_action">Settings</string>
     <string name="suggestion_dismiss_cd">Dismiss suggestion</string>
+    <string name="sip_feature_master_title">SIP calling</string>
+    <string name="sip_feature_master_enabled_desc">Show SIP status, accounts, and SIP calling controls</string>
+    <string name="sip_feature_master_disabled_desc">SIP features hidden • Saved accounts stay paused until turned back on</string>
+    <string name="sip_feature_paused_notice_title">SIP calling is turned off</string>
+    <string name="sip_feature_paused_notice_body">CLros Phone is running in pure SIM phone mode. Your %1$d saved SIP account(s) are safely kept paused and will resume automatically when you turn SIP calling back on.</string>
+    <string name="sip_feature_paused_empty_body">CLros Phone is running in pure SIM phone mode. Turn on SIP calling above anytime to add or manage SIP accounts.</string>
+    <string name="sip_receive_calls_label">Receive calls</string>
+    <string name="sip_receive_calls_yes">Yes</string>
+    <string name="sip_receive_calls_no">No</string>
+    <string name="sip_receive_calls_yes_desc">Use current settings to receive incoming calls</string>
+    <string name="sip_receive_calls_no_desc">Do not receive incoming calls (outbound only)</string>
+    <string name="sip_background_alive_label">Background alive</string>
+    <string name="sip_background_alive_on_desc">Stay online in background to receive calls</string>
+    <string name="sip_background_alive_off_desc">Receive calls only while app is open</string>
+    <string name="sip_background_alive_disabled_desc">Requires Receive calls set to Yes</string>
+    <string name="sip_status_outbound_only">Outbound only</string>
+    <string name="t9_minimized_matches_count">%1$d matches</string>
+    <string name="t9_minimized_open_dialpad">Show keypad</string>
+    <string name="t9_minimized_clear_number">Clear number</string>
 </resources>

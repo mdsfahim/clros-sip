@@ -1,10 +1,14 @@
 package com.example.ui.screens
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
@@ -13,20 +17,25 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
@@ -68,16 +77,19 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
-import androidx.compose.ui.input.pointer.PointerEventPass
-import androidx.compose.ui.input.pointer.changedToDown
-import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -87,6 +99,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.DpOffset
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -112,6 +125,7 @@ import com.example.ui.CallHistoryFilter
 import com.example.ui.DialerTab
 import com.example.ui.DialerUiState
 import com.example.ui.components.CallerAvatarResolver
+import com.example.ui.components.CallerAvatarSpec
 import com.example.ui.components.CallerBurstStats
 import com.example.ui.components.CallerWaveAvatar
 import com.example.ui.components.DialerHeightConfig
@@ -131,6 +145,7 @@ import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
 import java.util.Locale
+import kotlin.math.roundToInt
 
 @Composable
 fun DialerMainScreen(
@@ -187,6 +202,22 @@ fun DialerMainScreen(
     val reducedMotion = remember(context) { AppMotion.isReducedMotion(context) }
 
     var accountPopupExpanded by remember { mutableStateOf(false) }
+    var activeSpotlightHold by remember { mutableStateOf<RecentSpotlightHoldState?>(null) }
+    var displayedSpotlightHold by remember { mutableStateOf<RecentSpotlightHoldState?>(null) }
+    var rootOriginInRoot by remember { mutableStateOf(Offset.Zero) }
+    var rootSizePx by remember { mutableStateOf(IntSize.Zero) }
+
+    LaunchedEffect(uiState.effectiveSipEnabled) {
+        if (!uiState.effectiveSipEnabled) {
+            accountPopupExpanded = false
+        }
+    }
+    LaunchedEffect(uiState.isEditMode, uiState.activeTab) {
+        if (uiState.isEditMode || uiState.activeTab != DialerTab.PHONE) {
+            activeSpotlightHold = null
+        }
+    }
+
     val pagerScope = rememberCoroutineScope()
     val pagerState = rememberPagerState(
         initialPage = if (uiState.activeTab == DialerTab.PHONE) 0 else 1,
@@ -245,14 +276,22 @@ fun DialerMainScreen(
         modifier = modifier
             .fillMaxSize()
             .background(c.background)
-            .statusBarsPadding(),
-        contentAlignment = Alignment.TopCenter
+            .onGloballyPositioned { coords ->
+                rootOriginInRoot = coords.positionInRoot()
+                rootSizePx = coords.size
+            }
     ) {
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .widthIn(max = 600.dp)
+                .statusBarsPadding(),
+            contentAlignment = Alignment.TopCenter
         ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .widthIn(max = 600.dp)
+            ) {
             Column(
                 modifier = Modifier.fillMaxSize()
             ) {
@@ -293,6 +332,7 @@ fun DialerMainScreen(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(AppSpacing.s50)
                     ) {
+                        if (uiState.effectiveSipEnabled) {
                         if (accounts.isEmpty() && uiState.callingMode == AppCallingMode.DEFAULT_DIALER_PLUS_SIP) {
                             Surface(
                                 modifier = Modifier
@@ -431,6 +471,7 @@ fun DialerMainScreen(
                                                     val lineTitle = acc.callLineLabel(idx + 1)
                                                     val lineSubtitle = when {
                                                         isPaused -> "${acc.username} · Paused"
+                                                        !acc.receiveIncomingCalls && accState == SipConnectionState.REGISTERED -> "${acc.username} · Outbound only"
                                                         accState == SipConnectionState.REGISTERED -> "${acc.username} · Online"
                                                         accState == SipConnectionState.CONNECTING -> "${acc.username} · Connecting…"
                                                         accState == SipConnectionState.ERROR -> "${acc.username} · Failed"
@@ -561,6 +602,7 @@ fun DialerMainScreen(
                                     }
                                 }
                             }
+                        }
                         }
 
                         IconButton(
@@ -798,7 +840,7 @@ fun DialerMainScreen(
                 ) { page ->
                     when (page) {
                         0 -> {
-                            val showT9Suggestions = uiState.isDialpadOpen && uiState.dialedNumber.isNotEmpty()
+                            val showT9Suggestions = uiState.dialedNumber.isNotEmpty()
                             AnimatedContent(
                                 targetState = showT9Suggestions,
                                 transitionSpec = {
@@ -812,13 +854,18 @@ fun DialerMainScreen(
                                         dialedNumber = uiState.dialedNumber,
                                         matches = t9Matches,
                                         matchingLogs = filteredCallLogs,
+                                        isDialpadOpen = uiState.isDialpadOpen,
+                                        dialpadBottomPaddingDp = DialerHeightConfig.resolveRecentsBottomPaddingDp(
+                                            uiState.dialpadHeightScale
+                                        ),
                                         onClearDial = onDialClear,
                                         onCallSuggestion = { number, name ->
                                             onCallClick(number, name)
                                         },
                                         onFillNumber = onFillDialpadNumber,
                                         onAddNewContact = onOpenAddContact,
-                                        onScrollToCollapseDialpad = onCloseDialpad
+                                        onScrollToCollapseDialpad = onCloseDialpad,
+                                        onOpenDialpad = onOpenDialpad
                                     )
                                 } else {
                                     PhoneRecentsTabContent(
@@ -843,14 +890,10 @@ fun DialerMainScreen(
                                         onToggleSelectLogGroup = onToggleLogGroupSelection,
                                         onCallLogClick = onCallClick,
                                         onCallLogInfoClick = onOpenCallDetails,
-                                        onEditBeforeCalling = onEditBeforeCalling,
-                                        onNewContact = onOpenAddContact,
-                                        onExistingContact = onAddToExistingContact,
-                                        onToggleContactFavorite = onToggleContactFavorite,
-                                        onAddToBlocklist = onAddToBlocklist,
-                                        onToggleSpam = onToggleSpam,
-                                        onDeleteCallLogGroup = onDeleteCallLogGroup,
-                                        onNotify = onNotify
+                                        onOpenSpotlightHold = { state ->
+                                            displayedSpotlightHold = state
+                                            activeSpotlightHold = state
+                                        }
                                     )
                                 }
                             }
@@ -952,8 +995,8 @@ fun DialerMainScreen(
                     dialedNumber = uiState.dialedNumber,
                     matchedContactLabel = matchedDialContact,
                     activeSims = activeSims,
-                    accounts = accounts,
-                    showSipSwipeHint = uiState.showSipSwipeHint,
+                    accounts = if (uiState.effectiveSipEnabled) accounts else emptyList(),
+                    showSipSwipeHint = uiState.effectiveSipEnabled && uiState.showSipSwipeHint,
                     onDismissSipSwipeHint = onDismissSipSwipeHint,
                     onDigitPress = onDialDigit,
                     onBackspace = onDialBackspace,
@@ -965,10 +1008,59 @@ fun DialerMainScreen(
                     onCollapseClick = onCloseDialpad,
                     onSaveNumberClick = onOpenAddContact,
                     dialpadHeightScale = uiState.dialpadHeightScale,
-                    dualSimCallButtonStyle = uiState.dualSimCallButtonStyle
+                    dualSimCallButtonStyle = uiState.dualSimCallButtonStyle,
+                    sipFeatureEnabled = uiState.effectiveSipEnabled
                 )
             }
         }
+        }
+
+        // Full-screen Recent Calls Spotlight Hold Overlay (dims background, keeps exact held row & anchored popup bright)
+        RecentSpotlightHoldOverlay(
+            visible = activeSpotlightHold != null,
+            holdState = displayedSpotlightHold,
+            rootOriginInRoot = rootOriginInRoot,
+            rootSizePx = rootSizePx,
+            reducedMotion = reducedMotion,
+            onDismiss = { activeSpotlightHold = null },
+            onCopyNumber = { number ->
+                activeSpotlightHold = null
+                copyTextToClipboard(context, number, "Phone number")
+                onNotify("Number copied to clipboard")
+            },
+            onSendSms = { number ->
+                activeSpotlightHold = null
+                launchNativeSms(context, number, onNotify)
+            },
+            onEditBeforeCalling = { number ->
+                activeSpotlightHold = null
+                onEditBeforeCalling(number)
+            },
+            onNewContact = { number ->
+                activeSpotlightHold = null
+                onOpenAddContact(number)
+            },
+            onExistingContact = { number ->
+                activeSpotlightHold = null
+                onAddToExistingContact(number)
+            },
+            onToggleSpam = { number, name ->
+                activeSpotlightHold = null
+                onToggleSpam(number, name)
+            },
+            onToggleContactFavorite = { contact ->
+                activeSpotlightHold = null
+                onToggleContactFavorite(contact)
+            },
+            onAddToBlocklist = { number, name ->
+                activeSpotlightHold = null
+                onAddToBlocklist(number, name)
+            },
+            onDeleteCallLogGroup = { ids ->
+                activeSpotlightHold = null
+                onDeleteCallLogGroup(ids)
+            }
+        )
     }
 }
 
@@ -1238,6 +1330,18 @@ private data class DailyCallGroup(
     val allLogIds: Set<Long>
 )
 
+private data class RecentSpotlightHoldState(
+    val group: DailyCallGroup,
+    val resolvedName: String?,
+    val title: String,
+    val hasDisplayName: Boolean,
+    val isMarkedSpam: Boolean,
+    val avatarSpec: CallerAvatarSpec,
+    val carrierOrCountry: String?,
+    val formattedTime: String,
+    val rowBoundsInRoot: Rect
+)
+
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun PhoneRecentsTabContent(
@@ -1260,14 +1364,7 @@ private fun PhoneRecentsTabContent(
     onToggleSelectLogGroup: (Set<Long>) -> Unit,
     onCallLogClick: (String, String?) -> Unit,
     onCallLogInfoClick: (String) -> Unit,
-    onEditBeforeCalling: (String) -> Unit,
-    onNewContact: (String) -> Unit,
-    onExistingContact: (String) -> Unit,
-    onToggleContactFavorite: (ContactItem) -> Unit,
-    onAddToBlocklist: (String, String?) -> Unit,
-    onToggleSpam: (String, String?) -> Unit,
-    onDeleteCallLogGroup: (Set<Long>) -> Unit,
-    onNotify: (String) -> Unit
+    onOpenSpotlightHold: (RecentSpotlightHoldState) -> Unit
 ) {
     val c = LocalAppColors.current
     val t = LocalAppTextStyles.current
@@ -1603,31 +1700,16 @@ private fun PhoneRecentsTabContent(
                         val carrierOrCountry = remember(log.number) {
                             BangladeshNumberUtils.detectOperatorBadge(log.number)
                         }
-                        val isMissed = log.callDirection == CallDirection.MISSED
-                        val isIncoming = log.callDirection == CallDirection.INCOMING
-                        val density = LocalDensity.current
-                        var rowMenuExpanded by remember(group.groupKey) { mutableStateOf(false) }
-                        var lastPressOffsetPx by remember(group.groupKey) { mutableStateOf(Offset.Unspecified) }
-                        var rowSizePx by remember(group.groupKey) { mutableStateOf(IntSize.Zero) }
+                        val formattedTime = remember(log.timestampMillis) {
+                            timeFormatter.format(Date(log.timestampMillis))
+                        }
+                        var rowBoundsInRoot by remember(group.groupKey) { mutableStateOf(Rect.Zero) }
 
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .onSizeChanged { rowSizePx = it }
-                        ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .pointerInput(group.groupKey) {
-                                    awaitPointerEventScope {
-                                        while (true) {
-                                            val event = awaitPointerEvent(PointerEventPass.Initial)
-                                            val down = event.changes.firstOrNull { it.changedToDown() }
-                                            if (down != null) {
-                                                lastPressOffsetPx = down.position
-                                            }
-                                        }
-                                    }
+                                .onGloballyPositioned { coords ->
+                                    rowBoundsInRoot = coords.boundsInRoot()
                                 }
                                 .combinedClickable(
                                     onClick = {
@@ -1638,406 +1720,519 @@ private fun PhoneRecentsTabContent(
                                         }
                                     },
                                     onLongClick = {
-                                        if (!isEditMode) {
+                                        if (!isEditMode && rowBoundsInRoot.width > 0f && rowBoundsInRoot.height > 0f) {
                                             haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                            rowMenuExpanded = true
+                                            onOpenSpotlightHold(
+                                                RecentSpotlightHoldState(
+                                                    group = group,
+                                                    resolvedName = resolvedName,
+                                                    title = title,
+                                                    hasDisplayName = hasDisplayName,
+                                                    isMarkedSpam = isMarkedSpam,
+                                                    avatarSpec = avatarSpec,
+                                                    carrierOrCountry = carrierOrCountry,
+                                                    formattedTime = formattedTime,
+                                                    rowBoundsInRoot = rowBoundsInRoot
+                                                )
+                                            )
                                         }
                                     }
                                 )
-                                .padding(
-                                    start = metrics.horizontalGutter,
-                                    end = if (isEditMode) {
-                                        metrics.horizontalGutter
-                                    } else {
-                                        (metrics.horizontalGutter - 14.dp).coerceAtLeast(2.dp)
-                                    },
-                                    top = 6.dp,
-                                    bottom = 6.dp
-                                )
-                                .testTag("call_log_row_${log.id}"),
-                            verticalAlignment = Alignment.CenterVertically
+                                .testTag("call_log_row_${log.id}")
                         ) {
-                            if (isEditMode) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(20.dp)
-                                        .clip(CircleShape)
-                                        .background(if (isSelected) c.mint else Color.Transparent)
-                                        .border(
-                                            width = 1.5.dp,
-                                            color = if (isSelected) c.mint else c.outline,
-                                            shape = CircleShape
-                                        ),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    if (isSelected) {
-                                        Icon(
-                                            imageVector = PhosphorIcons.Check,
-                                            contentDescription = "Selected",
-                                            tint = c.onAccent,
-                                            modifier = Modifier.size(12.dp)
-                                        )
-                                    }
-                                }
-                                Spacer(modifier = Modifier.width(10.dp))
-                            }
-
-                            CallerWaveAvatar(
-                                spec = avatarSpec,
-                                seedKey = resolvedName ?: log.number,
-                                size = 40.dp,
-                                modifier = Modifier.testTag("call_log_avatar_${log.id}")
+                            RecentCallLogRowContent(
+                                group = group,
+                                resolvedName = resolvedName,
+                                title = title,
+                                hasDisplayName = hasDisplayName,
+                                avatarSpec = avatarSpec,
+                                carrierOrCountry = carrierOrCountry,
+                                formattedTime = formattedTime,
+                                isEditMode = isEditMode,
+                                isSelected = isSelected,
+                                onInfoClick = { onCallLogInfoClick(log.number) }
                             )
-
-                            Spacer(modifier = Modifier.width(12.dp))
-
-                            Column(modifier = Modifier.weight(1f)) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(AppSpacing.s50)
-                                ) {
-                                    Text(
-                                        text = title,
-                                        style = if (hasDisplayName) t.body3 else t.monoBodySm,
-                                        color = if (isMissed) c.destructive else c.inkPrimary,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier.weight(1f, fill = false)
-                                    )
-                                    if (group.callCount > 1) {
-                                        Text(
-                                            text = "(${group.callCount})",
-                                            style = t.monoCaption,
-                                            color = if (isMissed) c.destructive else c.inkSecondary,
-                                            maxLines = 1,
-                                            softWrap = false
-                                        )
-                                    }
-                                }
-                                Spacer(modifier = Modifier.height(3.dp))
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(5.dp)
-                                ) {
-                                    val dirIcon = when (log.callDirection) {
-                                        CallDirection.OUTGOING -> PhosphorIcons.PhoneOutgoing
-                                        CallDirection.INCOMING -> PhosphorIcons.PhoneIncoming
-                                        CallDirection.MISSED -> PhosphorIcons.PhoneMissed
-                                    }
-                                    val dirTint = when {
-                                        isMissed -> c.destructive
-                                        isIncoming -> c.mint
-                                        else -> c.inkTertiary
-                                    }
-                                    Icon(
-                                        imageVector = dirIcon,
-                                        contentDescription = log.callDirection.name,
-                                        tint = dirTint,
-                                        modifier = Modifier
-                                            .size(14.dp)
-                                            .testTag("call_log_direction_icon_${log.id}")
-                                    )
-
-                                    val isSimLog = log.id < 0L
-                                    Surface(
-                                        shape = CircleShape,
-                                        color = if (isSimLog) c.surfaceMuted else c.mintSoft
-                                    ) {
-                                        Text(
-                                            text = if (isSimLog) "SIM ${log.accountSlot}" else "SIP ${log.accountSlot}",
-                                            style = t.monoCaption,
-                                            color = if (isSimLog) c.inkSecondary else c.mintOnSoft,
-                                            maxLines = 1,
-                                            softWrap = false,
-                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
-                                        )
-                                    }
-
-                                    if (hasDisplayName) {
-                                        Text(
-                                            text = log.number,
-                                            style = t.monoCaption,
-                                            color = c.inkSecondary,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                            modifier = Modifier.weight(1f, fill = false)
-                                        )
-                                    }
-                                }
-                            }
-
-                            Spacer(modifier = Modifier.width(6.dp))
-
-                            // Right stack: Time on top, short BD carrier or international country directly below
-                            Column(
-                                horizontalAlignment = Alignment.End,
-                                verticalArrangement = Arrangement.Center
-                            ) {
-                                Text(
-                                    text = timeFormatter.format(Date(log.timestampMillis)),
-                                    style = t.monoCaption,
-                                    color = c.inkTertiary,
-                                    maxLines = 1,
-                                    softWrap = false
-                                )
-                                if (carrierOrCountry != null) {
-                                    Spacer(modifier = Modifier.height(2.dp))
-                                    Text(
-                                        text = carrierOrCountry,
-                                        style = t.caption5,
-                                        color = c.inkSecondary,
-                                        maxLines = 1,
-                                        softWrap = false
-                                    )
-                                }
-                            }
-
-                            if (!isEditMode) {
-                                IconButton(
-                                    onClick = { onCallLogInfoClick(log.number) },
-                                    modifier = Modifier
-                                        .size(AppSpacing.s600)
-                                        .pressScale()
-                                        .testTag("call_log_info_${log.id}")
-                                ) {
-                                    Icon(
-                                        imageVector = PhosphorIcons.Info,
-                                        contentDescription = "Call details for $title",
-                                        tint = c.inkPrimary,
-                                        modifier = Modifier.size(19.dp)
-                                    )
-                                }
-                            }
-                        }
-
-                        DropdownMenu(
-                            expanded = rowMenuExpanded,
-                            onDismissRequest = { rowMenuExpanded = false },
-                            offset = computeTouchMenuOffset(
-                                touchOffsetPx = lastPressOffsetPx,
-                                rowSizePx = rowSizePx,
-                                density = density.density
-                            ),
-                            containerColor = c.surface,
-                            shape = RoundedCornerShape(AppRadius.xl),
-                            border = BorderStroke(1.dp, c.outline),
-                            modifier = Modifier.testTag("call_log_context_menu_${log.id}")
-                        ) {
-                            DropdownMenuItem(
-                                text = {
-                                    Text(
-                                        text = stringResource(R.string.action_copy_number),
-                                        style = t.body5,
-                                        color = c.inkPrimary
-                                    )
-                                },
-                                leadingIcon = {
-                                    Icon(
-                                        imageVector = PhosphorIcons.Copy,
-                                        contentDescription = null,
-                                        tint = c.inkPrimary,
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                },
-                                onClick = {
-                                    rowMenuExpanded = false
-                                    copyTextToClipboard(context, log.number, "Phone number")
-                                    onNotify("Number copied to clipboard")
-                                },
-                                modifier = Modifier.testTag("recent_menu_copy")
-                            )
-                            DropdownMenuItem(
-                                text = {
-                                    Text(
-                                        text = stringResource(R.string.action_send_sms),
-                                        style = t.body5,
-                                        color = c.inkPrimary
-                                    )
-                                },
-                                leadingIcon = {
-                                    Icon(
-                                        imageVector = PhosphorIcons.ChatCircleText,
-                                        contentDescription = null,
-                                        tint = c.inkPrimary,
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                },
-                                onClick = {
-                                    rowMenuExpanded = false
-                                    launchNativeSms(context, log.number, onNotify)
-                                },
-                                modifier = Modifier.testTag("recent_menu_sms")
-                            )
-                            DropdownMenuItem(
-                                text = {
-                                    Text(
-                                        text = stringResource(R.string.action_edit_before_calling),
-                                        style = t.body5,
-                                        color = c.inkPrimary
-                                    )
-                                },
-                                leadingIcon = {
-                                    Icon(
-                                        imageVector = PhosphorIcons.Keypad,
-                                        contentDescription = null,
-                                        tint = c.inkPrimary,
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                },
-                                onClick = {
-                                    rowMenuExpanded = false
-                                    onEditBeforeCalling(log.number)
-                                },
-                                modifier = Modifier.testTag("recent_menu_edit_before_call")
-                            )
-                            val savedContact = group.matchedContact
-                            if (savedContact == null) {
-                                DropdownMenuItem(
-                                    text = {
-                                        Text(
-                                            text = stringResource(R.string.action_new_contact),
-                                            style = t.body5,
-                                            color = c.inkPrimary
-                                        )
-                                    },
-                                    leadingIcon = {
-                                        Icon(
-                                            imageVector = PhosphorIcons.UserPlus,
-                                            contentDescription = null,
-                                            tint = c.inkPrimary,
-                                            modifier = Modifier.size(18.dp)
-                                        )
-                                    },
-                                    onClick = {
-                                        rowMenuExpanded = false
-                                        onNewContact(log.number)
-                                    },
-                                    modifier = Modifier.testTag("recent_menu_new_contact")
-                                )
-                                DropdownMenuItem(
-                                    text = {
-                                        Text(
-                                            text = stringResource(R.string.action_existing_contact),
-                                            style = t.body5,
-                                            color = c.inkPrimary
-                                        )
-                                    },
-                                    leadingIcon = {
-                                        Icon(
-                                            imageVector = PhosphorIcons.AddressBook,
-                                            contentDescription = null,
-                                            tint = c.inkPrimary,
-                                            modifier = Modifier.size(18.dp)
-                                        )
-                                    },
-                                    onClick = {
-                                        rowMenuExpanded = false
-                                        onExistingContact(log.number)
-                                    },
-                                    modifier = Modifier.testTag("recent_menu_existing_contact")
-                                )
-                                DropdownMenuItem(
-                                    text = {
-                                        Text(
-                                            text = stringResource(
-                                                if (isMarkedSpam) R.string.action_unmark_spam
-                                                else R.string.action_mark_as_spam
-                                            ),
-                                            style = t.body5,
-                                            color = if (isMarkedSpam) c.inkPrimary else c.destructive
-                                        )
-                                    },
-                                    leadingIcon = {
-                                        Icon(
-                                            imageVector = PhosphorIcons.Prohibit,
-                                            contentDescription = null,
-                                            tint = if (isMarkedSpam) c.inkPrimary else c.destructive,
-                                            modifier = Modifier.size(18.dp)
-                                        )
-                                    },
-                                    onClick = {
-                                        rowMenuExpanded = false
-                                        onToggleSpam(log.number, resolvedName)
-                                    },
-                                    modifier = Modifier.testTag("recent_menu_toggle_spam")
-                                )
-                            } else {
-                                DropdownMenuItem(
-                                    text = {
-                                        Text(
-                                            text = stringResource(
-                                                if (savedContact.isFavorite) R.string.action_remove_from_star
-                                                else R.string.action_add_to_star
-                                            ),
-                                            style = t.body5,
-                                            color = c.inkPrimary
-                                        )
-                                    },
-                                    leadingIcon = {
-                                        Icon(
-                                            imageVector = if (savedContact.isFavorite) PhosphorIcons.StarFill else PhosphorIcons.Star,
-                                            contentDescription = null,
-                                            tint = if (savedContact.isFavorite) c.favoriteGold else c.inkPrimary,
-                                            modifier = Modifier.size(18.dp)
-                                        )
-                                    },
-                                    onClick = {
-                                        rowMenuExpanded = false
-                                        onToggleContactFavorite(savedContact)
-                                    },
-                                    modifier = Modifier.testTag("recent_menu_star_contact")
-                                )
-                            }
-                            DropdownMenuItem(
-                                text = {
-                                    Text(
-                                        text = stringResource(R.string.action_add_to_blocklist),
-                                        style = t.body5,
-                                        color = c.inkPrimary
-                                    )
-                                },
-                                leadingIcon = {
-                                    Icon(
-                                        imageVector = PhosphorIcons.Prohibit,
-                                        contentDescription = null,
-                                        tint = c.inkPrimary,
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                },
-                                onClick = {
-                                    rowMenuExpanded = false
-                                    onAddToBlocklist(log.number, resolvedName)
-                                },
-                                modifier = Modifier.testTag("recent_menu_blocklist")
-                            )
-                            DropdownMenuItem(
-                                text = {
-                                    Text(
-                                        text = stringResource(R.string.action_delete),
-                                        style = t.body5,
-                                        color = c.destructive
-                                    )
-                                },
-                                leadingIcon = {
-                                    Icon(
-                                        imageVector = PhosphorIcons.Trash,
-                                        contentDescription = null,
-                                        tint = c.destructive,
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                },
-                                onClick = {
-                                    rowMenuExpanded = false
-                                    onDeleteCallLogGroup(group.allLogIds)
-                                },
-                                modifier = Modifier.testTag("recent_menu_delete_log")
-                            )
-                        }
                         }
                     }
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun RecentCallLogRowContent(
+    group: DailyCallGroup,
+    resolvedName: String?,
+    title: String,
+    hasDisplayName: Boolean,
+    avatarSpec: CallerAvatarSpec,
+    carrierOrCountry: String?,
+    formattedTime: String,
+    isEditMode: Boolean,
+    isSelected: Boolean,
+    onInfoClick: (() -> Unit)?
+) {
+    val c = LocalAppColors.current
+    val t = LocalAppTextStyles.current
+    val metrics = LocalAppDisplayMetrics.current
+    val log = group.latestLog
+    val isMissed = log.callDirection == CallDirection.MISSED
+    val isIncoming = log.callDirection == CallDirection.INCOMING
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(
+                start = metrics.horizontalGutter,
+                end = if (isEditMode) {
+                    metrics.horizontalGutter
+                } else {
+                    (metrics.horizontalGutter - 14.dp).coerceAtLeast(2.dp)
+                },
+                top = 6.dp,
+                bottom = 6.dp
+            ),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        if (isEditMode) {
+            Box(
+                modifier = Modifier
+                    .size(20.dp)
+                    .clip(CircleShape)
+                    .background(if (isSelected) c.mint else Color.Transparent)
+                    .border(
+                        width = 1.5.dp,
+                        color = if (isSelected) c.mint else c.outline,
+                        shape = CircleShape
+                    ),
+                contentAlignment = Alignment.Center
+            ) {
+                if (isSelected) {
+                    Icon(
+                        imageVector = PhosphorIcons.Check,
+                        contentDescription = "Selected",
+                        tint = c.onAccent,
+                        modifier = Modifier.size(12.dp)
+                    )
+                }
+            }
+            Spacer(modifier = Modifier.width(10.dp))
+        }
+
+        CallerWaveAvatar(
+            spec = avatarSpec,
+            seedKey = resolvedName ?: log.number,
+            photoUri = group.matchedContact?.photoUri,
+            size = 40.dp,
+            modifier = Modifier.testTag("call_log_avatar_${log.id}")
+        )
+
+        Spacer(modifier = Modifier.width(12.dp))
+
+        Column(modifier = Modifier.weight(1f)) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(AppSpacing.s50)
+            ) {
+                Text(
+                    text = title,
+                    style = if (hasDisplayName) t.body3 else t.monoBodySm,
+                    color = if (isMissed) c.destructive else c.inkPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false)
+                )
+                if (group.callCount > 1) {
+                    Text(
+                        text = "(${group.callCount})",
+                        style = t.monoCaption,
+                        color = if (isMissed) c.destructive else c.inkSecondary,
+                        maxLines = 1,
+                        softWrap = false
+                    )
+                }
+            }
+            Spacer(modifier = Modifier.height(3.dp))
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(5.dp)
+            ) {
+                val dirIcon = when (log.callDirection) {
+                    CallDirection.OUTGOING -> PhosphorIcons.PhoneOutgoing
+                    CallDirection.INCOMING -> PhosphorIcons.PhoneIncoming
+                    CallDirection.MISSED -> PhosphorIcons.PhoneMissed
+                }
+                val dirTint = when {
+                    isMissed -> c.destructive
+                    isIncoming -> c.mint
+                    else -> c.inkTertiary
+                }
+                Icon(
+                    imageVector = dirIcon,
+                    contentDescription = log.callDirection.name,
+                    tint = dirTint,
+                    modifier = Modifier
+                        .size(14.dp)
+                        .testTag("call_log_direction_icon_${log.id}")
+                )
+
+                val isSimLog = log.id < 0L
+                Surface(
+                    shape = CircleShape,
+                    color = if (isSimLog) c.surfaceMuted else c.mintSoft
+                ) {
+                    Text(
+                        text = if (isSimLog) "SIM ${log.accountSlot}" else "SIP ${log.accountSlot}",
+                        style = t.monoCaption,
+                        color = if (isSimLog) c.inkSecondary else c.mintOnSoft,
+                        maxLines = 1,
+                        softWrap = false,
+                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
+                    )
+                }
+
+                if (hasDisplayName) {
+                    Text(
+                        text = log.number,
+                        style = t.monoCaption,
+                        color = c.inkSecondary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false)
+                    )
+                }
+            }
+        }
+
+        Spacer(modifier = Modifier.width(6.dp))
+
+        // Right stack: Time on top, short BD carrier or international country directly below
+        Column(
+            horizontalAlignment = Alignment.End,
+            verticalArrangement = Arrangement.Center
+        ) {
+            Text(
+                text = formattedTime,
+                style = t.monoCaption,
+                color = c.inkTertiary,
+                maxLines = 1,
+                softWrap = false
+            )
+            if (carrierOrCountry != null) {
+                Spacer(modifier = Modifier.height(2.dp))
+                Text(
+                    text = carrierOrCountry,
+                    style = t.caption5,
+                    color = c.inkSecondary,
+                    maxLines = 1,
+                    softWrap = false
+                )
+            }
+        }
+
+        if (!isEditMode) {
+            IconButton(
+                onClick = { onInfoClick?.invoke() },
+                enabled = onInfoClick != null,
+                modifier = Modifier
+                    .size(AppSpacing.s600)
+                    .pressScale()
+                    .testTag("call_log_info_${log.id}")
+            ) {
+                Icon(
+                    imageVector = PhosphorIcons.Info,
+                    contentDescription = "Call details for $title",
+                    tint = c.inkPrimary,
+                    modifier = Modifier.size(19.dp)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun RecentSpotlightHoldOverlay(
+    visible: Boolean,
+    holdState: RecentSpotlightHoldState?,
+    rootOriginInRoot: Offset,
+    rootSizePx: IntSize,
+    reducedMotion: Boolean,
+    onDismiss: () -> Unit,
+    onCopyNumber: (String) -> Unit,
+    onSendSms: (String) -> Unit,
+    onEditBeforeCalling: (String) -> Unit,
+    onNewContact: (String) -> Unit,
+    onExistingContact: (String) -> Unit,
+    onToggleSpam: (String, String?) -> Unit,
+    onToggleContactFavorite: (ContactItem) -> Unit,
+    onAddToBlocklist: (String, String?) -> Unit,
+    onDeleteCallLogGroup: (Set<Long>) -> Unit
+) {
+    BackHandler(enabled = visible, onBack = onDismiss)
+
+    val c = LocalAppColors.current
+    val t = LocalAppTextStyles.current
+    val density = LocalDensity.current
+    val metrics = LocalAppDisplayMetrics.current
+
+    val statusTopPx = WindowInsets.statusBars.getTop(density).toFloat()
+    val navBottomPx = WindowInsets.navigationBars.getBottom(density).toFloat()
+    val gapPx = with(density) { 8.dp.toPx() }
+    val horizontalMarginPx = with(density) { metrics.horizontalGutter.toPx() }
+    val estimatedMenuHeightPx = with(density) { 320.dp.toPx() }
+
+    var measuredMenuSize by remember(holdState?.group?.groupKey) { mutableStateOf(IntSize.Zero) }
+
+    val scrimEnter = if (reducedMotion) fadeIn(tween(80)) else fadeIn(tween(180))
+    val scrimExit = if (reducedMotion) fadeOut(tween(80)) else fadeOut(tween(150))
+
+    AnimatedVisibility(
+        visible = visible && holdState != null,
+        enter = scrimEnter,
+        exit = scrimExit
+    ) {
+        val state = holdState ?: return@AnimatedVisibility
+        val log = state.group.latestLog
+        val savedContact = state.group.matchedContact
+
+        val rowLeftPx = (state.rowBoundsInRoot.left - rootOriginInRoot.x).coerceAtLeast(0f)
+        val rowTopPx = (state.rowBoundsInRoot.top - rootOriginInRoot.y).coerceAtLeast(0f)
+        val rowBottomPx = (state.rowBoundsInRoot.bottom - rootOriginInRoot.y).coerceAtLeast(rowTopPx)
+        val rowWidthPx = state.rowBoundsInRoot.width.coerceAtLeast(1f)
+        val rowHeightPx = state.rowBoundsInRoot.height.coerceAtLeast(1f)
+
+        val containerWidthPx = rootSizePx.width.toFloat().coerceAtLeast(rowWidthPx)
+        val containerHeightPx = rootSizePx.height.toFloat().coerceAtLeast(rowBottomPx + 1f)
+
+        val effectiveMenuHeightPx = if (measuredMenuSize.height > 0) {
+            measuredMenuSize.height.toFloat()
+        } else {
+            estimatedMenuHeightPx
+        }
+        val menuTopPx = computeSpotlightMenuTopPx(
+            rowTopPx = rowTopPx,
+            rowBottomPx = rowBottomPx,
+            menuHeightPx = effectiveMenuHeightPx,
+            containerHeightPx = containerHeightPx,
+            gapPx = gapPx,
+            topInsetPx = statusTopPx + with(density) { 12.dp.toPx() },
+            bottomInsetPx = navBottomPx + with(density) { 16.dp.toPx() }
+        )
+        val opensAbove = menuTopPx + effectiveMenuHeightPx <= rowTopPx + 1f
+        val menuWidthPx = if (measuredMenuSize.width > 0) {
+            measuredMenuSize.width.toFloat()
+        } else {
+            with(density) { 248.dp.toPx() }
+        }
+        val maxMenuLeftPx = (containerWidthPx - horizontalMarginPx - menuWidthPx).coerceAtLeast(horizontalMarginPx)
+        val menuLeftPx = (rowLeftPx + horizontalMarginPx).coerceIn(horizontalMarginPx, maxMenuLeftPx)
+
+        val rowWidthDp = with(density) { rowWidthPx.toDp() }
+        val rowHeightDp = with(density) { rowHeightPx.toDp() }
+        val maxMenuHeightDp = with(density) {
+            ((containerHeightPx - statusTopPx - navBottomPx) * 0.62f).coerceAtLeast(220f).toDp()
+        }
+
+        Box(modifier = Modifier.fillMaxSize()) {
+            // 1. Gently dimmed scrim over everything except the held row and anchored popup
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color.Black.copy(alpha = 0.42f))
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        onClick = onDismiss
+                    )
+                    .testTag("recent_spotlight_scrim")
+            )
+
+            // 2. Bright spotlight copy of the EXACT held row at its exact screen coordinates
+            Surface(
+                modifier = Modifier
+                    .offset { IntOffset(rowLeftPx.roundToInt(), rowTopPx.roundToInt()) }
+                    .width(rowWidthDp)
+                    .heightIn(min = rowHeightDp)
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        onClick = onDismiss
+                    )
+                    .testTag("recent_spotlight_row_${log.id}"),
+                shape = RoundedCornerShape(AppRadius.xl),
+                color = c.surface,
+                shadowElevation = 10.dp,
+                border = BorderStroke(1.dp, c.outline)
+            ) {
+                RecentCallLogRowContent(
+                    group = state.group,
+                    resolvedName = state.resolvedName,
+                    title = state.title,
+                    hasDisplayName = state.hasDisplayName,
+                    avatarSpec = state.avatarSpec,
+                    carrierOrCountry = state.carrierOrCountry,
+                    formattedTime = state.formattedTime,
+                    isEditMode = false,
+                    isSelected = false,
+                    onInfoClick = null
+                )
+            }
+
+            // 3. Smoothly animated popup card anchored directly below (or above) the held row
+            AnimatedVisibility(
+                visible = visible,
+                enter = if (reducedMotion) {
+                    fadeIn(tween(80))
+                } else {
+                    fadeIn(tween(180)) + scaleIn(
+                        initialScale = 0.94f,
+                        transformOrigin = TransformOrigin(0.35f, if (opensAbove) 1f else 0f),
+                        animationSpec = tween(190)
+                    )
+                },
+                exit = if (reducedMotion) {
+                    fadeOut(tween(80))
+                } else {
+                    fadeOut(tween(140)) + scaleOut(
+                        targetScale = 0.94f,
+                        transformOrigin = TransformOrigin(0.35f, if (opensAbove) 1f else 0f),
+                        animationSpec = tween(140)
+                    )
+                },
+                modifier = Modifier
+                    .offset { IntOffset(menuLeftPx.roundToInt(), menuTopPx.roundToInt()) }
+                    .onSizeChanged { measuredMenuSize = it }
+            ) {
+                Surface(
+                    modifier = Modifier
+                        .widthIn(min = 228.dp, max = 276.dp)
+                        .heightIn(max = maxMenuHeightDp)
+                        .testTag("call_log_context_menu_${log.id}"),
+                    shape = RoundedCornerShape(AppRadius.xl),
+                    color = c.surface,
+                    shadowElevation = 14.dp,
+                    border = BorderStroke(1.dp, c.outline)
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .verticalScroll(rememberScrollState())
+                            .padding(vertical = AppSpacing.s50)
+                    ) {
+                        SpotlightMenuActionRow(
+                            label = stringResource(R.string.action_copy_number),
+                            icon = PhosphorIcons.Copy,
+                            tint = c.inkPrimary,
+                            testTag = "recent_menu_copy",
+                            onClick = { onCopyNumber(log.number) }
+                        )
+                        SpotlightMenuActionRow(
+                            label = stringResource(R.string.action_send_sms),
+                            icon = PhosphorIcons.ChatCircleText,
+                            tint = c.inkPrimary,
+                            testTag = "recent_menu_sms",
+                            onClick = { onSendSms(log.number) }
+                        )
+                        SpotlightMenuActionRow(
+                            label = stringResource(R.string.action_edit_before_calling),
+                            icon = PhosphorIcons.Keypad,
+                            tint = c.inkPrimary,
+                            testTag = "recent_menu_edit_before_call",
+                            onClick = { onEditBeforeCalling(log.number) }
+                        )
+                        if (savedContact == null) {
+                            SpotlightMenuActionRow(
+                                label = stringResource(R.string.action_new_contact),
+                                icon = PhosphorIcons.UserPlus,
+                                tint = c.inkPrimary,
+                                testTag = "recent_menu_new_contact",
+                                onClick = { onNewContact(log.number) }
+                            )
+                            SpotlightMenuActionRow(
+                                label = stringResource(R.string.action_existing_contact),
+                                icon = PhosphorIcons.AddressBook,
+                                tint = c.inkPrimary,
+                                testTag = "recent_menu_existing_contact",
+                                onClick = { onExistingContact(log.number) }
+                            )
+                            SpotlightMenuActionRow(
+                                label = stringResource(
+                                    if (state.isMarkedSpam) R.string.action_unmark_spam
+                                    else R.string.action_mark_as_spam
+                                ),
+                                icon = PhosphorIcons.Prohibit,
+                                tint = if (state.isMarkedSpam) c.inkPrimary else c.destructive,
+                                textColor = if (state.isMarkedSpam) c.inkPrimary else c.destructive,
+                                testTag = "recent_menu_toggle_spam",
+                                onClick = { onToggleSpam(log.number, state.resolvedName) }
+                            )
+                        } else {
+                            SpotlightMenuActionRow(
+                                label = stringResource(
+                                    if (savedContact.isFavorite) R.string.action_remove_from_star
+                                    else R.string.action_add_to_star
+                                ),
+                                icon = if (savedContact.isFavorite) PhosphorIcons.StarFill else PhosphorIcons.Star,
+                                tint = if (savedContact.isFavorite) c.favoriteGold else c.inkPrimary,
+                                testTag = "recent_menu_star_contact",
+                                onClick = { onToggleContactFavorite(savedContact) }
+                            )
+                        }
+                        SpotlightMenuActionRow(
+                            label = stringResource(R.string.action_add_to_blocklist),
+                            icon = PhosphorIcons.Prohibit,
+                            tint = c.inkPrimary,
+                            testTag = "recent_menu_blocklist",
+                            onClick = { onAddToBlocklist(log.number, state.resolvedName) }
+                        )
+                        SpotlightMenuActionRow(
+                            label = stringResource(R.string.action_delete),
+                            icon = PhosphorIcons.Trash,
+                            tint = c.destructive,
+                            textColor = c.destructive,
+                            testTag = "recent_menu_delete_log",
+                            onClick = { onDeleteCallLogGroup(state.group.allLogIds) }
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SpotlightMenuActionRow(
+    label: String,
+    icon: ImageVector,
+    tint: Color,
+    testTag: String,
+    textColor: Color = LocalAppColors.current.inkPrimary,
+    onClick: () -> Unit
+) {
+    val t = LocalAppTextStyles.current
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 48.dp)
+            .clickable(onClick = onClick)
+            .padding(horizontal = AppSpacing.s200, vertical = AppSpacing.s75)
+            .testTag(testTag),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(AppSpacing.s100)
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = tint,
+            modifier = Modifier.size(18.dp)
+        )
+        Text(
+            text = label,
+            style = t.body5,
+            color = textColor,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
     }
 }
 
@@ -2307,6 +2502,7 @@ private fun ContactsTabContent(
                                 CallerWaveAvatar(
                                     spec = contactAvatarSpec,
                                     seedKey = contact.name,
+                                    photoUri = contact.photoUri,
                                     size = 38.dp
                                 )
                                 Spacer(modifier = Modifier.width(10.dp))
@@ -2744,4 +2940,36 @@ internal fun computeTouchMenuOffset(
         y = (anchorOffsetY / density).dp
     )
 }
+
+/**
+ * Computes the vertical Y coordinate (in container px) for the Recent Calls spotlight hold popup.
+ * Anchors cleanly below the held row when room allows, flips cleanly above when near the bottom
+ * edge, and clamps inside safe system-bar insets so it never clips off-screen.
+ */
+internal fun computeSpotlightMenuTopPx(
+    rowTopPx: Float,
+    rowBottomPx: Float,
+    menuHeightPx: Float,
+    containerHeightPx: Float,
+    gapPx: Float,
+    topInsetPx: Float,
+    bottomInsetPx: Float
+): Float {
+    val safeTop = topInsetPx.coerceAtLeast(0f)
+    val safeBottom = (containerHeightPx - bottomInsetPx).coerceAtLeast(safeTop)
+    val belowTop = rowBottomPx + gapPx
+    if (belowTop + menuHeightPx <= safeBottom) {
+        return belowTop
+    }
+    val aboveTop = rowTopPx - gapPx - menuHeightPx
+    if (aboveTop >= safeTop) {
+        return aboveTop
+    }
+    val spaceBelow = safeBottom - belowTop
+    val spaceAbove = rowTopPx - gapPx - safeTop
+    val preferred = if (spaceBelow >= spaceAbove) belowTop else aboveTop
+    val maxTop = (safeBottom - menuHeightPx).coerceAtLeast(safeTop)
+    return preferred.coerceIn(safeTop, maxTop)
+}
+
 

@@ -142,6 +142,7 @@ object DialerHeightConfig {
 }
 
 enum class DialpadCallButtonMode {
+    SIM_ONLY,
     SIP_ONLY,
     SWIPEABLE_SIM_SIP,
     SPLIT_ONE_SIM_ONE_SIP,
@@ -152,10 +153,14 @@ fun resolveDialpadCallButtonMode(
     callingMode: AppCallingMode,
     activeSimCount: Int,
     sipAccountCount: Int,
-    dualSimStyle: DualSimCallButtonStyle
+    dualSimStyle: DualSimCallButtonStyle,
+    sipFeatureEnabled: Boolean = true
 ): DialpadCallButtonMode {
     if (callingMode != AppCallingMode.DEFAULT_DIALER_PLUS_SIP) {
         return DialpadCallButtonMode.SIP_ONLY
+    }
+    if (!sipFeatureEnabled) {
+        return DialpadCallButtonMode.SIM_ONLY
     }
     val effectiveSims = activeSimCount.coerceAtLeast(1)
     return when (dualSimStyle) {
@@ -194,14 +199,16 @@ fun DialpadSheet(
     onSaveNumberClick: (String) -> Unit,
     dialpadHeightScale: Float = DialerHeightConfig.DEFAULT_SCALE,
     dualSimCallButtonStyle: DualSimCallButtonStyle = DualSimCallButtonStyle.AUTO,
+    sipFeatureEnabled: Boolean = true,
     modifier: Modifier = Modifier
 ) {
-    val buttonMode = remember(callingMode, activeSims.size, accounts.size, dualSimCallButtonStyle) {
+    val buttonMode = remember(callingMode, activeSims.size, accounts.size, dualSimCallButtonStyle, sipFeatureEnabled) {
         resolveDialpadCallButtonMode(
             callingMode = callingMode,
             activeSimCount = activeSims.size,
             sipAccountCount = accounts.size,
-            dualSimStyle = dualSimCallButtonStyle
+            dualSimStyle = dualSimCallButtonStyle,
+            sipFeatureEnabled = sipFeatureEnabled
         )
     }
     val c = LocalAppColors.current
@@ -470,6 +477,24 @@ fun DialpadSheet(
                 }
 
                 when (buttonMode) {
+                    DialpadCallButtonMode.SIM_ONLY -> {
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(scaledPillHeight)
+                                .pressScale()
+                                .clip(RoundedCornerShape(AppRadius.xl))
+                                .background(c.mint)
+                                .testTag("dialpad_sim_only_call_pill")
+                        ) {
+                            SimCallPillPage(
+                                activeSims = activeSims,
+                                onCallWithSim = onCallWithSim,
+                                hasEdgeDots = false
+                            )
+                        }
+                    }
+
                     DialpadCallButtonMode.SPLIT_ONE_SIM_ONE_SIP -> {
                         SplitOneSimOneSipCallPill(
                             sim = activeSims.firstOrNull() ?: TelecomSimInfo(
@@ -836,7 +861,8 @@ private fun SwipeableSimSipCallPill(
 @Composable
 private fun SimCallPillPage(
     activeSims: List<TelecomSimInfo>,
-    onCallWithSim: (TelecomSimInfo?) -> Unit
+    onCallWithSim: (TelecomSimInfo?) -> Unit,
+    hasEdgeDots: Boolean = true
 ) {
     val c = LocalAppColors.current
     val t = LocalAppTextStyles.current
@@ -849,7 +875,13 @@ private fun SimCallPillPage(
     Row(
         modifier = Modifier
             .fillMaxSize()
-            .then(if (!isSplit) Modifier.padding(horizontal = 16.dp) else Modifier),
+            .then(
+                when {
+                    !isSplit -> Modifier.padding(horizontal = 16.dp)
+                    hasEdgeDots -> Modifier.padding(end = 12.dp)
+                    else -> Modifier
+                }
+            ),
         verticalAlignment = Alignment.CenterVertically
     ) {
         visibleSims.forEachIndexed { idx, sim ->

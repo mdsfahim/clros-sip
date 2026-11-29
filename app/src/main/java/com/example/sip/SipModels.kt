@@ -49,7 +49,9 @@ data class SipAccountConfig(
     val serverDomain: String = SIP_DEFAULT_DOMAIN,
     val serverPort: Int = SIP_DEFAULT_PORT,
     val outboundProxy: String = "",
-    val transport: SipTransportProtocol = SipTransportProtocol.UDP
+    val transport: SipTransportProtocol = SipTransportProtocol.UDP,
+    val receiveIncomingCalls: Boolean = true,
+    val keepAliveInBackground: Boolean = true
 ) {
     val effectivePort: Int
         get() = serverPort.takeIf { it in 1..65535 } ?: transport.defaultPort
@@ -92,6 +94,8 @@ data class SipAccountRuntimeState(
     val transport: SipTransportProtocol = SipTransportProtocol.UDP,
     val state: SipConnectionState = SipConnectionState.OFFLINE,
     val isPaused: Boolean = false,
+    val receiveIncomingCalls: Boolean = true,
+    val keepAliveInBackground: Boolean = true,
     val statusMessage: String = "Offline"
 ) {
     val callLineLabel: String

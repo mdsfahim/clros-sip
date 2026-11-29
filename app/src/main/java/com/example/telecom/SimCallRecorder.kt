@@ -9,6 +9,8 @@ import android.media.AudioManager
 import android.media.AudioRecord
 import android.media.AudioRecordingConfiguration
 import android.media.MediaRecorder
+import android.media.audiofx.AcousticEchoCanceler
+import android.media.audiofx.NoiseSuppressor
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
@@ -418,23 +420,13 @@ class SimCallRecorder(context: Context) {
         preferredSource: SimRecordAudioSource,
         hasAccessibilityHelper: Boolean
     ): List<Int> {
-        val base = if (hasAccessibilityHelper) {
-            listOf(
-                MediaRecorder.AudioSource.VOICE_RECOGNITION,
-                MediaRecorder.AudioSource.VOICE_COMMUNICATION,
-                MediaRecorder.AudioSource.MIC,
-                MediaRecorder.AudioSource.UNPROCESSED,
-                MediaRecorder.AudioSource.DEFAULT
-            )
-        } else {
-            listOf(
-                MediaRecorder.AudioSource.VOICE_RECOGNITION,
-                MediaRecorder.AudioSource.VOICE_COMMUNICATION,
-                MediaRecorder.AudioSource.MIC,
-                MediaRecorder.AudioSource.UNPROCESSED,
-                MediaRecorder.AudioSource.DEFAULT
-            )
-        }
+        val base = listOf(
+            MediaRecorder.AudioSource.VOICE_RECOGNITION,
+            MediaRecorder.AudioSource.UNPROCESSED,
+            MediaRecorder.AudioSource.MIC,
+            MediaRecorder.AudioSource.VOICE_COMMUNICATION,
+            MediaRecorder.AudioSource.DEFAULT
+        )
         val pinned = when (preferredSource) {
             SimRecordAudioSource.AUTO -> null
             SimRecordAudioSource.VOICE_CALL -> MediaRecorder.AudioSource.VOICE_CALL
@@ -444,6 +436,30 @@ class SimCallRecorder(context: Context) {
             SimRecordAudioSource.UNPROCESSED -> MediaRecorder.AudioSource.UNPROCESSED
         }
         return if (pinned != null) (listOf(pinned) + base).distinct() else base
+    }
+
+    /**
+     * Explicitly disables system AcousticEchoCanceler and NoiseSuppressor attached to the active
+     * recording session so remote earpiece/speaker voice is not cancelled out as echo.
+     */
+    private fun disableEchoSuppressionEffects(audioSessionId: Int) {
+        if (audioSessionId == AudioManager.AUDIO_SESSION_ID_GENERATE) return
+        runCatching {
+            if (AcousticEchoCanceler.isAvailable()) {
+                AcousticEchoCanceler.create(audioSessionId)?.let { aec ->
+                    aec.enabled = false
+                    aec.release()
+                }
+            }
+        }
+        runCatching {
+            if (NoiseSuppressor.isAvailable()) {
+                NoiseSuppressor.create(audioSessionId)?.let { ns ->
+                    ns.enabled = false
+                    ns.release()
+                }
+            }
+        }
     }
 
     @SuppressLint("MissingPermission")
@@ -491,6 +507,9 @@ class SimCallRecorder(context: Context) {
                 }.getOrDefault(false)
 
                 if (started) {
+                    if (!OemRecordingHelper.isDirectLineSource(candidate.source)) {
+                        disableEchoSuppressionEffects(record.audioSessionId)
+                    }
                     activeSampleRateHz = sampleRate
                     return Triple(record, candidate, index)
                 }
@@ -643,17 +662,19 @@ class SimCallRecorder(context: Context) {
 
                     val applySoftGain = !OemRecordingHelper.isDirectLineSource(currentSource)
                     if (applySoftGain) {
-                        // Gentle dynamic auto-gain: lift quiet remote earpiece voice (up to 4.2x)
-                        // while backing off quickly on loud near-end speech to prevent distortion.
+                        // Two-band dynamic auto-gain with noise-floor gating:
+                        // - Below noise floor: gently settle toward low idle gain so background hiss is not pumped.
+                        // - Quiet remote earpiece/speaker voice: lift smoothly up to 8.5x for clear intelligibility.
+                        // - Loud near-end speech: fast attack back to 1.4x + soft-knee limiting to prevent clipping.
                         val targetGain = when {
-                            framePeak <= SILENCE_PEAK_THRESHOLD -> dynamicGain
-                            framePeak > 9000 -> SOFT_VOICE_GAIN_MIN
-                            else -> (14000f / framePeak.toFloat()).coerceIn(SOFT_VOICE_GAIN_MIN, SOFT_VOICE_GAIN_MAX)
+                            framePeak <= NOISE_FLOOR_PEAK_THRESHOLD -> SOFT_VOICE_GAIN_MIN
+                            framePeak > 11000 -> SOFT_VOICE_GAIN_MIN
+                            else -> (18000f / framePeak.toFloat()).coerceIn(SOFT_VOICE_GAIN_MIN, SOFT_VOICE_GAIN_MAX)
                         }
                         dynamicGain = if (targetGain < dynamicGain) {
-                            dynamicGain * 0.45f + targetGain * 0.55f // fast attack on loud voice
+                            dynamicGain * 0.40f + targetGain * 0.60f // fast attack on loud local speech
                         } else {
-                            dynamicGain * 0.90f + targetGain * 0.10f // smooth release on quiet voice
+                            dynamicGain * 0.85f + targetGain * 0.15f // responsive release for quiet remote speech
                         }
                     }
 
@@ -969,8 +990,9 @@ class SimCallRecorder(context: Context) {
         private const val MR_OS_SILENCE_FAST_TICKS = 5 // ~0.55 second on confirmed OS silence
         private const val MR_SILENCE_TICKS_THRESHOLD = 22 // ~2.5 seconds of total zero audio
         private const val SILENCE_PEAK_THRESHOLD = 6
-        private const val SOFT_VOICE_GAIN_MIN = 1.8f
-        private const val SOFT_VOICE_GAIN_MAX = 4.2f
+        private const val NOISE_FLOOR_PEAK_THRESHOLD = 75
+        private const val SOFT_VOICE_GAIN_MIN = 1.4f
+        private const val SOFT_VOICE_GAIN_MAX = 8.5f
         private const val SOFT_KNEE_THRESHOLD = 25000f
         private const val PCM16_LIMIT = 32767f
         private const val MIN_VALID_WAV_BYTES = 2048L
