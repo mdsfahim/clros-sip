@@ -240,7 +240,11 @@ object CallNotificationBuilder {
         }
         val recTag = if (call.isRecording) " • REC" else ""
         val subtitle = when (call.phase) {
-            CallPhase.OUTGOING_CALLING -> "Calling via $lineLabel…"
+            CallPhase.OUTGOING_CALLING -> if (call.statusDetail.startsWith("Ringing", ignoreCase = true)) {
+                "Ringing via $lineLabel…"
+            } else {
+                "Calling via $lineLabel…"
+            }
             CallPhase.ON_HOLD -> "On Hold • $lineLabel$recTag"
             CallPhase.CONNECTED -> if (call.isMuted) {
                 "Muted • $lineLabel$recTag • Tap to return"

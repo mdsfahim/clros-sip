@@ -966,6 +966,7 @@ fun DialerMainScreen(
                                         isDialpadOpen = uiState.isDialpadOpen,
                                         dialpadHeightScale = uiState.dialpadHeightScale,
                                         pendingCdrImportCount = pendingCdrCount,
+                                        recentlyImportedCdrUuids = uiState.recentlyImportedCdrUuids,
                                         onImportPendingCdrLogs = onImportPendingCdrLogs,
                                         onDismissCdrImportBanner = onDismissCdrImportBanner,
                                         onCloseDialpad = onCloseDialpad,
@@ -1430,7 +1431,8 @@ private data class DailyCallGroup(
     val matchedContact: ContactItem?,
     val callCount: Int,
     val allLogIds: Set<Long>,
-    val hasCdrImported: Boolean = false
+    val hasCdrImported: Boolean = false,
+    val cdrUuids: Set<String> = emptySet()
 )
 
 private data class RecentSpotlightHoldState(
@@ -1460,6 +1462,7 @@ private fun PhoneRecentsTabContent(
     isDialpadOpen: Boolean,
     dialpadHeightScale: Float,
     pendingCdrImportCount: Int = 0,
+    recentlyImportedCdrUuids: Set<String> = emptySet(),
     onImportPendingCdrLogs: () -> Unit = {},
     onDismissCdrImportBanner: () -> Unit = {},
     onCloseDialpad: () -> Unit,
@@ -1551,7 +1554,8 @@ private fun PhoneRecentsTabContent(
                     matchedContact = matchedContactsByBucket[bucketKey],
                     callCount = items.size,
                     allLogIds = items.map { it.id }.toSet(),
-                    hasCdrImported = items.any { it.isCdrImported }
+                    hasCdrImported = items.any { it.isCdrImported },
+                    cdrUuids = items.mapNotNull { it.cdrUuid?.takeIf { uuid -> uuid.isNotBlank() } }.toSet()
                 )
             }
         }
@@ -1861,6 +1865,8 @@ private fun PhoneRecentsTabContent(
                                 )
                                 .testTag("call_log_row_${log.id}")
                         ) {
+                            val isFreshCdrHighlight = recentlyImportedCdrUuids.isNotEmpty() &&
+                                group.cdrUuids.any { it in recentlyImportedCdrUuids }
                             RecentCallLogRowContent(
                                 group = group,
                                 resolvedName = resolvedName,
@@ -1871,6 +1877,7 @@ private fun PhoneRecentsTabContent(
                                 formattedTime = formattedTime,
                                 isEditMode = isEditMode,
                                 isSelected = isSelected,
+                                isFreshCdrHighlight = isFreshCdrHighlight,
                                 onInfoClick = { onCallLogInfoClick(log.number) }
                             )
                         }
@@ -1892,6 +1899,7 @@ private fun RecentCallLogRowContent(
     formattedTime: String,
     isEditMode: Boolean,
     isSelected: Boolean,
+    isFreshCdrHighlight: Boolean = false,
     onInfoClick: (() -> Unit)?
 ) {
     val c = LocalAppColors.current
@@ -1900,35 +1908,39 @@ private fun RecentCallLogRowContent(
     val log = group.latestLog
     val isMissed = log.callDirection == CallDirection.MISSED
     val isIncoming = log.callDirection == CallDirection.INCOMING
-    val isCdrHighlight = group.hasCdrImported
+    val showCdrBadge = group.hasCdrImported
 
-    val rowHighlightModifier = if (isCdrHighlight) {
-        Modifier
-            .padding(horizontal = AppSpacing.s75, vertical = 2.dp)
-            .clip(RoundedCornerShape(AppRadius.lg))
-            .background(c.mintSoft.copy(alpha = 0.44f))
-            .border(
-                width = 1.dp,
-                color = c.mint.copy(alpha = 0.24f),
-                shape = RoundedCornerShape(AppRadius.lg)
-            )
-    } else {
-        Modifier
-    }
+    val highlightBg by animateColorAsState(
+        targetValue = if (isFreshCdrHighlight) c.mintSoft.copy(alpha = 0.44f) else Color.Transparent,
+        animationSpec = tween(durationMillis = 350),
+        label = "cdrImportHighlightBg"
+    )
+    val highlightBorder by animateColorAsState(
+        targetValue = if (isFreshCdrHighlight) c.mint.copy(alpha = 0.24f) else Color.Transparent,
+        animationSpec = tween(durationMillis = 350),
+        label = "cdrImportHighlightBorder"
+    )
 
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .then(rowHighlightModifier)
+            .padding(horizontal = AppSpacing.s75, vertical = 1.dp)
+            .clip(RoundedCornerShape(AppRadius.lg))
+            .background(highlightBg)
+            .border(
+                width = 1.dp,
+                color = highlightBorder,
+                shape = RoundedCornerShape(AppRadius.lg)
+            )
             .padding(
-                start = if (isCdrHighlight) (metrics.horizontalGutter - AppSpacing.s75).coerceAtLeast(8.dp) else metrics.horizontalGutter,
+                start = (metrics.horizontalGutter - AppSpacing.s75).coerceAtLeast(8.dp),
                 end = if (isEditMode) {
-                    if (isCdrHighlight) (metrics.horizontalGutter - AppSpacing.s75).coerceAtLeast(8.dp) else metrics.horizontalGutter
+                    (metrics.horizontalGutter - AppSpacing.s75).coerceAtLeast(8.dp)
                 } else {
-                    (metrics.horizontalGutter - 14.dp).coerceAtLeast(2.dp)
+                    (metrics.horizontalGutter - AppSpacing.s75 - 14.dp).coerceAtLeast(2.dp)
                 },
-                top = 6.dp,
-                bottom = 6.dp
+                top = 5.dp,
+                bottom = 5.dp
             ),
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -2029,7 +2041,7 @@ private fun RecentCallLogRowContent(
                     )
                 }
 
-                if (isCdrHighlight) {
+                if (showCdrBadge) {
                     Surface(
                         shape = CircleShape,
                         color = c.mint.copy(alpha = 0.16f)

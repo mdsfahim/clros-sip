@@ -156,7 +156,8 @@ data class DialerUiState(
     val activeFeatureSuggestion: FeatureSuggestion? = null,
     val expandCallRecordingAdvancedOnOpen: Boolean = false,
     val accessibilityMalfunctionBannerDismissed: Boolean = false,
-    val screenPrivacyLockEnabled: Boolean = false
+    val screenPrivacyLockEnabled: Boolean = false,
+    val recentlyImportedCdrUuids: Set<String> = emptySet()
 ) {
     val effectiveSipEnabled: Boolean
         get() = callingMode != AppCallingMode.DEFAULT_DIALER_PLUS_SIP || isSipFeatureEnabled
@@ -197,6 +198,7 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
     private val _billingStates = MutableStateFlow<Map<String, SipAccountBillingUiState>>(emptyMap())
     val billingStates: StateFlow<Map<String, SipAccountBillingUiState>> = _billingStates.asStateFlow()
     private val inFlightBillingIds = java.util.Collections.synchronizedSet(mutableSetOf<String>())
+    private var cdrHighlightClearJob: Job? = null
 
     private val _activeSims = MutableStateFlow<List<TelecomSimInfo>>(emptyList())
     val activeSims: StateFlow<List<TelecomSimInfo>> = _activeSims.asStateFlow()
@@ -2635,6 +2637,15 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
                 state.pendingCdrEntries.map { it.callUuid }
             }
             sessionStore.markCdrUuidsImported(allUuids)
+            if (importedCount > 0) {
+                val highlightedUuids = drafts.map { it.cdrUuid }.filter { it.isNotBlank() }.toSet()
+                _uiState.update { it.copy(recentlyImportedCdrUuids = highlightedUuids) }
+                cdrHighlightClearJob?.cancel()
+                cdrHighlightClearJob = viewModelScope.launch {
+                    delay(2_000L)
+                    _uiState.update { it.copy(recentlyImportedCdrUuids = emptySet()) }
+                }
+            }
             _billingStates.update { map ->
                 map.mapValues { (_, st) ->
                     if (st.isSupported && st.pendingCdrEntries.isNotEmpty()) {

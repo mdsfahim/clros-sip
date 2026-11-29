@@ -363,7 +363,7 @@ class SipManager private constructor(context: Context) {
                     }
                 }
 
-                Call.State.OutgoingInit, Call.State.OutgoingProgress -> {
+                Call.State.OutgoingInit -> {
                     activeCall = call
                     callWasConnected = false
                     val current = _callState.value
@@ -380,6 +380,27 @@ class SipManager private constructor(context: Context) {
                             displayName = remoteDisplay,
                             isIncoming = false,
                             statusDetail = "Calling…"
+                        )
+                    }
+                }
+
+                Call.State.OutgoingProgress -> {
+                    activeCall = call
+                    callWasConnected = false
+                    val current = _callState.value
+                    audioRouter.activateCallAudio(
+                        core = core,
+                        call = call,
+                        speakerOn = current.isSpeakerOn,
+                        micMuted = current.isMuted
+                    )
+                    _callState.update {
+                        it.copy(
+                            phase = CallPhase.OUTGOING_CALLING,
+                            remoteNumber = remoteNum,
+                            displayName = remoteDisplay,
+                            isIncoming = false,
+                            statusDetail = "Ringing…"
                         )
                     }
                 }
@@ -606,6 +627,8 @@ class SipManager private constructor(context: Context) {
             config.setBool("sip", "incoming_call_early_media", false)
             config.setInt("sip", "keep_alive_period", 60000)
             config.setBool("sip", "auto_net_state_mon", true)
+            config.setString("sip", "media_encryption", "none")
+            config.setBool("sip", "media_encryption_mandatory", false)
             config.setString("sound", "local_ring", "")
             config.setString("sound", "remote_ring", "")
 
@@ -626,9 +649,9 @@ class SipManager private constructor(context: Context) {
                 created.videoPayloadTypes.forEach { it.enable(false) }
             }
 
-            // Opportunistic SRTP: encrypts voice media automatically whenever the SIP server supports it,
-            // while remaining backward-compatible with standard UDP IPTSP servers (mandatory = false).
-            created.mediaEncryption = MediaEncryption.SRTP
+            // Use standard RTP by default so UDP/TCP IPTSP gateways (AmarIP, Weblink, etc.) never
+            // stall or reject SDP offers; opportunistic SRTP is enabled per-call for TLS accounts.
+            created.mediaEncryption = MediaEncryption.None
             created.isMediaEncryptionMandatory = false
             created.avpfMode = AVPFMode.Disabled
             created.useRfc2833ForDtmf = true
@@ -1250,7 +1273,7 @@ class SipManager private constructor(context: Context) {
             }
             callParams.isAudioEnabled = true
             callParams.isVideoEnabled = false
-            callParams.mediaEncryption = MediaEncryption.SRTP
+            callParams.mediaEncryption = resolveMediaEncryptionForTransport(chosenConfig.transport)
             callParams.account = chosenLinphoneAccount
 
             // Pre-bind recording WAV target BEFORE invite so Linphone recording captures both sides cleanly
@@ -1354,7 +1377,7 @@ class SipManager private constructor(context: Context) {
             val callParams = linphoneCore.createCallParams(null) ?: return@runOnMain
             callParams.isAudioEnabled = true
             callParams.isVideoEnabled = false
-            callParams.mediaEncryption = MediaEncryption.SRTP
+            callParams.mediaEncryption = resolveMediaEncryptionForTransport(chosenConfig.transport)
             callParams.account = chosenLinphoneAccount
 
             // Pre-bind fresh recording WAV target for the additional SIP call
@@ -1423,7 +1446,7 @@ class SipManager private constructor(context: Context) {
                     if (params != null) {
                         params.isAudioEnabled = true
                         params.isVideoEnabled = false
-                        params.mediaEncryption = MediaEncryption.SRTP
+                        params.mediaEncryption = call.remoteParams?.mediaEncryption ?: MediaEncryption.None
                         val recFile = createRecordingFile(state.remoteNumber)
                         params.recordFile = recFile.absolutePath
                         preparedRecordingFile = recFile
@@ -2141,6 +2164,19 @@ class SipManager private constructor(context: Context) {
             if (!sipFeatureEnabled) return false
             return accounts.any { acc ->
                 !pausedIds.contains(acc.id) && acc.receiveIncomingCalls && acc.keepAliveInBackground
+            }
+        }
+
+        /**
+         * Resolves per-call media encryption based on SIP signaling transport:
+         * - TLS accounts use opportunistic SRTP (non-mandatory).
+         * - UDP and TCP accounts use standard RTP (`MediaEncryption.None`) for full IPTSP compatibility.
+         */
+        fun resolveMediaEncryptionForTransport(transport: SipTransportProtocol): MediaEncryption {
+            return if (transport == SipTransportProtocol.TLS) {
+                MediaEncryption.SRTP
+            } else {
+                MediaEncryption.None
             }
         }
     }

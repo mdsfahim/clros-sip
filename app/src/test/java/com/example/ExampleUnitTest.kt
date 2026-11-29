@@ -93,6 +93,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import org.linphone.core.MediaEncryption
 
 class ExampleUnitTest {
 
@@ -1621,5 +1622,21 @@ class ExampleUnitTest {
         val missedDraft = SipBillingClient.toCallLogDraft(missedEntry, "09649644260", accountSlot = 1)
         assertEquals("01812345678", missedDraft?.number)
         assertEquals(CallDirection.MISSED, missedDraft?.direction)
+    }
+
+    @Test
+    fun sipManager_selectsStandardRtpForUdpTcpAndSrtpForTlsOnly() {
+        assertEquals(
+            MediaEncryption.None,
+            SipManager.resolveMediaEncryptionForTransport(SipTransportProtocol.UDP)
+        )
+        assertEquals(
+            MediaEncryption.None,
+            SipManager.resolveMediaEncryptionForTransport(SipTransportProtocol.TCP)
+        )
+        assertEquals(
+            MediaEncryption.SRTP,
+            SipManager.resolveMediaEncryptionForTransport(SipTransportProtocol.TLS)
+        )
     }
 }
