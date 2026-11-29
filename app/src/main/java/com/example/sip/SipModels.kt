@@ -152,7 +152,8 @@ data class CallNetworkQuality(
     val downloadKbps: Int = 0,
     val codecLabel: String = "UDP Audio",
     val networkTransport: String = "Checking…",
-    val isWifiCalling: Boolean = false
+    val isWifiCalling: Boolean = false,
+    val encryptionLabel: String = ""
 )
 
 data class CallUiState(

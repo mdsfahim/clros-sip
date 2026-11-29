@@ -15,15 +15,19 @@ import com.example.data.SecureSessionStore
 import com.example.data.local.CallDirection
 import com.example.data.local.CallLogEntity
 import com.example.data.local.CallRecordingEntity
+import com.example.security.ScreenPrivacyController
 import com.example.sip.AppCallingMode
 import com.example.sip.CallOverlayController
 import com.example.sip.CallUiState
 import com.example.sip.MAX_SIP_ACCOUNTS
 import com.example.sip.OverlayPermissionChecker
 import com.example.sip.SIP_DEFAULT_DOMAIN
+import com.example.sip.SipAccountBillingUiState
 import com.example.sip.SipAccountConfig
 import com.example.sip.SipAccountRuntimeState
 import com.example.sip.SipAccountStatus
+import com.example.sip.SipBillingClient
+import com.example.sip.SipBillingFetchResult
 import com.example.sip.SipConnectionState
 import com.example.sip.SipManager
 import com.example.sip.SipServerSuggestion
@@ -151,7 +155,8 @@ data class DialerUiState(
     val pendingAccountPickerTarget: AccountPickerTarget? = null,
     val activeFeatureSuggestion: FeatureSuggestion? = null,
     val expandCallRecordingAdvancedOnOpen: Boolean = false,
-    val accessibilityMalfunctionBannerDismissed: Boolean = false
+    val accessibilityMalfunctionBannerDismissed: Boolean = false,
+    val screenPrivacyLockEnabled: Boolean = false
 ) {
     val effectiveSipEnabled: Boolean
         get() = callingMode != AppCallingMode.DEFAULT_DIALER_PLUS_SIP || isSipFeatureEnabled
@@ -188,6 +193,10 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
 
     private val _configuredAccounts = MutableStateFlow<List<SipAccountConfig>>(emptyList())
     val configuredAccounts: StateFlow<List<SipAccountConfig>> = _configuredAccounts.asStateFlow()
+
+    private val _billingStates = MutableStateFlow<Map<String, SipAccountBillingUiState>>(emptyMap())
+    val billingStates: StateFlow<Map<String, SipAccountBillingUiState>> = _billingStates.asStateFlow()
+    private val inFlightBillingIds = java.util.Collections.synchronizedSet(mutableSetOf<String>())
 
     private val _activeSims = MutableStateFlow<List<TelecomSimInfo>>(emptyList())
     val activeSims: StateFlow<List<TelecomSimInfo>> = _activeSims.asStateFlow()
@@ -247,7 +256,8 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
             dualSimCallButtonStyle = sessionStore.getDualSimCallButtonStyle(),
             spamNumbers = sessionStore.getSpamNumbers() + sessionStore.getBlockedNumbers(),
             displayNameHistory = sessionStore.getDisplayNameHistory(),
-            serverSuggestionHistory = sessionStore.getServerSuggestionHistory()
+            serverSuggestionHistory = sessionStore.getServerSuggestionHistory(),
+            screenPrivacyLockEnabled = sessionStore.isScreenPrivacyLockEnabled()
         )
     )
     val uiState: StateFlow<DialerUiState> = _uiState.asStateFlow()
@@ -342,6 +352,20 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
         }
         viewModelScope.launch {
             sipManager.completedCalls.collect { event ->
+                // Refresh balance ONLY after an answered SIP call where both sides talked (duration > 0)
+                if (event.wasConnected && event.durationSeconds > 0) {
+                    val slotIdx = (event.accountSlot - 1).coerceAtLeast(0)
+                    val targetAccount = _configuredAccounts.value.getOrNull(slotIdx)
+                    if (targetAccount != null) {
+                        viewModelScope.launch {
+                            delay(1_500L)
+                            val runtime = accountStates.value.firstOrNull { it.id == targetAccount.id }
+                            if (runtime?.state == SipConnectionState.REGISTERED && !runtime.isPaused) {
+                                maybeRefreshBalanceForAccount(targetAccount, force = true, isUserRetry = false)
+                            }
+                        }
+                    }
+                }
                 if (event.wasConnected) {
                     delay(150L)
                     refreshFeatureSuggestion()
@@ -349,6 +373,27 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
             }
         }
 
+        // Reconcile per-account billing state whenever configured SIP accounts change
+        viewModelScope.launch {
+            configuredAccounts.collect { accounts ->
+                syncBillingStatesWithAccounts(accounts)
+            }
+        }
+
+        // Trigger cached-cooldown balance check ONLY when a supported SIP account is Online (REGISTERED)
+        viewModelScope.launch {
+            accountStates.collect { runtimes ->
+                val accountsById = _configuredAccounts.value.associateBy { it.id }
+                runtimes.forEach { runtime ->
+                    if (runtime.state == SipConnectionState.REGISTERED && !runtime.isPaused) {
+                        val cfg = accountsById[runtime.id] ?: return@forEach
+                        maybeRefreshBalanceForAccount(cfg, force = false, isUserRetry = false)
+                    }
+                }
+            }
+        }
+
+        ScreenPrivacyController.setEnabled(sessionStore.isScreenPrivacyLockEnabled())
         restoreSavedStateOnLaunch()
         refreshDeviceContacts()
         refreshTelecomEnvironment()
@@ -1451,6 +1496,7 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
     fun removeCallingAccount(accountId: String) {
         val current = _configuredAccounts.value
         val removed = current.firstOrNull { it.id == accountId } ?: return
+        sessionStore.clearBillingDataForAccount(accountId)
         val updated = current.filterNot { it.id == accountId }
         val isOnlySipMode = _uiState.value.callingMode == AppCallingMode.ONLY_SIP
 
@@ -2376,6 +2422,259 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
 
     fun deleteLocalContact(contact: ContactItem) {
         requestDeleteLocalContact(contact)
+    }
+
+    // --- SIP Balance Lookup, Error Recovery, CDR Call Log Import & Security ---
+
+    private fun syncBillingStatesWithAccounts(accounts: List<SipAccountConfig>) {
+        val dismissedUnsupported = sessionStore.getDismissedUnsupportedBalanceIds()
+        _billingStates.update { existing ->
+            val next = LinkedHashMap<String, SipAccountBillingUiState>(accounts.size)
+            accounts.forEachIndexed { idx, acc ->
+                val provider = SipBillingClient.detectBillingProvider(acc)
+                val cached = if (provider != null) sessionStore.getCachedBillingSnapshot(acc.id) else null
+                val hasCustomPass = provider != null && !sessionStore.getBillingPasswordOverride(acc.id).isNullOrEmpty()
+                val prev = existing[acc.id]
+                val sameProvider = prev != null && prev.provider == provider && prev.username == acc.username
+                next[acc.id] = SipAccountBillingUiState(
+                    accountId = acc.id,
+                    accountLabel = acc.callLineLabel(idx + 1),
+                    username = acc.username,
+                    accountSlot = idx + 1,
+                    provider = provider,
+                    balance = cached?.balance ?: if (sameProvider) prev?.balance else null,
+                    lastSyncedAtMillis = cached?.syncedAtMillis ?: if (sameProvider) prev?.lastSyncedAtMillis ?: 0L else 0L,
+                    isLoading = if (sameProvider) prev?.isLoading == true else false,
+                    hasError = if (sameProvider && provider != null) prev?.hasError == true else false,
+                    errorMessage = if (sameProvider && provider != null) prev?.errorMessage else null,
+                    failedRetryCount = if (sameProvider && provider != null) prev?.failedRetryCount ?: 0 else 0,
+                    errorBannerDismissed = if (sameProvider && provider != null) prev?.errorBannerDismissed == true else false,
+                    unsupportedNoticeDismissed = acc.id in dismissedUnsupported,
+                    hasCustomPassword = hasCustomPass,
+                    lastCheckSucceeded = if (sameProvider && provider != null) prev?.lastCheckSucceeded == true else false,
+                    pendingCdrEntries = if (sameProvider && provider != null) prev?.pendingCdrEntries.orEmpty() else emptyList(),
+                    cdrBannerDismissed = if (sameProvider && provider != null) prev?.cdrBannerDismissed == true else false
+                )
+            }
+            next
+        }
+    }
+
+    private fun maybeRefreshBalanceForAccount(
+        account: SipAccountConfig,
+        force: Boolean,
+        isUserRetry: Boolean
+    ) {
+        val provider = SipBillingClient.detectBillingProvider(account) ?: return
+        if (!_uiState.value.effectiveSipEnabled) return
+
+        val existing = _billingStates.value[account.id]
+        // Stop automatic checks once an account already failed until user retries or changes password
+        if (!force && existing?.hasError == true) return
+
+        val cached = sessionStore.getCachedBillingSnapshot(account.id)
+        val lastSynced = maxOf(existing?.lastSyncedAtMillis ?: 0L, cached?.syncedAtMillis ?: 0L)
+        val now = System.currentTimeMillis()
+        if (!SipBillingClient.shouldRefreshBalance(lastSynced, now, force = force)) {
+            return
+        }
+        if (!inFlightBillingIds.add(account.id)) return
+
+        _billingStates.update { map ->
+            val current = map[account.id] ?: return@update map
+            map + (account.id to current.copy(isLoading = true))
+        }
+
+        viewModelScope.launch {
+            try {
+                val effectivePassword = sessionStore.getBillingPasswordOverride(account.id)
+                    ?: account.password
+                val cachedToken = if (isUserRetry || force) null else sessionStore.getBillingToken(account.id)
+                val result = SipBillingClient.fetchBalanceAndCdr(
+                    provider = provider,
+                    username = account.username,
+                    password = effectivePassword,
+                    cachedToken = cachedToken
+                )
+
+                when (result) {
+                    is SipBillingFetchResult.Success -> {
+                        val syncedNow = System.currentTimeMillis()
+                        sessionStore.setBillingToken(account.id, result.token)
+                        sessionStore.saveCachedBillingSnapshot(account.id, result.balance, syncedNow)
+                        val alreadyImportedUuids = sessionStore.getImportedCdrUuids()
+                        val freshCdr = result.cdrEntries.filterNot { it.callUuid in alreadyImportedUuids }
+
+                        _billingStates.update { map ->
+                            val current = map[account.id] ?: return@update map
+                            map + (
+                                account.id to current.copy(
+                                    balance = result.balance,
+                                    lastSyncedAtMillis = syncedNow,
+                                    isLoading = false,
+                                    hasError = false,
+                                    errorMessage = null,
+                                    failedRetryCount = 0,
+                                    errorBannerDismissed = false,
+                                    lastCheckSucceeded = true,
+                                    pendingCdrEntries = freshCdr,
+                                    cdrBannerDismissed = if (freshCdr.isNotEmpty()) false else current.cdrBannerDismissed
+                                )
+                            )
+                        }
+                        if (isUserRetry) {
+                            _messages.emit("Balance updated: ${SipBillingClient.formatTakaBalance(result.balance)}")
+                        }
+                    }
+
+                    is SipBillingFetchResult.Failure -> {
+                        if (result.isAuthError) {
+                            sessionStore.setBillingToken(account.id, null)
+                        }
+                        _billingStates.update { map ->
+                            val current = map[account.id] ?: return@update map
+                            val nextRetryCount = if (isUserRetry) {
+                                (current.failedRetryCount + 1).coerceAtMost(SipBillingClient.MAX_BALANCE_RETRIES)
+                            } else {
+                                current.failedRetryCount
+                            }
+                            map + (
+                                account.id to current.copy(
+                                    isLoading = false,
+                                    hasError = true,
+                                    errorMessage = result.reason,
+                                    failedRetryCount = nextRetryCount,
+                                    lastCheckSucceeded = false
+                                )
+                            )
+                        }
+                    }
+                }
+            } finally {
+                inFlightBillingIds.remove(account.id)
+            }
+        }
+    }
+
+    fun retryAccountBalance(accountId: String) {
+        val current = _billingStates.value[accountId] ?: return
+        if (!current.isSupported || !current.canRetry) return
+        val account = _configuredAccounts.value.firstOrNull { it.id == accountId } ?: return
+        val runtime = accountStates.value.firstOrNull { it.id == accountId }
+        if (runtime?.state != SipConnectionState.REGISTERED || runtime.isPaused) {
+            viewModelScope.launch {
+                _messages.emit("${current.accountLabel} must be online to check balance")
+            }
+            return
+        }
+        maybeRefreshBalanceForAccount(account, force = true, isUserRetry = true)
+    }
+
+    fun submitBillingPasswordAndRetry(accountId: String, password: String) {
+        val trimmed = password.trim()
+        if (trimmed.isEmpty()) return
+        val account = _configuredAccounts.value.firstOrNull { it.id == accountId } ?: return
+        if (SipBillingClient.detectBillingProvider(account) == null) return
+
+        sessionStore.setBillingPasswordOverride(accountId, trimmed)
+        sessionStore.setBillingToken(accountId, null)
+        _billingStates.update { map ->
+            val current = map[accountId] ?: return@update map
+            map + (
+                accountId to current.copy(
+                    failedRetryCount = 0,
+                    errorBannerDismissed = false,
+                    hasCustomPassword = true
+                )
+            )
+        }
+        val runtime = accountStates.value.firstOrNull { it.id == accountId }
+        if (runtime?.state != SipConnectionState.REGISTERED || runtime.isPaused) {
+            viewModelScope.launch {
+                _messages.emit("Password saved — balance will check when account is online")
+            }
+            return
+        }
+        maybeRefreshBalanceForAccount(account, force = true, isUserRetry = true)
+    }
+
+    fun dismissBalanceErrorBanner(accountId: String) {
+        _billingStates.update { map ->
+            val current = map[accountId] ?: return@update map
+            map + (accountId to current.copy(errorBannerDismissed = true))
+        }
+    }
+
+    fun dismissUnsupportedBalanceNotice(accountId: String) {
+        sessionStore.dismissUnsupportedBalanceNotice(accountId)
+        _billingStates.update { map ->
+            val current = map[accountId] ?: return@update map
+            map + (accountId to current.copy(unsupportedNoticeDismissed = true))
+        }
+    }
+
+    fun importPendingSipCdrLogs() {
+        if (_uiState.value.callingMode != AppCallingMode.ONLY_SIP) return
+        val eligibleStates = _billingStates.value.values.filter {
+            it.isSupported && it.lastCheckSucceeded && it.pendingCdrEntries.isNotEmpty()
+        }
+        if (eligibleStates.isEmpty()) return
+
+        viewModelScope.launch {
+            val drafts = eligibleStates.flatMap { state ->
+                state.pendingCdrEntries.mapNotNull { entry ->
+                    SipBillingClient.toCallLogDraft(
+                        entry = entry,
+                        ownUsername = state.username,
+                        accountSlot = state.accountSlot
+                    )
+                }
+            }
+            val importedCount = repository.importCdrCallLogs(drafts)
+            val allUuids = eligibleStates.flatMap { state ->
+                state.pendingCdrEntries.map { it.callUuid }
+            }
+            sessionStore.markCdrUuidsImported(allUuids)
+            _billingStates.update { map ->
+                map.mapValues { (_, st) ->
+                    if (st.isSupported && st.pendingCdrEntries.isNotEmpty()) {
+                        st.copy(pendingCdrEntries = emptyList(), cdrBannerDismissed = true)
+                    } else {
+                        st
+                    }
+                }
+            }
+            val msg = if (importedCount > 0) {
+                "Imported $importedCount recent SIP call log${if (importedCount == 1) "" else "s"}"
+            } else {
+                "Recent SIP call logs are already saved"
+            }
+            _messages.emit(msg)
+        }
+    }
+
+    fun dismissCdrImportBanner() {
+        _billingStates.update { map ->
+            map.mapValues { (_, st) ->
+                if (st.pendingCdrEntries.isNotEmpty()) {
+                    st.copy(cdrBannerDismissed = true)
+                } else {
+                    st
+                }
+            }
+        }
+    }
+
+    fun setScreenPrivacyLockEnabled(enabled: Boolean) {
+        sessionStore.setScreenPrivacyLockEnabled(enabled)
+        ScreenPrivacyController.setEnabled(enabled)
+        _uiState.update { it.copy(screenPrivacyLockEnabled = enabled) }
+        viewModelScope.launch {
+            _messages.emit(
+                if (enabled) "Screen privacy lock turned on"
+                else "Screen privacy lock turned off"
+            )
+        }
     }
 
     fun notifyMessage(text: String) {

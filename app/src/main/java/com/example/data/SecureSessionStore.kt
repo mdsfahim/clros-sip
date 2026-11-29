@@ -5,6 +5,7 @@ import android.content.SharedPreferences
 import androidx.security.crypto.EncryptedSharedPreferences
 import androidx.security.crypto.MasterKey
 import com.example.sip.AppCallingMode
+import com.example.sip.CachedBillingSnapshot
 import com.example.sip.MAX_SIP_ACCOUNTS
 import com.example.sip.OverlayPermissionChecker
 import com.example.sip.SIP_DEFAULT_DOMAIN
@@ -504,6 +505,121 @@ class SecureSessionStore(context: Context) {
 
     fun getSimMissedRingEntries(): List<SimMissedRingEntry> = readSimMissedRingEntries()
 
+    // --- Screen Privacy Lock (default OFF for a calling app; toggleable in Settings) ---
+
+    fun isScreenPrivacyLockEnabled(): Boolean = prefs.getBoolean(KEY_SCREEN_PRIVACY_LOCK, false)
+
+    fun setScreenPrivacyLockEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_SCREEN_PRIVACY_LOCK, enabled).apply()
+    }
+
+    // --- Encrypted SIP Billing Credentials, Tokens, Cached Balances & CDR Tracking ---
+
+    fun getBillingPasswordOverride(accountId: String): String? {
+        if (accountId.isBlank()) return null
+        return prefs.getString("$KEY_BILLING_PASS_PREFIX$accountId", null)?.takeIf { it.isNotEmpty() }
+    }
+
+    fun setBillingPasswordOverride(accountId: String, password: String?) {
+        if (accountId.isBlank()) return
+        prefs.edit().apply {
+            if (password.isNullOrEmpty()) {
+                remove("$KEY_BILLING_PASS_PREFIX$accountId")
+            } else {
+                putString("$KEY_BILLING_PASS_PREFIX$accountId", password)
+            }
+            apply()
+        }
+    }
+
+    fun getBillingToken(accountId: String): String? {
+        if (accountId.isBlank()) return null
+        return prefs.getString("$KEY_BILLING_TOKEN_PREFIX$accountId", null)?.takeIf { it.isNotBlank() }
+    }
+
+    fun setBillingToken(accountId: String, token: String?) {
+        if (accountId.isBlank()) return
+        prefs.edit().apply {
+            if (token.isNullOrBlank()) {
+                remove("$KEY_BILLING_TOKEN_PREFIX$accountId")
+            } else {
+                putString("$KEY_BILLING_TOKEN_PREFIX$accountId", token)
+            }
+            apply()
+        }
+    }
+
+    fun getCachedBillingSnapshot(accountId: String): CachedBillingSnapshot? {
+        if (accountId.isBlank()) return null
+        val raw = prefs.getString("$KEY_BILLING_CACHE_PREFIX$accountId", null) ?: return null
+        return runCatching {
+            val obj = JSONObject(raw)
+            val balance = obj.getDouble("b")
+            val syncedAt = obj.getLong("t")
+            if (balance.isFinite() && syncedAt > 0L) {
+                CachedBillingSnapshot(balance = balance, syncedAtMillis = syncedAt)
+            } else {
+                null
+            }
+        }.getOrNull()
+    }
+
+    fun saveCachedBillingSnapshot(accountId: String, balance: Double, syncedAtMillis: Long) {
+        if (accountId.isBlank() || !balance.isFinite()) return
+        val json = JSONObject()
+            .put("b", balance)
+            .put("t", syncedAtMillis)
+            .toString()
+        prefs.edit().putString("$KEY_BILLING_CACHE_PREFIX$accountId", json).apply()
+    }
+
+    fun getDismissedUnsupportedBalanceIds(): Set<String> {
+        return prefs.getStringSet(KEY_DISMISSED_UNSUPPORTED_BALANCE_IDS, emptySet())
+            ?.toSet()
+            .orEmpty()
+    }
+
+    fun dismissUnsupportedBalanceNotice(accountId: String) {
+        if (accountId.isBlank()) return
+        val updated = getDismissedUnsupportedBalanceIds().toMutableSet().apply { add(accountId) }
+        prefs.edit().putStringSet(KEY_DISMISSED_UNSUPPORTED_BALANCE_IDS, updated).apply()
+    }
+
+    fun getImportedCdrUuids(): Set<String> {
+        val raw = prefs.getString(KEY_IMPORTED_CDR_UUIDS, null) ?: return emptySet()
+        return runCatching {
+            val arr = JSONArray(raw)
+            buildSet {
+                for (i in 0 until arr.length()) {
+                    val v = arr.optString(i, "").trim()
+                    if (v.isNotEmpty()) add(v)
+                }
+            }
+        }.getOrDefault(emptySet())
+    }
+
+    fun markCdrUuidsImported(uuids: Collection<String>) {
+        val clean = uuids.map { it.trim() }.filter { it.isNotEmpty() }
+        if (clean.isEmpty()) return
+        val merged = LinkedHashSet<String>(clean).apply {
+            addAll(getImportedCdrUuids())
+        }.take(500)
+        val arr = JSONArray()
+        merged.forEach { arr.put(it) }
+        prefs.edit().putString(KEY_IMPORTED_CDR_UUIDS, arr.toString()).apply()
+    }
+
+    fun clearBillingDataForAccount(accountId: String) {
+        if (accountId.isBlank()) return
+        val updatedDismissed = getDismissedUnsupportedBalanceIds().toMutableSet().apply { remove(accountId) }
+        prefs.edit()
+            .remove("$KEY_BILLING_PASS_PREFIX$accountId")
+            .remove("$KEY_BILLING_TOKEN_PREFIX$accountId")
+            .remove("$KEY_BILLING_CACHE_PREFIX$accountId")
+            .putStringSet(KEY_DISMISSED_UNSUPPORTED_BALANCE_IDS, updatedDismissed)
+            .apply()
+    }
+
     private fun readSimMissedRingEntries(): List<SimMissedRingEntry> {
         val raw = prefs.getString(KEY_SIM_MISSED_RING_CACHE, null) ?: return emptyList()
         return runCatching {
@@ -597,6 +713,12 @@ class SecureSessionStore(context: Context) {
         private const val KEY_SHOWN_REC_SETUP_SUGGESTION = "pref_shown_rec_setup_suggestion_v1"
         private const val KEY_SHOWN_AUTO_RECORD_SUGGESTION = "pref_shown_auto_record_suggestion_v1"
         private const val KEY_SHOWN_FLOATING_OVERLAY_SUGGESTION = "pref_shown_floating_overlay_suggestion_v1"
+        private const val KEY_SCREEN_PRIVACY_LOCK = "pref_screen_privacy_lock_v1"
+        private const val KEY_BILLING_PASS_PREFIX = "pref_sip_billing_pass_"
+        private const val KEY_BILLING_TOKEN_PREFIX = "pref_sip_billing_token_"
+        private const val KEY_BILLING_CACHE_PREFIX = "pref_sip_billing_cache_"
+        private const val KEY_DISMISSED_UNSUPPORTED_BALANCE_IDS = "pref_dismissed_unsupported_balance_ids_v1"
+        private const val KEY_IMPORTED_CDR_UUIDS = "pref_imported_cdr_uuids_v1"
 
         private const val LEGACY_KEY_USERNAME = "sip_username"
         private const val LEGACY_KEY_PASSWORD = "sip_password"

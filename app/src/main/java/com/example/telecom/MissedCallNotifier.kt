@@ -13,8 +13,11 @@ import android.os.Build
 import android.provider.CallLog
 import android.provider.ContactsContract
 import android.telecom.TelecomManager
+import android.content.SharedPreferences
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
+import androidx.security.crypto.EncryptedSharedPreferences
+import androidx.security.crypto.MasterKey
 import com.example.MainActivity
 import com.example.R
 import com.example.data.BangladeshNumberUtils
@@ -56,11 +59,14 @@ object MissedCallNotifier {
     private const val REQ_DISMISS_SIM = 4206
     private const val REQ_DISMISS_SIP = 4207
 
-    private const val PREFS_NAME = "clros_missed_badge_prefs"
+    private const val PREFS_NAME = "clros_missed_badge_prefs_enc"
+    private const val LEGACY_PREFS_NAME = "clros_missed_badge_prefs"
     private const val KEY_UNREAD_SIM_COUNT = "unread_sim_missed_count"
     private const val KEY_UNREAD_SIP_COUNT = "unread_sip_missed_count"
 
     private val countLock = Any()
+    @Volatile
+    private var encryptedPrefsCache: SharedPreferences? = null
     private var countsHydrated: Boolean = false
     private var unreadSimMissedCount: Int = 0
     private var unreadSipMissedCount: Int = 0
@@ -70,16 +76,60 @@ object MissedCallNotifier {
     private var latestSipName: String? = null
     private var latestSipSlot: Int = 1
 
+    private fun getSecurePrefs(appCtx: Context): SharedPreferences {
+        encryptedPrefsCache?.let { return it }
+        val created = runCatching {
+            val masterKey = MasterKey.Builder(appCtx)
+                .setKeyScheme(MasterKey.KeyScheme.AES256_GCM)
+                .build()
+            EncryptedSharedPreferences.create(
+                appCtx,
+                PREFS_NAME,
+                masterKey,
+                EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,
+                EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM
+            )
+        }.getOrElse {
+            runCatching { appCtx.deleteSharedPreferences(PREFS_NAME) }
+            val masterKey = MasterKey.Builder(appCtx)
+                .setKeyScheme(MasterKey.KeyScheme.AES256_GCM)
+                .build()
+            EncryptedSharedPreferences.create(
+                appCtx,
+                PREFS_NAME,
+                masterKey,
+                EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,
+                EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM
+            )
+        }
+        encryptedPrefsCache = created
+        return created
+    }
+
     private fun hydrateCountsLocked(appCtx: Context) {
         if (countsHydrated) return
-        val prefs = appCtx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val prefs = getSecurePrefs(appCtx)
+        if (!prefs.contains(KEY_UNREAD_SIM_COUNT) && !prefs.contains(KEY_UNREAD_SIP_COUNT)) {
+            runCatching {
+                val legacy = appCtx.getSharedPreferences(LEGACY_PREFS_NAME, Context.MODE_PRIVATE)
+                val legacySim = legacy.getInt(KEY_UNREAD_SIM_COUNT, 0).coerceAtLeast(0)
+                val legacySip = legacy.getInt(KEY_UNREAD_SIP_COUNT, 0).coerceAtLeast(0)
+                if (legacySim > 0 || legacySip > 0) {
+                    prefs.edit()
+                        .putInt(KEY_UNREAD_SIM_COUNT, legacySim)
+                        .putInt(KEY_UNREAD_SIP_COUNT, legacySip)
+                        .apply()
+                }
+                appCtx.deleteSharedPreferences(LEGACY_PREFS_NAME)
+            }
+        }
         unreadSimMissedCount = prefs.getInt(KEY_UNREAD_SIM_COUNT, 0).coerceAtLeast(0)
         unreadSipMissedCount = prefs.getInt(KEY_UNREAD_SIP_COUNT, 0).coerceAtLeast(0)
         countsHydrated = true
     }
 
     private fun persistCountsLocked(appCtx: Context): Int {
-        val prefs = appCtx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val prefs = getSecurePrefs(appCtx)
         prefs.edit()
             .putInt(KEY_UNREAD_SIM_COUNT, unreadSimMissedCount)
             .putInt(KEY_UNREAD_SIP_COUNT, unreadSipMissedCount)

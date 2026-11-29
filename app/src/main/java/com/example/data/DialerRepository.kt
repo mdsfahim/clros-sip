@@ -13,13 +13,18 @@ import com.example.data.local.CallDirection
 import com.example.data.local.CallLogEntity
 import com.example.data.local.CallRecordingEntity
 import com.example.data.local.LocalContactEntity
+import com.example.security.AppCryptoVault
+import com.example.sip.CdrCallLogDraft
+import com.example.sip.MAX_SIP_ACCOUNTS
 import com.example.telecom.RecordingStorageHelper
 import com.example.telecom.TelecomHelper
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
+import kotlin.math.abs
 
 enum class ContactPhoneType(
     val label: String,
@@ -69,7 +74,8 @@ class DialerRepository(context: Context) {
         localContactDao.observeAllContacts(),
         deviceContactsFlow
     ) { localEntities, deviceList ->
-        val localMapped = localEntities.map { entity ->
+        val localMapped = localEntities.map { rawEntity ->
+            val entity = decryptContactEntity(rawEntity)
             ContactItem(
                 id = "local_${entity.id}",
                 localId = entity.id,
@@ -96,7 +102,8 @@ class DialerRepository(context: Context) {
         callLogDao.observeAllCallLogs(),
         deviceCallLogsFlow,
         contacts
-    ) { sipLogs, simLogs, allContacts ->
+    ) { rawSipLogs, simLogs, allContacts ->
+        val sipLogs = rawSipLogs.map(::decryptCallLogEntity)
         val exactKeyToName = HashMap<String, String>(allContacts.size * 2)
         val last10ToName = HashMap<String, String>(allContacts.size * 2)
         for (item in allContacts) {
@@ -267,19 +274,110 @@ class DialerRepository(context: Context) {
         direction: CallDirection,
         durationSeconds: Int,
         statusLabel: String,
-        accountSlot: Int = 1
+        accountSlot: Int = 1,
+        timestampMillis: Long = System.currentTimeMillis(),
+        isCdrImported: Boolean = false,
+        cdrUuid: String? = null
     ) {
         callLogDao.insertCallLog(
-            CallLogEntity(
-                number = number,
-                displayName = displayName,
-                direction = direction.name,
-                durationSeconds = durationSeconds,
-                statusLabel = statusLabel,
-                timestampMillis = System.currentTimeMillis(),
-                accountSlot = accountSlot.coerceIn(1, 3)
+            encryptCallLogEntity(
+                CallLogEntity(
+                    number = number,
+                    displayName = displayName,
+                    direction = direction.name,
+                    durationSeconds = durationSeconds,
+                    statusLabel = statusLabel,
+                    timestampMillis = timestampMillis,
+                    accountSlot = accountSlot.coerceIn(1, MAX_SIP_ACCOUNTS),
+                    isCdrImported = isCdrImported,
+                    cdrUuid = cdrUuid
+                )
             )
         )
+    }
+
+    /**
+     * Imports provider CDR call logs into the encrypted local call log database while skipping
+     * records already present by `cdrUuid` or by matching `(canonical number, timestamp window, duration)`.
+     */
+    suspend fun importCdrCallLogs(drafts: List<CdrCallLogDraft>): Int = withContext(Dispatchers.IO) {
+        if (drafts.isEmpty()) return@withContext 0
+        val existing = callLogDao.getAllCallLogsOnce().map(::decryptCallLogEntity)
+        val existingUuids = existing.mapNotNull { it.cdrUuid?.takeIf(String::isNotBlank) }.toHashSet()
+
+        val toInsert = mutableListOf<CallLogEntity>()
+        for (draft in drafts) {
+            if (draft.cdrUuid.isNotBlank() && !existingUuids.add(draft.cdrUuid)) continue
+            val draftKey = canonicalNumberKey(draft.number)
+            val alreadyRecorded = existing.any { row ->
+                val rowKey = canonicalNumberKey(row.number)
+                rowKey.isNotEmpty() &&
+                    rowKey == draftKey &&
+                    abs(row.timestampMillis - draft.timestampMillis) <= 120_000L &&
+                    abs(row.durationSeconds - draft.durationSeconds) <= 8
+            }
+            if (alreadyRecorded) continue
+            toInsert.add(
+                encryptCallLogEntity(
+                    CallLogEntity(
+                        number = draft.number,
+                        displayName = null,
+                        direction = draft.direction.name,
+                        durationSeconds = draft.durationSeconds,
+                        statusLabel = draft.statusLabel,
+                        timestampMillis = draft.timestampMillis,
+                        accountSlot = draft.accountSlot.coerceIn(1, MAX_SIP_ACCOUNTS),
+                        isCdrImported = true,
+                        cdrUuid = draft.cdrUuid
+                    )
+                )
+            )
+        }
+        if (toInsert.isNotEmpty()) {
+            callLogDao.insertCallLogs(toInsert)
+        }
+        toInsert.size
+    }
+
+    /**
+     * One-time idempotent background upgrade that encrypts any legacy plaintext Room rows
+     * stored before AES-256-GCM field encryption was enabled. Zero data loss.
+     */
+    suspend fun encryptLegacyPlaintextRowsIfNeeded() = withContext(Dispatchers.IO) {
+        runCatching {
+            val rawLogs = callLogDao.getAllCallLogsOnce()
+            val plainLogs = rawLogs.filter {
+                (it.number.isNotEmpty() && !AppCryptoVault.isEncrypted(it.number)) ||
+                    (!it.displayName.isNullOrEmpty() && !AppCryptoVault.isEncrypted(it.displayName)) ||
+                    (it.statusLabel.isNotEmpty() && !AppCryptoVault.isEncrypted(it.statusLabel)) ||
+                    (!it.cdrUuid.isNullOrEmpty() && !AppCryptoVault.isEncrypted(it.cdrUuid))
+            }
+            if (plainLogs.isNotEmpty()) {
+                callLogDao.insertCallLogs(plainLogs.map { encryptCallLogEntity(decryptCallLogEntity(it)) })
+            }
+
+            val rawContacts = localContactDao.getAllContactsOnce()
+            rawContacts.forEach { contact ->
+                val needsEncrypt = (contact.name.isNotEmpty() && !AppCryptoVault.isEncrypted(contact.name)) ||
+                    (contact.phoneNumber.isNotEmpty() && !AppCryptoVault.isEncrypted(contact.phoneNumber))
+                if (needsEncrypt) {
+                    val dec = decryptContactEntity(contact)
+                    localContactDao.insertContact(encryptContactEntity(dec))
+                }
+            }
+
+            val rawRecordings = callRecordingDao.getAllRecordingsOnce()
+            rawRecordings.forEach { rec ->
+                val needsEncrypt = (rec.callerNumber.isNotEmpty() && !AppCryptoVault.isEncrypted(rec.callerNumber)) ||
+                    (!rec.callerName.isNullOrEmpty() && !AppCryptoVault.isEncrypted(rec.callerName)) ||
+                    (rec.filePath.isNotEmpty() && !AppCryptoVault.isEncrypted(rec.filePath)) ||
+                    (rec.accountLabel.isNotEmpty() && !AppCryptoVault.isEncrypted(rec.accountLabel))
+                if (needsEncrypt) {
+                    val dec = decryptRecordingEntity(rec)
+                    callRecordingDao.insertRecording(encryptRecordingEntity(dec))
+                }
+            }
+        }
     }
 
     suspend fun deleteCallLogs(ids: List<Long>) {
@@ -308,17 +406,20 @@ class DialerRepository(context: Context) {
         fileSizeBytes: Long,
         createdAtMillis: Long = System.currentTimeMillis()
     ) {
+        // Audio files stay playable in Music/Call Records; sensitive metadata in Room is AES-256-GCM encrypted.
         callRecordingDao.insertRecording(
-            CallRecordingEntity(
-                filePath = filePath,
-                callerNumber = callerNumber,
-                callerName = callerName,
-                accountSlot = accountSlot.coerceIn(1, 3),
-                accountLabel = accountLabel,
-                direction = direction.name,
-                durationSeconds = durationSeconds,
-                fileSizeBytes = fileSizeBytes,
-                createdAtMillis = createdAtMillis
+            encryptRecordingEntity(
+                CallRecordingEntity(
+                    filePath = filePath,
+                    callerNumber = callerNumber,
+                    callerName = callerName,
+                    accountSlot = accountSlot.coerceIn(1, MAX_SIP_ACCOUNTS),
+                    accountLabel = accountLabel,
+                    direction = direction.name,
+                    durationSeconds = durationSeconds,
+                    fileSizeBytes = fileSizeBytes,
+                    createdAtMillis = createdAtMillis
+                )
             )
         )
     }
@@ -332,7 +433,10 @@ class DialerRepository(context: Context) {
         callRecordingDao.deleteById(recording.id)
     }
 
-    val recordings: Flow<List<CallRecordingEntity>> = callRecordingDao.observeAllRecordings()
+    val recordings: Flow<List<CallRecordingEntity>> =
+        callRecordingDao.observeAllRecordings().map { rows ->
+            rows.map(::decryptRecordingEntity)
+        }
 
     suspend fun saveContactToSystemContacts(
         name: String,
@@ -392,7 +496,7 @@ class DialerRepository(context: Context) {
         runCatching {
             appContext.contentResolver.applyBatch(ContactsContract.AUTHORITY, operations)
             if (cleanPhone.isNotEmpty() && cleanName.isNotEmpty()) {
-                callLogDao.updateDisplayNameForNumber(cleanPhone, cleanName)
+                updateEncryptedCallLogDisplayName(cleanPhone, cleanName)
             }
             refreshDeviceContacts()
             effectiveDisplayName
@@ -404,21 +508,77 @@ class DialerRepository(context: Context) {
         val cleanPhone = phoneNumber.trim()
         if (cleanName.isEmpty() || cleanPhone.isEmpty()) return
         localContactDao.insertContact(
-            LocalContactEntity(
-                name = cleanName,
-                phoneNumber = cleanPhone
+            encryptContactEntity(
+                LocalContactEntity(
+                    name = cleanName,
+                    phoneNumber = cleanPhone
+                )
             )
         )
-        callLogDao.updateDisplayNameForNumber(cleanPhone, cleanName)
+        updateEncryptedCallLogDisplayName(cleanPhone, cleanName)
     }
 
     suspend fun updateLocalContact(localId: Long, name: String, phoneNumber: String) {
         val cleanName = name.trim()
         val cleanPhone = phoneNumber.trim()
         if (cleanName.isEmpty() || cleanPhone.isEmpty()) return
-        localContactDao.updateContact(localId, cleanName, cleanPhone)
-        callLogDao.updateDisplayNameForNumber(cleanPhone, cleanName)
+        localContactDao.updateContact(
+            id = localId,
+            name = AppCryptoVault.encrypt(cleanName),
+            phoneNumber = AppCryptoVault.encrypt(cleanPhone)
+        )
+        updateEncryptedCallLogDisplayName(cleanPhone, cleanName)
     }
+
+    private suspend fun updateEncryptedCallLogDisplayName(number: String, displayName: String) {
+        val targetKey = canonicalNumberKey(number)
+        if (targetKey.isEmpty()) return
+        val encryptedName = AppCryptoVault.encrypt(displayName)
+        callLogDao.getAllCallLogsOnce().forEach { row ->
+            val decryptedNumber = AppCryptoVault.decrypt(row.number)
+            if (canonicalNumberKey(decryptedNumber) == targetKey) {
+                callLogDao.updateDisplayNameById(row.id, encryptedName)
+            }
+        }
+    }
+
+    private fun encryptCallLogEntity(entity: CallLogEntity): CallLogEntity = entity.copy(
+        number = AppCryptoVault.encrypt(entity.number),
+        displayName = AppCryptoVault.encryptNullable(entity.displayName),
+        statusLabel = AppCryptoVault.encrypt(entity.statusLabel),
+        cdrUuid = AppCryptoVault.encryptNullable(entity.cdrUuid)
+    )
+
+    private fun decryptCallLogEntity(entity: CallLogEntity): CallLogEntity = entity.copy(
+        number = AppCryptoVault.decrypt(entity.number),
+        displayName = AppCryptoVault.decryptNullable(entity.displayName),
+        statusLabel = AppCryptoVault.decrypt(entity.statusLabel),
+        cdrUuid = AppCryptoVault.decryptNullable(entity.cdrUuid)
+    )
+
+    private fun encryptContactEntity(entity: LocalContactEntity): LocalContactEntity = entity.copy(
+        name = AppCryptoVault.encrypt(entity.name),
+        phoneNumber = AppCryptoVault.encrypt(entity.phoneNumber)
+    )
+
+    private fun decryptContactEntity(entity: LocalContactEntity): LocalContactEntity = entity.copy(
+        name = AppCryptoVault.decrypt(entity.name),
+        phoneNumber = AppCryptoVault.decrypt(entity.phoneNumber)
+    )
+
+    private fun encryptRecordingEntity(entity: CallRecordingEntity): CallRecordingEntity = entity.copy(
+        filePath = AppCryptoVault.encrypt(entity.filePath),
+        callerNumber = AppCryptoVault.encrypt(entity.callerNumber),
+        callerName = AppCryptoVault.encryptNullable(entity.callerName),
+        accountLabel = AppCryptoVault.encrypt(entity.accountLabel)
+    )
+
+    private fun decryptRecordingEntity(entity: CallRecordingEntity): CallRecordingEntity = entity.copy(
+        filePath = AppCryptoVault.decrypt(entity.filePath),
+        callerNumber = AppCryptoVault.decrypt(entity.callerNumber),
+        callerName = AppCryptoVault.decryptNullable(entity.callerName),
+        accountLabel = AppCryptoVault.decrypt(entity.accountLabel)
+    )
 
     suspend fun toggleLocalFavorite(localId: Long, newFavorite: Boolean) {
         localContactDao.setFavorite(localId, newFavorite)

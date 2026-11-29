@@ -32,6 +32,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import com.example.security.ScreenPrivacyController
 import com.example.sip.CallOverlayController
 import com.example.sip.CallPhase
 import com.example.sip.CallUiState
@@ -76,6 +77,10 @@ class CallActivity : ComponentActivity() {
 
         val sipManager = SipManager.getInstance(applicationContext)
         setContent {
+            val screenPrivacyEnabled by ScreenPrivacyController.isEnabled.collectAsState()
+            SideEffect {
+                ScreenPrivacyController.applyToActivity(this@CallActivity, screenPrivacyEnabled)
+            }
             val themeMode by ThemePreferenceController.themeMode.collectAsState()
             val colorSource by ThemePreferenceController.colorSource.collectAsState()
             val customColorShade by ThemePreferenceController.customColorShade.collectAsState()

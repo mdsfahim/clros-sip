@@ -11,10 +11,10 @@ import android.os.Handler
 import android.os.Looper
 import android.os.PowerManager
 import android.telecom.DisconnectCause
-import android.util.Log
 import com.example.BuildConfig
 import com.example.CallActivity
 import com.example.data.SecureSessionStore
+import com.example.security.SecureLogger
 import com.example.telecom.TelecomHelper
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -305,14 +305,14 @@ class SipManager private constructor(context: Context) {
                     if (!isSipFeatureEnabled ||
                         (incomingCfg != null && (!incomingCfg.receiveIncomingCalls || pausedAccountIds.contains(incomingCfg.id)))
                     ) {
-                        Log.i(TAG, "Auto-declining incoming SIP call (SIP disabled or Receive calls off) from $remoteNum")
+                        SecureLogger.i(TAG, "Auto-declining incoming SIP call (SIP disabled or Receive calls off) from $remoteNum")
                         runCatching { call.decline(Reason.Declined) }
                         return
                     }
                     val isBlocked = SecureSessionStore(appContext).isNumberBlocked(remoteNum) ||
                         TelecomHelper.isNumberSystemBlocked(appContext, remoteNum)
                     if (isBlocked) {
-                        Log.i(TAG, "Auto-declining blocked incoming SIP call from $remoteNum")
+                        SecureLogger.i(TAG, "Auto-declining blocked incoming SIP call from $remoteNum")
                         runCatching { call.decline(Reason.Declined) }
                         return
                     }
@@ -626,7 +626,9 @@ class SipManager private constructor(context: Context) {
                 created.videoPayloadTypes.forEach { it.enable(false) }
             }
 
-            created.mediaEncryption = MediaEncryption.None
+            // Opportunistic SRTP: encrypts voice media automatically whenever the SIP server supports it,
+            // while remaining backward-compatible with standard UDP IPTSP servers (mandatory = false).
+            created.mediaEncryption = MediaEncryption.SRTP
             created.isMediaEncryptionMandatory = false
             created.avpfMode = AVPFMode.Disabled
             created.useRfc2833ForDtmf = true
@@ -658,7 +660,7 @@ class SipManager private constructor(context: Context) {
             core = created
             created
         } catch (t: Throwable) {
-            Log.e(TAG, "Failed to initialize Linphone Core", t)
+            SecureLogger.e(TAG, "Failed to initialize Linphone Core", t)
             _connectionState.value = SipConnectionState.ERROR
             _accountStatus.update {
                 it.copy(
@@ -791,7 +793,7 @@ class SipManager private constructor(context: Context) {
                             proxyAddr.transport = linphoneTransport
                             accountParams.routesAddresses = arrayOf(proxyAddr)
                         } else {
-                            Log.w(TAG, "Ignoring malformed outbound proxy for ${acc.displayName}: $rawProxy")
+                            SecureLogger.w(TAG, "Ignoring malformed outbound proxy for account slot")
                         }
                     }
 
@@ -849,7 +851,7 @@ class SipManager private constructor(context: Context) {
                 recomputeAggregateStatus()
                 updateForegroundServicePolicy()
             } catch (t: Throwable) {
-                Log.e(TAG, "Multi-account SIP sync failed", t)
+                SecureLogger.e(TAG, "Multi-account SIP sync failed", t)
                 _connectionState.value = SipConnectionState.ERROR
                 _accountStatus.update {
                     it.copy(
@@ -1248,7 +1250,7 @@ class SipManager private constructor(context: Context) {
             }
             callParams.isAudioEnabled = true
             callParams.isVideoEnabled = false
-            callParams.mediaEncryption = MediaEncryption.None
+            callParams.mediaEncryption = MediaEncryption.SRTP
             callParams.account = chosenLinphoneAccount
 
             // Pre-bind recording WAV target BEFORE invite so Linphone recording captures both sides cleanly
@@ -1352,7 +1354,7 @@ class SipManager private constructor(context: Context) {
             val callParams = linphoneCore.createCallParams(null) ?: return@runOnMain
             callParams.isAudioEnabled = true
             callParams.isVideoEnabled = false
-            callParams.mediaEncryption = MediaEncryption.None
+            callParams.mediaEncryption = MediaEncryption.SRTP
             callParams.account = chosenLinphoneAccount
 
             // Pre-bind fresh recording WAV target for the additional SIP call
@@ -1421,7 +1423,7 @@ class SipManager private constructor(context: Context) {
                     if (params != null) {
                         params.isAudioEnabled = true
                         params.isVideoEnabled = false
-                        params.mediaEncryption = MediaEncryption.None
+                        params.mediaEncryption = MediaEncryption.SRTP
                         val recFile = createRecordingFile(state.remoteNumber)
                         params.recordFile = recFile.absolutePath
                         preparedRecordingFile = recFile
@@ -1615,7 +1617,7 @@ class SipManager private constructor(context: Context) {
             recordingFinalizedForCall = false
             true
         }.onFailure { err ->
-            Log.e(TAG, "Linphone startRecording failed", err)
+            SecureLogger.e(TAG, "Linphone startRecording failed", err)
         }.getOrDefault(false)
     }
 
@@ -1769,7 +1771,7 @@ class SipManager private constructor(context: Context) {
             cm.registerDefaultNetworkCallback(networkCallback)
             networkCallbackRegistered = true
         }.onFailure { err ->
-            Log.w(TAG, "Unable to register default network callback", err)
+            SecureLogger.w(TAG, "Unable to register default network callback", err)
         }
     }
 
@@ -2042,6 +2044,18 @@ class SipManager private constructor(context: Context) {
             else -> NetworkQualityTier.MEASURING
         }
 
+        val activeMediaEncryption = runCatching {
+            call.currentParams?.mediaEncryption ?: MediaEncryption.None
+        }.getOrDefault(MediaEncryption.None)
+        val activeSlot = (_callState.value.accountSlot - 1).coerceIn(0, (configuredAccounts.size - 1).coerceAtLeast(0))
+        val isTlsSignaling = configuredAccounts.getOrNull(activeSlot)?.transport == SipTransportProtocol.TLS
+        val encryptionLabel = when {
+            activeMediaEncryption != MediaEncryption.None && isTlsSignaling -> "SRTP + TLS Encrypted"
+            activeMediaEncryption != MediaEncryption.None -> "SRTP Media Encrypted"
+            isTlsSignaling -> "TLS Signaling Encrypted"
+            else -> "Standard SIP (Provider UDP/TCP)"
+        }
+
         return CallNetworkQuality(
             tier = tier,
             bars = tier.defaultBars,
@@ -2052,7 +2066,8 @@ class SipManager private constructor(context: Context) {
             uploadKbps = upKbps,
             downloadKbps = downKbps,
             codecLabel = codec,
-            networkTransport = transport
+            networkTransport = transport,
+            encryptionLabel = encryptionLabel
         )
     }
 

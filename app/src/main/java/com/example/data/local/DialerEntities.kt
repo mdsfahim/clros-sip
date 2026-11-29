@@ -18,7 +18,9 @@ data class CallLogEntity(
     val durationSeconds: Int = 0,
     val statusLabel: String = "Outgoing",
     val timestampMillis: Long = System.currentTimeMillis(),
-    val accountSlot: Int = 1
+    val accountSlot: Int = 1,
+    val isCdrImported: Boolean = false,
+    val cdrUuid: String? = null
 ) {
     val callDirection: CallDirection
         get() = CallDirection.entries.firstOrNull { it.name == direction }

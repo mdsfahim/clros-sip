@@ -5,6 +5,11 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -13,6 +18,8 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -62,6 +69,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -84,6 +93,7 @@ import com.example.R
 import com.example.sip.AppCallingMode
 import com.example.sip.MAX_SIP_ACCOUNTS
 import com.example.sip.SIP_DEFAULT_DOMAIN
+import com.example.sip.SipAccountBillingUiState
 import com.example.sip.SipAccountConfig
 import com.example.sip.SipAccountRuntimeState
 import com.example.sip.SipConnectionState
@@ -96,6 +106,7 @@ import com.example.data.DualSimCallButtonStyle
 import com.example.ui.AccountPickerTarget
 import com.example.ui.components.DialerHeightConfig
 import com.example.ui.components.DialpadCallButtonMode
+import com.example.ui.components.SipBalanceBadgePill
 import com.example.ui.components.resolveDialpadCallButtonMode
 import com.example.ui.theme.AppColorSource
 import com.example.ui.theme.AppCustomColorShade
@@ -109,7 +120,7 @@ import com.example.ui.theme.LocalAppTextStyles
 import com.example.ui.theme.PhosphorIcons
 import com.example.ui.theme.pressScale
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun SettingsScreen(
     themeMode: AppThemeMode,
@@ -126,6 +137,7 @@ fun SettingsScreen(
     isFloatingOverlayEnabled: Boolean,
     dialpadHeightScale: Float,
     dualSimCallButtonStyle: DualSimCallButtonStyle,
+    screenPrivacyLockEnabled: Boolean = false,
     onBack: () -> Unit,
     onOpenThemeSettings: () -> Unit,
     onDialpadHeightScaleChange: (Float) -> Unit,
@@ -138,6 +150,7 @@ fun SettingsScreen(
     onOpenFloatingOverlay: () -> Unit,
     onOpenBlocklist: () -> Unit,
     onOpenAdditionalSettings: () -> Unit,
+    onToggleScreenPrivacyLock: (Boolean) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     BackHandler(onBack = onBack)
@@ -461,6 +474,145 @@ fun SettingsScreen(
                 )
 
                 Spacer(modifier = Modifier.height(AppSpacing.s75))
+
+                // Security & Encryption overview + optional Screen Privacy Lock (OFF by default)
+                Surface(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("settings_security_card"),
+                    shape = RoundedCornerShape(cardRadius),
+                    color = c.surface,
+                    border = BorderStroke(1.dp, c.outline)
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(
+                                horizontal = metrics.cardPaddingHorizontal,
+                                vertical = metrics.cardPaddingVertical
+                            ),
+                        verticalArrangement = Arrangement.spacedBy(AppSpacing.s75)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(40.dp)
+                                    .clip(RoundedCornerShape(nestedIconRadius))
+                                    .background(c.mintSoft),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = PhosphorIcons.ShieldCheck,
+                                    contentDescription = null,
+                                    tint = c.mintOnSoft,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                            Spacer(modifier = Modifier.width(AppSpacing.s100))
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(2.dp)
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.settings_security_title),
+                                    style = t.body3,
+                                    color = c.inkPrimary
+                                )
+                                Text(
+                                    text = stringResource(R.string.settings_security_subtitle),
+                                    style = t.caption5,
+                                    color = c.inkSecondary
+                                )
+                            }
+                        }
+
+                        FlowRow(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(AppSpacing.s50),
+                            verticalArrangement = Arrangement.spacedBy(AppSpacing.s50)
+                        ) {
+                            listOf(
+                                "AES-256 Storage",
+                                "HTTPS Checkups",
+                                "SRTP / TLS Calls",
+                                "Redacted Logs"
+                            ).forEach { badge ->
+                                Surface(
+                                    shape = CircleShape,
+                                    color = c.surfaceMuted,
+                                    border = BorderStroke(1.dp, c.outline)
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = PhosphorIcons.Lock,
+                                            contentDescription = null,
+                                            tint = c.mint,
+                                            modifier = Modifier.size(11.dp)
+                                        )
+                                        Text(
+                                            text = badge,
+                                            style = t.monoCaption,
+                                            color = c.inkSecondary
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        HorizontalDivider(color = c.outline)
+
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
+                                .clip(RoundedCornerShape(AppRadius.md))
+                                .toggleable(
+                                    value = screenPrivacyLockEnabled,
+                                    role = Role.Switch,
+                                    onValueChange = onToggleScreenPrivacyLock
+                                )
+                                .padding(vertical = AppSpacing.s25)
+                                .testTag("settings_screen_privacy_row"),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(2.dp)
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.settings_screen_privacy_title),
+                                    style = t.body4,
+                                    color = c.inkPrimary
+                                )
+                                Text(
+                                    text = stringResource(R.string.settings_screen_privacy_desc),
+                                    style = t.caption5,
+                                    color = c.inkSecondary
+                                )
+                            }
+                            Spacer(modifier = Modifier.width(AppSpacing.s75))
+                            Switch(
+                                checked = screenPrivacyLockEnabled,
+                                onCheckedChange = null,
+                                modifier = Modifier.testTag("settings_screen_privacy_switch"),
+                                colors = SwitchDefaults.colors(
+                                    checkedThumbColor = c.onAccent,
+                                    checkedTrackColor = c.mint,
+                                    uncheckedThumbColor = c.inkTertiary,
+                                    uncheckedTrackColor = c.surfaceMuted,
+                                    uncheckedBorderColor = c.outline
+                                )
+                            )
+                        }
+                    }
+                }
 
                 // Protocol footer info card (hidden when SIP feature is turned off in Default Phone mode)
                 if (isSipActive) {
@@ -1320,6 +1472,18 @@ private fun SettingsRowCard(
     }
 }
 
+/**
+ * Formats the compact single-line summary shown on a shrunk SIP account card in Calling Accounts.
+ */
+fun formatSipCallOptionsSummary(
+    receiveIncomingCalls: Boolean,
+    keepAliveInBackground: Boolean
+): String = when {
+    !receiveIncomingCalls -> "Receive: No"
+    keepAliveInBackground -> "Receive: Yes · Background: On"
+    else -> "Receive: Yes · Background: Off"
+}
+
 @Composable
 fun CallingAccountsScreen(
     callingMode: AppCallingMode,
@@ -1587,6 +1751,12 @@ fun CallingAccountsScreen(
                                         statusState == SipConnectionState.ERROR -> Triple(c.destructiveSoft, c.destructive, "Failed")
                                         else -> Triple(c.surfaceMuted, c.inkSecondary, "Offline")
                                     }
+                                    var optionsExpanded by remember(account.id) { mutableStateOf(false) }
+                                    val chevronRotation by animateFloatAsState(
+                                        targetValue = if (optionsExpanded) 180f else 0f,
+                                        animationSpec = AppMotion.stateSpec(),
+                                        label = "sip_options_chevron_${account.id}"
+                                    )
 
                                     Surface(
                                         modifier = Modifier
@@ -1675,7 +1845,12 @@ fun CallingAccountsScreen(
 
                                                 Spacer(modifier = Modifier.width(AppSpacing.s100))
 
-                                                Column(modifier = Modifier.weight(1f)) {
+                                                Column(
+                                                    modifier = Modifier
+                                                        .weight(1f)
+                                                        .clip(RoundedCornerShape(AppRadius.md))
+                                                        .clickable { optionsExpanded = !optionsExpanded }
+                                                ) {
                                                     Row(
                                                         verticalAlignment = Alignment.CenterVertically,
                                                         horizontalArrangement = Arrangement.spacedBy(AppSpacing.s75)
@@ -1775,165 +1950,234 @@ fun CallingAccountsScreen(
                                             }
 
                                             HorizontalDivider(
-                                                color = c.outline.copy(alpha = 0.65f),
+                                                color = c.outline.copy(alpha = 0.55f),
                                                 modifier = Modifier.padding(horizontal = AppSpacing.s100)
                                             )
 
-                                            // Per-account calling behavior controls: Receive calls (Yes / No) + Background alive
-                                            Column(
+                                            // Shrunk summary bar (tap to expand or shrink Receive calls & Background alive)
+                                            val summaryDotColor = when {
+                                                !account.receiveIncomingCalls -> c.inkTertiary
+                                                account.keepAliveInBackground -> c.mint
+                                                else -> c.mint.copy(alpha = 0.65f)
+                                            }
+                                            Row(
                                                 modifier = Modifier
                                                     .fillMaxWidth()
-                                                    .padding(
-                                                        horizontal = AppSpacing.s200,
-                                                        vertical = AppSpacing.s100
-                                                    ),
-                                                verticalArrangement = Arrangement.spacedBy(AppSpacing.s75)
+                                                    .heightIn(min = 48.dp)
+                                                    .clickable { optionsExpanded = !optionsExpanded }
+                                                    .padding(horizontal = AppSpacing.s200, vertical = AppSpacing.s75)
+                                                    .testTag("sip_acc_options_toggle_${index + 1}"),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(AppSpacing.s75)
                                             ) {
-                                                // 1. Receive calls (Yes / No)
-                                                Row(
-                                                    modifier = Modifier.fillMaxWidth(),
-                                                    verticalAlignment = Alignment.CenterVertically,
-                                                    horizontalArrangement = Arrangement.spacedBy(AppSpacing.s100)
-                                                ) {
-                                                    Column(
-                                                        modifier = Modifier.weight(1f),
-                                                        verticalArrangement = Arrangement.spacedBy(2.dp)
-                                                    ) {
-                                                        Text(
-                                                            text = stringResource(R.string.sip_receive_calls_label),
-                                                            style = t.body5,
-                                                            color = c.inkPrimary
-                                                        )
-                                                        Text(
-                                                            text = stringResource(
-                                                                if (account.receiveIncomingCalls) R.string.sip_receive_calls_yes_desc
-                                                                else R.string.sip_receive_calls_no_desc
-                                                            ),
-                                                            style = t.caption5,
-                                                            color = c.inkSecondary
-                                                        )
-                                                    }
+                                                Box(
+                                                    modifier = Modifier
+                                                        .size(6.dp)
+                                                        .clip(CircleShape)
+                                                        .background(summaryDotColor)
+                                                )
+                                                Text(
+                                                    text = formatSipCallOptionsSummary(
+                                                        receiveIncomingCalls = account.receiveIncomingCalls,
+                                                        keepAliveInBackground = account.keepAliveInBackground
+                                                    ),
+                                                    style = t.caption4,
+                                                    color = c.inkSecondary,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                    modifier = Modifier.weight(1f)
+                                                )
+                                                Icon(
+                                                    imageVector = PhosphorIcons.CaretDown,
+                                                    contentDescription = stringResource(
+                                                        if (optionsExpanded) R.string.sip_call_options_collapse_cd
+                                                        else R.string.sip_call_options_expand_cd
+                                                    ),
+                                                    tint = c.inkSecondary,
+                                                    modifier = Modifier
+                                                        .size(16.dp)
+                                                        .rotate(chevronRotation)
+                                                )
+                                            }
 
-                                                    Row(
-                                                        modifier = Modifier
-                                                            .clip(RoundedCornerShape(AppRadius.lg))
-                                                            .background(c.surfaceMuted)
-                                                            .padding(2.dp),
-                                                        horizontalArrangement = Arrangement.spacedBy(2.dp),
-                                                        verticalAlignment = Alignment.CenterVertically
-                                                    ) {
-                                                        val yesSelected = account.receiveIncomingCalls
-                                                        Box(
-                                                            modifier = Modifier
-                                                                .heightIn(min = 48.dp)
-                                                                .widthIn(min = 54.dp)
-                                                                .clip(RoundedCornerShape(AppRadius.md))
-                                                                .clickable {
-                                                                    if (!yesSelected) {
-                                                                        onUpdateAccountCallOptions(
-                                                                            account.id,
-                                                                            true,
-                                                                            account.keepAliveInBackground
-                                                                        )
-                                                                    }
-                                                                }
-                                                                .testTag("sip_acc_receive_yes_${index + 1}"),
-                                                            contentAlignment = Alignment.Center
-                                                        ) {
-                                                            Surface(
-                                                                shape = RoundedCornerShape(AppRadius.md),
-                                                                color = if (yesSelected) c.mintSoft else Color.Transparent,
-                                                                border = if (yesSelected) BorderStroke(1.dp, c.mint.copy(alpha = 0.45f)) else null
-                                                            ) {
-                                                                Text(
-                                                                    text = stringResource(R.string.sip_receive_calls_yes),
-                                                                    style = if (yesSelected) t.caption3 else t.caption4,
-                                                                    color = if (yesSelected) c.mintOnSoft else c.inkSecondary,
-                                                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
-                                                                )
-                                                            }
-                                                        }
-                                                        Box(
-                                                            modifier = Modifier
-                                                                .heightIn(min = 48.dp)
-                                                                .widthIn(min = 54.dp)
-                                                                .clip(RoundedCornerShape(AppRadius.md))
-                                                                .clickable {
-                                                                    if (yesSelected) {
-                                                                        onUpdateAccountCallOptions(
-                                                                            account.id,
-                                                                            false,
-                                                                            account.keepAliveInBackground
-                                                                        )
-                                                                    }
-                                                                }
-                                                                .testTag("sip_acc_receive_no_${index + 1}"),
-                                                            contentAlignment = Alignment.Center
-                                                        ) {
-                                                            Surface(
-                                                                shape = RoundedCornerShape(AppRadius.md),
-                                                                color = if (!yesSelected) c.surface else Color.Transparent,
-                                                                border = if (!yesSelected) BorderStroke(1.dp, c.outline) else null
-                                                            ) {
-                                                                Text(
-                                                                    text = stringResource(R.string.sip_receive_calls_no),
-                                                                    style = if (!yesSelected) t.caption3 else t.caption4,
-                                                                    color = if (!yesSelected) c.inkPrimary else c.inkSecondary,
-                                                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
-                                                                )
-                                                            }
-                                                        }
-                                                    }
-                                                }
-
-                                                // 2. Background alive (only active when Receive calls is Yes)
-                                                Row(
+                                            // Expandable compact menu: Receive calls (Yes / No) + Background alive
+                                            AnimatedVisibility(
+                                                visible = optionsExpanded,
+                                                enter = expandVertically(animationSpec = AppMotion.stateSpec()) +
+                                                    fadeIn(animationSpec = AppMotion.stateSpec()),
+                                                exit = shrinkVertically(animationSpec = AppMotion.stateSpec()) +
+                                                    fadeOut(animationSpec = AppMotion.stateSpec())
+                                            ) {
+                                                Column(
                                                     modifier = Modifier
                                                         .fillMaxWidth()
-                                                        .heightIn(min = 48.dp),
-                                                    verticalAlignment = Alignment.CenterVertically,
-                                                    horizontalArrangement = Arrangement.spacedBy(AppSpacing.s100)
+                                                        .background(c.surfaceMuted.copy(alpha = 0.45f))
+                                                        .padding(
+                                                            horizontal = AppSpacing.s200,
+                                                            vertical = AppSpacing.s75
+                                                        ),
+                                                    verticalArrangement = Arrangement.spacedBy(AppSpacing.s50)
                                                 ) {
-                                                    Column(
-                                                        modifier = Modifier.weight(1f),
-                                                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                                                    // 1. Receive calls (Yes / No)
+                                                    Row(
+                                                        modifier = Modifier
+                                                            .fillMaxWidth()
+                                                            .heightIn(min = 48.dp),
+                                                        verticalAlignment = Alignment.CenterVertically,
+                                                        horizontalArrangement = Arrangement.spacedBy(AppSpacing.s75)
                                                     ) {
-                                                        Text(
-                                                            text = stringResource(R.string.sip_background_alive_label),
-                                                            style = t.body5,
-                                                            color = if (account.receiveIncomingCalls) c.inkPrimary else c.inkTertiary
-                                                        )
-                                                        Text(
-                                                            text = stringResource(
-                                                                when {
-                                                                    !account.receiveIncomingCalls -> R.string.sip_background_alive_disabled_desc
-                                                                    account.keepAliveInBackground -> R.string.sip_background_alive_on_desc
-                                                                    else -> R.string.sip_background_alive_off_desc
+                                                        Column(
+                                                            modifier = Modifier.weight(1f),
+                                                            verticalArrangement = Arrangement.spacedBy(1.dp)
+                                                        ) {
+                                                            Text(
+                                                                text = stringResource(R.string.sip_receive_calls_label),
+                                                                style = t.caption3,
+                                                                color = c.inkPrimary,
+                                                                maxLines = 1,
+                                                                overflow = TextOverflow.Ellipsis
+                                                            )
+                                                            Text(
+                                                                text = stringResource(
+                                                                    if (account.receiveIncomingCalls) R.string.sip_receive_calls_yes_desc
+                                                                    else R.string.sip_receive_calls_no_desc
+                                                                ),
+                                                                style = t.caption5,
+                                                                color = c.inkSecondary,
+                                                                maxLines = 1,
+                                                                overflow = TextOverflow.Ellipsis
+                                                            )
+                                                        }
+
+                                                        Row(
+                                                            modifier = Modifier
+                                                                .clip(RoundedCornerShape(AppRadius.md))
+                                                                .background(c.surfaceMuted)
+                                                                .padding(2.dp),
+                                                            horizontalArrangement = Arrangement.spacedBy(2.dp),
+                                                            verticalAlignment = Alignment.CenterVertically
+                                                        ) {
+                                                            val yesSelected = account.receiveIncomingCalls
+                                                            Box(
+                                                                modifier = Modifier
+                                                                    .heightIn(min = 36.dp)
+                                                                    .widthIn(min = 48.dp)
+                                                                    .clip(RoundedCornerShape(AppRadius.sm))
+                                                                    .clickable {
+                                                                        if (!yesSelected) {
+                                                                            onUpdateAccountCallOptions(
+                                                                                account.id,
+                                                                                true,
+                                                                                account.keepAliveInBackground
+                                                                            )
+                                                                        }
+                                                                    }
+                                                                    .testTag("sip_acc_receive_yes_${index + 1}"),
+                                                                contentAlignment = Alignment.Center
+                                                            ) {
+                                                                Surface(
+                                                                    shape = RoundedCornerShape(AppRadius.sm),
+                                                                    color = if (yesSelected) c.mintSoft else Color.Transparent,
+                                                                    border = if (yesSelected) BorderStroke(1.dp, c.mint.copy(alpha = 0.45f)) else null
+                                                                ) {
+                                                                    Text(
+                                                                        text = stringResource(R.string.sip_receive_calls_yes),
+                                                                        style = if (yesSelected) t.caption3 else t.caption4,
+                                                                        color = if (yesSelected) c.mintOnSoft else c.inkSecondary,
+                                                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                                                                    )
                                                                 }
+                                                            }
+                                                            Box(
+                                                                modifier = Modifier
+                                                                    .heightIn(min = 36.dp)
+                                                                    .widthIn(min = 48.dp)
+                                                                    .clip(RoundedCornerShape(AppRadius.sm))
+                                                                    .clickable {
+                                                                        if (yesSelected) {
+                                                                            onUpdateAccountCallOptions(
+                                                                                account.id,
+                                                                                false,
+                                                                                account.keepAliveInBackground
+                                                                            )
+                                                                        }
+                                                                    }
+                                                                    .testTag("sip_acc_receive_no_${index + 1}"),
+                                                                contentAlignment = Alignment.Center
+                                                            ) {
+                                                                Surface(
+                                                                    shape = RoundedCornerShape(AppRadius.sm),
+                                                                    color = if (!yesSelected) c.surface else Color.Transparent,
+                                                                    border = if (!yesSelected) BorderStroke(1.dp, c.outline) else null
+                                                                ) {
+                                                                    Text(
+                                                                        text = stringResource(R.string.sip_receive_calls_no),
+                                                                        style = if (!yesSelected) t.caption3 else t.caption4,
+                                                                        color = if (!yesSelected) c.inkPrimary else c.inkSecondary,
+                                                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                                                                    )
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+
+                                                    HorizontalDivider(color = c.outline.copy(alpha = 0.45f))
+
+                                                    // 2. Background alive (only active when Receive calls is Yes)
+                                                    Row(
+                                                        modifier = Modifier
+                                                            .fillMaxWidth()
+                                                            .heightIn(min = 48.dp),
+                                                        verticalAlignment = Alignment.CenterVertically,
+                                                        horizontalArrangement = Arrangement.spacedBy(AppSpacing.s75)
+                                                    ) {
+                                                        Column(
+                                                            modifier = Modifier.weight(1f),
+                                                            verticalArrangement = Arrangement.spacedBy(1.dp)
+                                                        ) {
+                                                            Text(
+                                                                text = stringResource(R.string.sip_background_alive_label),
+                                                                style = t.caption3,
+                                                                color = if (account.receiveIncomingCalls) c.inkPrimary else c.inkTertiary,
+                                                                maxLines = 1,
+                                                                overflow = TextOverflow.Ellipsis
+                                                            )
+                                                            Text(
+                                                                text = stringResource(
+                                                                    when {
+                                                                        !account.receiveIncomingCalls -> R.string.sip_background_alive_disabled_desc
+                                                                        account.keepAliveInBackground -> R.string.sip_background_alive_on_desc
+                                                                        else -> R.string.sip_background_alive_off_desc
+                                                                    }
+                                                                ),
+                                                                style = t.caption5,
+                                                                color = if (account.receiveIncomingCalls) c.inkSecondary else c.inkTertiary,
+                                                                maxLines = 1,
+                                                                overflow = TextOverflow.Ellipsis
+                                                            )
+                                                        }
+                                                        Switch(
+                                                            checked = account.receiveIncomingCalls && account.keepAliveInBackground,
+                                                            enabled = account.receiveIncomingCalls,
+                                                            onCheckedChange = { checked ->
+                                                                onUpdateAccountCallOptions(
+                                                                    account.id,
+                                                                    account.receiveIncomingCalls,
+                                                                    checked
+                                                                )
+                                                            },
+                                                            colors = SwitchDefaults.colors(
+                                                                checkedThumbColor = c.onAccent,
+                                                                checkedTrackColor = c.mint,
+                                                                uncheckedThumbColor = c.inkSecondary,
+                                                                uncheckedTrackColor = c.surfaceMuted,
+                                                                uncheckedBorderColor = c.outline
                                                             ),
-                                                            style = t.caption5,
-                                                            color = if (account.receiveIncomingCalls) c.inkSecondary else c.inkTertiary
+                                                            modifier = Modifier
+                                                                .scale(0.84f)
+                                                                .testTag("sip_acc_bg_alive_${index + 1}")
                                                         )
                                                     }
-                                                    Switch(
-                                                        checked = account.receiveIncomingCalls && account.keepAliveInBackground,
-                                                        enabled = account.receiveIncomingCalls,
-                                                        onCheckedChange = { checked ->
-                                                            onUpdateAccountCallOptions(
-                                                                account.id,
-                                                                account.receiveIncomingCalls,
-                                                                checked
-                                                            )
-                                                        },
-                                                        colors = SwitchDefaults.colors(
-                                                            checkedThumbColor = c.onAccent,
-                                                            checkedTrackColor = c.mint,
-                                                            uncheckedThumbColor = c.inkSecondary,
-                                                            uncheckedTrackColor = c.surfaceMuted,
-                                                            uncheckedBorderColor = c.outline
-                                                        ),
-                                                        modifier = Modifier.testTag("sip_acc_bg_alive_${index + 1}")
-                                                    )
                                                 }
                                             }
                                         }
@@ -2560,6 +2804,7 @@ fun AccountPickerBottomSheet(
     activeSims: List<TelecomSimInfo>,
     accounts: List<SipAccountConfig>,
     accountStates: List<SipAccountRuntimeState>,
+    billingStates: Map<String, SipAccountBillingUiState> = emptyMap(),
     onSelectSim: (TelecomSimInfo) -> Unit,
     onSelectAccount: (Int) -> Unit,
     onDismiss: () -> Unit
@@ -2707,14 +2952,36 @@ fun AccountPickerBottomSheet(
                             )
                         }
                         Spacer(modifier = Modifier.width(10.dp))
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = "CALL WITH \"${acc.displayName.uppercase()}\" ($last3)",
-                                style = t.buttonSm,
-                                color = c.inkPrimary,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
+                        val billing = billingStates[acc.id]
+                        val showBalancePill = billing != null && billing.isSupported &&
+                            (billing.balance != null || billing.isLoading || billing.hasError)
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Text(
+                                    text = "CALL WITH \"${acc.displayName.uppercase()}\" ($last3)",
+                                    style = t.buttonSm,
+                                    color = c.inkPrimary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                if (showBalancePill && billing != null) {
+                                    SipBalanceBadgePill(
+                                        billing = billing,
+                                        isAccountOnline = runtimeState == SipConnectionState.REGISTERED,
+                                        compactForTightChip = true,
+                                        onClick = null,
+                                        testTag = "account_picker_balance_${idx + 1}"
+                                    )
+                                }
+                            }
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(AppSpacing.s50)
@@ -2734,6 +3001,7 @@ fun AccountPickerBottomSheet(
                                 )
                             }
                         }
+                        Spacer(modifier = Modifier.width(10.dp))
                         Icon(
                             imageVector = PhosphorIcons.Phone,
                             contentDescription = "Call with ${acc.displayName}",
@@ -2773,6 +3041,7 @@ fun SipAccountDialDialog(
     target: AccountPickerTarget,
     accounts: List<SipAccountConfig>,
     accountStates: List<SipAccountRuntimeState>,
+    billingStates: Map<String, SipAccountBillingUiState> = emptyMap(),
     onSelectAccount: (Int) -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -2851,15 +3120,36 @@ fun SipAccountDialDialog(
                                 )
                             }
                             Spacer(modifier = Modifier.width(AppSpacing.s100))
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = acc.displayName,
-                                    style = t.body4,
-                                    color = c.inkPrimary,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                Spacer(modifier = Modifier.height(AppSpacing.s25))
+                            val billing = billingStates[acc.id]
+                            val showBalancePill = billing != null && billing.isSupported &&
+                                (billing.balance != null || billing.isLoading || billing.hasError)
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(3.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    Text(
+                                        text = acc.displayName,
+                                        style = t.body4,
+                                        color = c.inkPrimary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    if (showBalancePill && billing != null) {
+                                        SipBalanceBadgePill(
+                                            billing = billing,
+                                            isAccountOnline = runtimeState == SipConnectionState.REGISTERED,
+                                            compactForTightChip = true,
+                                            onClick = null,
+                                            testTag = "sip_dial_dialog_balance_${idx + 1}"
+                                        )
+                                    }
+                                }
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(AppSpacing.s50)
@@ -2879,7 +3169,7 @@ fun SipAccountDialDialog(
                                     )
                                 }
                             }
-                            Spacer(modifier = Modifier.width(AppSpacing.s75))
+                            Spacer(modifier = Modifier.width(AppSpacing.s100))
                             Box(
                                 modifier = Modifier
                                     .size(36.dp)

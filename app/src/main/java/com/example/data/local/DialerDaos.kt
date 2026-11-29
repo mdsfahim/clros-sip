@@ -11,11 +11,20 @@ interface CallLogDao {
     @Query("SELECT * FROM call_logs ORDER BY timestampMillis DESC")
     fun observeAllCallLogs(): Flow<List<CallLogEntity>>
 
+    @Query("SELECT * FROM call_logs ORDER BY timestampMillis DESC")
+    suspend fun getAllCallLogsOnce(): List<CallLogEntity>
+
     @Query("SELECT * FROM call_logs WHERE number = :number ORDER BY timestampMillis DESC")
     fun observeLogsForNumber(number: String): Flow<List<CallLogEntity>>
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertCallLog(log: CallLogEntity): Long
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertCallLogs(logs: List<CallLogEntity>)
+
+    @Query("UPDATE call_logs SET displayName = :displayName WHERE id = :id")
+    suspend fun updateDisplayNameById(id: Long, displayName: String)
 
     @Query("UPDATE call_logs SET displayName = :displayName WHERE number = :number")
     suspend fun updateDisplayNameForNumber(number: String, displayName: String)
@@ -31,6 +40,9 @@ interface CallLogDao {
 interface LocalContactDao {
     @Query("SELECT * FROM local_contacts ORDER BY name COLLATE NOCASE ASC")
     fun observeAllContacts(): Flow<List<LocalContactEntity>>
+
+    @Query("SELECT * FROM local_contacts")
+    suspend fun getAllContactsOnce(): List<LocalContactEntity>
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertContact(contact: LocalContactEntity): Long
@@ -52,6 +64,9 @@ interface LocalContactDao {
 interface CallRecordingDao {
     @Query("SELECT * FROM call_recordings ORDER BY createdAtMillis DESC")
     fun observeAllRecordings(): Flow<List<CallRecordingEntity>>
+
+    @Query("SELECT * FROM call_recordings ORDER BY createdAtMillis DESC")
+    suspend fun getAllRecordingsOnce(): List<CallRecordingEntity>
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertRecording(recording: CallRecordingEntity): Long

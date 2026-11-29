@@ -11,8 +11,9 @@ import android.media.AudioManager
 import android.media.MediaPlayer
 import android.os.Build
 import android.os.PowerManager
-import android.util.Log
 import com.example.data.local.CallRecordingEntity
+import com.example.security.AppCryptoVault
+import com.example.security.SecureLogger
 import com.example.telecom.RecordingStorageHelper
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -233,7 +234,7 @@ class CallRecordingPlayer(
             startProgressPolling()
             true
         }.onFailure { err ->
-            Log.e(TAG, "Failed to play call recording ${recording.filePath}", err)
+            SecureLogger.e(TAG, "Failed to play call recording ${AppCryptoVault.redactPath(recording.filePath)}", err)
             stop()
             _playbackState.value = RecordingPlaybackState(errorMessage = "Unable to play recording")
         }.getOrDefault(false)

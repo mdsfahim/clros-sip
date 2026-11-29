@@ -1,0 +1,612 @@
+package com.example.sip
+
+import com.example.data.BangladeshNumberUtils
+import com.example.data.local.CallDirection
+import com.example.security.SecureLogger
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.BufferedReader
+import java.io.InputStreamReader
+import java.io.OutputStreamWriter
+import java.net.HttpURLConnection
+import java.net.URL
+import java.nio.charset.StandardCharsets
+import java.text.DecimalFormat
+import java.text.DecimalFormatSymbols
+import java.text.SimpleDateFormat
+import java.util.Locale
+import java.util.TimeZone
+import javax.net.ssl.HttpsURLConnection
+import kotlin.math.abs
+
+/**
+ * Supported official billing portals for SIP balance lookup and CDR call log import.
+ * Network traffic is strictly allowlisted to these two HTTPS hosts only.
+ */
+enum class SipBillingProvider(
+    val id: String,
+    val displayName: String,
+    val baseUrl: String,
+    val allowedHost: String
+) {
+    AMARIP(
+        id = "amarip",
+        displayName = "BanglaCall / AmarIP",
+        baseUrl = "https://billing.amarip.net",
+        allowedHost = "billing.amarip.net"
+    ),
+    WEBLINK(
+        id = "weblink",
+        displayName = "Weblink",
+        baseUrl = "https://billing.webvoice.net",
+        allowedHost = "billing.webvoice.net"
+    )
+}
+
+enum class SipBalanceTier {
+    CRITICAL_RED,
+    LOW_YELLOW,
+    NORMAL
+}
+
+data class SipCdrEntry(
+    val id: Long,
+    val callUuid: String,
+    val callerNumber: String,
+    val calleeNumber: String,
+    val status: String,
+    val sipStatusCode: Int,
+    val hangupCause: String,
+    val startTimeRaw: String,
+    val timestampMillis: Long,
+    val durationSeconds: Int,
+    val billableDuration: Int,
+    val callCost: Double,
+    val ratePerMinute: Double
+)
+
+data class CdrCallLogDraft(
+    val cdrUuid: String,
+    val number: String,
+    val direction: CallDirection,
+    val durationSeconds: Int,
+    val statusLabel: String,
+    val timestampMillis: Long,
+    val accountSlot: Int
+)
+
+data class CachedBillingSnapshot(
+    val balance: Double,
+    val syncedAtMillis: Long
+)
+
+data class SipAccountBillingUiState(
+    val accountId: String,
+    val accountLabel: String,
+    val username: String,
+    val accountSlot: Int,
+    val provider: SipBillingProvider? = null,
+    val balance: Double? = null,
+    val lastSyncedAtMillis: Long = 0L,
+    val isLoading: Boolean = false,
+    val hasError: Boolean = false,
+    val errorMessage: String? = null,
+    val failedRetryCount: Int = 0,
+    val errorBannerDismissed: Boolean = false,
+    val unsupportedNoticeDismissed: Boolean = false,
+    val hasCustomPassword: Boolean = false,
+    val lastCheckSucceeded: Boolean = false,
+    val pendingCdrEntries: List<SipCdrEntry> = emptyList(),
+    val cdrBannerDismissed: Boolean = false
+) {
+    val isSupported: Boolean
+        get() = provider != null
+
+    val canRetry: Boolean
+        get() = failedRetryCount < SipBillingClient.MAX_BALANCE_RETRIES
+}
+
+sealed class SipBillingFetchResult {
+    data class Success(
+        val balance: Double,
+        val token: String,
+        val cdrEntries: List<SipCdrEntry>
+    ) : SipBillingFetchResult()
+
+    data class Failure(
+        val reason: String,
+        val isAuthError: Boolean = false
+    ) : SipBillingFetchResult()
+}
+
+/**
+ * Pure-Kotlin HTTPS client for BanglaCall / AmarIP and Weblink billing portals.
+ *
+ * Security invariants:
+ * - Enforces HTTPS-only connections to the two strictly allowlisted hosts.
+ * - Disables HTTP redirects to prevent credential or Bearer token forwarding.
+ * - Never logs usernames, passwords, tokens, or raw API responses.
+ */
+object SipBillingClient {
+
+    private const val TAG = "SipBillingClient"
+    const val TELEGRAM_SUPPORT_URL = "https://t.me/Fahim_Dev"
+    const val BALANCE_COOLDOWN_MS = 45L * 60L * 1000L // 45 minutes (within 30-60 min policy)
+    const val MAX_BALANCE_RETRIES = 2
+    const val LOW_BALANCE_YELLOW_THRESHOLD = 20.0
+    const val CRITICAL_BALANCE_RED_THRESHOLD = 10.0
+    private const val CONNECT_TIMEOUT_MS = 12_000
+    private const val READ_TIMEOUT_MS = 15_000
+
+    private val ALLOWED_HOSTS = SipBillingProvider.entries.map { it.allowedHost }.toSet()
+
+    /**
+     * Detects whether a SIP account belongs to BanglaCall / AmarIP or Weblink based on its
+     * SIP number prefix or server host/IP. Returns null for all other providers.
+     */
+    fun detectBillingProvider(account: SipAccountConfig): SipBillingProvider? {
+        return detectBillingProvider(
+            username = account.username,
+            serverDomain = account.serverDomain,
+            outboundProxy = account.outboundProxy
+        )
+    }
+
+    fun detectBillingProvider(
+        username: String,
+        serverDomain: String,
+        outboundProxy: String = ""
+    ): SipBillingProvider? {
+        val localDigits = normalizeBangladeshSipPrefixDigits(username)
+        val server = serverDomain.trim().lowercase(Locale.ROOT)
+        val proxy = outboundProxy.trim().lowercase(Locale.ROOT)
+
+        if (
+            localDigits.startsWith("09649") ||
+            server.contains("amarip.net") ||
+            server == "103.170.231.10" ||
+            proxy.contains("amarip.net") ||
+            proxy.contains("103.170.231.10")
+        ) {
+            return SipBillingProvider.AMARIP
+        }
+
+        if (
+            localDigits.startsWith("09647") ||
+            server.contains("webvoice.net") ||
+            server == "103.129.202.202" ||
+            proxy.contains("webvoice.net") ||
+            proxy.contains("103.129.202.202")
+        ) {
+            return SipBillingProvider.WEBLINK
+        }
+
+        return null
+    }
+
+    fun shouldRefreshBalance(
+        lastSyncedAtMillis: Long,
+        nowMillis: Long,
+        force: Boolean,
+        cooldownMs: Long = BALANCE_COOLDOWN_MS
+    ): Boolean {
+        if (force) return true
+        if (lastSyncedAtMillis <= 0L) return true
+        val elapsed = nowMillis - lastSyncedAtMillis
+        return elapsed < 0L || elapsed >= cooldownMs
+    }
+
+    /**
+     * Formats Taka balance safely for both small (`৳1.56`) and large (`৳10,000.00`, `৳99,999.99`)
+     * amounts without clipping. For ultra-large 7+ digit balances inside narrow pills, optional
+     * compact notation (`৳1.25M`) keeps UI crisp while exact mode always prints full digits.
+     */
+    fun formatTakaBalance(amount: Double, compactForTightChip: Boolean = false): String {
+        if (!amount.isFinite()) return "৳0.00"
+        val negative = amount < 0.0
+        val absVal = abs(amount)
+        val sign = if (negative) "-" else ""
+        val symbols = DecimalFormatSymbols(Locale.US)
+
+        if (compactForTightChip && absVal >= 1_000_000.0) {
+            val formatted = DecimalFormat("#,##0.00", symbols).format(absVal / 1_000_000.0)
+            return "${sign}৳${formatted}M"
+        }
+
+        val formatter = DecimalFormat("#,##0.00", symbols)
+        return "${sign}৳${formatter.format(absVal)}"
+    }
+
+    /**
+     * Classifies a SIP balance for pill color coding:
+     * - `< 10` -> Red (critical)
+     * - `< 20` -> Yellow (low)
+     * - `>= 20` -> Normal theme accent
+     */
+    fun resolveBalanceTier(balance: Double): SipBalanceTier {
+        if (!balance.isFinite()) return SipBalanceTier.NORMAL
+        return when {
+            balance < CRITICAL_BALANCE_RED_THRESHOLD -> SipBalanceTier.CRITICAL_RED
+            balance < LOW_BALANCE_YELLOW_THRESHOLD -> SipBalanceTier.LOW_YELLOW
+            else -> SipBalanceTier.NORMAL
+        }
+    }
+
+    suspend fun fetchBalanceAndCdr(
+        provider: SipBillingProvider,
+        username: String,
+        password: String,
+        cachedToken: String?
+    ): SipBillingFetchResult = withContext(Dispatchers.IO) {
+        val cleanUser = username.trim()
+        if (cleanUser.isEmpty() || password.isEmpty()) {
+            return@withContext SipBillingFetchResult.Failure("Missing credentials", isAuthError = true)
+        }
+
+        // 1. Try existing Bearer token first to avoid unnecessary logins
+        if (!cachedToken.isNullOrBlank()) {
+            when (val meResult = fetchClientsMe(provider, cachedToken)) {
+                is ClientsMeResponse.Success -> {
+                    return@withContext SipBillingFetchResult.Success(
+                        balance = meResult.balance,
+                        token = cachedToken,
+                        cdrEntries = meResult.cdrEntries
+                    )
+                }
+                is ClientsMeResponse.Unauthorized -> {
+                    // Fall through to fresh /api/login
+                }
+                is ClientsMeResponse.NetworkError -> {
+                    return@withContext SipBillingFetchResult.Failure(meResult.reason, isAuthError = false)
+                }
+            }
+        }
+
+        // 2. Authenticate via POST /api/login
+        val freshToken = when (val loginRes = performLogin(provider, cleanUser, password)) {
+            is LoginResponse.Success -> loginRes.token
+            is LoginResponse.Failure -> {
+                return@withContext SipBillingFetchResult.Failure(
+                    reason = loginRes.reason,
+                    isAuthError = loginRes.isAuthError
+                )
+            }
+        }
+
+        // 3. Fetch GET /api/clients/me with fresh Bearer token
+        when (val meResult = fetchClientsMe(provider, freshToken)) {
+            is ClientsMeResponse.Success -> {
+                SipBillingFetchResult.Success(
+                    balance = meResult.balance,
+                    token = freshToken,
+                    cdrEntries = meResult.cdrEntries
+                )
+            }
+            is ClientsMeResponse.Unauthorized -> {
+                SipBillingFetchResult.Failure("Authentication rejected", isAuthError = true)
+            }
+            is ClientsMeResponse.NetworkError -> {
+                SipBillingFetchResult.Failure(meResult.reason, isAuthError = false)
+            }
+        }
+    }
+
+    private sealed class LoginResponse {
+        data class Success(val token: String) : LoginResponse()
+        data class Failure(val reason: String, val isAuthError: Boolean) : LoginResponse()
+    }
+
+    private sealed class ClientsMeResponse {
+        data class Success(val balance: Double, val cdrEntries: List<SipCdrEntry>) : ClientsMeResponse()
+        data object Unauthorized : ClientsMeResponse()
+        data class NetworkError(val reason: String) : ClientsMeResponse()
+    }
+
+    private fun performLogin(
+        provider: SipBillingProvider,
+        username: String,
+        password: String
+    ): LoginResponse {
+        val conn = openAllowlistedConnection("${provider.baseUrl}/api/login", provider)
+            ?: return LoginResponse.Failure("Blocked invalid host", isAuthError = false)
+
+        return try {
+            conn.requestMethod = "POST"
+            conn.doOutput = true
+            conn.setRequestProperty("Content-Type", "application/json; charset=UTF-8")
+            conn.setRequestProperty("Accept", "application/json")
+
+            val payload = JSONObject()
+                .put("username", username)
+                .put("password", password)
+                .toString()
+
+            OutputStreamWriter(conn.outputStream, StandardCharsets.UTF_8).use { writer ->
+                writer.write(payload)
+                writer.flush()
+            }
+
+            val code = conn.responseCode
+            val body = readResponseBody(conn, isError = code !in 200..299)
+            if (code !in 200..299) {
+                val isAuth = code == HttpURLConnection.HTTP_UNAUTHORIZED ||
+                    code == HttpURLConnection.HTTP_FORBIDDEN ||
+                    code == HttpURLConnection.HTTP_BAD_REQUEST
+                return LoginResponse.Failure(
+                    reason = if (isAuth) "Invalid billing password" else "Login failed ($code)",
+                    isAuthError = isAuth
+                )
+            }
+
+            val json = runCatching { JSONObject(body) }.getOrNull()
+                ?: return LoginResponse.Failure("Invalid login response", isAuthError = false)
+            val token = json.optString("token", "").trim()
+            if (token.isEmpty()) {
+                return LoginResponse.Failure("Missing session token", isAuthError = true)
+            }
+            LoginResponse.Success(token)
+        } catch (t: Throwable) {
+            SecureLogger.w(TAG, "Billing login request failed for ${provider.id}", t)
+            LoginResponse.Failure("Connection failed", isAuthError = false)
+        } finally {
+            conn.disconnect()
+        }
+    }
+
+    private fun fetchClientsMe(
+        provider: SipBillingProvider,
+        token: String
+    ): ClientsMeResponse {
+        val conn = openAllowlistedConnection("${provider.baseUrl}/api/clients/me", provider)
+            ?: return ClientsMeResponse.NetworkError("Blocked invalid host")
+
+        return try {
+            conn.requestMethod = "GET"
+            conn.setRequestProperty("Authorization", "Bearer $token")
+            conn.setRequestProperty("Accept", "application/json")
+
+            val code = conn.responseCode
+            if (code == HttpURLConnection.HTTP_UNAUTHORIZED || code == HttpURLConnection.HTTP_FORBIDDEN) {
+                return ClientsMeResponse.Unauthorized
+            }
+            val body = readResponseBody(conn, isError = code !in 200..299)
+            if (code !in 200..299) {
+                return ClientsMeResponse.NetworkError("Server error ($code)")
+            }
+
+            val parsed = parseClientsMePayload(body)
+                ?: return ClientsMeResponse.NetworkError("Balance unavailable in response")
+            ClientsMeResponse.Success(balance = parsed.first, cdrEntries = parsed.second)
+        } catch (t: Throwable) {
+            SecureLogger.w(TAG, "Billing profile fetch failed for ${provider.id}", t)
+            ClientsMeResponse.NetworkError("Network error")
+        } finally {
+            conn.disconnect()
+        }
+    }
+
+    internal fun parseClientsMePayload(body: String): Pair<Double, List<SipCdrEntry>>? {
+        val root = runCatching { JSONObject(body) }.getOrNull() ?: return null
+        val balance = extractBalance(root) ?: return null
+        val cdrArray = root.optJSONArray("cdr")
+            ?: root.optJSONObject("client")?.optJSONArray("cdr")
+            ?: root.optJSONObject("data")?.optJSONArray("cdr")
+        val entries = if (cdrArray != null) parseCdrArray(cdrArray) else emptyList()
+        return balance to entries
+    }
+
+    private fun extractBalance(root: JSONObject): Double? {
+        if (root.has("balance") && !root.isNull("balance")) {
+            val raw = root.opt("balance")
+            parseDoubleFlexible(raw)?.let { return it }
+        }
+        val nested = root.optJSONObject("client") ?: root.optJSONObject("data")
+        if (nested != null && nested.has("balance") && !nested.isNull("balance")) {
+            parseDoubleFlexible(nested.opt("balance"))?.let { return it }
+        }
+        return null
+    }
+
+    private fun parseDoubleFlexible(raw: Any?): Double? = when (raw) {
+        is Number -> raw.toDouble().takeIf { it.isFinite() }
+        is String -> raw.trim().toDoubleOrNull()?.takeIf { it.isFinite() }
+        else -> null
+    }
+
+    internal fun parseCdrArray(array: JSONArray): List<SipCdrEntry> {
+        val results = ArrayList<SipCdrEntry>(array.length().coerceAtMost(200))
+        val limit = array.length().coerceAtMost(200)
+        for (i in 0 until limit) {
+            val obj = array.optJSONObject(i) ?: continue
+            val caller = sanitizePhoneNumber(obj.optString("caller_number", ""))
+            val callee = sanitizePhoneNumber(obj.optString("callee_number", ""))
+            if (caller.isEmpty() && callee.isEmpty()) continue
+
+            val id = obj.optLong("id", 0L)
+            val uuid = obj.optString("call_uuid", "").trim().ifEmpty {
+                "cdr_${id}_${caller}_${callee}_${obj.optString("start_time", "")}"
+            }.take(96)
+            val status = obj.optString("status", "").trim().lowercase(Locale.ROOT)
+            val sipCode = obj.optInt("sip_status_code", 0)
+            val hangupCause = obj.optString("hangup_cause", "").trim()
+            val startRaw = obj.optString("start_time", "").trim()
+                .ifEmpty { obj.optString("created_at", "").trim() }
+            val timestampMs = parseIsoTimestampMillis(startRaw)
+            if (timestampMs <= 0L) continue
+
+            val duration = obj.optInt("duration", 0).coerceAtLeast(0)
+            val billable = obj.optInt("billable_duration", duration).coerceAtLeast(0)
+            val callCost = parseDoubleFlexible(obj.opt("call_cost")) ?: 0.0
+            val ratePerMin = parseDoubleFlexible(obj.opt("rate_per_minute")) ?: 0.0
+
+            results.add(
+                SipCdrEntry(
+                    id = id,
+                    callUuid = uuid,
+                    callerNumber = caller,
+                    calleeNumber = callee,
+                    status = status,
+                    sipStatusCode = sipCode,
+                    hangupCause = hangupCause,
+                    startTimeRaw = startRaw,
+                    timestampMillis = timestampMs,
+                    durationSeconds = duration,
+                    billableDuration = billable,
+                    callCost = callCost,
+                    ratePerMinute = ratePerMin
+                )
+            )
+        }
+        return results.sortedByDescending { it.timestampMillis }
+    }
+
+    /**
+     * Converts a server CDR record into an in-app call log draft relative to the user's SIP number.
+     */
+    fun toCallLogDraft(
+        entry: SipCdrEntry,
+        ownUsername: String,
+        accountSlot: Int
+    ): CdrCallLogDraft? {
+        val ownKey = BangladeshNumberUtils.canonicalKey(ownUsername)
+        val callerKey = BangladeshNumberUtils.canonicalKey(entry.callerNumber)
+        val calleeKey = BangladeshNumberUtils.canonicalKey(entry.calleeNumber)
+
+        val isOutgoing = ownKey.isNotEmpty() && callerKey == ownKey && calleeKey != ownKey
+        val isIncoming = ownKey.isNotEmpty() && calleeKey == ownKey && callerKey != ownKey
+
+        val remoteNumber: String
+        val direction: CallDirection
+        val wasConnected = entry.durationSeconds > 0 ||
+            (entry.status == "completed" && entry.sipStatusCode in 200..299 && entry.durationSeconds > 0)
+
+        when {
+            isOutgoing -> {
+                remoteNumber = entry.calleeNumber.ifBlank { entry.callerNumber }
+                direction = CallDirection.OUTGOING
+            }
+            isIncoming -> {
+                remoteNumber = entry.callerNumber.ifBlank { entry.calleeNumber }
+                direction = if (wasConnected) CallDirection.INCOMING else CallDirection.MISSED
+            }
+            else -> {
+                remoteNumber = entry.calleeNumber.ifBlank { entry.callerNumber }
+                direction = if (wasConnected) CallDirection.OUTGOING else CallDirection.OUTGOING
+            }
+        }
+
+        if (remoteNumber.isBlank()) return null
+
+        val statusLabel = BangladeshNumberUtils.formatCallStatusLabel(
+            direction = direction,
+            durationSeconds = entry.durationSeconds,
+            ringDurationSeconds = 0,
+            wasConnected = wasConnected
+        )
+
+        return CdrCallLogDraft(
+            cdrUuid = entry.callUuid,
+            number = remoteNumber,
+            direction = direction,
+            durationSeconds = entry.durationSeconds,
+            statusLabel = statusLabel,
+            timestampMillis = entry.timestampMillis,
+            accountSlot = accountSlot.coerceIn(1, MAX_SIP_ACCOUNTS)
+        )
+    }
+
+    internal fun parseIsoTimestampMillis(raw: String): Long {
+        val trimmed = raw.trim()
+        if (trimmed.isEmpty()) return 0L
+
+        val hasExplicitZone = trimmed.endsWith("Z", ignoreCase = true) ||
+            Regex("[+-]\\d{2}:?\\d{2}$").containsMatchIn(trimmed)
+
+        // Trim microseconds (`2026-11-29T03:03:33.828000` -> `2026-11-29T03:03:33.828`)
+        val normalized = Regex("""(\.\d{3})\d+""").replace(trimmed, "$1")
+            .replace(" ", "T")
+
+        val patterns = if (hasExplicitZone) {
+            listOf(
+                "yyyy-MM-dd'T'HH:mm:ss.SSSXXX",
+                "yyyy-MM-dd'T'HH:mm:ssXXX",
+                "yyyy-MM-dd'T'HH:mm:ss.SSS'Z'",
+                "yyyy-MM-dd'T'HH:mm:ss'Z'"
+            )
+        } else {
+            listOf(
+                "yyyy-MM-dd'T'HH:mm:ss.SSS",
+                "yyyy-MM-dd'T'HH:mm:ss"
+            )
+        }
+
+        for (pattern in patterns) {
+            val parsed = runCatching {
+                val sdf = SimpleDateFormat(pattern, Locale.US).apply {
+                    isLenient = false
+                    timeZone = if (pattern.endsWith("'Z'")) {
+                        TimeZone.getTimeZone("UTC")
+                    } else {
+                        TimeZone.getDefault()
+                    }
+                }
+                sdf.parse(normalized)?.time ?: 0L
+            }.getOrDefault(0L)
+            if (parsed > 0L) return parsed
+        }
+        return 0L
+    }
+
+    private fun openAllowlistedConnection(
+        endpointUrl: String,
+        provider: SipBillingProvider
+    ): HttpsURLConnection? {
+        return runCatching {
+            val parsed = URL(endpointUrl)
+            if (!parsed.protocol.equals("https", ignoreCase = true)) return null
+            val host = parsed.host.lowercase(Locale.ROOT)
+            if (host != provider.allowedHost || host !in ALLOWED_HOSTS) return null
+
+            val conn = parsed.openConnection() as? HttpsURLConnection ?: return null
+            conn.instanceFollowRedirects = false
+            conn.useCaches = false
+            conn.connectTimeout = CONNECT_TIMEOUT_MS
+            conn.readTimeout = READ_TIMEOUT_MS
+            conn.setRequestProperty("User-Agent", "CLrosPhone/1.1")
+            conn
+        }.getOrNull()
+    }
+
+    private fun readResponseBody(conn: HttpURLConnection, isError: Boolean): String {
+        val stream = (if (isError) conn.errorStream else conn.inputStream) ?: return ""
+        return BufferedReader(InputStreamReader(stream, StandardCharsets.UTF_8)).use { reader ->
+            val sb = StringBuilder()
+            val buf = CharArray(4096)
+            var total = 0
+            val maxBytes = 2 * 1024 * 1024 // 2 MB safety cap
+            while (total < maxBytes) {
+                val read = reader.read(buf)
+                if (read <= 0) break
+                sb.append(buf, 0, read)
+                total += read
+            }
+            sb.toString()
+        }
+    }
+
+    private fun sanitizePhoneNumber(raw: String): String {
+        val filtered = raw.trim().filter { it.isDigit() || it == '+' || it == '*' || it == '#' }
+        return filtered.take(32)
+    }
+
+    private fun normalizeBangladeshSipPrefixDigits(raw: String): String {
+        val digits = raw.filter { it.isDigit() }
+        return when {
+            digits.startsWith("88096") -> digits.removePrefix("88")
+            digits.startsWith("96") && digits.length >= 10 -> "0$digits"
+            else -> digits
+        }
+    }
+}

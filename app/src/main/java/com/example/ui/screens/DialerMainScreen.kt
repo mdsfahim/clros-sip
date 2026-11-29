@@ -115,6 +115,7 @@ import com.example.data.local.CallDirection
 import com.example.data.local.CallLogEntity
 import com.example.sip.AppCallingMode
 import com.example.sip.MAX_SIP_ACCOUNTS
+import com.example.sip.SipAccountBillingUiState
 import com.example.sip.SipAccountConfig
 import com.example.sip.SipAccountRuntimeState
 import com.example.sip.SipAccountStatus
@@ -130,7 +131,13 @@ import com.example.ui.components.CallerBurstStats
 import com.example.ui.components.CallerWaveAvatar
 import com.example.ui.components.DialerHeightConfig
 import com.example.ui.components.DialpadSheet
+import com.example.ui.components.SipBalanceBadgePill
+import com.example.ui.components.SipBalanceErrorTopBanner
+import com.example.ui.components.SipBillingPasswordDialog
+import com.example.ui.components.SipCdrImportBanner
+import com.example.ui.components.SipUnsupportedBalanceRow
 import com.example.ui.components.T9DialpadSuggestionsContent
+import com.example.ui.components.openTelegramSupportLink
 import com.example.ui.theme.AppColorPalette
 import com.example.ui.theme.AppMotion
 import com.example.ui.theme.AppRadius
@@ -153,6 +160,7 @@ fun DialerMainScreen(
     accountStatus: SipAccountStatus,
     accounts: List<SipAccountConfig>,
     accountStates: List<SipAccountRuntimeState>,
+    billingStates: Map<String, SipAccountBillingUiState> = emptyMap(),
     activeSims: List<TelecomSimInfo>,
     callLogs: List<CallLogEntity>,
     contacts: List<ContactItem>,
@@ -192,6 +200,12 @@ fun DialerMainScreen(
     onToggleSpam: (String, String?) -> Unit = { _, _ -> },
     onFixAccessibilityHelper: () -> Unit = {},
     onDismissAccessibilityWarning: () -> Unit = {},
+    onRetryAccountBalance: (String) -> Unit = {},
+    onSubmitBillingPassword: (String, String) -> Unit = { _, _ -> },
+    onDismissBalanceErrorBanner: (String) -> Unit = {},
+    onDismissUnsupportedBalanceNotice: (String) -> Unit = {},
+    onImportPendingCdrLogs: () -> Unit = {},
+    onDismissCdrImportBanner: () -> Unit = {},
     onDeleteCallLogGroup: (Set<Long>) -> Unit,
     onNotify: (String) -> Unit,
     modifier: Modifier = Modifier
@@ -202,6 +216,7 @@ fun DialerMainScreen(
     val reducedMotion = remember(context) { AppMotion.isReducedMotion(context) }
 
     var accountPopupExpanded by remember { mutableStateOf(false) }
+    var billingPasswordDialogAccountId by remember { mutableStateOf<String?>(null) }
     var activeSpotlightHold by remember { mutableStateOf<RecentSpotlightHoldState?>(null) }
     var displayedSpotlightHold by remember { mutableStateOf<RecentSpotlightHoldState?>(null) }
     var rootOriginInRoot by remember { mutableStateOf(Offset.Zero) }
@@ -392,7 +407,7 @@ fun DialerMainScreen(
                                                 start = AppSpacing.s200,
                                                 end = AppSpacing.s200
                                             )
-                                            .widthIn(max = 340.dp)
+                                            .widthIn(max = 368.dp)
                                             .testTag("sip_status_dialog"),
                                         shape = RoundedCornerShape(AppRadius.xxl),
                                         color = c.surface,
@@ -461,6 +476,8 @@ fun DialerMainScreen(
                                                     val runtime = runtimeById[acc.id]
                                                     val isPaused = runtime?.isPaused == true
                                                     val accState = runtime?.state ?: SipConnectionState.OFFLINE
+                                                    val isOnline = !isPaused && accState == SipConnectionState.REGISTERED
+                                                    val billing = billingStates[acc.id]
                                                     val dotColor = when {
                                                         isPaused -> c.warning
                                                         !accountStatus.isNetworkAvailable -> c.destructive
@@ -478,7 +495,7 @@ fun DialerMainScreen(
                                                         else -> "${acc.username} · Offline"
                                                     }
 
-                                                    Row(
+                                                    Column(
                                                         modifier = Modifier
                                                             .fillMaxWidth()
                                                             .padding(
@@ -488,55 +505,90 @@ fun DialerMainScreen(
                                                                 bottom = AppSpacing.s25
                                                             )
                                                             .testTag("popup_sip_account_${idx + 1}"),
-                                                        verticalAlignment = Alignment.CenterVertically,
-                                                        horizontalArrangement = Arrangement.spacedBy(AppSpacing.s100)
+                                                        verticalArrangement = Arrangement.spacedBy(4.dp)
                                                     ) {
-                                                        Box(
-                                                            modifier = Modifier
-                                                                .size(9.dp)
-                                                                .clip(CircleShape)
-                                                                .background(dotColor)
-                                                        )
-                                                        Column(modifier = Modifier.weight(1f)) {
-                                                            Text(
-                                                                text = lineTitle,
-                                                                style = t.body3,
-                                                                color = if (isPaused) c.inkSecondary else c.inkPrimary,
-                                                                maxLines = 1,
-                                                                overflow = TextOverflow.Ellipsis
-                                                            )
-                                                            Text(
-                                                                text = lineSubtitle,
-                                                                style = t.monoCaption,
-                                                                color = c.inkSecondary,
-                                                                maxLines = 1,
-                                                                overflow = TextOverflow.Ellipsis
-                                                            )
-                                                        }
-                                                        IconButton(
-                                                            onClick = { onToggleAccountPaused(acc.id) },
-                                                            modifier = Modifier
-                                                                .size(48.dp)
-                                                                .pressScale()
-                                                                .testTag("popup_toggle_pause_${idx + 1}")
+                                                        Row(
+                                                            modifier = Modifier.fillMaxWidth(),
+                                                            verticalAlignment = Alignment.CenterVertically,
+                                                            horizontalArrangement = Arrangement.spacedBy(AppSpacing.s75)
                                                         ) {
                                                             Box(
                                                                 modifier = Modifier
-                                                                    .size(36.dp)
+                                                                    .size(9.dp)
                                                                     .clip(CircleShape)
-                                                                    .background(if (isPaused) c.mintSoft else c.surfaceMuted)
-                                                                    .border(
-                                                                        width = 1.dp,
-                                                                        color = if (isPaused) c.mint.copy(alpha = 0.45f) else c.outline,
-                                                                        shape = CircleShape
-                                                                    ),
-                                                                contentAlignment = Alignment.Center
+                                                                    .background(dotColor)
+                                                            )
+                                                            Column(modifier = Modifier.weight(1f)) {
+                                                                Text(
+                                                                    text = lineTitle,
+                                                                    style = t.body3,
+                                                                    color = if (isPaused) c.inkSecondary else c.inkPrimary,
+                                                                    maxLines = 1,
+                                                                    overflow = TextOverflow.Ellipsis
+                                                                )
+                                                                Text(
+                                                                    text = lineSubtitle,
+                                                                    style = t.monoCaption,
+                                                                    color = c.inkSecondary,
+                                                                    maxLines = 1,
+                                                                    overflow = TextOverflow.Ellipsis
+                                                                )
+                                                            }
+                                                            if (billing != null && billing.isSupported) {
+                                                                SipBalanceBadgePill(
+                                                                    billing = billing,
+                                                                    isAccountOnline = isOnline,
+                                                                    compactForTightChip = true,
+                                                                    onClick = {
+                                                                        accountPopupExpanded = false
+                                                                        billingPasswordDialogAccountId = acc.id
+                                                                    },
+                                                                    testTag = "popup_sip_balance_${idx + 1}"
+                                                                )
+                                                            }
+                                                            IconButton(
+                                                                onClick = { onToggleAccountPaused(acc.id) },
+                                                                modifier = Modifier
+                                                                    .size(48.dp)
+                                                                    .pressScale()
+                                                                    .testTag("popup_toggle_pause_${idx + 1}")
                                                             ) {
-                                                                Icon(
-                                                                    imageVector = if (isPaused) PhosphorIcons.Play else PhosphorIcons.Pause,
-                                                                    contentDescription = if (isPaused) "Resume $lineTitle" else "Pause $lineTitle",
-                                                                    tint = if (isPaused) c.mintOnSoft else c.inkPrimary,
-                                                                    modifier = Modifier.size(16.dp)
+                                                                Box(
+                                                                    modifier = Modifier
+                                                                        .size(36.dp)
+                                                                        .clip(CircleShape)
+                                                                        .background(if (isPaused) c.mintSoft else c.surfaceMuted)
+                                                                        .border(
+                                                                            width = 1.dp,
+                                                                            color = if (isPaused) c.mint.copy(alpha = 0.45f) else c.outline,
+                                                                            shape = CircleShape
+                                                                        ),
+                                                                    contentAlignment = Alignment.Center
+                                                                ) {
+                                                                    Icon(
+                                                                        imageVector = if (isPaused) PhosphorIcons.Play else PhosphorIcons.Pause,
+                                                                        contentDescription = if (isPaused) "Resume $lineTitle" else "Pause $lineTitle",
+                                                                        tint = if (isPaused) c.mintOnSoft else c.inkPrimary,
+                                                                        modifier = Modifier.size(16.dp)
+                                                                    )
+                                                                }
+                                                            }
+                                                        }
+
+                                                        if (billing != null && !billing.isSupported && !billing.unsupportedNoticeDismissed) {
+                                                            Box(
+                                                                modifier = Modifier
+                                                                    .fillMaxWidth()
+                                                                    .padding(start = 17.dp, end = AppSpacing.s100, bottom = AppSpacing.s25)
+                                                            ) {
+                                                                SipUnsupportedBalanceRow(
+                                                                    onContactSupport = {
+                                                                        openTelegramSupportLink(context, onNotify)
+                                                                    },
+                                                                    onDismiss = {
+                                                                        onDismissUnsupportedBalanceNotice(acc.id)
+                                                                    },
+                                                                    testTagPrefix = "popup_sip_${idx + 1}"
                                                                 )
                                                             }
                                                         }
@@ -725,6 +777,30 @@ fun DialerMainScreen(
                     }
                 }
 
+                // Top Balance Error banner (AmarIP & Weblink only) in the exact Default Phone banner slot
+                val activeBalanceError = remember(billingStates, uiState.effectiveSipEnabled) {
+                    if (!uiState.effectiveSipEnabled) null
+                    else billingStates.values.firstOrNull {
+                        it.isSupported && it.hasError && !it.errorBannerDismissed
+                    }
+                }
+                AnimatedVisibility(
+                    visible = activeBalanceError != null,
+                    enter = AppMotion.gentleExpandEnter(reducedMotion),
+                    exit = AppMotion.gentleExpandExit(reducedMotion)
+                ) {
+                    activeBalanceError?.let { errState ->
+                        SipBalanceErrorTopBanner(
+                            billing = errState,
+                            onEnterDifferentPassword = {
+                                billingPasswordDialogAccountId = errState.accountId
+                            },
+                            onRetry = { onRetryAccountBalance(errState.accountId) },
+                            onDismiss = { onDismissBalanceErrorBanner(errState.accountId) }
+                        )
+                    }
+                }
+
                 // Proactive warning when Auto-Record is ON yet Android paused/broke the Accessibility Helper
                 val showAccessibilityMalfunctionBanner = uiState.callingMode == AppCallingMode.DEFAULT_DIALER_PLUS_SIP &&
                     uiState.autoRecordCalls &&
@@ -868,6 +944,15 @@ fun DialerMainScreen(
                                         onOpenDialpad = onOpenDialpad
                                     )
                                 } else {
+                                    val pendingCdrCount = remember(billingStates, uiState.callingMode, uiState.effectiveSipEnabled) {
+                                        if (uiState.callingMode != AppCallingMode.ONLY_SIP || !uiState.effectiveSipEnabled) {
+                                            0
+                                        } else {
+                                            billingStates.values
+                                                .filter { it.isSupported && it.lastCheckSucceeded && !it.cdrBannerDismissed }
+                                                .sumOf { it.pendingCdrEntries.size }
+                                        }
+                                    }
                                     PhoneRecentsTabContent(
                                         logs = filteredCallLogs,
                                         contacts = contacts,
@@ -880,6 +965,9 @@ fun DialerMainScreen(
                                         selectedIds = uiState.selectedLogIds,
                                         isDialpadOpen = uiState.isDialpadOpen,
                                         dialpadHeightScale = uiState.dialpadHeightScale,
+                                        pendingCdrImportCount = pendingCdrCount,
+                                        onImportPendingCdrLogs = onImportPendingCdrLogs,
+                                        onDismissCdrImportBanner = onDismissCdrImportBanner,
                                         onCloseDialpad = onCloseDialpad,
                                         onSelectFilter = onSelectCallHistoryFilter,
                                         onClearDialFilter = onDialClear,
@@ -1061,6 +1149,20 @@ fun DialerMainScreen(
                 onDeleteCallLogGroup(ids)
             }
         )
+
+        // Billing portal password entry dialog (accessible from Top Error Banner OR tapping Balance in Top SIP Popup)
+        billingPasswordDialogAccountId?.let { targetAccId ->
+            billingStates[targetAccId]?.takeIf { it.isSupported }?.let { targetBilling ->
+                SipBillingPasswordDialog(
+                    billing = targetBilling,
+                    onSubmit = { enteredPassword ->
+                        billingPasswordDialogAccountId = null
+                        onSubmitBillingPassword(targetAccId, enteredPassword)
+                    },
+                    onDismiss = { billingPasswordDialogAccountId = null }
+                )
+            }
+        }
     }
 }
 
@@ -1327,7 +1429,8 @@ private data class DailyCallGroup(
     val latestLog: CallLogEntity,
     val matchedContact: ContactItem?,
     val callCount: Int,
-    val allLogIds: Set<Long>
+    val allLogIds: Set<Long>,
+    val hasCdrImported: Boolean = false
 )
 
 private data class RecentSpotlightHoldState(
@@ -1356,6 +1459,9 @@ private fun PhoneRecentsTabContent(
     selectedIds: Set<Long>,
     isDialpadOpen: Boolean,
     dialpadHeightScale: Float,
+    pendingCdrImportCount: Int = 0,
+    onImportPendingCdrLogs: () -> Unit = {},
+    onDismissCdrImportBanner: () -> Unit = {},
     onCloseDialpad: () -> Unit,
     onSelectFilter: (CallHistoryFilter) -> Unit,
     onClearDialFilter: () -> Unit,
@@ -1444,7 +1550,8 @@ private fun PhoneRecentsTabContent(
                     latestLog = latest,
                     matchedContact = matchedContactsByBucket[bucketKey],
                     callCount = items.size,
-                    allLogIds = items.map { it.id }.toSet()
+                    allLogIds = items.map { it.id }.toSet(),
+                    hasCdrImported = items.any { it.isCdrImported }
                 )
             }
         }
@@ -1529,6 +1636,20 @@ private fun PhoneRecentsTabContent(
 
         // Edit Mode Bulk Action Bar
         val reducedMotionLocal = remember(context) { AppMotion.isReducedMotion(context) }
+
+        // CDR Call Log Import suggestion (shown ONLY in SIP Only mode after balance check succeeds)
+        AnimatedVisibility(
+            visible = pendingCdrImportCount > 0 && !isEditMode && !dialFilterActive,
+            enter = AppMotion.gentleExpandEnter(reducedMotionLocal),
+            exit = AppMotion.gentleExpandExit(reducedMotionLocal)
+        ) {
+            SipCdrImportBanner(
+                pendingCount = pendingCdrImportCount,
+                onImport = onImportPendingCdrLogs,
+                onDismiss = onDismissCdrImportBanner
+            )
+        }
+
         AnimatedVisibility(
             visible = isEditMode,
             enter = AppMotion.gentleExpandEnter(reducedMotionLocal),
@@ -1779,14 +1900,30 @@ private fun RecentCallLogRowContent(
     val log = group.latestLog
     val isMissed = log.callDirection == CallDirection.MISSED
     val isIncoming = log.callDirection == CallDirection.INCOMING
+    val isCdrHighlight = group.hasCdrImported
+
+    val rowHighlightModifier = if (isCdrHighlight) {
+        Modifier
+            .padding(horizontal = AppSpacing.s75, vertical = 2.dp)
+            .clip(RoundedCornerShape(AppRadius.lg))
+            .background(c.mintSoft.copy(alpha = 0.44f))
+            .border(
+                width = 1.dp,
+                color = c.mint.copy(alpha = 0.24f),
+                shape = RoundedCornerShape(AppRadius.lg)
+            )
+    } else {
+        Modifier
+    }
 
     Row(
         modifier = Modifier
             .fillMaxWidth()
+            .then(rowHighlightModifier)
             .padding(
-                start = metrics.horizontalGutter,
+                start = if (isCdrHighlight) (metrics.horizontalGutter - AppSpacing.s75).coerceAtLeast(8.dp) else metrics.horizontalGutter,
                 end = if (isEditMode) {
-                    metrics.horizontalGutter
+                    if (isCdrHighlight) (metrics.horizontalGutter - AppSpacing.s75).coerceAtLeast(8.dp) else metrics.horizontalGutter
                 } else {
                     (metrics.horizontalGutter - 14.dp).coerceAtLeast(2.dp)
                 },
@@ -1890,6 +2027,24 @@ private fun RecentCallLogRowContent(
                         softWrap = false,
                         modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
                     )
+                }
+
+                if (isCdrHighlight) {
+                    Surface(
+                        shape = CircleShape,
+                        color = c.mint.copy(alpha = 0.16f)
+                    ) {
+                        Text(
+                            text = stringResource(R.string.sip_cdr_imported_badge),
+                            style = t.caption5,
+                            color = c.mintOnSoft,
+                            maxLines = 1,
+                            softWrap = false,
+                            modifier = Modifier
+                                .padding(horizontal = 6.dp, vertical = 1.dp)
+                                .testTag("call_log_cdr_badge_${log.id}")
+                        )
+                    }
                 }
 
                 if (hasDisplayName) {

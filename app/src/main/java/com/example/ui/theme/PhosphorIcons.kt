@@ -956,4 +956,34 @@ object PhosphorIcons {
             moveTo(6.1f, 6.1f); lineTo(17.9f, 17.9f)
         }
     }
+
+    val ShieldCheck: ImageVector by lazy {
+        stroked("PhShieldCheck") {
+            moveTo(12f, 3f)
+            lineTo(4.5f, 6f)
+            verticalLineTo(11.5f)
+            curveTo(4.5f, 16.2f, 7.7f, 19.9f, 12f, 21f)
+            curveTo(16.3f, 19.9f, 19.5f, 16.2f, 19.5f, 11.5f)
+            verticalLineTo(6f)
+            close()
+            moveTo(9f, 12.2f); lineTo(11.1f, 14.3f); lineTo(15.2f, 10.2f)
+        }
+    }
+
+    val Lock: ImageVector by lazy {
+        stroked("PhLock") {
+            moveTo(7f, 11f); lineTo(17f, 11f)
+            curveTo(18.1f, 11f, 19f, 11.9f, 19f, 13f)
+            verticalLineTo(18.5f)
+            curveTo(19f, 19.6f, 18.1f, 20.5f, 17f, 20.5f)
+            lineTo(7f, 20.5f)
+            curveTo(5.9f, 20.5f, 5f, 19.6f, 5f, 18.5f)
+            verticalLineTo(13f)
+            curveTo(5f, 11.9f, 5.9f, 11f, 7f, 11f)
+            close()
+            moveTo(8.5f, 11f); verticalLineTo(8f)
+            arcTo(3.5f, 3.5f, 0f, true, true, 15.5f, 8f)
+            verticalLineTo(11f)
+        }
+    }
 }

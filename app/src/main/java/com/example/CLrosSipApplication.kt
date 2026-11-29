@@ -9,6 +9,7 @@ import com.example.data.BangladeshNumberUtils
 import com.example.data.DialerRepository
 import com.example.data.SecureSessionStore
 import com.example.data.local.CallDirection
+import com.example.security.ScreenPrivacyController
 import com.example.sip.CallOverlayController
 import com.example.sip.OverlayPermissionChecker
 import com.example.sip.SipManager
@@ -35,10 +36,14 @@ class CLrosSipApplication : Application() {
     override fun onCreate() {
         super.onCreate()
         val sessionStore = SecureSessionStore(applicationContext)
+        ScreenPrivacyController.setEnabled(sessionStore.isScreenPrivacyLockEnabled())
         ThemePreferenceController.setThemeMode(sessionStore.getAppThemeMode())
         ThemePreferenceController.setColorSource(sessionStore.getAppColorSource())
         ThemePreferenceController.setCustomColorShade(sessionStore.getCustomColorShade())
         val repository = DialerRepository(applicationContext)
+        appScope.launch {
+            repository.encryptLegacyPlaintextRowsIfNeeded()
+        }
         val sipManager = SipManager.getInstance(applicationContext)
 
         val autoRecord = sessionStore.isAutoRecordEnabled()

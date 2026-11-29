@@ -64,6 +64,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.data.ContactItem
 import com.example.data.ContactPhoneType
 import com.example.data.DialerRepository
+import com.example.security.ScreenPrivacyController
 import com.example.sip.AppCallingMode
 import com.example.sip.SipForegroundService
 import com.example.sip.SipManager
@@ -140,8 +141,10 @@ class MainActivity : ComponentActivity() {
             val themeMode by ThemePreferenceController.themeMode.collectAsStateWithLifecycle()
             val colorSource by ThemePreferenceController.colorSource.collectAsStateWithLifecycle()
             val customColorShade by ThemePreferenceController.customColorShade.collectAsStateWithLifecycle()
+            val screenPrivacyEnabled by ScreenPrivacyController.isEnabled.collectAsStateWithLifecycle()
             val isDark = resolveDarkTheme(themeMode)
             SideEffect {
+                ScreenPrivacyController.applyToActivity(this@MainActivity, screenPrivacyEnabled)
                 val barStyle = if (isDark) {
                     SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
                 } else {
@@ -331,6 +334,7 @@ private fun CLrosSipApp(
     val accountStatus by viewModel.accountStatus.collectAsStateWithLifecycle()
     val configuredAccounts by viewModel.configuredAccounts.collectAsStateWithLifecycle()
     val accountStates by viewModel.accountStates.collectAsStateWithLifecycle()
+    val billingStates by viewModel.billingStates.collectAsStateWithLifecycle()
     val activeSims by viewModel.activeSims.collectAsStateWithLifecycle()
     val callLogs by viewModel.callLogs.collectAsStateWithLifecycle()
     val contacts by viewModel.contacts.collectAsStateWithLifecycle()
@@ -1055,6 +1059,7 @@ private fun CLrosSipApp(
                     accountStatus = accountStatus,
                     accounts = configuredAccounts,
                     accountStates = accountStates,
+                    billingStates = billingStates,
                     activeSims = activeSims,
                     callLogs = callLogs,
                     contacts = contacts,
@@ -1122,6 +1127,12 @@ private fun CLrosSipApp(
                     onDeleteCallLogGroup = { ids ->
                         deleteCallLogsWithPermission(ids, exitEditMode = false)
                     },
+                    onRetryAccountBalance = viewModel::retryAccountBalance,
+                    onSubmitBillingPassword = viewModel::submitBillingPasswordAndRetry,
+                    onDismissBalanceErrorBanner = viewModel::dismissBalanceErrorBanner,
+                    onDismissUnsupportedBalanceNotice = viewModel::dismissUnsupportedBalanceNotice,
+                    onImportPendingCdrLogs = viewModel::importPendingSipCdrLogs,
+                    onDismissCdrImportBanner = viewModel::dismissCdrImportBanner,
                     onNotify = viewModel::notifyMessage
                 )
 
@@ -1216,6 +1227,7 @@ private fun CLrosSipApp(
                         isFloatingOverlayEnabled = uiState.isFloatingOverlayEnabled,
                         dialpadHeightScale = uiState.dialpadHeightScale,
                         dualSimCallButtonStyle = uiState.dualSimCallButtonStyle,
+                        screenPrivacyLockEnabled = uiState.screenPrivacyLockEnabled,
                         onBack = viewModel::closeSettingsScreen,
                         onOpenThemeSettings = viewModel::openThemeSettingsScreen,
                         onDialpadHeightScaleChange = viewModel::setDialpadHeightScale,
@@ -1239,7 +1251,8 @@ private fun CLrosSipApp(
                         onOpenCallRecording = viewModel::openCallRecordingScreen,
                         onOpenFloatingOverlay = viewModel::openFloatingOverlayScreen,
                         onOpenBlocklist = ::openSystemBlocklist,
-                        onOpenAdditionalSettings = ::openSystemCallSettings
+                        onOpenAdditionalSettings = ::openSystemCallSettings,
+                        onToggleScreenPrivacyLock = viewModel::setScreenPrivacyLockEnabled
                     )
                 }
 
@@ -1393,6 +1406,7 @@ private fun CLrosSipApp(
                     target = target,
                     accounts = activeSipAccounts,
                     accountStates = accountStates,
+                    billingStates = billingStates,
                     onSelectAccount = { idx ->
                         runWithSipMicPermission(PendingCallAction.PickerSipConfirm(idx))
                     },
@@ -1404,6 +1418,7 @@ private fun CLrosSipApp(
                     activeSims = activeSims,
                     accounts = activeSipAccounts,
                     accountStates = accountStates,
+                    billingStates = billingStates,
                     onSelectSim = { simInfo ->
                         runWithSimCallPermission(PendingCallAction.PickerSimConfirm(simInfo))
                     },

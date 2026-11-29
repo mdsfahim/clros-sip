@@ -27,7 +27,15 @@ import com.example.sip.OverlayAppOpsStatus
 import com.example.sip.OverlayPermissionChecker
 import com.example.sip.OverlayPermissionSignals
 import com.example.sip.OverlayProbeResult
+import com.example.security.AppCryptoVault
+import com.example.security.ScreenPrivacyController
+import com.example.security.SecureLogger
+import com.example.sip.SipAccountBillingUiState
 import com.example.sip.SipAccountConfig
+import com.example.sip.SipBalanceTier
+import com.example.sip.SipBillingClient
+import com.example.sip.SipBillingProvider
+import com.example.sip.SipCdrEntry
 import com.example.sip.SipManager
 import com.example.sip.SipServerSuggestion
 import com.example.sip.SipTransportProtocol
@@ -1405,5 +1413,213 @@ class ExampleUnitTest {
         }
         val matches = T9SearchEngine.search("0171", contacts)
         assertEquals(45, matches.size)
+    }
+
+    @Test
+    fun formatSipCallOptionsSummary_formatsCompactShrunkStatusLabels() {
+        assertEquals(
+            "Receive: Yes · Background: On",
+            com.example.ui.screens.formatSipCallOptionsSummary(
+                receiveIncomingCalls = true,
+                keepAliveInBackground = true
+            )
+        )
+        assertEquals(
+            "Receive: Yes · Background: Off",
+            com.example.ui.screens.formatSipCallOptionsSummary(
+                receiveIncomingCalls = true,
+                keepAliveInBackground = false
+            )
+        )
+        assertEquals(
+            "Receive: No",
+            com.example.ui.screens.formatSipCallOptionsSummary(
+                receiveIncomingCalls = false,
+                keepAliveInBackground = true
+            )
+        )
+        assertEquals(
+            "Receive: No",
+            com.example.ui.screens.formatSipCallOptionsSummary(
+                receiveIncomingCalls = false,
+                keepAliveInBackground = false
+            )
+        )
+    }
+
+    @Test
+    fun appCryptoVault_encryptsAndDecryptsWithUniqueIvAndLegacyPassthrough() {
+        val secret = "09649644260 • Rahim Office"
+        val enc1 = AppCryptoVault.encrypt(secret)
+        val enc2 = AppCryptoVault.encrypt(secret)
+
+        assertTrue(AppCryptoVault.isEncrypted(enc1))
+        assertTrue(AppCryptoVault.isEncrypted(enc2))
+        assertTrue("Fresh random IV must produce distinct ciphertexts", enc1 != enc2)
+        assertEquals(secret, AppCryptoVault.decrypt(enc1))
+        assertEquals(secret, AppCryptoVault.decrypt(enc2))
+
+        // Already-encrypted payloads are not double-encrypted
+        assertEquals(enc1, AppCryptoVault.encrypt(enc1))
+
+        // Legacy plaintext rows remain readable without error
+        assertEquals("legacy_plain_01712345678", AppCryptoVault.decrypt("legacy_plain_01712345678"))
+        assertNull(AppCryptoVault.encryptNullable(null))
+        assertNull(AppCryptoVault.decryptNullable(null))
+
+        // Redaction helpers mask phone numbers and file paths
+        assertEquals("096***60", AppCryptoVault.redactPhoneOrUser("09649644260"))
+        assertEquals("<redacted.awb>", AppCryptoVault.redactPath("/storage/emulated/0/Music/Call Records/call_123.awb"))
+    }
+
+    @Test
+    fun screenPrivacyController_defaultsToOff() {
+        assertFalse(ScreenPrivacyController.isEnabled.value)
+    }
+
+    @Test
+    fun secureLogger_sanitizesBearerTokensSecretsAndPhoneNumbers() {
+        val raw = """Authorization: Bearer eyJhbGciOiJIUzI1NiJ9.payload.sig {"password":"mySecret123","balance":10000.00} caller=09649644260"""
+        val sanitized = SecureLogger.sanitize(raw)
+
+        assertFalse(sanitized.contains("eyJhbGciOiJIUzI1NiJ9"))
+        assertFalse(sanitized.contains("mySecret123"))
+        assertFalse(sanitized.contains("10000.00"))
+        assertFalse(sanitized.contains("09649644260"))
+        assertTrue(sanitized.contains("Bearer <redacted>"))
+        assertTrue(sanitized.contains("096***60"))
+    }
+
+    @Test
+    fun sipBillingClient_detectsAmarIpAndWeblinkOnly() {
+        assertEquals(
+            SipBillingProvider.AMARIP,
+            SipBillingClient.detectBillingProvider(username = "09649644260", serverDomain = "sip.amarip.net")
+        )
+        assertEquals(
+            SipBillingProvider.AMARIP,
+            SipBillingClient.detectBillingProvider(username = "1001", serverDomain = "103.170.231.10")
+        )
+        assertEquals(
+            SipBillingProvider.WEBLINK,
+            SipBillingClient.detectBillingProvider(username = "09647123456", serverDomain = "103.129.202.202")
+        )
+        assertEquals(
+            SipBillingProvider.WEBLINK,
+            SipBillingClient.detectBillingProvider(username = "user1", serverDomain = "billing.webvoice.net")
+        )
+        assertNull(
+            SipBillingClient.detectBillingProvider(username = "09638123456", serverDomain = "sip.brilliant.com.bd")
+        )
+        assertEquals("https://billing.amarip.net", SipBillingProvider.AMARIP.baseUrl)
+        assertEquals("https://billing.webvoice.net", SipBillingProvider.WEBLINK.baseUrl)
+        assertEquals("https://t.me/Fahim_Dev", SipBillingClient.TELEGRAM_SUPPORT_URL)
+    }
+
+    @Test
+    fun sipBillingClient_formatsSmallLargeAndHugeTakaBalancesWithoutClipping() {
+        assertEquals("৳1.56", SipBillingClient.formatTakaBalance(1.5594))
+        assertEquals("৳10,000.00", SipBillingClient.formatTakaBalance(10_000.0))
+        assertEquals("৳99,999.99", SipBillingClient.formatTakaBalance(99_999.99))
+        assertEquals("৳1,250,000.00", SipBillingClient.formatTakaBalance(1_250_000.0, compactForTightChip = false))
+        assertEquals("৳1.25M", SipBillingClient.formatTakaBalance(1_250_000.0, compactForTightChip = true))
+        assertEquals("-৳42.50", SipBillingClient.formatTakaBalance(-42.5))
+        assertEquals("৳0.00", SipBillingClient.formatTakaBalance(Double.NaN))
+
+        // Low-balance color thresholds: < 10 red, 10..<20 yellow, >= 20 normal
+        assertEquals(SipBalanceTier.CRITICAL_RED, SipBillingClient.resolveBalanceTier(-2.0))
+        assertEquals(SipBalanceTier.CRITICAL_RED, SipBillingClient.resolveBalanceTier(0.0))
+        assertEquals(SipBalanceTier.CRITICAL_RED, SipBillingClient.resolveBalanceTier(9.99))
+        assertEquals(SipBalanceTier.LOW_YELLOW, SipBillingClient.resolveBalanceTier(10.0))
+        assertEquals(SipBalanceTier.LOW_YELLOW, SipBillingClient.resolveBalanceTier(15.50))
+        assertEquals(SipBalanceTier.LOW_YELLOW, SipBillingClient.resolveBalanceTier(19.99))
+        assertEquals(SipBalanceTier.NORMAL, SipBillingClient.resolveBalanceTier(20.0))
+        assertEquals(SipBalanceTier.NORMAL, SipBillingClient.resolveBalanceTier(10_000.0))
+    }
+
+    @Test
+    fun sipBillingClient_enforcesCooldownAndTwoRetryCap() {
+        val t0 = 1_700_000_000_000L
+        assertTrue(SipBillingClient.shouldRefreshBalance(lastSyncedAtMillis = 0L, nowMillis = t0, force = false))
+        assertFalse(
+            SipBillingClient.shouldRefreshBalance(
+                lastSyncedAtMillis = t0,
+                nowMillis = t0 + 30L * 60L * 1000L,
+                force = false
+            )
+        )
+        assertTrue(
+            SipBillingClient.shouldRefreshBalance(
+                lastSyncedAtMillis = t0,
+                nowMillis = t0 + SipBillingClient.BALANCE_COOLDOWN_MS,
+                force = false
+            )
+        )
+        assertTrue(
+            SipBillingClient.shouldRefreshBalance(
+                lastSyncedAtMillis = t0,
+                nowMillis = t0 + 5_000L,
+                force = true
+            )
+        )
+
+        val baseState = SipAccountBillingUiState(
+            accountId = "acc_1",
+            accountLabel = "BanglaCall",
+            username = "09649644260",
+            accountSlot = 1,
+            provider = SipBillingProvider.AMARIP
+        )
+        assertTrue(baseState.copy(failedRetryCount = 0).canRetry)
+        assertTrue(baseState.copy(failedRetryCount = 1).canRetry)
+        assertFalse(baseState.copy(failedRetryCount = 2).canRetry)
+    }
+
+    @Test
+    fun sipBillingClient_mapsCdrEntriesToOutgoingIncomingAndMissedCallLogDrafts() {
+        val parsedTs = SipBillingClient.parseIsoTimestampMillis("2026-11-29T03:03:33.828000")
+        assertTrue("Microseconds ISO timestamp must parse cleanly", parsedTs > 0L)
+
+        val outgoingEntry = SipCdrEntry(
+            id = 54167845L,
+            callUuid = "39e9c1ae-d6a4-4a6e-8b5e-c14f9dc3ca29",
+            callerNumber = "09649644260",
+            calleeNumber = "09649200610",
+            status = "completed",
+            sipStatusCode = 200,
+            hangupCause = "switch_bye",
+            startTimeRaw = "2026-11-29T03:03:33.828000",
+            timestampMillis = parsedTs,
+            durationSeconds = 17,
+            billableDuration = 17,
+            callCost = 0.0,
+            ratePerMinute = 0.0
+        )
+        val outgoingDraft = SipBillingClient.toCallLogDraft(outgoingEntry, "09649644260", accountSlot = 1)
+        assertEquals("09649200610", outgoingDraft?.number)
+        assertEquals(CallDirection.OUTGOING, outgoingDraft?.direction)
+        assertEquals(17, outgoingDraft?.durationSeconds)
+
+        val incomingEntry = outgoingEntry.copy(
+            callUuid = "uuid-incoming",
+            callerNumber = "01712345678",
+            calleeNumber = "09649644260",
+            durationSeconds = 42
+        )
+        val incomingDraft = SipBillingClient.toCallLogDraft(incomingEntry, "09649644260", accountSlot = 1)
+        assertEquals("01712345678", incomingDraft?.number)
+        assertEquals(CallDirection.INCOMING, incomingDraft?.direction)
+
+        val missedEntry = outgoingEntry.copy(
+            callUuid = "uuid-missed",
+            callerNumber = "01812345678",
+            calleeNumber = "09649644260",
+            status = "missed",
+            sipStatusCode = 487,
+            durationSeconds = 0
+        )
+        val missedDraft = SipBillingClient.toCallLogDraft(missedEntry, "09649644260", accountSlot = 1)
+        assertEquals("01812345678", missedDraft?.number)
+        assertEquals(CallDirection.MISSED, missedDraft?.direction)
     }
 }

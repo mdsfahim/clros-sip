@@ -1474,11 +1474,37 @@ private fun NetworkQualityDetailsSheet(
                                 if (quality.isWifiCalling) "VoWiFi • Wi-Fi Calling"
                                 else "Cellular • ${liveNetwork.cellularTechLabel}"
                             } else {
-                                "${liveNetwork.transportLabel} • UDP $SIP_DEFAULT_PORT"
+                                "${liveNetwork.transportLabel} • SIP"
                             },
                             style = t.monoCaption,
                             color = c.inkPrimary
                         )
+                    }
+                    if (!isSimCall && quality.encryptionLabel.isNotBlank()) {
+                        HorizontalDivider(color = c.outline)
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = stringResource(R.string.network_metric_encryption),
+                                style = t.caption5,
+                                color = c.inkSecondary
+                            )
+                            Text(
+                                text = quality.encryptionLabel,
+                                style = t.monoCaption,
+                                color = if (quality.encryptionLabel.contains("SRTP", ignoreCase = true) ||
+                                    quality.encryptionLabel.contains("TLS", ignoreCase = true)
+                                ) {
+                                    c.mintOnSoft
+                                } else {
+                                    c.inkPrimary
+                                },
+                                modifier = Modifier.testTag("metric_encryption_value")
+                            )
+                        }
                     }
                 }
             }
