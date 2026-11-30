@@ -3208,7 +3208,7 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
                 map + (accountId to cur.copy(lastCdrImportAtMillis = lastImportedAt))
             }
             viewModelScope.launch {
-                _messages.emit("Import unavailable, try again later")
+                _messages.emit("Come back later, log available soon.")
             }
             return
         }

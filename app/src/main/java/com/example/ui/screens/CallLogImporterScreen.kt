@@ -432,30 +432,34 @@ private fun CallLogImporterAccountCard(
             status == SipCdrImporterStatus.AUTH_REQUIRED
         )
 
+    val isCalmCompletedState =
+        status == SipCdrImporterStatus.ALL_UP_TO_DATE ||
+            status == SipCdrImporterStatus.COOLDOWN_UNAVAILABLE
+
     val borderColor = when {
         isImporting || status == SipCdrImporterStatus.IMPORT_AVAILABLE -> c.mint.copy(alpha = 0.55f)
-        status == SipCdrImporterStatus.ALL_UP_TO_DATE -> c.outline
+        isCalmCompletedState -> c.outline
         status == SipCdrImporterStatus.CHECKING -> c.outline
         status == SipCdrImporterStatus.AUTH_REQUIRED -> c.warning.copy(alpha = 0.50f)
         else -> c.destructive.copy(alpha = 0.45f)
     }
     val statusBg = when {
         isImporting || status == SipCdrImporterStatus.IMPORT_AVAILABLE -> c.mintSoft
-        status == SipCdrImporterStatus.ALL_UP_TO_DATE -> c.surfaceMuted
+        isCalmCompletedState -> c.surfaceMuted
         status == SipCdrImporterStatus.CHECKING -> c.surfaceMuted
         status == SipCdrImporterStatus.AUTH_REQUIRED -> c.warningSoft
         else -> c.destructiveSoft
     }
     val statusFg = when {
         isImporting || status == SipCdrImporterStatus.IMPORT_AVAILABLE -> c.mintOnSoft
-        status == SipCdrImporterStatus.ALL_UP_TO_DATE -> c.inkSecondary
+        isCalmCompletedState -> c.inkSecondary
         status == SipCdrImporterStatus.CHECKING -> c.inkSecondary
         status == SipCdrImporterStatus.AUTH_REQUIRED -> c.warning
         else -> c.destructive
     }
     val iconTint = when {
         isImporting || status == SipCdrImporterStatus.IMPORT_AVAILABLE -> c.mint
-        status == SipCdrImporterStatus.ALL_UP_TO_DATE -> c.mint
+        isCalmCompletedState -> c.mint
         status == SipCdrImporterStatus.CHECKING -> c.inkSecondary
         status == SipCdrImporterStatus.AUTH_REQUIRED -> c.warning
         else -> c.destructive
@@ -464,17 +468,18 @@ private fun CallLogImporterAccountCard(
     val statusText = when {
         isImporting -> stringResource(R.string.call_log_importer_status_importing)
         status == SipCdrImporterStatus.IMPORT_AVAILABLE -> stringResource(R.string.call_log_importer_status_available)
+        status == SipCdrImporterStatus.COOLDOWN_UNAVAILABLE -> stringResource(R.string.call_log_importer_status_imported_today)
         status == SipCdrImporterStatus.ALL_UP_TO_DATE -> stringResource(R.string.call_log_importer_status_up_to_date)
         status == SipCdrImporterStatus.CHECKING -> stringResource(R.string.call_log_importer_status_checking)
         status == SipCdrImporterStatus.AUTH_REQUIRED -> stringResource(R.string.call_log_importer_status_password_needed)
-        status == SipCdrImporterStatus.COOLDOWN_UNAVAILABLE ||
-            status == SipCdrImporterStatus.CHECK_FAILED -> stringResource(R.string.call_log_importer_status_try_later)
+        status == SipCdrImporterStatus.CHECK_FAILED -> stringResource(R.string.call_log_importer_status_try_later)
         else -> stringResource(R.string.call_log_importer_status_unavailable)
     }
 
+    val showComeBackLaterMessage = !isImporting && isCalmCompletedState
+
     val showSupportButton = !isImporting && (
         status == SipCdrImporterStatus.UNSUPPORTED ||
-            status == SipCdrImporterStatus.COOLDOWN_UNAVAILABLE ||
             status == SipCdrImporterStatus.CHECK_FAILED
         )
 
@@ -522,7 +527,8 @@ private fun CallLogImporterAccountCard(
                         Icon(
                             imageVector = when (status) {
                                 SipCdrImporterStatus.IMPORT_AVAILABLE,
-                                SipCdrImporterStatus.ALL_UP_TO_DATE -> PhosphorIcons.CheckCircle
+                                SipCdrImporterStatus.ALL_UP_TO_DATE,
+                                SipCdrImporterStatus.COOLDOWN_UNAVAILABLE -> PhosphorIcons.CheckCircle
                                 SipCdrImporterStatus.AUTH_REQUIRED -> PhosphorIcons.Lock
                                 else -> PhosphorIcons.Info
                             },
@@ -644,6 +650,15 @@ private fun CallLogImporterAccountCard(
                         }
                     }
                 }
+            }
+
+            if (showComeBackLaterMessage) {
+                Text(
+                    text = stringResource(R.string.call_log_importer_come_back_later_message),
+                    style = t.caption2,
+                    color = c.inkSecondary,
+                    modifier = Modifier.testTag("call_log_importer_come_back_later_${account.id}")
+                )
             }
         }
     }

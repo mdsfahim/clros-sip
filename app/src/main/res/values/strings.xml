@@ -314,6 +314,8 @@
     <string name="call_log_importer_empty_subtitle">Add a SIP account in Calling accounts to check call log import availability.</string>
     <string name="call_log_importer_status_available">Import available</string>
     <string name="call_log_importer_status_up_to_date">All up-to-date</string>
+    <string name="call_log_importer_status_imported_today">Imported today</string>
+    <string name="call_log_importer_come_back_later_message">Come back later, log available soon.</string>
     <string name="call_log_importer_status_checking">Checking call logs…</string>
     <string name="call_log_importer_status_password_needed">Billing password required</string>
     <string name="call_log_importer_enter_password_button">Enter password</string>
