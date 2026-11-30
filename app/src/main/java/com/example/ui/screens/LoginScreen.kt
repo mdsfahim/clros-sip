@@ -88,6 +88,20 @@ fun LoginScreen(
     modifier: Modifier = Modifier
 ) {
     var passwordVisible by remember { mutableStateOf(false) }
+    var showRestrictedConfirmDialog by remember { mutableStateOf(false) }
+    val isRestrictedUsername = remember(state.username) {
+        BangladeshNumberUtils.isRestrictedAppOnlySipUsername(state.username)
+    }
+    val attemptSubmit: () -> Unit = {
+        val hasRequiredBasics = state.username.isNotBlank() &&
+            state.password.isNotBlank() &&
+            state.serverDomain.isNotBlank()
+        if (hasRequiredBasics && isRestrictedUsername) {
+            showRestrictedConfirmDialog = true
+        } else {
+            onSubmit()
+        }
+    }
     val c = LocalAppColors.current
     val t = LocalAppTextStyles.current
     val metrics = LocalAppDisplayMetrics.current
@@ -260,6 +274,11 @@ fun LoginScreen(
                             shape = RoundedCornerShape(innerFieldRadius),
                             colors = fieldColors
                         )
+                        if (isRestrictedUsername) {
+                            RestrictedInvalidUsernameBadge(
+                                modifier = Modifier.padding(top = AppSpacing.s25)
+                            )
+                        }
                         if (state.usernameError != null) {
                             Text(
                                 text = state.usernameError,
@@ -544,7 +563,7 @@ fun LoginScreen(
                                 keyboardType = KeyboardType.Uri,
                                 imeAction = ImeAction.Done
                             ),
-                            keyboardActions = KeyboardActions(onDone = { onSubmit() }),
+                            keyboardActions = KeyboardActions(onDone = { attemptSubmit() }),
                             shape = RoundedCornerShape(innerFieldRadius),
                             colors = fieldColors
                         )
@@ -587,7 +606,7 @@ fun LoginScreen(
 
                     // 9. Primary Sign In Button
                     Button(
-                        onClick = onSubmit,
+                        onClick = attemptSubmit,
                         modifier = Modifier
                             .fillMaxWidth()
                             .heightIn(min = metrics.primaryButtonMinHeight)
@@ -637,5 +656,15 @@ fun LoginScreen(
                 textAlign = TextAlign.Center
             )
         }
+    }
+
+    if (showRestrictedConfirmDialog) {
+        RestrictedSipProviderConfirmDialog(
+            onEdit = { showRestrictedConfirmDialog = false },
+            onContinue = {
+                showRestrictedConfirmDialog = false
+                onSubmit()
+            }
+        )
     }
 }

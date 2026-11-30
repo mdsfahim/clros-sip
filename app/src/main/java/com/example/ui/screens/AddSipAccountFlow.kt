@@ -40,6 +40,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.HorizontalDivider
@@ -173,6 +174,7 @@ fun AddSipAccountBottomSheet(
     var dragDeltaPx by remember { mutableFloatStateOf(0f) }
     var formError by remember { mutableStateOf<String?>(null) }
     var passwordVisible by remember { mutableStateOf(false) }
+    var showRestrictedConfirmDialog by remember { mutableStateOf(false) }
 
     LaunchedEffect(visible, startExpanded) {
         if (visible) {
@@ -180,6 +182,22 @@ fun AddSipAccountBottomSheet(
             dragDeltaPx = 0f
             formError = null
             passwordVisible = false
+            showRestrictedConfirmDialog = false
+        }
+    }
+
+    val performSave: () -> Unit = {
+        val err = onSave(draft)
+        if (err != null) {
+            formError = err
+        }
+    }
+
+    val attemptSave: () -> Unit = {
+        if (draft.hasQuickRequiredFields && BangladeshNumberUtils.isRestrictedAppOnlySipUsername(draft.username)) {
+            showRestrictedConfirmDialog = true
+        } else {
+            performSave()
         }
     }
 
@@ -404,12 +422,7 @@ fun AddSipAccountBottomSheet(
                                 }
 
                                 IconButton(
-                                    onClick = {
-                                        val err = onSave(draft)
-                                        if (err != null) {
-                                            formError = err
-                                        }
-                                    },
+                                    onClick = attemptSave,
                                     modifier = Modifier
                                         .size(48.dp)
                                         .pressScale()
@@ -496,12 +509,7 @@ fun AddSipAccountBottomSheet(
                                     }
 
                                     Button(
-                                        onClick = {
-                                            val err = onSave(draft)
-                                            if (err != null) {
-                                                formError = err
-                                            }
-                                        },
+                                        onClick = attemptSave,
                                         shape = CircleShape,
                                         colors = ButtonDefaults.buttonColors(
                                             containerColor = c.mint,
@@ -527,12 +535,7 @@ fun AddSipAccountBottomSheet(
                                 exit = AppMotion.gentleExpandExit(reducedMotion)
                             ) {
                                 Button(
-                                    onClick = {
-                                        val err = onSave(draft)
-                                        if (err != null) {
-                                            formError = err
-                                        }
-                                    },
+                                    onClick = attemptSave,
                                     shape = CircleShape,
                                     colors = ButtonDefaults.buttonColors(
                                         containerColor = c.mint,
@@ -559,6 +562,16 @@ fun AddSipAccountBottomSheet(
             }
         }
     }
+
+    if (showRestrictedConfirmDialog) {
+        RestrictedSipProviderConfirmDialog(
+            onEdit = { showRestrictedConfirmDialog = false },
+            onContinue = {
+                showRestrictedConfirmDialog = false
+                performSave()
+            }
+        )
+    }
 }
 
 /**
@@ -583,6 +596,22 @@ fun AddSipAccountFullScreen(
 
     var passwordVisible by remember { mutableStateOf(false) }
     var formError by remember { mutableStateOf<String?>(null) }
+    var showRestrictedConfirmDialog by remember { mutableStateOf(false) }
+
+    val performSave: () -> Unit = {
+        val err = onSave(draft)
+        if (err != null) {
+            formError = err
+        }
+    }
+
+    val attemptSave: () -> Unit = {
+        if (draft.hasQuickRequiredFields && BangladeshNumberUtils.isRestrictedAppOnlySipUsername(draft.username)) {
+            showRestrictedConfirmDialog = true
+        } else {
+            performSave()
+        }
+    }
 
     Box(
         modifier = modifier
@@ -673,12 +702,7 @@ fun AddSipAccountFullScreen(
                 Spacer(modifier = Modifier.height(AppSpacing.s100))
 
                 Button(
-                    onClick = {
-                        val err = onSave(draft)
-                        if (err != null) {
-                            formError = err
-                        }
-                    },
+                    onClick = attemptSave,
                     shape = CircleShape,
                     colors = ButtonDefaults.buttonColors(
                         containerColor = c.mint,
@@ -700,6 +724,16 @@ fun AddSipAccountFullScreen(
             }
         }
     }
+
+    if (showRestrictedConfirmDialog) {
+        RestrictedSipProviderConfirmDialog(
+            onEdit = { showRestrictedConfirmDialog = false },
+            onContinue = {
+                showRestrictedConfirmDialog = false
+                performSave()
+            }
+        )
+    }
 }
 
 @Composable
@@ -720,6 +754,9 @@ private fun SipAccountFormFields(
     val t = LocalAppTextStyles.current
 
     val showPreviousSuggestions = accounts.isNotEmpty()
+    val isRestrictedUsername = remember(draft.username) {
+        BangladeshNumberUtils.isRestrictedAppOnlySipUsername(draft.username)
+    }
     val providerNameSuggestions = remember(draft.username) {
         BangladeshNumberUtils.suggestSipOperatorDisplayNames(draft.username)
     }
@@ -812,9 +849,18 @@ private fun SipAccountFormFields(
             .testTag("add_account_username_input")
     )
 
+    // Restricted app-only SIP prefix indicator: never reveal provider name, show "Invalid"
+    AnimatedVisibility(
+        visible = isRestrictedUsername,
+        enter = AppMotion.gentleExpandEnter(reducedMotion),
+        exit = AppMotion.gentleExpandExit(reducedMotion)
+    ) {
+        RestrictedInvalidUsernameBadge()
+    }
+
     // Compact mode: show immediate tap-to-fill Display Name chips once an 11-digit SIP number is entered
     AnimatedVisibility(
-        visible = !showAllOptions && providerNameSuggestions.isNotEmpty(),
+        visible = !showAllOptions && !isRestrictedUsername && providerNameSuggestions.isNotEmpty(),
         enter = AppMotion.gentleExpandEnter(reducedMotion),
         exit = AppMotion.gentleExpandExit(reducedMotion)
     ) {
@@ -1034,4 +1080,92 @@ private fun SipAccountFormFields(
             modifier = Modifier.testTag("add_account_error_text")
         )
     }
+}
+
+@Composable
+internal fun RestrictedInvalidUsernameBadge(modifier: Modifier = Modifier) {
+    val c = LocalAppColors.current
+    val t = LocalAppTextStyles.current
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .testTag("sip_restricted_invalid_badge"),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Surface(
+            shape = RoundedCornerShape(AppRadius.sm),
+            color = c.destructiveSoft,
+            border = BorderStroke(1.dp, c.destructive.copy(alpha = 0.40f))
+        ) {
+            Text(
+                text = stringResource(R.string.sip_restricted_invalid_badge),
+                style = t.caption4,
+                color = c.destructive,
+                modifier = Modifier.padding(horizontal = AppSpacing.s100, vertical = AppSpacing.s25)
+            )
+        }
+    }
+}
+
+@Composable
+internal fun RestrictedSipProviderConfirmDialog(
+    onEdit: () -> Unit,
+    onContinue: () -> Unit
+) {
+    val c = LocalAppColors.current
+    val t = LocalAppTextStyles.current
+    AlertDialog(
+        onDismissRequest = onEdit,
+        containerColor = c.surface,
+        titleContentColor = c.inkPrimary,
+        textContentColor = c.inkSecondary,
+        shape = RoundedCornerShape(AppRadius.xxl),
+        modifier = Modifier.testTag("sip_restricted_confirm_dialog"),
+        title = {
+            Text(
+                text = stringResource(R.string.sip_restricted_confirm_title),
+                style = t.heading6,
+                color = c.inkPrimary
+            )
+        },
+        text = {
+            Text(
+                text = stringResource(R.string.sip_restricted_confirm_body),
+                style = t.body5,
+                color = c.inkSecondary
+            )
+        },
+        dismissButton = {
+            TextButton(
+                onClick = onEdit,
+                modifier = Modifier
+                    .heightIn(min = 48.dp)
+                    .testTag("sip_restricted_confirm_edit_button")
+            ) {
+                Text(
+                    text = stringResource(R.string.sip_restricted_confirm_edit),
+                    style = t.buttonSm,
+                    color = c.mint
+                )
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = onContinue,
+                shape = CircleShape,
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = c.mint,
+                    contentColor = c.onAccent
+                ),
+                modifier = Modifier
+                    .heightIn(min = 48.dp)
+                    .testTag("sip_restricted_confirm_continue_button")
+            ) {
+                Text(
+                    text = stringResource(R.string.sip_restricted_confirm_continue),
+                    style = t.buttonSm
+                )
+            }
+        }
+    )
 }

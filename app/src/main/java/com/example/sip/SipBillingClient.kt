@@ -101,6 +101,19 @@ data class CachedBillingSnapshot(
     val syncedAtMillis: Long
 )
 
+/**
+ * Visual and interactive status for an account inside Call Log Importer after daily diff evaluation.
+ */
+enum class SipCdrImporterStatus {
+    UNSUPPORTED,
+    COOLDOWN_UNAVAILABLE,
+    CHECKING,
+    IMPORT_AVAILABLE,
+    ALL_UP_TO_DATE,
+    AUTH_REQUIRED,
+    CHECK_FAILED
+}
+
 data class SipAccountBillingUiState(
     val accountId: String,
     val accountLabel: String,
@@ -120,7 +133,12 @@ data class SipAccountBillingUiState(
     val lastCheckSucceeded: Boolean = false,
     val pendingCdrEntries: List<SipCdrEntry> = emptyList(),
     val cdrBannerDismissed: Boolean = false,
-    val lastCdrImportAtMillis: Long = 0L
+    val lastCdrImportAtMillis: Long = 0L,
+    val lastCdrCheckAtMillis: Long = 0L,
+    val isCheckingCdrDiff: Boolean = false,
+    val cachedUnmatchedCdrDrafts: List<CdrCallLogDraft> = emptyList(),
+    val cdrCheckAuthRequired: Boolean = false,
+    val cdrCheckFailed: Boolean = false
 ) {
     val isSupported: Boolean
         get() = provider != null
@@ -135,6 +153,19 @@ data class SipAccountBillingUiState(
         return SipBillingClient.canImportCdrToday(
             isSupported = isSupported,
             lastImportAtMillis = lastCdrImportAtMillis,
+            nowMillis = nowMillis
+        )
+    }
+
+    fun resolveImporterStatus(nowMillis: Long = System.currentTimeMillis()): SipCdrImporterStatus {
+        return SipBillingClient.resolveCdrImporterStatus(
+            isSupported = isSupported,
+            isChecking = isCheckingCdrDiff,
+            lastImportAtMillis = lastCdrImportAtMillis,
+            lastCheckAtMillis = lastCdrCheckAtMillis,
+            unmatchedCdrCount = cachedUnmatchedCdrDrafts.size,
+            authRequired = cdrCheckAuthRequired,
+            checkFailed = cdrCheckFailed,
             nowMillis = nowMillis
         )
     }
@@ -167,6 +198,7 @@ object SipBillingClient {
     const val TELEGRAM_SUPPORT_URL = "https://t.me/Fahim_Dev"
     const val BALANCE_COOLDOWN_MS = 45L * 60L * 1000L // 45 minutes (within 30-60 min policy)
     const val MANUAL_CDR_IMPORT_COOLDOWN_MS = 24L * 60L * 60L * 1000L // 1 import per 24 hours per account
+    const val DAILY_CDR_CHECK_COOLDOWN_MS = 24L * 60L * 60L * 1000L // 1 server diff check per 24 hours per account
     const val MAX_BALANCE_RETRIES = 2
     const val LOW_BALANCE_YELLOW_THRESHOLD = 20.0
     const val CRITICAL_BALANCE_RED_THRESHOLD = 10.0
@@ -194,6 +226,62 @@ object SipBillingClient {
         if (lastImportAtMillis <= 0L) return true
         val elapsed = nowMillis - lastImportAtMillis
         return elapsed >= MANUAL_CDR_IMPORT_COOLDOWN_MS
+    }
+
+    /**
+     * Returns true when a supported account may perform its once-daily server vs. device call log
+     * mismatch check. Never queries the server if already checked or imported within the last 24h.
+     */
+    fun canCheckCdrToday(
+        isSupported: Boolean,
+        lastCheckAtMillis: Long,
+        lastImportAtMillis: Long,
+        nowMillis: Long
+    ): Boolean {
+        if (!isSupported) return false
+        if (!canImportCdrToday(isSupported = true, lastImportAtMillis = lastImportAtMillis, nowMillis = nowMillis)) {
+            return false
+        }
+        if (lastCheckAtMillis <= 0L) return true
+        val elapsed = nowMillis - lastCheckAtMillis
+        return elapsed < 0L || elapsed >= DAILY_CDR_CHECK_COOLDOWN_MS
+    }
+
+    /**
+     * Resolves the Call Log Importer display status for an account:
+     * - Shows [SipCdrImporterStatus.IMPORT_AVAILABLE] ONLY when the daily server vs. device diff
+     *   found at least one unmatched server call log.
+     * - Shows [SipCdrImporterStatus.ALL_UP_TO_DATE] when the daily check matched all server logs
+     *   against existing device/system call logs.
+     */
+    fun resolveCdrImporterStatus(
+        isSupported: Boolean,
+        isChecking: Boolean,
+        lastImportAtMillis: Long,
+        lastCheckAtMillis: Long,
+        unmatchedCdrCount: Int,
+        authRequired: Boolean,
+        checkFailed: Boolean,
+        nowMillis: Long
+    ): SipCdrImporterStatus {
+        if (!isSupported) return SipCdrImporterStatus.UNSUPPORTED
+        if (!canImportCdrToday(isSupported = true, lastImportAtMillis = lastImportAtMillis, nowMillis = nowMillis)) {
+            return SipCdrImporterStatus.COOLDOWN_UNAVAILABLE
+        }
+        if (isChecking) return SipCdrImporterStatus.CHECKING
+        if (authRequired) return SipCdrImporterStatus.AUTH_REQUIRED
+        if (checkFailed) return SipCdrImporterStatus.CHECK_FAILED
+        val hasFreshCheckToday = lastCheckAtMillis > 0L &&
+            (nowMillis - lastCheckAtMillis) in 0L until DAILY_CDR_CHECK_COOLDOWN_MS
+        return if (hasFreshCheckToday) {
+            if (unmatchedCdrCount > 0) {
+                SipCdrImporterStatus.IMPORT_AVAILABLE
+            } else {
+                SipCdrImporterStatus.ALL_UP_TO_DATE
+            }
+        } else {
+            SipCdrImporterStatus.CHECKING
+        }
     }
     private const val CONNECT_TIMEOUT_MS = 12_000
     private const val READ_TIMEOUT_MS = 15_000

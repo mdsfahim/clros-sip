@@ -174,22 +174,22 @@ object BangladeshNumberUtils {
     private val BangladeshSipPrefixMap: Map<String, SipOperatorEntry> = mapOf(
         "09653" to SipOperatorEntry("AAMRA", "AAMRA"),
         "09622" to SipOperatorEntry("ACCESSTEL", "ACCESSTEL"),
-        "09610" to SipOperatorEntry("ADN", "ADN, ADN2"),
-        "09606" to SipOperatorEntry("AGNI", "AGNI"),
+        "09610" to SipOperatorEntry("ADN-OrbiTalk", "ADN-OrbiTalk"),
+        "09606" to SipOperatorEntry("AgniTalk", "AgniTalk"),
         "09699" to SipOperatorEntry("Alo", "Alo Communications"),
-        "09666" to SipOperatorEntry("BDCOM", "BDCOM"),
+        "09666" to SipOperatorEntry("BDcom-Kothon", "BDcom-Kothon"),
         "09637" to SipOperatorEntry("BDIEX", "BDIEX"),
         "09609" to SipOperatorEntry("BEXIMCO", "BEXIMCO"),
         "09677" to SipOperatorEntry("BRACKNet", "BRACKNet Ltd."),
-        "09695" to SipOperatorEntry("BTCL", "BTCL"),
-        "09696" to SipOperatorEntry("BTCL", "BTCL"),
-        "09697" to SipOperatorEntry("BTCL", "BTCL"),
-        "09698" to SipOperatorEntry("BTCL", "BTCL"),
+        "09695" to SipOperatorEntry("Alaap", "Alaap"),
+        "09696" to SipOperatorEntry("Alaap", "Alaap"),
+        "09697" to SipOperatorEntry("Alaap", "Alaap"),
+        "09698" to SipOperatorEntry("Alaap", "Alaap"),
         "09601" to SipOperatorEntry("BTS", "BTS"),
         "09646" to SipOperatorEntry("CCL", "CCL"),
         "09619" to SipOperatorEntry("COLBD", "COLBD"),
         "09669" to SipOperatorEntry("Connect BD", "CONNECT BD"),
-        "09611" to SipOperatorEntry("DHAKACOM", "DHAKACOM"),
+        "09611" to SipOperatorEntry("Amber IT", "Amber IT"),
         "09656" to SipOperatorEntry("Dot Net", "Dot Internet"),
         "09604" to SipOperatorEntry("FUSIONNET", "FUSIONNET"),
         "09650" to SipOperatorEntry("GLOVAL", "GLOVAL VOICE.COM"),
@@ -225,15 +225,26 @@ object BangladeshNumberUtils {
         "16525" to SipOperatorEntry("FUSIONNET", "FUSIONNET")
     )
 
+    /**
+     * Bangladesh IPTSP prefixes belonging to app-only providers that typically do not issue
+     * third-party SIP username/password credentials (BTCL, Intercloud Limited, Amber IT Ltd.,
+     * Agni Systems Ltd., ADN Telecom, BDCOM Online Ltd., and Link3 Technologies).
+     */
+    private val RestrictedAppOnlySipPrefixes: Set<String> = setOf(
+        "09695", "09696", "09697", "09698",
+        "09638", "09658",
+        "09611",
+        "09606",
+        "09610",
+        "09666",
+        "09678"
+    )
+
     private val FriendlySipDisplayNameOverrides: Map<String, List<String>> = mapOf(
         "09649" to listOf("AmarIP", "BanglaCall"),
         "09647" to listOf("Weblink"),
-        "09678" to listOf("Link3"),
-        "09638" to listOf("Brilliant"),
-        "09658" to listOf("Brilliant"),
         "09604" to listOf("FusionNet"),
         "09612" to listOf("MetroNet"),
-        "09611" to listOf("DhakaCom"),
         "09677" to listOf("BRACNet"),
         "09650" to listOf("Global Voice"),
         "09614" to listOf("Next Online"),
@@ -241,18 +252,38 @@ object BangladeshNumberUtils {
     )
 
     /**
+     * Returns true when [rawUsername] begins with one of the restricted app-only Bangladesh 096XX
+     * prefixes (either local `096XX...` or international `+88096XX...` / `88096XX...` / `0088096XX...`).
+     */
+    fun isRestrictedAppOnlySipUsername(rawUsername: String): Boolean {
+        val trimmed = rawUsername.trim()
+        if (trimmed.isEmpty()) return false
+        val digits = trimmed.filter { it.isDigit() }
+        val localCandidate = when {
+            !trimmed.startsWith("+") && digits.startsWith("0088096") && digits.length >= 10 ->
+                "0" + digits.drop(5)
+            digits.startsWith("88096") && digits.length >= 8 ->
+                "0" + digits.drop(3)
+            !trimmed.startsWith("+") && digits.startsWith("096") && digits.length >= 5 ->
+                digits
+            else -> return false
+        }
+        return localCandidate.length >= 5 && localCandidate.take(5) in RestrictedAppOnlySipPrefixes
+    }
+
+    /**
      * Suggests human-friendly SIP account display name(s) once the user enters a complete 11-digit
      * Bangladesh SIP username (`096XXXXXXXX`, or country-prefixed `88096XXXXXXXX` / `+88096XXXXXXXX`
-     * / `0088096XXXXXXXX`).
+     * / `0088096XXXXXXXX`), excluding restricted app-only providers.
      *
      * Examples:
      * - `09649******` -> `["AmarIP", "BanglaCall"]`
      * - `09647******` -> `["Weblink"]`
-     * - Other `096XX******` -> matching IPTSP operator display name from [BangladeshSipPrefixMap].
+     * - Other non-restricted `096XX******` -> matching IPTSP operator display name from [BangladeshSipPrefixMap].
      */
     fun suggestSipOperatorDisplayNames(rawUsername: String): List<String> {
         val trimmed = rawUsername.trim()
-        if (trimmed.isEmpty()) return emptyList()
+        if (trimmed.isEmpty() || isRestrictedAppOnlySipUsername(trimmed)) return emptyList()
         val digits = trimmed.filter { it.isDigit() }
         val local11 = when {
             !trimmed.startsWith("+") && digits.startsWith("0088096") && digits.length == 15 ->
@@ -264,6 +295,7 @@ object BangladeshNumberUtils {
             else -> return emptyList()
         }
         val prefix = local11.take(5)
+        if (prefix in RestrictedAppOnlySipPrefixes) return emptyList()
         FriendlySipDisplayNameOverrides[prefix]?.let { return it }
         val entry = BangladeshSipPrefixMap[prefix] ?: return emptyList()
         val cleanShort = entry.shortName.trim()

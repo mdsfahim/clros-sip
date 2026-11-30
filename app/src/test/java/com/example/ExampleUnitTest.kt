@@ -64,8 +64,12 @@ import com.example.ui.components.BottomMessageDeduplicator
 import com.example.ui.components.CallerAvatarColors
 import com.example.ui.components.CallerAvatarKind
 import com.example.ui.components.CallerAvatarResolver
+import com.example.sip.SipAccountRuntimeState
+import com.example.sip.SipConnectionState
+import com.example.sip.SipForegroundService
 import com.example.ui.components.DialerHeightConfig
 import com.example.ui.components.DialpadCallButtonMode
+import com.example.ui.components.DialpadTextEditor
 import com.example.ui.components.resolveDialpadCallButtonMode
 import com.example.ui.screens.AddSipAccountDraft
 import com.example.ui.screens.CONTACTS_HASH_SECTION
@@ -429,10 +433,19 @@ class ExampleUnitTest {
         assertEquals("LINK3 (DialIP) • BD", BangladeshNumberUtils.detectFullOperatorBadge("09678123456"))
         assertEquals("Alo • BD", BangladeshNumberUtils.detectOperatorBadge("09699123456"))
         assertEquals("Alo Communications • BD", BangladeshNumberUtils.detectFullOperatorBadge("09699123456"))
-        assertEquals("BTCL • BD", BangladeshNumberUtils.detectOperatorBadge("09695123456"))
-        assertEquals("BTCL • BD", BangladeshNumberUtils.detectOperatorBadge("09696123456"))
-        assertEquals("BTCL • BD", BangladeshNumberUtils.detectOperatorBadge("09697123456"))
-        assertEquals("BTCL • BD", BangladeshNumberUtils.detectOperatorBadge("09698123456"))
+        assertEquals("Alaap • BD", BangladeshNumberUtils.detectOperatorBadge("09695123456"))
+        assertEquals("Alaap • BD", BangladeshNumberUtils.detectOperatorBadge("09696123456"))
+        assertEquals("Alaap • BD", BangladeshNumberUtils.detectOperatorBadge("09697123456"))
+        assertEquals("Alaap • BD", BangladeshNumberUtils.detectOperatorBadge("09698123456"))
+        assertEquals("Alaap • BD", BangladeshNumberUtils.detectFullOperatorBadge("09696123456"))
+        assertEquals("AgniTalk • BD", BangladeshNumberUtils.detectOperatorBadge("09606123456"))
+        assertEquals("AgniTalk • BD", BangladeshNumberUtils.detectFullOperatorBadge("09606123456"))
+        assertEquals("ADN-OrbiTalk • BD", BangladeshNumberUtils.detectOperatorBadge("09610123456"))
+        assertEquals("ADN-OrbiTalk • BD", BangladeshNumberUtils.detectFullOperatorBadge("09610123456"))
+        assertEquals("BDcom-Kothon • BD", BangladeshNumberUtils.detectOperatorBadge("09666123456"))
+        assertEquals("BDcom-Kothon • BD", BangladeshNumberUtils.detectFullOperatorBadge("09666123456"))
+        assertEquals("Amber IT • BD", BangladeshNumberUtils.detectOperatorBadge("09611123456"))
+        assertEquals("Amber IT • BD", BangladeshNumberUtils.detectFullOperatorBadge("09611123456"))
         assertEquals("FUSIONNET • BD", BangladeshNumberUtils.detectOperatorBadge("16525"))
         assertEquals("FUSIONNET • BD", BangladeshNumberUtils.detectFullOperatorBadge("16525"))
         assertEquals("FUSIONNET • BD", BangladeshNumberUtils.detectOperatorBadge("+88016525"))
@@ -441,8 +454,6 @@ class ExampleUnitTest {
         assertEquals("STARDUST Telecom Ltd • BD", BangladeshNumberUtils.detectFullOperatorBadge("09645123456"))
         assertEquals("Trust • BD", BangladeshNumberUtils.detectOperatorBadge("09660123456"))
         assertEquals("Trust Innovation LTD • BD", BangladeshNumberUtils.detectFullOperatorBadge("09660123456"))
-        assertEquals("ADN • BD", BangladeshNumberUtils.detectOperatorBadge("09610123456"))
-        assertEquals("ADN, ADN2 • BD", BangladeshNumberUtils.detectFullOperatorBadge("09610123456"))
         assertEquals("WEBLINK • BD", BangladeshNumberUtils.detectOperatorBadge("09647123456"))
         assertEquals("AAMRA • BD", BangladeshNumberUtils.detectOperatorBadge("09653123456"))
 
@@ -621,11 +632,15 @@ class ExampleUnitTest {
         val maxKeyHeight = DialerHeightConfig.resolveKeyHeightDp(60f, DialerHeightConfig.MAX_SCALE)
         assertTrue("Min key height must remain >= 48dp touch target", minKeyHeight >= 48f)
         assertTrue(defaultKeyHeight > minKeyHeight)
-        assertTrue(maxKeyHeight > defaultKeyHeight && maxKeyHeight <= 84f)
+        assertTrue(maxKeyHeight > defaultKeyHeight && maxKeyHeight <= 112f)
+        assertEquals(1.60f, DialerHeightConfig.MAX_SCALE, 0.0001f)
+        assertEquals(36, DialerHeightConfig.estimatedScreenCoveragePercent(DialerHeightConfig.MIN_SCALE))
+        assertEquals(65, DialerHeightConfig.estimatedScreenCoveragePercent(DialerHeightConfig.MAX_SCALE))
 
         assertEquals("Compact (82%)", DialerHeightConfig.labelForScale(0.82f))
         assertEquals("Standard (100%)", DialerHeightConfig.labelForScale(1.00f))
         assertEquals("Tall (122%)", DialerHeightConfig.labelForScale(1.22f))
+        assertEquals("Extra tall (160%)", DialerHeightConfig.labelForScale(1.60f))
     }
 
     @Test
@@ -1814,11 +1829,20 @@ class ExampleUnitTest {
             listOf("Weblink"),
             BangladeshNumberUtils.suggestSipOperatorDisplayNames("09647123456")
         )
-        // Other Bangladesh 096XX SIP operators resolve to readable display names
-        assertEquals(listOf("Link3"), BangladeshNumberUtils.suggestSipOperatorDisplayNames("09678123456"))
-        assertEquals(listOf("Brilliant"), BangladeshNumberUtils.suggestSipOperatorDisplayNames("09638123456"))
-        assertEquals(listOf("BDCOM"), BangladeshNumberUtils.suggestSipOperatorDisplayNames("09666123456"))
-        assertEquals(listOf("BTCL"), BangladeshNumberUtils.suggestSipOperatorDisplayNames("09695123456"))
+        // Non-restricted Bangladesh 096XX SIP operators resolve to readable display names
+        assertEquals(listOf("FusionNet"), BangladeshNumberUtils.suggestSipOperatorDisplayNames("09604123456"))
+        assertEquals(listOf("MetroNet"), BangladeshNumberUtils.suggestSipOperatorDisplayNames("09612123456"))
+
+        // Restricted app-only SIP providers NEVER show provider name suggestions
+        assertTrue(BangladeshNumberUtils.suggestSipOperatorDisplayNames("09678123456").isEmpty())
+        assertTrue(BangladeshNumberUtils.suggestSipOperatorDisplayNames("09638123456").isEmpty())
+        assertTrue(BangladeshNumberUtils.suggestSipOperatorDisplayNames("09658123456").isEmpty())
+        assertTrue(BangladeshNumberUtils.suggestSipOperatorDisplayNames("09666123456").isEmpty())
+        assertTrue(BangladeshNumberUtils.suggestSipOperatorDisplayNames("09695123456").isEmpty())
+        assertTrue(BangladeshNumberUtils.suggestSipOperatorDisplayNames("09696123456").isEmpty())
+        assertTrue(BangladeshNumberUtils.suggestSipOperatorDisplayNames("09611123456").isEmpty())
+        assertTrue(BangladeshNumberUtils.suggestSipOperatorDisplayNames("09606123456").isEmpty())
+        assertTrue(BangladeshNumberUtils.suggestSipOperatorDisplayNames("09610123456").isEmpty())
 
         // Incomplete (< 11 digits) or over-length (> 11 digits) usernames produce no premature chips
         assertTrue(BangladeshNumberUtils.suggestSipOperatorDisplayNames("0964912345").isEmpty())
@@ -1877,5 +1901,212 @@ class ExampleUnitTest {
             com.example.sip.SipBalanceConsent.DECLINED,
             com.example.sip.SipBalanceConsent.fromStoredOrDefault("DECLINED")
         )
+    }
+
+    @Test
+    fun sipBillingClient_dailyCdrDiffCheckRespects24HourCapAndResolvesMismatchVsUpToDate() {
+        val now = 2_000_000_000_000L
+        val oneHourAgo = now - (60L * 60L * 1000L)
+        val over24HoursAgo = now - com.example.sip.SipBillingClient.DAILY_CDR_CHECK_COOLDOWN_MS - 1_000L
+
+        // Daily check gating: max once per 24h and never for unsupported or post-import cooldown
+        assertFalse(
+            com.example.sip.SipBillingClient.canCheckCdrToday(
+                isSupported = false,
+                lastCheckAtMillis = 0L,
+                lastImportAtMillis = 0L,
+                nowMillis = now
+            )
+        )
+        assertTrue(
+            com.example.sip.SipBillingClient.canCheckCdrToday(
+                isSupported = true,
+                lastCheckAtMillis = 0L,
+                lastImportAtMillis = 0L,
+                nowMillis = now
+            )
+        )
+        assertFalse(
+            com.example.sip.SipBillingClient.canCheckCdrToday(
+                isSupported = true,
+                lastCheckAtMillis = oneHourAgo,
+                lastImportAtMillis = 0L,
+                nowMillis = now
+            )
+        )
+        assertFalse(
+            com.example.sip.SipBillingClient.canCheckCdrToday(
+                isSupported = true,
+                lastCheckAtMillis = 0L,
+                lastImportAtMillis = oneHourAgo,
+                nowMillis = now
+            )
+        )
+        assertTrue(
+            com.example.sip.SipBillingClient.canCheckCdrToday(
+                isSupported = true,
+                lastCheckAtMillis = over24HoursAgo,
+                lastImportAtMillis = over24HoursAgo,
+                nowMillis = now
+            )
+        )
+
+        // Status resolution: Import available ONLY when mismatch > 0, All up-to-date when matched
+        assertEquals(
+            com.example.sip.SipCdrImporterStatus.UNSUPPORTED,
+            com.example.sip.SipBillingClient.resolveCdrImporterStatus(
+                isSupported = false,
+                isChecking = false,
+                lastImportAtMillis = 0L,
+                lastCheckAtMillis = 0L,
+                unmatchedCdrCount = 5,
+                authRequired = false,
+                checkFailed = false,
+                nowMillis = now
+            )
+        )
+        assertEquals(
+            com.example.sip.SipCdrImporterStatus.COOLDOWN_UNAVAILABLE,
+            com.example.sip.SipBillingClient.resolveCdrImporterStatus(
+                isSupported = true,
+                isChecking = false,
+                lastImportAtMillis = oneHourAgo,
+                lastCheckAtMillis = oneHourAgo,
+                unmatchedCdrCount = 2,
+                authRequired = false,
+                checkFailed = false,
+                nowMillis = now
+            )
+        )
+        assertEquals(
+            com.example.sip.SipCdrImporterStatus.IMPORT_AVAILABLE,
+            com.example.sip.SipBillingClient.resolveCdrImporterStatus(
+                isSupported = true,
+                isChecking = false,
+                lastImportAtMillis = 0L,
+                lastCheckAtMillis = oneHourAgo,
+                unmatchedCdrCount = 3,
+                authRequired = false,
+                checkFailed = false,
+                nowMillis = now
+            )
+        )
+        assertEquals(
+            com.example.sip.SipCdrImporterStatus.ALL_UP_TO_DATE,
+            com.example.sip.SipBillingClient.resolveCdrImporterStatus(
+                isSupported = true,
+                isChecking = false,
+                lastImportAtMillis = 0L,
+                lastCheckAtMillis = oneHourAgo,
+                unmatchedCdrCount = 0,
+                authRequired = false,
+                checkFailed = false,
+                nowMillis = now
+            )
+        )
+        assertEquals(
+            com.example.sip.SipCdrImporterStatus.AUTH_REQUIRED,
+            com.example.sip.SipBillingClient.resolveCdrImporterStatus(
+                isSupported = true,
+                isChecking = false,
+                lastImportAtMillis = 0L,
+                lastCheckAtMillis = 0L,
+                unmatchedCdrCount = 0,
+                authRequired = true,
+                checkFailed = false,
+                nowMillis = now
+            )
+        )
+        assertEquals(
+            com.example.sip.SipCdrImporterStatus.CHECK_FAILED,
+            com.example.sip.SipBillingClient.resolveCdrImporterStatus(
+                isSupported = true,
+                isChecking = false,
+                lastImportAtMillis = 0L,
+                lastCheckAtMillis = 0L,
+                unmatchedCdrCount = 0,
+                authRequired = false,
+                checkFailed = true,
+                nowMillis = now
+            )
+        )
+    }
+
+    @Test
+    fun bangladeshNumberUtils_flagsAllRestrictedAppOnlySipPrefixesAndAllowsThirdPartyProviders() {
+        val restrictedSamples = listOf(
+            "09695", "09696", "09696123456", "+8809696123456", "8809697123456", "008809698123456",
+            "09638", "09638123456", "09658123456",
+            "09611", "09611123456",
+            "09606", "09606123456",
+            "09610", "09610123456",
+            "09666", "09666123456",
+            "09678", "09678123456"
+        )
+        restrictedSamples.forEach { sample ->
+            assertTrue("Expected $sample to be flagged as restricted", BangladeshNumberUtils.isRestrictedAppOnlySipUsername(sample))
+        }
+
+        val allowedSamples = listOf(
+            "", "0969", "09649", "09649123456", "+8809649123456",
+            "09647123456", "09604123456", "01712345678", "1001"
+        )
+        allowedSamples.forEach { sample ->
+            assertFalse("Expected $sample to NOT be flagged as restricted", BangladeshNumberUtils.isRestrictedAppOnlySipUsername(sample))
+        }
+    }
+
+    @Test
+    fun dialpadTextEditor_insertsAndDeletesAtMidNumberCursorAndSelectionRange() {
+        // Insert in middle of number
+        val inserted = DialpadTextEditor.insertDigit("017456", selectionStart = 3, selectionEnd = 3, digit = '1')
+        assertEquals("0171456", inserted.text)
+        assertEquals(4, inserted.cursor)
+
+        // Replace highlighted selection
+        val replaced = DialpadTextEditor.insertDigit("01712345", selectionStart = 1, selectionEnd = 3, digit = '8')
+        assertEquals("0812345", replaced.text)
+        assertEquals(2, replaced.cursor)
+
+        // Backspace in middle of number
+        val deletedMid = DialpadTextEditor.deleteBackward("0171456", selectionStart = 4, selectionEnd = 4)
+        assertEquals("017456", deletedMid.text)
+        assertEquals(3, deletedMid.cursor)
+
+        // Backspace on highlighted range
+        val deletedRange = DialpadTextEditor.deleteBackward("0171456", selectionStart = 2, selectionEnd = 5)
+        assertEquals("0156", deletedRange.text)
+        assertEquals(2, deletedRange.cursor)
+
+        // Backspace at cursor index 0 is a safe no-op
+        val deletedAtZero = DialpadTextEditor.deleteBackward("017", selectionStart = 0, selectionEnd = 0)
+        assertEquals("017", deletedAtZero.text)
+        assertEquals(0, deletedAtZero.cursor)
+
+        // Enforces 24-character limit
+        val full = "012345678901234567890123"
+        val capped = DialpadTextEditor.insertDigit(full, 12, 12, '9')
+        assertEquals(full, capped.text)
+    }
+
+    @Test
+    fun sipForegroundService_resolvesNotificationProviderLabelWithoutServerAddress() {
+        val autoNamedAmarIp = SipAccountRuntimeState(
+            id = "a1",
+            slotIndex = 1,
+            displayName = "260",
+            username = "09649644260",
+            serverDomain = "sip.amarip.net",
+            serverPort = 5060,
+            transport = SipTransportProtocol.UDP,
+            state = SipConnectionState.REGISTERED
+        )
+        assertEquals("AmarIP", SipForegroundService.resolveNotificationProviderLabel(autoNamedAmarIp))
+
+        val customNamed = autoNamedAmarIp.copy(displayName = "Office Line")
+        assertEquals("Office Line", SipForegroundService.resolveNotificationProviderLabel(customNamed))
+
+        val restrictedAutoNamed = autoNamedAmarIp.copy(displayName = "456", username = "09696123456")
+        assertEquals("456", SipForegroundService.resolveNotificationProviderLabel(restrictedAutoNamed))
     }
 }

@@ -313,6 +313,10 @@
     <string name="call_log_importer_empty_title">No SIP accounts found</string>
     <string name="call_log_importer_empty_subtitle">Add a SIP account in Calling accounts to check call log import availability.</string>
     <string name="call_log_importer_status_available">Import available</string>
+    <string name="call_log_importer_status_up_to_date">All up-to-date</string>
+    <string name="call_log_importer_status_checking">Checking call logs…</string>
+    <string name="call_log_importer_status_password_needed">Billing password required</string>
+    <string name="call_log_importer_enter_password_button">Enter password</string>
     <string name="call_log_importer_status_unavailable">Import unavailable</string>
     <string name="call_log_importer_status_try_later">Import unavailable, try again later</string>
     <string name="call_log_importer_status_importing">Importing call logs…</string>
@@ -321,7 +325,22 @@
     <string name="call_log_importer_confirm_body">Call logs from %1$s will be merged with your existing device call logs without deleting anything.</string>
     <string name="call_log_importer_confirm_cta">Click here</string>
     <string name="settings_security_title">Security &amp; encryption</string>
-    <string name="settings_security_subtitle">AES-256 encrypted logs, contacts &amp; credentials • HTTPS checkups • SRTP/TLS calls</string>
+    <string name="settings_security_subtitle">Using secure connection</string>
     <string name="settings_screen_privacy_title">Screen privacy lock</string>
     <string name="settings_screen_privacy_desc">Block screenshots and hide app preview in Recent Apps</string>
+    <string name="settings_app_info_title">App info</string>
+    <string name="app_info_title">App info</string>
+    <string name="app_info_version_format">Version %1$s</string>
+    <string name="app_info_developer_label">Developer</string>
+    <string name="app_info_contact_button">Contact</string>
+    <string name="sip_notif_show_provider_title">Show provider name on notification?</string>
+    <string name="sip_notif_show_provider_yes">Yes</string>
+    <string name="sip_notif_show_provider_no">No</string>
+    <string name="settings_dialer_height_extra_tall">Extra tall</string>
+    <string name="settings_dialer_height_coverage_format">Covers ~%1$d%% of screen</string>
+    <string name="sip_restricted_invalid_badge">Invalid</string>
+    <string name="sip_restricted_confirm_title">Are you sure you entered right information?</string>
+    <string name="sip_restricted_confirm_body">Some calling providers use their own app and usually do not provide SIP username and password credentials for external dialers.</string>
+    <string name="sip_restricted_confirm_edit">Edit</string>
+    <string name="sip_restricted_confirm_continue">Continue</string>
 </resources>

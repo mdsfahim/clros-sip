@@ -51,6 +51,7 @@ import com.example.R
 import com.example.sip.SipAccountBillingUiState
 import com.example.sip.SipAccountConfig
 import com.example.sip.SipBillingClient
+import com.example.sip.SipCdrImporterStatus
 import com.example.ui.components.SipBillingPasswordDialog
 import com.example.ui.components.openTelegramSupportLink
 import com.example.ui.theme.AppRadius
@@ -64,11 +65,13 @@ import com.example.ui.theme.pressScale
 /**
  * Dedicated Call Log Importer screen accessible from Calling Accounts -> ⋮ -> Call logs.
  *
- * - Green cards: supported SIP providers eligible for import now. Clicking opens a focused
- *   confirmation prompt ("Want to import account call logs?" -> "Click here") with an immediate
- *   non-reentrant "Importing…" loading state to prevent repeated taps.
- * - Red cards: unsupported SIP providers OR supported accounts currently within their silent
- *   24-hour cooldown ("Import unavailable, try again later"), each with a Support button.
+ * Performs a once-daily server vs. device/system call log comparison per supported SIP account:
+ * - Green cards ("Import available"): server logs contain call records missing from the device.
+ *   Clicking opens a focused confirmation prompt ("Want to import account call logs?" -> "Click here")
+ *   with an immediate non-reentrant "Importing…" loading state to prevent repeated taps.
+ * - Synced cards ("All up-to-date"): server and device/system call logs already match.
+ * - Red cards: unsupported SIP providers ("Import unavailable") or accounts in silent 24h cooldown
+ *   ("Import unavailable, try again later"), each with a Support button.
  */
 @Composable
 fun CallLogImporterScreen(
@@ -78,7 +81,8 @@ fun CallLogImporterScreen(
     authPromptAccountId: String?,
     onBack: () -> Unit,
     onImportAccountLogs: (accountId: String) -> Unit,
-    onSubmitBillingPasswordAndImport: (accountId: String, password: String) -> Unit,
+    onRequestPasswordPrompt: (accountId: String) -> Unit,
+    onSubmitBillingPassword: (accountId: String, password: String) -> Unit,
     onDismissAuthPrompt: () -> Unit,
     onNotify: (String) -> Unit = {},
     modifier: Modifier = Modifier
@@ -211,30 +215,43 @@ fun CallLogImporterScreen(
                             val billing = billingStates[account.id]
                             val provider = billing?.provider ?: SipBillingClient.detectBillingProvider(account)
                             val isSupported = provider != null
-                            val lastImportAt = billing?.lastCdrImportAtMillis ?: 0L
                             val isImporting = account.id in importingAccountIds
-                            val isAvailableNow = SipBillingClient.canImportCdrToday(
-                                isSupported = isSupported,
-                                lastImportAtMillis = lastImportAt,
-                                nowMillis = nowMillis
-                            )
-                            val isCooldownBlocked = isSupported && !isAvailableNow
+                            val status = billing?.resolveImporterStatus(nowMillis)
+                                ?: SipBillingClient.resolveCdrImporterStatus(
+                                    isSupported = isSupported,
+                                    isChecking = false,
+                                    lastImportAtMillis = 0L,
+                                    lastCheckAtMillis = 0L,
+                                    unmatchedCdrCount = 0,
+                                    authRequired = false,
+                                    checkFailed = false,
+                                    nowMillis = nowMillis
+                                )
                             val accountLabel = account.callLineLabel(index + 1)
 
                             CallLogImporterAccountCard(
                                 account = account,
                                 accountLabel = accountLabel,
                                 providerLabel = provider?.displayName ?: account.serverDomain,
-                                isAvailable = isAvailableNow,
-                                isCooldownBlocked = isCooldownBlocked,
+                                status = status,
                                 isImporting = isImporting,
                                 onCardClick = {
-                                    if (isAvailableNow && !isImporting) {
-                                        confirmingAccountId = account.id
+                                    if (isImporting) return@CallLogImporterAccountCard
+                                    when (status) {
+                                        SipCdrImporterStatus.IMPORT_AVAILABLE -> {
+                                            confirmingAccountId = account.id
+                                        }
+                                        SipCdrImporterStatus.AUTH_REQUIRED -> {
+                                            onRequestPasswordPrompt(account.id)
+                                        }
+                                        else -> Unit
                                     }
                                 },
                                 onSupportClick = {
                                     openTelegramSupportLink(context, onNotify)
+                                },
+                                onEnterPasswordClick = {
+                                    onRequestPasswordPrompt(account.id)
                                 }
                             )
                         }
@@ -246,7 +263,7 @@ fun CallLogImporterScreen(
         }
     }
 
-    // Two-step confirmation dialog for Green (available) accounts with immediate Importing… lock
+    // Two-step confirmation dialog for Green (Import available) accounts with immediate Importing… lock
     val confirmingAccount = confirmingAccountId?.let { id ->
         accounts.withIndex().firstOrNull { it.value.id == id }
     }
@@ -382,13 +399,13 @@ fun CallLogImporterScreen(
         }
     }
 
-    // Optional billing portal password recovery dialog if portal auth fails during manual import
+    // Optional billing portal password recovery dialog if portal auth fails during daily check or import
     val authBilling = authPromptAccountId?.let { billingStates[it] }
     if (authBilling != null) {
         SipBillingPasswordDialog(
             billing = authBilling,
             onSubmit = { enteredPassword ->
-                onSubmitBillingPasswordAndImport(authBilling.accountId, enteredPassword)
+                onSubmitBillingPassword(authBilling.accountId, enteredPassword)
             },
             onDismiss = onDismissAuthPrompt
         )
@@ -400,41 +417,73 @@ private fun CallLogImporterAccountCard(
     account: SipAccountConfig,
     accountLabel: String,
     providerLabel: String,
-    isAvailable: Boolean,
-    isCooldownBlocked: Boolean,
+    status: SipCdrImporterStatus,
     isImporting: Boolean,
     onCardClick: () -> Unit,
-    onSupportClick: () -> Unit
+    onSupportClick: () -> Unit,
+    onEnterPasswordClick: () -> Unit
 ) {
     val c = LocalAppColors.current
     val t = LocalAppTextStyles.current
 
-    val isGreen = isAvailable || isImporting
+    val isBusy = isImporting || status == SipCdrImporterStatus.CHECKING
+    val isClickable = !isBusy && (
+        status == SipCdrImporterStatus.IMPORT_AVAILABLE ||
+            status == SipCdrImporterStatus.AUTH_REQUIRED
+        )
+
     val borderColor = when {
-        isGreen -> c.mint.copy(alpha = 0.50f)
+        isImporting || status == SipCdrImporterStatus.IMPORT_AVAILABLE -> c.mint.copy(alpha = 0.55f)
+        status == SipCdrImporterStatus.ALL_UP_TO_DATE -> c.outline
+        status == SipCdrImporterStatus.CHECKING -> c.outline
+        status == SipCdrImporterStatus.AUTH_REQUIRED -> c.warning.copy(alpha = 0.50f)
         else -> c.destructive.copy(alpha = 0.45f)
     }
-    val cardBg = when {
-        isGreen -> c.surface
-        else -> c.surface
+    val statusBg = when {
+        isImporting || status == SipCdrImporterStatus.IMPORT_AVAILABLE -> c.mintSoft
+        status == SipCdrImporterStatus.ALL_UP_TO_DATE -> c.surfaceMuted
+        status == SipCdrImporterStatus.CHECKING -> c.surfaceMuted
+        status == SipCdrImporterStatus.AUTH_REQUIRED -> c.warningSoft
+        else -> c.destructiveSoft
     }
-    val statusBg = if (isGreen) c.mintSoft else c.destructiveSoft
-    val statusFg = if (isGreen) c.mintOnSoft else c.destructive
-    val iconTint = if (isGreen) c.mint else c.destructive
+    val statusFg = when {
+        isImporting || status == SipCdrImporterStatus.IMPORT_AVAILABLE -> c.mintOnSoft
+        status == SipCdrImporterStatus.ALL_UP_TO_DATE -> c.inkSecondary
+        status == SipCdrImporterStatus.CHECKING -> c.inkSecondary
+        status == SipCdrImporterStatus.AUTH_REQUIRED -> c.warning
+        else -> c.destructive
+    }
+    val iconTint = when {
+        isImporting || status == SipCdrImporterStatus.IMPORT_AVAILABLE -> c.mint
+        status == SipCdrImporterStatus.ALL_UP_TO_DATE -> c.mint
+        status == SipCdrImporterStatus.CHECKING -> c.inkSecondary
+        status == SipCdrImporterStatus.AUTH_REQUIRED -> c.warning
+        else -> c.destructive
+    }
 
     val statusText = when {
         isImporting -> stringResource(R.string.call_log_importer_status_importing)
-        isAvailable -> stringResource(R.string.call_log_importer_status_available)
-        isCooldownBlocked -> stringResource(R.string.call_log_importer_status_try_later)
+        status == SipCdrImporterStatus.IMPORT_AVAILABLE -> stringResource(R.string.call_log_importer_status_available)
+        status == SipCdrImporterStatus.ALL_UP_TO_DATE -> stringResource(R.string.call_log_importer_status_up_to_date)
+        status == SipCdrImporterStatus.CHECKING -> stringResource(R.string.call_log_importer_status_checking)
+        status == SipCdrImporterStatus.AUTH_REQUIRED -> stringResource(R.string.call_log_importer_status_password_needed)
+        status == SipCdrImporterStatus.COOLDOWN_UNAVAILABLE ||
+            status == SipCdrImporterStatus.CHECK_FAILED -> stringResource(R.string.call_log_importer_status_try_later)
         else -> stringResource(R.string.call_log_importer_status_unavailable)
     }
+
+    val showSupportButton = !isImporting && (
+        status == SipCdrImporterStatus.UNSUPPORTED ||
+            status == SipCdrImporterStatus.COOLDOWN_UNAVAILABLE ||
+            status == SipCdrImporterStatus.CHECK_FAILED
+        )
 
     Surface(
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(AppRadius.xxl))
             .then(
-                if (isAvailable && !isImporting) {
+                if (isClickable) {
                     Modifier.clickable(onClick = onCardClick)
                 } else {
                     Modifier
@@ -442,7 +491,7 @@ private fun CallLogImporterAccountCard(
             )
             .testTag("call_log_importer_card_${account.id}"),
         shape = RoundedCornerShape(AppRadius.xxl),
-        color = cardBg,
+        color = c.surface,
         border = BorderStroke(1.dp, borderColor)
     ) {
         Column(
@@ -463,18 +512,19 @@ private fun CallLogImporterAccountCard(
                         .background(statusBg),
                     contentAlignment = Alignment.Center
                 ) {
-                    if (isImporting) {
+                    if (isBusy) {
                         CircularProgressIndicator(
                             modifier = Modifier.size(18.dp),
                             strokeWidth = 2.dp,
-                            color = c.mint
+                            color = iconTint
                         )
                     } else {
                         Icon(
-                            imageVector = if (isGreen) {
-                                PhosphorIcons.CheckCircle
-                            } else {
-                                PhosphorIcons.Info
+                            imageVector = when (status) {
+                                SipCdrImporterStatus.IMPORT_AVAILABLE,
+                                SipCdrImporterStatus.ALL_UP_TO_DATE -> PhosphorIcons.CheckCircle
+                                SipCdrImporterStatus.AUTH_REQUIRED -> PhosphorIcons.Lock
+                                else -> PhosphorIcons.Info
                             },
                             contentDescription = null,
                             tint = iconTint,
@@ -521,7 +571,7 @@ private fun CallLogImporterAccountCard(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        if (isImporting) {
+                        if (isBusy) {
                             CircularProgressIndicator(
                                 modifier = Modifier.size(12.dp),
                                 strokeWidth = 1.8.dp,
@@ -545,7 +595,31 @@ private fun CallLogImporterAccountCard(
                     }
                 }
 
-                if (!isGreen) {
+                if (status == SipCdrImporterStatus.AUTH_REQUIRED && !isImporting) {
+                    Spacer(modifier = Modifier.width(AppSpacing.s100))
+                    Surface(
+                        onClick = onEnterPasswordClick,
+                        shape = CircleShape,
+                        color = c.warningSoft,
+                        border = BorderStroke(1.dp, c.warning.copy(alpha = 0.40f)),
+                        modifier = Modifier
+                            .heightIn(min = 36.dp)
+                            .pressScale()
+                            .testTag("call_log_importer_password_${account.id}")
+                    ) {
+                        Box(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = stringResource(R.string.call_log_importer_enter_password_button),
+                                style = t.buttonSm,
+                                color = c.warning,
+                                maxLines = 1
+                            )
+                        }
+                    }
+                } else if (showSupportButton) {
                     Spacer(modifier = Modifier.width(AppSpacing.s100))
                     Surface(
                         onClick = onSupportClick,

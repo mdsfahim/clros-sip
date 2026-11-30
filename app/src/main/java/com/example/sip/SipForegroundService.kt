@@ -33,14 +33,15 @@ import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
 import com.example.CallActivity
 import com.example.R
+import com.example.data.BangladeshNumberUtils
 import com.example.data.SecureSessionStore
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
-import java.util.Locale
 
 /**
  * Persistent `phoneCall` Foreground Service keeping CLros Sip multi-account UDP SIP registration
@@ -248,6 +249,18 @@ class SipForegroundService : Service() {
                     popupDismissed = snap.popupDismissed,
                     telecomIncomingUiReady = snap.telecomIncomingUiReady
                 )
+            }
+        }
+        serviceScope.launch {
+            notificationPrefsRevision.collect {
+                val account = sipManager.accountStatus.value
+                val serviceKey = buildServiceNotificationKey(account)
+                if (serviceKey != lastServiceKey) {
+                    lastServiceKey = serviceKey
+                    runCatching {
+                        notificationManager.notify(SERVICE_NOTIFICATION_ID, buildServiceNotification(account))
+                    }
+                }
             }
         }
     }
@@ -612,10 +625,11 @@ class SipForegroundService : Service() {
     }
 
     private fun buildServiceNotificationKey(account: SipAccountStatus): String {
+        val showProviderName = SecureSessionStore(applicationContext).isShowProviderNameOnNotification()
         val perAccount = account.accounts.joinToString(";") { acc ->
-            "${acc.id}:${acc.displayName}:${acc.username}:${acc.serverDomain}:${acc.serverPort}:${acc.transport.name}:${acc.state}:${acc.isPaused}"
+            "${acc.id}:${resolveNotificationProviderLabel(acc)}:${acc.username}:${acc.transport.name}:${acc.state}:${acc.isPaused}"
         }
-        return "${account.state}|${account.isNetworkAvailable}|${account.isManuallyOffline}|" +
+        return "$showProviderName|${account.state}|${account.isNetworkAvailable}|${account.isManuallyOffline}|" +
             "${account.registeredCount}/${account.configuredCount}|$perAccount"
     }
 
@@ -626,7 +640,8 @@ class SipForegroundService : Service() {
             openCallUi = false
         )
 
-        val providerName = getString(R.string.provider_name)
+        val appName = getString(R.string.provider_name)
+        val showProviderName = SecureSessionStore(applicationContext).isShowProviderNameOnNotification()
         val runtimeAccounts = account.accounts.take(MAX_SIP_ACCOUNTS)
         val collapsedViews = RemoteViews(packageName, R.layout.notification_sip_status_collapsed)
         val expandedViews = RemoteViews(packageName, R.layout.notification_sip_status_expanded)
@@ -636,9 +651,9 @@ class SipForegroundService : Service() {
 
         if (runtimeAccounts.isEmpty()) {
             val statusLabel = statusLabelFor(account.state, isPaused = account.isManuallyOffline, isNetworkAvailable = account.isNetworkAvailable)
-            val headerText = "$providerName • $statusLabel"
+            val headerText = "$appName • $statusLabel"
             val bodyText = if (account.username.isNotBlank()) {
-                "${account.username} • ${account.domain}"
+                account.username
             } else {
                 account.statusMessage.ifBlank { getString(R.string.status_offline) }
             }
@@ -666,14 +681,20 @@ class SipForegroundService : Service() {
             fallbackBody = bodyText
         } else if (runtimeAccounts.size == 1) {
             val single = runtimeAccounts.first()
-            val accName = single.displayName.trim().ifBlank { single.username.ifBlank { providerName } }
-            val server = single.serverDomain.trim().ifBlank { SIP_DEFAULT_DOMAIN }
-            val endpoint = if (single.serverPort != single.transport.defaultPort) "$server:${single.serverPort}" else server
+            val accLabel = resolveNotificationProviderLabel(single)
             val statusLabel = statusLabelFor(single.state, single.isPaused, account.isNetworkAvailable)
             val iconRes = iconResForState(single.state, single.isPaused, account.isNetworkAvailable)
 
-            val headerText = "$providerName • $accName ($statusLabel)"
-            val bodyText = "${single.username} • $endpoint (${single.transport.label})"
+            val headerText = if (showProviderName) {
+                "$appName • $accLabel ($statusLabel)"
+            } else {
+                "$appName ($statusLabel)"
+            }
+            val bodyText = if (showProviderName && !accLabel.equals(single.username, ignoreCase = true)) {
+                "${single.username} • $accLabel (${single.transport.label})"
+            } else {
+                "${single.username} (${single.transport.label})"
+            }
 
             collapsedViews.setViewVisibility(R.id.sip_notif_header_icon, View.VISIBLE)
             collapsedViews.setImageViewResource(R.id.sip_notif_header_icon, iconRes)
@@ -696,19 +717,7 @@ class SipForegroundService : Service() {
             fallbackTitle = headerText
             fallbackBody = bodyText
         } else {
-            val distinctServers = runtimeAccounts
-                .map { it.serverDomain.trim().ifBlank { SIP_DEFAULT_DOMAIN }.lowercase(Locale.ROOT) }
-                .distinct()
-            val sharedServer = if (distinctServers.size == 1) {
-                runtimeAccounts.first().serverDomain.trim().ifBlank { SIP_DEFAULT_DOMAIN }
-            } else {
-                null
-            }
-            val headerText = if (sharedServer != null) {
-                "$providerName • ${runtimeAccounts.size} accounts • $sharedServer"
-            } else {
-                "$providerName • ${runtimeAccounts.size} accounts"
-            }
+            val headerText = "$appName • ${runtimeAccounts.size} accounts"
 
             collapsedViews.setViewVisibility(R.id.sip_notif_header_icon, View.GONE)
             collapsedViews.setTextViewText(R.id.sip_notif_title, headerText)
@@ -719,11 +728,10 @@ class SipForegroundService : Service() {
             expandedViews.setTextViewText(R.id.sip_big_title, headerText)
             expandedViews.setViewVisibility(R.id.sip_big_single_body, View.GONE)
 
-            val rawNames = runtimeAccounts.map { acc ->
-                acc.displayName.trim().ifBlank { autoDefaultAccountName(acc.username) }
-            }
+            val rawNames = runtimeAccounts.map { acc -> resolveNotificationProviderLabel(acc) }
             val totalChars = rawNames.sumOf { it.length }
             val (bodyTextSizeSp, maxNameChars) = when {
+                !showProviderName -> 11.5f to 0
                 runtimeAccounts.size == 2 && totalChars <= 22 -> 11.5f to 14
                 runtimeAccounts.size == 2 -> 10.5f to 10
                 runtimeAccounts.size == 3 && totalChars <= 18 -> 11.0f to 9
@@ -802,30 +810,34 @@ class SipForegroundService : Service() {
                     expandedViews.setViewVisibility(exp.rowId, View.GONE)
                 } else {
                     val fullName = rawNames[idx]
-                    val compactName = compactAccountName(fullName, maxNameChars)
+                    val compactName = if (showProviderName) compactAccountName(fullName, maxNameChars) else ""
                     val iconRes = iconResForState(acc.state, acc.isPaused, account.isNetworkAvailable)
                     val statusLabel = statusLabelFor(acc.state, acc.isPaused, account.isNetworkAvailable)
 
                     collapsedViews.setViewVisibility(slot.groupId, View.VISIBLE)
-                    collapsedViews.setTextViewText(slot.nameId, compactName)
+                    collapsedViews.setViewVisibility(slot.nameId, if (showProviderName) View.VISIBLE else View.GONE)
+                    if (showProviderName) {
+                        collapsedViews.setTextViewText(slot.nameId, compactName)
+                        collapsedViews.setTextViewTextSize(slot.nameId, TypedValue.COMPLEX_UNIT_SP, bodyTextSizeSp)
+                    }
                     collapsedViews.setImageViewResource(slot.iconId, iconRes)
                     collapsedViews.setTextViewTextSize(slot.openId, TypedValue.COMPLEX_UNIT_SP, bodyTextSizeSp)
-                    collapsedViews.setTextViewTextSize(slot.nameId, TypedValue.COMPLEX_UNIT_SP, bodyTextSizeSp)
                     collapsedViews.setTextViewTextSize(slot.closeId, TypedValue.COMPLEX_UNIT_SP, bodyTextSizeSp)
 
                     expandedViews.setViewVisibility(exp.rowId, View.VISIBLE)
                     expandedViews.setImageViewResource(exp.iconId, iconRes)
                     expandedViews.setTextViewTextSize(exp.textId, TypedValue.COMPLEX_UNIT_SP, expandedRowTextSp)
                     val protoTag = if (acc.transport != SipTransportProtocol.UDP) " ${acc.transport.label}" else ""
-                    val expandedLine = if (sharedServer != null) {
+                    val expandedLine = if (showProviderName) {
                         "$fullName (${acc.username}$protoTag) • $statusLabel"
                     } else {
-                        val srv = acc.serverDomain.trim().ifBlank { SIP_DEFAULT_DOMAIN }
-                        val endpoint = if (acc.serverPort != acc.transport.defaultPort) "$srv:${acc.serverPort}" else srv
-                        "$fullName (${acc.username}@$endpoint$protoTag) • $statusLabel"
+                        "(${acc.username}$protoTag) • $statusLabel"
                     }
                     expandedViews.setTextViewText(exp.textId, expandedLine)
-                    fallbackParts.add("($compactName: $statusLabel)")
+                    fallbackParts.add(
+                        if (showProviderName) "($compactName: $statusLabel)"
+                        else "(${acc.username}: $statusLabel)"
+                    )
                 }
             }
 
@@ -970,6 +982,35 @@ class SipForegroundService : Service() {
         private const val ACTION_DECLINE = "com.example.sip.ACTION_DECLINE"
         private const val ACTION_HANGUP = "com.example.sip.ACTION_HANGUP"
         private const val ACTION_STOP = "com.example.sip.ACTION_STOP"
+
+        private val notificationPrefsRevision = MutableStateFlow(0)
+
+        /**
+         * Resolves a human-friendly provider/account label for SIP notifications without ever
+         * leaking the SIP server address, domain, or restricted provider names.
+         */
+        fun resolveNotificationProviderLabel(acc: SipAccountRuntimeState): String {
+            val cleanDisplay = acc.displayName.trim()
+            val autoFallback = autoDefaultAccountName(acc.username)
+            val suggestedProvider = BangladeshNumberUtils
+                .suggestSipOperatorDisplayNames(acc.username)
+                .firstOrNull()
+                ?.trim()
+            if (cleanDisplay.isNotEmpty() &&
+                !cleanDisplay.equals(autoFallback, ignoreCase = true) &&
+                !cleanDisplay.equals(acc.username.trim(), ignoreCase = true)
+            ) {
+                return cleanDisplay
+            }
+            if (!suggestedProvider.isNullOrEmpty()) {
+                return suggestedProvider
+            }
+            return cleanDisplay.ifEmpty { autoFallback }
+        }
+
+        fun refreshNotification() {
+            notificationPrefsRevision.value = notificationPrefsRevision.value + 1
+        }
 
         fun start(context: Context) {
             val intent = Intent(context, SipForegroundService::class.java)

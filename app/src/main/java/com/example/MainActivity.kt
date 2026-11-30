@@ -80,6 +80,7 @@ import com.example.ui.components.FloatingFeatureSuggestionBanner
 import com.example.ui.components.TranslucentBottomBannerSurface
 import com.example.ui.components.collectDeduplicatedBottomMessages
 import com.example.ui.screens.AccountPickerBottomSheet
+import com.example.ui.screens.AppInfoScreen
 import com.example.ui.screens.CallDetailsScreen
 import com.example.ui.screens.CallRecordingScreen
 import com.example.ui.screens.CallLogImporterScreen
@@ -732,13 +733,18 @@ private fun CLrosSipApp(
         }
     }
 
-    fun requestTelecomAndVoipPermissions(includeTelecom: Boolean) {
+    fun requestTelecomAndVoipPermissions(
+        includeTelecom: Boolean,
+        includeContacts: Boolean = false
+    ) {
         val required = buildList {
             if (includeTelecom) {
                 add(Manifest.permission.CALL_PHONE)
                 add(Manifest.permission.READ_PHONE_STATE)
                 add(Manifest.permission.READ_CALL_LOG)
                 add(Manifest.permission.WRITE_CALL_LOG)
+                add(Manifest.permission.READ_CONTACTS)
+            } else if (includeContacts) {
                 add(Manifest.permission.READ_CONTACTS)
             }
             add(Manifest.permission.RECORD_AUDIO)
@@ -757,15 +763,24 @@ private fun CLrosSipApp(
         }
     }
 
-    // Deterministic first-time Draw Over Other Apps check for BOTH Default Dialer + SIP and Only SIP
+    // Tracks whether post-login runtime permissions have been dispatched for the current session
+    var postLoginPermissionsDispatched by remember { mutableStateOf(false) }
+
+    // Deterministic first-time Draw Over Other Apps check:
+    // - Default Dialer + SIP: after default dialer role + runtime permissions finish
+    // - Only SIP: only AFTER saving the SIP account AND after all runtime permissions finish
     LaunchedEffect(
         uiState.pendingSetupOverlayCheck,
         uiState.callingMode,
+        uiState.isLoggedIn,
+        postLoginPermissionsDispatched,
         isRequestingDefaultRole,
         isRequestingRuntimePermissions
     ) {
         if (uiState.pendingSetupOverlayCheck &&
             uiState.callingMode != AppCallingMode.UNSET &&
+            uiState.isLoggedIn &&
+            postLoginPermissionsDispatched &&
             !isRequestingDefaultRole &&
             !isRequestingRuntimePermissions
         ) {
@@ -935,10 +950,16 @@ private fun CLrosSipApp(
         }
     }
 
-    // Request VoIP permissions cleanly when user enters ONLY_SIP mode
+    // Request mic, notification, and contacts permissions ONLY after saving the SIP account in ONLY_SIP mode;
+    // floating overlay check waits until postLoginPermissionsDispatched && !isRequestingRuntimePermissions.
     LaunchedEffect(uiState.isLoggedIn, uiState.callingMode) {
-        if (uiState.isLoggedIn && uiState.callingMode == AppCallingMode.ONLY_SIP) {
-            requestTelecomAndVoipPermissions(includeTelecom = false)
+        if (!uiState.isLoggedIn) {
+            postLoginPermissionsDispatched = false
+        } else if (uiState.callingMode == AppCallingMode.ONLY_SIP) {
+            requestTelecomAndVoipPermissions(includeTelecom = false, includeContacts = true)
+            postLoginPermissionsDispatched = true
+        } else {
+            postLoginPermissionsDispatched = true
         }
     }
 
@@ -969,6 +990,7 @@ private fun CLrosSipApp(
         !uiState.showCallingAccountsScreen &&
         !uiState.showCallLogImporterScreen &&
         !uiState.showCallRecordingScreen &&
+        !uiState.showAppInfoScreen &&
         uiState.callDetailNumber == null &&
         uiState.contactDetailId == null
 
@@ -1028,7 +1050,6 @@ private fun CLrosSipApp(
                             }
                             AppCallingMode.ONLY_SIP -> {
                                 viewModel.activateOnlySipMode()
-                                requestTelecomAndVoipPermissions(includeTelecom = false)
                             }
                             AppCallingMode.UNSET -> Unit
                         }
@@ -1093,6 +1114,7 @@ private fun CLrosSipApp(
                     onCloseDialpad = viewModel::closeDialpad,
                     onDialDigit = viewModel::appendDialDigit,
                     onDialBackspace = viewModel::backspaceDialDigit,
+                    onUpdateDialedNumber = viewModel::updateDialedNumber,
                     onDialClear = viewModel::clearDialedNumber,
                     onFillDialpadNumber = viewModel::setDialedNumber,
                     onCallSimFromDialpad = { simInfo ->
@@ -1261,7 +1283,20 @@ private fun CLrosSipApp(
                         onOpenFloatingOverlay = viewModel::openFloatingOverlayScreen,
                         onOpenBlocklist = ::openSystemBlocklist,
                         onOpenAdditionalSettings = ::openSystemCallSettings,
+                        onOpenAppInfo = viewModel::openAppInfoScreen,
                         onToggleScreenPrivacyLock = viewModel::setScreenPrivacyLockEnabled,
+                        onNotify = viewModel::notifyMessage
+                    )
+                }
+
+                // App Info Screen (App Name, Version, Developer Info, Contact)
+                AnimatedVisibility(
+                    visible = uiState.showAppInfoScreen,
+                    enter = AppMotion.screenEnter(reducedMotion),
+                    exit = AppMotion.screenExit(reducedMotion)
+                ) {
+                    AppInfoScreen(
+                        onBack = viewModel::closeAppInfoScreen,
                         onNotify = viewModel::notifyMessage
                     )
                 }
@@ -1313,12 +1348,14 @@ private fun CLrosSipApp(
                     CallingAccountsScreen(
                         callingMode = uiState.callingMode,
                         sipFeatureEnabled = uiState.isSipFeatureEnabled,
+                        showProviderNameOnNotification = uiState.showProviderNameOnNotification,
                         accounts = configuredAccounts,
                         accountStates = accountStates,
                         displayNameHistory = uiState.displayNameHistory,
                         serverSuggestionHistory = uiState.serverSuggestionHistory,
                         onBack = viewModel::closeCallingAccountsScreen,
                         onSetSipFeatureEnabled = viewModel::setSipFeatureEnabled,
+                        onSetShowProviderNameOnNotification = viewModel::setShowProviderNameOnNotification,
                         onUpdateAccountCallOptions = viewModel::updateSipAccountCallOptions,
                         onAddAccount = { customName, username, authUsername, password, serverDomain, rawPort, transport, outboundProxy ->
                             viewModel.addCallingAccount(
@@ -1366,10 +1403,11 @@ private fun CLrosSipApp(
                         onImportAccountLogs = { accountId ->
                             viewModel.importAccountCallLogsFromImporter(accountId)
                         },
-                        onSubmitBillingPasswordAndImport = { accountId, password ->
-                            viewModel.importAccountCallLogsFromImporter(
+                        onRequestPasswordPrompt = viewModel::openCallLogImporterPasswordPrompt,
+                        onSubmitBillingPassword = { accountId, password ->
+                            viewModel.submitCallLogImporterPassword(
                                 accountId = accountId,
-                                passwordOverride = password
+                                password = password
                             )
                         },
                         onDismissAuthPrompt = viewModel::dismissCallLogImporterAuthPrompt,
@@ -1470,7 +1508,10 @@ private fun CLrosSipApp(
         }
 
         // Floating Call Overlay Permission Dialog (single-shot after runtime permissions or from Settings toggle)
-        if (uiState.showOverlayPermissionDialog && !uiState.hasOverlayPermission) {
+        if (uiState.showOverlayPermissionDialog &&
+            !uiState.hasOverlayPermission &&
+            (uiState.callingMode != AppCallingMode.ONLY_SIP || uiState.isLoggedIn)
+        ) {
             OverlayPermissionDialog(
                 onEnableOverlay = {
                     viewModel.markOverlayPromptVisited()
@@ -1592,6 +1633,7 @@ private fun CLrosSipApp(
             !uiState.showCallingAccountsScreen &&
             !uiState.showCallLogImporterScreen &&
             !uiState.showCallRecordingScreen &&
+            !uiState.showAppInfoScreen &&
             uiState.callDetailNumber == null &&
             uiState.contactDetailId == null &&
             !uiState.isDialpadOpen &&

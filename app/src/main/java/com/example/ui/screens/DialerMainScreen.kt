@@ -186,6 +186,7 @@ fun DialerMainScreen(
     onCloseDialpad: () -> Unit,
     onDialDigit: (Char) -> Unit,
     onDialBackspace: () -> Unit,
+    onUpdateDialedNumber: ((String, Char?) -> Unit)? = null,
     onDialClear: () -> Unit,
     onFillDialpadNumber: (String) -> Unit,
     onCallSimFromDialpad: (TelecomSimInfo?) -> Unit,
@@ -1123,6 +1124,7 @@ fun DialerMainScreen(
                     onAddSipAccountClick = onAddSipAccountFromDialpad,
                     onCollapseClick = onCloseDialpad,
                     onSaveNumberClick = onOpenAddContact,
+                    onUpdateDialedNumber = onUpdateDialedNumber,
                     dialpadHeightScale = uiState.dialpadHeightScale,
                     dualSimCallButtonStyle = uiState.dualSimCallButtonStyle,
                     sipFeatureEnabled = uiState.effectiveSipEnabled

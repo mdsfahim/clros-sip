@@ -29,7 +29,9 @@ import com.example.sip.SipAccountStatus
 import com.example.sip.SipBalanceConsent
 import com.example.sip.SipBillingClient
 import com.example.sip.SipBillingFetchResult
+import com.example.sip.SipBillingProvider
 import com.example.sip.SipConnectionState
+import com.example.sip.SipForegroundService
 import com.example.sip.SipManager
 import com.example.sip.SipServerSuggestion
 import com.example.sip.SipTransportProtocol
@@ -132,6 +134,7 @@ data class DialerUiState(
     val showCallingAccountsScreen: Boolean = false,
     val showCallLogImporterScreen: Boolean = false,
     val showCallRecordingScreen: Boolean = false,
+    val showAppInfoScreen: Boolean = false,
     val showOverlayPermissionDialog: Boolean = false,
     val hasOverlayPermission: Boolean = false,
     val isFloatingOverlayEnabled: Boolean = false,
@@ -159,6 +162,7 @@ data class DialerUiState(
     val expandCallRecordingAdvancedOnOpen: Boolean = false,
     val accessibilityMalfunctionBannerDismissed: Boolean = false,
     val screenPrivacyLockEnabled: Boolean = false,
+    val showProviderNameOnNotification: Boolean = true,
     val recentlyImportedCdrUuids: Set<String> = emptySet(),
     val isBannerCdrImporting: Boolean = false,
     val importingCdrAccountIds: Set<String> = emptySet(),
@@ -206,6 +210,7 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
     private val _billingStates = MutableStateFlow<Map<String, SipAccountBillingUiState>>(emptyMap())
     val billingStates: StateFlow<Map<String, SipAccountBillingUiState>> = _billingStates.asStateFlow()
     private val inFlightBillingIds = java.util.Collections.synchronizedSet(mutableSetOf<String>())
+    private val inFlightCdrCheckIds = java.util.Collections.synchronizedSet(mutableSetOf<String>())
     private var cdrHighlightClearJob: Job? = null
 
     private val _activeSims = MutableStateFlow<List<TelecomSimInfo>>(emptyList())
@@ -267,7 +272,8 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
             spamNumbers = sessionStore.getSpamNumbers() + sessionStore.getBlockedNumbers(),
             displayNameHistory = sessionStore.getDisplayNameHistory(),
             serverSuggestionHistory = sessionStore.getServerSuggestionHistory(),
-            screenPrivacyLockEnabled = sessionStore.isScreenPrivacyLockEnabled()
+            screenPrivacyLockEnabled = sessionStore.isScreenPrivacyLockEnabled(),
+            showProviderNameOnNotification = sessionStore.isShowProviderNameOnNotification()
         )
     )
     val uiState: StateFlow<DialerUiState> = _uiState.asStateFlow()
@@ -636,7 +642,11 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
             appContext,
             forceLiveProbe = true
         )
-        val needsFirstSetupOverlayCheck = if (hasOverlay) {
+        val needsFirstSetupOverlayCheck = if (!hasSipAccounts) {
+            // Defer floating overlay check until after the user saves a SIP account
+            // and completes runtime permissions (mic, notifications, contacts).
+            false
+        } else if (hasOverlay) {
             sessionStore.markOverlayPromptShown()
             false
         } else {
@@ -700,7 +710,11 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
      * showing a dialog; if not granted, prompts once cleanly after initial permissions finish.
      */
     fun showQueuedFirstOpenOverlayPromptIfReady() {
-        val queued = pendingFirstOpenOverlayPrompt || _uiState.value.pendingSetupOverlayCheck
+        val currentState = _uiState.value
+        if (currentState.callingMode == AppCallingMode.ONLY_SIP && !currentState.isLoggedIn) {
+            return
+        }
+        val queued = pendingFirstOpenOverlayPrompt || currentState.pendingSetupOverlayCheck
         if (!queued) return
         pendingFirstOpenOverlayPrompt = false
 
@@ -866,10 +880,25 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
         }
         sipManager.syncAccounts(list, goOnline = true)
 
+        val hasOverlay = OverlayPermissionChecker.hasVerifiedOverlayPermission(
+            appContext,
+            forceLiveProbe = true
+        )
+        val needsFirstSetupOverlayCheck = if (hasOverlay) {
+            sessionStore.markOverlayPromptShown()
+            false
+        } else {
+            !sessionStore.hasShownOverlayPrompt()
+        }
+        pendingFirstOpenOverlayPrompt = needsFirstSetupOverlayCheck
+
         _uiState.update {
             it.copy(
                 callingMode = effectiveMode,
                 isLoggedIn = true,
+                hasOverlayPermission = hasOverlay,
+                isFloatingOverlayEnabled = hasOverlay && sessionStore.isFloatingOverlayEnabled(),
+                pendingSetupOverlayCheck = needsFirstSetupOverlayCheck,
                 showOverlayPermissionDialog = false,
                 displayNameHistory = sessionStore.getDisplayNameHistory(),
                 serverSuggestionHistory = sessionStore.getServerSuggestionHistory()
@@ -1116,6 +1145,7 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
                 showFloatingOverlayScreen = false,
                 showCallingAccountsScreen = false,
                 showCallRecordingScreen = false,
+                showAppInfoScreen = false,
                 isDialpadOpen = false
             )
         }
@@ -1128,9 +1158,29 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
                 showThemeSettingsScreen = false,
                 showFloatingOverlayScreen = false,
                 showCallingAccountsScreen = false,
-                showCallRecordingScreen = false
+                showCallRecordingScreen = false,
+                showAppInfoScreen = false
             )
         }
+    }
+
+    fun openAppInfoScreen() {
+        _uiState.update {
+            it.copy(
+                showSettingsScreen = true,
+                showAppInfoScreen = true,
+                showThemeSettingsScreen = false,
+                showFloatingOverlayScreen = false,
+                showCallingAccountsScreen = false,
+                showCallLogImporterScreen = false,
+                showCallRecordingScreen = false,
+                isDialpadOpen = false
+            )
+        }
+    }
+
+    fun closeAppInfoScreen() {
+        _uiState.update { it.copy(showAppInfoScreen = false) }
     }
 
     fun openThemeSettingsScreen() {
@@ -1141,6 +1191,7 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
                 showFloatingOverlayScreen = false,
                 showCallingAccountsScreen = false,
                 showCallRecordingScreen = false,
+                showAppInfoScreen = false,
                 isDialpadOpen = false
             )
         }
@@ -1159,6 +1210,7 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
                 showThemeSettingsScreen = false,
                 showCallingAccountsScreen = false,
                 showCallRecordingScreen = false,
+                showAppInfoScreen = false,
                 isDialpadOpen = false
             )
         }
@@ -1208,6 +1260,12 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
         _uiState.update { it.copy(dualSimCallButtonStyle = style) }
     }
 
+    fun setShowProviderNameOnNotification(enabled: Boolean) {
+        sessionStore.setShowProviderNameOnNotification(enabled)
+        _uiState.update { it.copy(showProviderNameOnNotification = enabled) }
+        SipForegroundService.refreshNotification()
+    }
+
     fun openCallingAccountsScreen(fromSettings: Boolean = false) {
         _uiState.update {
             it.copy(
@@ -1217,6 +1275,7 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
                 showThemeSettingsScreen = false,
                 showFloatingOverlayScreen = false,
                 showCallRecordingScreen = false,
+                showAppInfoScreen = false,
                 isDialpadOpen = false
             )
         }
@@ -1240,6 +1299,7 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
                 callLogImporterAuthAccountId = null
             )
         }
+        runDailyCdrDiffChecksForImporter()
     }
 
     fun closeCallLogImporterScreen() {
@@ -1249,6 +1309,11 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
                 callLogImporterAuthAccountId = null
             )
         }
+    }
+
+    fun openCallLogImporterPasswordPrompt(accountId: String) {
+        if (accountId.isBlank()) return
+        _uiState.update { it.copy(callLogImporterAuthAccountId = accountId) }
     }
 
     fun dismissCallLogImporterAuthPrompt() {
@@ -1268,6 +1333,7 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
                 showThemeSettingsScreen = false,
                 showFloatingOverlayScreen = false,
                 showCallingAccountsScreen = false,
+                showAppInfoScreen = false,
                 expandCallRecordingAdvancedOnOpen = expandAdvanced
             )
         }
@@ -1957,6 +2023,13 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
+    fun updateDialedNumber(number: String, toneDigit: Char? = null) {
+        if (toneDigit != null) {
+            sipManager.playKeypadTone(toneDigit)
+        }
+        _uiState.update { it.copy(dialedNumber = number.take(24)) }
+    }
+
     fun clearDialedNumber() {
         _uiState.update { it.copy(dialedNumber = "") }
     }
@@ -2486,6 +2559,7 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
                 }
                 val hasCustomPass = provider != null && !sessionStore.getBillingPasswordOverride(acc.id).isNullOrEmpty()
                 val lastCdrImportAt = sessionStore.getLastCdrImportAtMillis(acc.id)
+                val lastCdrCheckAt = sessionStore.getLastCdrCheckAtMillis(acc.id)
                 val prev = existing[acc.id]
                 val sameProvider = prev != null && prev.provider == provider && prev.username == acc.username
                 next[acc.id] = SipAccountBillingUiState(
@@ -2515,7 +2589,16 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
                     lastCheckSucceeded = if (sameProvider && provider != null && consent == SipBalanceConsent.ENABLED) prev?.lastCheckSucceeded == true else false,
                     pendingCdrEntries = if (sameProvider && provider != null && consent == SipBalanceConsent.ENABLED) prev?.pendingCdrEntries.orEmpty() else emptyList(),
                     cdrBannerDismissed = if (sameProvider && provider != null && consent == SipBalanceConsent.ENABLED) prev?.cdrBannerDismissed == true else false,
-                    lastCdrImportAtMillis = maxOf(lastCdrImportAt, if (sameProvider) prev?.lastCdrImportAtMillis ?: 0L else 0L)
+                    lastCdrImportAtMillis = maxOf(lastCdrImportAt, if (sameProvider) prev?.lastCdrImportAtMillis ?: 0L else 0L),
+                    lastCdrCheckAtMillis = maxOf(lastCdrCheckAt, if (sameProvider) prev?.lastCdrCheckAtMillis ?: 0L else 0L),
+                    isCheckingCdrDiff = if (sameProvider && provider != null) prev?.isCheckingCdrDiff == true else false,
+                    cachedUnmatchedCdrDrafts = if (sameProvider && provider != null) {
+                        prev?.cachedUnmatchedCdrDrafts ?: emptyList()
+                    } else {
+                        emptyList()
+                    },
+                    cdrCheckAuthRequired = if (sameProvider && provider != null) prev?.cdrCheckAuthRequired == true else false,
+                    cdrCheckFailed = if (sameProvider && provider != null) prev?.cdrCheckFailed == true else false
                 )
             }
             next
@@ -2808,6 +2891,8 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
                 sessionStore.markInitialCdrImportSettled(settledIds)
                 settledIds.forEach { accId ->
                     sessionStore.setLastCdrImportAtMillis(accId, importedAt)
+                    sessionStore.setLastCdrCheckAtMillis(accId, importedAt)
+                    sessionStore.setCachedCdrDrafts(accId, emptyList())
                 }
                 if (importedCount > 0) {
                     val highlightedUuids = drafts.map { it.cdrUuid }.filter { it.isNotBlank() }.toSet()
@@ -2824,7 +2909,12 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
                             st.copy(
                                 pendingCdrEntries = emptyList(),
                                 cdrBannerDismissed = true,
-                                lastCdrImportAtMillis = importedAt
+                                lastCdrImportAtMillis = importedAt,
+                                lastCdrCheckAtMillis = importedAt,
+                                cachedUnmatchedCdrDrafts = emptyList(),
+                                isCheckingCdrDiff = false,
+                                cdrCheckAuthRequired = false,
+                                cdrCheckFailed = false
                             )
                         } else {
                             st
@@ -2866,9 +2956,228 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     /**
+     * Runs the once-daily server vs. device/system call log comparison when opening Call Log Importer.
+     * Enforces at most 1 server request per 24 hours per supported SIP account; within the same 24h
+     * window it reconciles cached server drafts locally against live device/system logs with zero network calls.
+     */
+    private fun runDailyCdrDiffChecksForImporter() {
+        val accountsList = _configuredAccounts.value
+        accountsList.forEachIndexed { index, account ->
+            val provider = SipBillingClient.detectBillingProvider(account) ?: return@forEachIndexed
+            runDailyCdrDiffCheckForAccount(
+                account = account,
+                accountSlot = index + 1,
+                provider = provider,
+                passwordOverride = null
+            )
+        }
+    }
+
+    /**
+     * Saves a user-provided billing portal password and performs the daily diff check for that
+     * account inside Call Log Importer.
+     */
+    fun submitCallLogImporterPassword(accountId: String, password: String) {
+        val trimmed = password.trim()
+        if (accountId.isBlank() || trimmed.isEmpty()) return
+        val accountsList = _configuredAccounts.value
+        val idx = accountsList.indexOfFirst { it.id == accountId }
+        if (idx < 0) return
+        val account = accountsList[idx]
+        val provider = SipBillingClient.detectBillingProvider(account) ?: return
+        _uiState.update { it.copy(callLogImporterAuthAccountId = null) }
+        runDailyCdrDiffCheckForAccount(
+            account = account,
+            accountSlot = idx + 1,
+            provider = provider,
+            passwordOverride = trimmed
+        )
+    }
+
+    private fun runDailyCdrDiffCheckForAccount(
+        account: SipAccountConfig,
+        accountSlot: Int,
+        provider: SipBillingProvider,
+        passwordOverride: String?
+    ) {
+        val accountId = account.id
+        if (accountId in _uiState.value.importingCdrAccountIds) return
+
+        val now = System.currentTimeMillis()
+        val lastImportedAt = sessionStore.getLastCdrImportAtMillis(accountId)
+        if (!SipBillingClient.canImportCdrToday(isSupported = true, lastImportAtMillis = lastImportedAt, nowMillis = now)) {
+            _billingStates.update { map ->
+                val cur = map[accountId] ?: return@update map
+                map + (
+                    accountId to cur.copy(
+                        lastCdrImportAtMillis = lastImportedAt,
+                        isCheckingCdrDiff = false,
+                        cdrCheckAuthRequired = false,
+                        cdrCheckFailed = false
+                    )
+                )
+            }
+            return
+        }
+
+        if (!inFlightCdrCheckIds.add(accountId)) return
+
+        val lastCheckedAt = sessionStore.getLastCdrCheckAtMillis(accountId)
+        val trimmedOverride = passwordOverride?.trim().orEmpty()
+        val shouldFetchFromServer = trimmedOverride.isNotEmpty() || SipBillingClient.canCheckCdrToday(
+            isSupported = true,
+            lastCheckAtMillis = lastCheckedAt,
+            lastImportAtMillis = lastImportedAt,
+            nowMillis = now
+        )
+
+        _billingStates.update { map ->
+            val cur = map[accountId] ?: return@update map
+            map + (
+                accountId to cur.copy(
+                    isCheckingCdrDiff = true,
+                    cdrCheckAuthRequired = false,
+                    cdrCheckFailed = false
+                )
+            )
+        }
+
+        viewModelScope.launch {
+            try {
+                if (!shouldFetchFromServer) {
+                    // Already checked within 24h: re-compare cached server snapshot against live
+                    // device/system call logs locally (zero extra server requests).
+                    val cachedDrafts = sessionStore.getCachedCdrDrafts(accountId)
+                    val unmatched = repository.findUnmatchedCdrDrafts(cachedDrafts)
+                    if (unmatched.size != cachedDrafts.size) {
+                        sessionStore.setCachedCdrDrafts(accountId, unmatched)
+                    }
+                    _billingStates.update { map ->
+                        val cur = map[accountId] ?: return@update map
+                        map + (
+                            accountId to cur.copy(
+                                lastCdrCheckAtMillis = lastCheckedAt,
+                                cachedUnmatchedCdrDrafts = unmatched,
+                                isCheckingCdrDiff = false,
+                                cdrCheckAuthRequired = false,
+                                cdrCheckFailed = false
+                            )
+                        )
+                    }
+                    return@launch
+                }
+
+                if (trimmedOverride.isNotEmpty()) {
+                    sessionStore.setBillingPasswordOverride(accountId, trimmedOverride)
+                    sessionStore.setBillingToken(accountId, null)
+                }
+                val effectivePassword = sessionStore.getBillingPasswordOverride(accountId)
+                    ?: account.password
+                val cachedToken = if (trimmedOverride.isNotEmpty()) {
+                    null
+                } else {
+                    sessionStore.getBillingToken(accountId)
+                }
+
+                val result = SipBillingClient.fetchBalanceAndCdr(
+                    provider = provider,
+                    username = account.username,
+                    password = effectivePassword,
+                    cachedToken = cachedToken,
+                    includeCdr = true
+                )
+
+                val accountLabel = account.callLineLabel(accountSlot)
+                when (result) {
+                    is SipBillingFetchResult.Success -> {
+                        val checkedAt = System.currentTimeMillis()
+                        sessionStore.setBillingToken(accountId, result.token)
+                        val consent = sessionStore.getBalanceConsent(accountId)
+                        if (consent == SipBalanceConsent.ENABLED) {
+                            sessionStore.saveCachedBillingSnapshot(accountId, result.balance, checkedAt)
+                        }
+                        val allDrafts = result.cdrEntries.mapNotNull { entry ->
+                            SipBillingClient.toCallLogDraft(
+                                entry = entry,
+                                ownUsername = account.username,
+                                accountSlot = accountSlot
+                            )
+                        }
+                        val unmatched = repository.findUnmatchedCdrDrafts(allDrafts)
+                        sessionStore.setLastCdrCheckAtMillis(accountId, checkedAt)
+                        sessionStore.setCachedCdrDrafts(accountId, unmatched)
+
+                        _billingStates.update { map ->
+                            val cur = map[accountId] ?: return@update map
+                            map + (
+                                accountId to cur.copy(
+                                    balance = if (consent == SipBalanceConsent.ENABLED) result.balance else cur.balance,
+                                    lastSyncedAtMillis = if (consent == SipBalanceConsent.ENABLED) checkedAt else cur.lastSyncedAtMillis,
+                                    hasCustomPassword = !sessionStore.getBillingPasswordOverride(accountId).isNullOrEmpty(),
+                                    lastCdrCheckAtMillis = checkedAt,
+                                    cachedUnmatchedCdrDrafts = unmatched,
+                                    isCheckingCdrDiff = false,
+                                    cdrCheckAuthRequired = false,
+                                    cdrCheckFailed = false
+                                )
+                            )
+                        }
+
+                        if (trimmedOverride.isNotEmpty()) {
+                            val msg = if (unmatched.isEmpty()) {
+                                "$accountLabel call logs are all up-to-date"
+                            } else {
+                                "Import available for $accountLabel"
+                            }
+                            _messages.emit(msg)
+                        }
+                    }
+
+                    is SipBillingFetchResult.Failure -> {
+                        if (result.isAuthError) {
+                            sessionStore.setBillingToken(accountId, null)
+                            _billingStates.update { map ->
+                                val cur = map[accountId] ?: return@update map
+                                map + (
+                                    accountId to cur.copy(
+                                        isCheckingCdrDiff = false,
+                                        cdrCheckAuthRequired = true,
+                                        cdrCheckFailed = false
+                                    )
+                                )
+                            }
+                            if (trimmedOverride.isNotEmpty()) {
+                                _uiState.update { it.copy(callLogImporterAuthAccountId = accountId) }
+                                _messages.emit("Incorrect billing portal password for $accountLabel")
+                            }
+                        } else {
+                            _billingStates.update { map ->
+                                val cur = map[accountId] ?: return@update map
+                                map + (
+                                    accountId to cur.copy(
+                                        isCheckingCdrDiff = false,
+                                        cdrCheckAuthRequired = false,
+                                        cdrCheckFailed = true
+                                    )
+                                )
+                            }
+                            if (trimmedOverride.isNotEmpty()) {
+                                _messages.emit("Could not check call logs: ${result.reason}")
+                            }
+                        }
+                    }
+                }
+            } finally {
+                inFlightCdrCheckIds.remove(accountId)
+            }
+        }
+    }
+
+    /**
      * Manual on-demand call log import triggered from Calling Accounts -> ⋮ -> Call logs.
-     * Enforces synchronous double-click lock, silent 24-hour per-account cooldown, and lossless
-     * merging with pre-existing device call logs (zero deletions).
+     * Enforces synchronous double-click lock, silent 24-hour per-account cooldown, reuses today's
+     * daily check snapshot without making redundant server requests, and performs lossless merging
+     * with pre-existing device call logs (zero deletions).
      */
     fun importAccountCallLogsFromImporter(
         accountId: String,
@@ -2915,6 +3224,55 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
         viewModelScope.launch {
             try {
                 val trimmedOverride = passwordOverride?.trim().orEmpty()
+                val lastCheckedAt = sessionStore.getLastCdrCheckAtMillis(accountId)
+                val hasFreshDailyCheck = trimmedOverride.isEmpty() &&
+                    lastCheckedAt > 0L &&
+                    (now - lastCheckedAt) in 0L until SipBillingClient.DAILY_CDR_CHECK_COOLDOWN_MS
+
+                if (hasFreshDailyCheck) {
+                    val cachedDrafts = _billingStates.value[accountId]
+                        ?.cachedUnmatchedCdrDrafts
+                        ?.takeIf { it.isNotEmpty() }
+                        ?: sessionStore.getCachedCdrDrafts(accountId)
+                    val completedAt = System.currentTimeMillis()
+                    val importedCount = repository.importCdrCallLogs(cachedDrafts)
+                    sessionStore.markCdrUuidsImported(cachedDrafts.map { it.cdrUuid })
+                    sessionStore.markInitialCdrImportSettled(accountId)
+                    sessionStore.setCachedCdrDrafts(accountId, emptyList())
+                    if (importedCount > 0) {
+                        sessionStore.setLastCdrImportAtMillis(accountId, completedAt)
+                        val highlightedUuids = cachedDrafts.map { it.cdrUuid }.filter { it.isNotBlank() }.toSet()
+                        _uiState.update { it.copy(recentlyImportedCdrUuids = highlightedUuids) }
+                        cdrHighlightClearJob?.cancel()
+                        cdrHighlightClearJob = viewModelScope.launch {
+                            delay(2_000L)
+                            _uiState.update { it.copy(recentlyImportedCdrUuids = emptySet()) }
+                        }
+                    }
+                    _billingStates.update { map ->
+                        val current = map[accountId] ?: return@update map
+                        map + (
+                            accountId to current.copy(
+                                pendingCdrEntries = emptyList(),
+                                cdrBannerDismissed = true,
+                                lastCdrImportAtMillis = if (importedCount > 0) completedAt else current.lastCdrImportAtMillis,
+                                lastCdrCheckAtMillis = maxOf(lastCheckedAt, completedAt),
+                                cachedUnmatchedCdrDrafts = emptyList(),
+                                isCheckingCdrDiff = false,
+                                cdrCheckAuthRequired = false,
+                                cdrCheckFailed = false
+                            )
+                        )
+                    }
+                    val msg = if (importedCount > 0) {
+                        "Imported $importedCount call log${if (importedCount == 1) "" else "s"} from $accountLabel"
+                    } else {
+                        "$accountLabel call logs are all up-to-date"
+                    }
+                    _messages.emit(msg)
+                    return@launch
+                }
+
                 if (trimmedOverride.isNotEmpty()) {
                     sessionStore.setBillingPasswordOverride(accountId, trimmedOverride)
                     sessionStore.setBillingToken(accountId, null)
@@ -2939,7 +3297,10 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
                     is SipBillingFetchResult.Success -> {
                         val completedAt = System.currentTimeMillis()
                         sessionStore.setBillingToken(accountId, result.token)
-                        sessionStore.saveCachedBillingSnapshot(accountId, result.balance, completedAt)
+                        val consent = sessionStore.getBalanceConsent(accountId)
+                        if (consent == SipBalanceConsent.ENABLED) {
+                            sessionStore.saveCachedBillingSnapshot(accountId, result.balance, completedAt)
+                        }
 
                         val drafts = result.cdrEntries.mapNotNull { entry ->
                             SipBillingClient.toCallLogDraft(
@@ -2951,9 +3312,10 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
                         val importedCount = repository.importCdrCallLogs(drafts)
                         sessionStore.markCdrUuidsImported(result.cdrEntries.map { it.callUuid })
                         sessionStore.markInitialCdrImportSettled(accountId)
-                        sessionStore.setLastCdrImportAtMillis(accountId, completedAt)
-
+                        sessionStore.setLastCdrCheckAtMillis(accountId, completedAt)
+                        sessionStore.setCachedCdrDrafts(accountId, emptyList())
                         if (importedCount > 0) {
+                            sessionStore.setLastCdrImportAtMillis(accountId, completedAt)
                             val highlightedUuids = drafts.map { it.cdrUuid }.filter { it.isNotBlank() }.toSet()
                             _uiState.update { it.copy(recentlyImportedCdrUuids = highlightedUuids) }
                             cdrHighlightClearJob?.cancel()
@@ -2967,18 +3329,23 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
                             val current = map[accountId] ?: return@update map
                             map + (
                                 accountId to current.copy(
-                                    balance = result.balance,
-                                    lastSyncedAtMillis = completedAt,
+                                    balance = if (consent == SipBalanceConsent.ENABLED) result.balance else current.balance,
+                                    lastSyncedAtMillis = if (consent == SipBalanceConsent.ENABLED) completedAt else current.lastSyncedAtMillis,
                                     isLoading = false,
                                     hasError = false,
                                     errorMessage = null,
                                     failedRetryCount = 0,
                                     errorBannerDismissed = false,
                                     hasCustomPassword = !sessionStore.getBillingPasswordOverride(accountId).isNullOrEmpty(),
-                                    lastCheckSucceeded = true,
+                                    lastCheckSucceeded = if (consent == SipBalanceConsent.ENABLED) true else current.lastCheckSucceeded,
                                     pendingCdrEntries = emptyList(),
                                     cdrBannerDismissed = true,
-                                    lastCdrImportAtMillis = completedAt
+                                    lastCdrImportAtMillis = if (importedCount > 0) completedAt else current.lastCdrImportAtMillis,
+                                    lastCdrCheckAtMillis = completedAt,
+                                    cachedUnmatchedCdrDrafts = emptyList(),
+                                    isCheckingCdrDiff = false,
+                                    cdrCheckAuthRequired = false,
+                                    cdrCheckFailed = false
                                 )
                             )
                         }
@@ -2986,7 +3353,7 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
                         val msg = if (importedCount > 0) {
                             "Imported $importedCount call log${if (importedCount == 1) "" else "s"} from $accountLabel"
                         } else {
-                            "Call logs for $accountLabel are already up to date"
+                            "$accountLabel call logs are all up-to-date"
                         }
                         _messages.emit(msg)
                     }

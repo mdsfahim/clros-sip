@@ -298,14 +298,26 @@ class DialerRepository(context: Context) {
     }
 
     /**
+     * Compares server CDR drafts against BOTH local SIP call logs and Android system call logs,
+     * returning only records that are missing from the device (mismatch). Returns empty when
+     * device/system call logs and server logs are already matched.
+     */
+    suspend fun findUnmatchedCdrDrafts(drafts: List<CdrCallLogDraft>): List<CdrCallLogDraft> = withContext(Dispatchers.IO) {
+        if (drafts.isEmpty()) return@withContext emptyList()
+        val localLogs = callLogDao.getAllCallLogsOnce().map(::decryptCallLogEntity)
+        val systemLogs = deviceCallLogsFlow.value
+        val combinedLogs = if (systemLogs.isEmpty()) localLogs else (localLogs + systemLogs)
+        filterNewCdrDraftsForMerge(drafts, combinedLogs)
+    }
+
+    /**
      * Imports provider CDR call logs into the encrypted local call log database while strictly
      * preserving all existing device/local call logs (merge-only, zero deletions) and skipping
      * duplicates by `cdrUuid` or by matching `(canonical number, timestamp window, duration)`.
      */
     suspend fun importCdrCallLogs(drafts: List<CdrCallLogDraft>): Int = withContext(Dispatchers.IO) {
         if (drafts.isEmpty()) return@withContext 0
-        val existing = callLogDao.getAllCallLogsOnce().map(::decryptCallLogEntity)
-        val nonDuplicateDrafts = filterNewCdrDraftsForMerge(drafts, existing)
+        val nonDuplicateDrafts = findUnmatchedCdrDrafts(drafts)
         if (nonDuplicateDrafts.isEmpty()) return@withContext 0
 
         val toInsert = nonDuplicateDrafts.map { draft ->

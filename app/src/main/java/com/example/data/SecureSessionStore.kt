@@ -4,8 +4,10 @@ import android.content.Context
 import android.content.SharedPreferences
 import androidx.security.crypto.EncryptedSharedPreferences
 import androidx.security.crypto.MasterKey
+import com.example.data.local.CallDirection
 import com.example.sip.AppCallingMode
 import com.example.sip.CachedBillingSnapshot
+import com.example.sip.CdrCallLogDraft
 import com.example.sip.MAX_SIP_ACCOUNTS
 import com.example.sip.OverlayPermissionChecker
 import com.example.sip.SIP_DEFAULT_DOMAIN
@@ -402,12 +404,19 @@ class SecureSessionStore(context: Context) {
 
     fun getDialpadHeightScale(): Float {
         val raw = prefs.getFloat(KEY_DIALPAD_HEIGHT_SCALE, 1.00f)
-        return if (raw.isFinite()) raw.coerceIn(0.80f, 1.25f) else 1.00f
+        return if (raw.isFinite()) raw.coerceIn(0.80f, 1.60f) else 1.00f
     }
 
     fun setDialpadHeightScale(scale: Float) {
-        val safe = if (scale.isFinite()) scale.coerceIn(0.80f, 1.25f) else 1.00f
+        val safe = if (scale.isFinite()) scale.coerceIn(0.80f, 1.60f) else 1.00f
         prefs.edit().putFloat(KEY_DIALPAD_HEIGHT_SCALE, safe).apply()
+    }
+
+    fun isShowProviderNameOnNotification(): Boolean =
+        prefs.getBoolean(KEY_SHOW_PROVIDER_NAME_ON_NOTIFICATION, true)
+
+    fun setShowProviderNameOnNotification(show: Boolean) {
+        prefs.edit().putBoolean(KEY_SHOW_PROVIDER_NAME_ON_NOTIFICATION, show).apply()
     }
 
     fun getSuccessfulRecordingCount(): Int = prefs.getInt(KEY_SUCCESSFUL_RECORDING_COUNT, 0).coerceAtLeast(0)
@@ -628,6 +637,72 @@ class SecureSessionStore(context: Context) {
             .apply()
     }
 
+    fun getLastCdrCheckAtMillis(accountId: String): Long {
+        if (accountId.isBlank()) return 0L
+        return prefs.getLong("$KEY_LAST_CDR_CHECK_PREFIX$accountId", 0L).coerceAtLeast(0L)
+    }
+
+    fun setLastCdrCheckAtMillis(accountId: String, timestampMillis: Long) {
+        if (accountId.isBlank()) return
+        prefs.edit()
+            .putLong("$KEY_LAST_CDR_CHECK_PREFIX$accountId", timestampMillis.coerceAtLeast(0L))
+            .apply()
+    }
+
+    fun getCachedCdrDrafts(accountId: String): List<CdrCallLogDraft> {
+        if (accountId.isBlank()) return emptyList()
+        val raw = prefs.getString("$KEY_CACHED_CDR_DRAFTS_PREFIX$accountId", null) ?: return emptyList()
+        return runCatching {
+            val arr = JSONArray(raw)
+            buildList {
+                for (i in 0 until arr.length()) {
+                    val obj = arr.optJSONObject(i) ?: continue
+                    val number = obj.optString("n", "").trim()
+                    if (number.isEmpty()) continue
+                    val direction = runCatching {
+                        CallDirection.valueOf(obj.optString("d", CallDirection.OUTGOING.name))
+                    }.getOrDefault(CallDirection.OUTGOING)
+                    add(
+                        CdrCallLogDraft(
+                            cdrUuid = obj.optString("u", "").trim(),
+                            number = number,
+                            direction = direction,
+                            durationSeconds = obj.optInt("dur", 0).coerceAtLeast(0),
+                            statusLabel = obj.optString("s", "Completed"),
+                            timestampMillis = obj.optLong("t", 0L).coerceAtLeast(0L),
+                            accountSlot = obj.optInt("slot", 1).coerceIn(1, MAX_SIP_ACCOUNTS)
+                        )
+                    )
+                }
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    fun setCachedCdrDrafts(accountId: String, drafts: List<CdrCallLogDraft>) {
+        if (accountId.isBlank()) return
+        prefs.edit().apply {
+            if (drafts.isEmpty()) {
+                remove("$KEY_CACHED_CDR_DRAFTS_PREFIX$accountId")
+            } else {
+                val arr = JSONArray()
+                drafts.take(100).forEach { draft ->
+                    arr.put(
+                        JSONObject()
+                            .put("u", draft.cdrUuid)
+                            .put("n", draft.number)
+                            .put("d", draft.direction.name)
+                            .put("dur", draft.durationSeconds)
+                            .put("s", draft.statusLabel)
+                            .put("t", draft.timestampMillis)
+                            .put("slot", draft.accountSlot)
+                    )
+                }
+                putString("$KEY_CACHED_CDR_DRAFTS_PREFIX$accountId", arr.toString())
+            }
+            apply()
+        }
+    }
+
     fun getBalanceConsent(accountId: String): SipBalanceConsent {
         if (accountId.isBlank()) return SipBalanceConsent.UNASKED
         val raw = prefs.getString("$KEY_BALANCE_CONSENT_PREFIX$accountId", null)
@@ -657,6 +732,8 @@ class SecureSessionStore(context: Context) {
             remove("$KEY_BILLING_TOKEN_PREFIX$accountId")
             remove("$KEY_BILLING_CACHE_PREFIX$accountId")
             remove("$KEY_LAST_CDR_IMPORT_PREFIX$accountId")
+            remove("$KEY_LAST_CDR_CHECK_PREFIX$accountId")
+            remove("$KEY_CACHED_CDR_DRAFTS_PREFIX$accountId")
             remove("$KEY_BALANCE_CONSENT_PREFIX$accountId")
             putStringSet(KEY_DISMISSED_UNSUPPORTED_BALANCE_IDS, updatedDismissed)
             if (updatedSettled != null) {
@@ -760,6 +837,7 @@ class SecureSessionStore(context: Context) {
         private const val KEY_SHOWN_AUTO_RECORD_SUGGESTION = "pref_shown_auto_record_suggestion_v1"
         private const val KEY_SHOWN_FLOATING_OVERLAY_SUGGESTION = "pref_shown_floating_overlay_suggestion_v1"
         private const val KEY_SCREEN_PRIVACY_LOCK = "pref_screen_privacy_lock_v1"
+        private const val KEY_SHOW_PROVIDER_NAME_ON_NOTIFICATION = "pref_show_provider_name_on_notification_v1"
         private const val KEY_BILLING_PASS_PREFIX = "pref_sip_billing_pass_"
         private const val KEY_BILLING_TOKEN_PREFIX = "pref_sip_billing_token_"
         private const val KEY_BILLING_CACHE_PREFIX = "pref_sip_billing_cache_"
@@ -767,6 +845,8 @@ class SecureSessionStore(context: Context) {
         private const val KEY_IMPORTED_CDR_UUIDS = "pref_imported_cdr_uuids_v1"
         private const val KEY_INITIAL_CDR_SETTLED_ACCOUNT_IDS = "pref_initial_cdr_settled_account_ids_v1"
         private const val KEY_LAST_CDR_IMPORT_PREFIX = "pref_sip_last_cdr_import_at_"
+        private const val KEY_LAST_CDR_CHECK_PREFIX = "pref_sip_last_cdr_check_at_"
+        private const val KEY_CACHED_CDR_DRAFTS_PREFIX = "pref_sip_cached_cdr_drafts_"
         private const val KEY_BALANCE_CONSENT_PREFIX = "pref_sip_balance_consent_"
 
         private const val LEGACY_KEY_USERNAME = "sip_username"

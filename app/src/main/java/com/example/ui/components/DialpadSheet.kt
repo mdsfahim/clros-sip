@@ -31,6 +31,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Surface
@@ -39,17 +40,23 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.InterceptPlatformTextInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -69,6 +76,7 @@ import com.example.ui.theme.LocalAppDisplayMetrics
 import com.example.ui.theme.LocalAppTextStyles
 import com.example.ui.theme.PhosphorIcons
 import com.example.ui.theme.pressScale
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
@@ -105,7 +113,7 @@ private val DialpadRows = listOf(
 object DialerHeightConfig {
     const val MIN_SCALE: Float = 0.80f
     const val DEFAULT_SCALE: Float = 1.00f
-    const val MAX_SCALE: Float = 1.25f
+    const val MAX_SCALE: Float = 1.60f
 
     fun clamp(scale: Float): Float {
         if (!scale.isFinite()) return DEFAULT_SCALE
@@ -117,27 +125,92 @@ object DialerHeightConfig {
         val pct = (clamped * 100f).roundToInt()
         val tier = when {
             clamped <= 0.90f -> "Compact"
-            clamped >= 1.12f -> "Tall"
-            else -> "Standard"
+            clamped < 1.12f -> "Standard"
+            clamped < 1.38f -> "Tall"
+            else -> "Extra tall"
         }
         return "$tier ($pct%)"
     }
 
     fun resolveKeyHeightDp(baseKeyHeightDp: Float, scale: Float): Float {
-        return (baseKeyHeightDp * clamp(scale)).coerceIn(48f, 84f)
+        return (baseKeyHeightDp * clamp(scale)).coerceIn(48f, 112f)
     }
 
     fun resolveRowSpacingDp(baseSpacingDp: Float, scale: Float): Float {
-        return (baseSpacingDp * clamp(scale)).coerceIn(2f, 10f)
+        return (baseSpacingDp * clamp(scale)).coerceIn(2f, 16f)
     }
 
     fun resolvePillHeightDp(basePillHeightDp: Float, scale: Float): Float {
-        val factor = 0.94f + 0.06f * clamp(scale)
-        return (basePillHeightDp * factor).coerceIn(48f, 60f)
+        val factor = 1.0f + (clamp(scale) - 1.0f) * 0.25f
+        return (basePillHeightDp * factor).coerceIn(48f, 70f)
     }
 
     fun resolveRecentsBottomPaddingDp(scale: Float): Float {
-        return (380f * clamp(scale)).coerceIn(320f, 480f)
+        return (380f * clamp(scale)).coerceIn(320f, 640f)
+    }
+
+    /**
+     * Estimates the percentage of vertical screen height covered by the dialpad sheet across
+     * [MIN_SCALE]..[MAX_SCALE] (~36% at 80%, ~44% at 100%, up to ~65% at 160%).
+     */
+    fun estimatedScreenCoveragePercent(scale: Float): Int {
+        val clamped = clamp(scale)
+        val fraction = (clamped - MIN_SCALE) / (MAX_SCALE - MIN_SCALE)
+        return (36f + fraction * 29f).roundToInt().coerceIn(36, 65)
+    }
+
+    fun estimatedScreenCoverageFraction(scale: Float): Float {
+        return estimatedScreenCoveragePercent(scale) / 100f
+    }
+}
+
+object DialpadTextEditor {
+    const val MAX_LENGTH: Int = 24
+
+    data class EditResult(
+        val text: String,
+        val cursor: Int
+    )
+
+    fun insertDigit(
+        current: String,
+        selectionStart: Int,
+        selectionEnd: Int,
+        digit: Char,
+        maxLength: Int = MAX_LENGTH
+    ): EditResult {
+        val start = minOf(selectionStart, selectionEnd).coerceIn(0, current.length)
+        val end = maxOf(selectionStart, selectionEnd).coerceIn(0, current.length)
+        val selectedLen = end - start
+        if (current.length - selectedLen >= maxLength) {
+            return EditResult(current, end)
+        }
+        val updated = buildString {
+            append(current.substring(0, start))
+            append(digit)
+            append(current.substring(end))
+        }.take(maxLength)
+        val nextCursor = (start + 1).coerceIn(0, updated.length)
+        return EditResult(updated, nextCursor)
+    }
+
+    fun deleteBackward(
+        current: String,
+        selectionStart: Int,
+        selectionEnd: Int
+    ): EditResult {
+        if (current.isEmpty()) return EditResult("", 0)
+        val start = minOf(selectionStart, selectionEnd).coerceIn(0, current.length)
+        val end = maxOf(selectionStart, selectionEnd).coerceIn(0, current.length)
+        return if (start != end) {
+            val updated = current.removeRange(start, end)
+            EditResult(updated, start.coerceIn(0, updated.length))
+        } else if (start > 0) {
+            val updated = current.removeRange(start - 1, start)
+            EditResult(updated, (start - 1).coerceIn(0, updated.length))
+        } else {
+            EditResult(current, 0)
+        }
     }
 }
 
@@ -178,7 +251,7 @@ fun resolveDialpadCallButtonMode(
  * Adaptive Light/Dark Dialpad Sheet with Geist Mono keypad digits, Phosphor icons,
  * flat non-pure surfaces, full-perimeter border, and weighted decelerating motion.
  */
-@OptIn(ExperimentalFoundationApi::class)
+@OptIn(ExperimentalFoundationApi::class, ExperimentalComposeUiApi::class)
 @Composable
 fun DialpadSheet(
     callingMode: AppCallingMode,
@@ -197,6 +270,7 @@ fun DialpadSheet(
     onAddSipAccountClick: () -> Unit,
     onCollapseClick: () -> Unit,
     onSaveNumberClick: (String) -> Unit,
+    onUpdateDialedNumber: ((String, Char?) -> Unit)? = null,
     dialpadHeightScale: Float = DialerHeightConfig.DEFAULT_SCALE,
     dualSimCallButtonStyle: DualSimCallButtonStyle = DualSimCallButtonStyle.AUTO,
     sipFeatureEnabled: Boolean = true,
@@ -218,7 +292,62 @@ fun DialpadSheet(
     val scaledKeyHeight = DialerHeightConfig.resolveKeyHeightDp(metrics.dialpadKeyMinHeight.value, clampedScale).dp
     val scaledRowSpacing = DialerHeightConfig.resolveRowSpacingDp(metrics.dialpadRowSpacing.value, clampedScale).dp
     val scaledPillHeight = DialerHeightConfig.resolvePillHeightDp(metrics.dialpadPillMinHeight.value, clampedScale).dp
-    val scaledVerticalPad = (if (metrics.isShortViewport) 6f else 10f * clampedScale).coerceIn(4f, 14f).dp
+    val scaledVerticalPad = (if (metrics.isShortViewport) 6f else 10f * clampedScale).coerceIn(4f, 18f).dp
+
+    var selection by remember { mutableStateOf(TextRange(dialedNumber.length)) }
+    var lastLocalEditText by remember { mutableStateOf(dialedNumber) }
+
+    LaunchedEffect(dialedNumber) {
+        if (dialedNumber != lastLocalEditText) {
+            lastLocalEditText = dialedNumber
+            selection = TextRange(dialedNumber.length)
+        } else {
+            val clampedStart = selection.start.coerceIn(0, dialedNumber.length)
+            val clampedEnd = selection.end.coerceIn(0, dialedNumber.length)
+            if (clampedStart != selection.start || clampedEnd != selection.end) {
+                selection = TextRange(clampedStart, clampedEnd)
+            }
+        }
+    }
+
+    val handleDigitInput: (Char) -> Unit = { digit ->
+        if (onUpdateDialedNumber != null) {
+            val result = DialpadTextEditor.insertDigit(
+                current = dialedNumber,
+                selectionStart = selection.start,
+                selectionEnd = selection.end,
+                digit = digit
+            )
+            lastLocalEditText = result.text
+            selection = TextRange(result.cursor)
+            onUpdateDialedNumber(result.text, digit)
+        } else {
+            onDigitPress(digit)
+        }
+    }
+
+    val handleBackspaceInput: () -> Unit = {
+        if (onUpdateDialedNumber != null) {
+            val result = DialpadTextEditor.deleteBackward(
+                current = dialedNumber,
+                selectionStart = selection.start,
+                selectionEnd = selection.end
+            )
+            lastLocalEditText = result.text
+            selection = TextRange(result.cursor)
+            if (result.text != dialedNumber) {
+                onUpdateDialedNumber(result.text, null)
+            }
+        } else {
+            onBackspace()
+        }
+    }
+
+    val handleClearInput: () -> Unit = {
+        lastLocalEditText = ""
+        selection = TextRange(0)
+        onClearAll()
+    }
 
     Surface(
         modifier = modifier.fillMaxWidth(),
@@ -284,17 +413,44 @@ fun DialpadSheet(
                             )
                         }
 
-                        Text(
-                            text = dialedNumber,
-                            modifier = Modifier
-                                .weight(1f)
-                                .testTag("dialpad_number_display"),
-                            textAlign = TextAlign.Center,
-                            style = if (dialedNumber.length > 13) t.monoTitle else t.monoHeading,
-                            color = c.inkPrimary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
+                        val displayStyle = if (dialedNumber.length > 13) t.monoTitle else t.monoHeading
+                        val safeSelection = TextRange(
+                            selection.start.coerceIn(0, dialedNumber.length),
+                            selection.end.coerceIn(0, dialedNumber.length)
                         )
+                        InterceptPlatformTextInput(
+                            interceptor = { _, _ -> awaitCancellation() }
+                        ) {
+                            BasicTextField(
+                                value = TextFieldValue(
+                                    text = dialedNumber,
+                                    selection = safeSelection
+                                ),
+                                onValueChange = { updated ->
+                                    val filtered = updated.text
+                                        .filter { it.isDigit() || it in setOf('+', '*', '#', ',', ';') }
+                                        .take(DialpadTextEditor.MAX_LENGTH)
+                                    val nextSel = TextRange(
+                                        updated.selection.start.coerceIn(0, filtered.length),
+                                        updated.selection.end.coerceIn(0, filtered.length)
+                                    )
+                                    selection = nextSel
+                                    if (filtered != dialedNumber && onUpdateDialedNumber != null) {
+                                        lastLocalEditText = filtered
+                                        onUpdateDialedNumber(filtered, null)
+                                    }
+                                },
+                                singleLine = true,
+                                textStyle = displayStyle.copy(
+                                    color = c.inkPrimary,
+                                    textAlign = TextAlign.Center
+                                ),
+                                cursorBrush = SolidColor(c.mint),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("dialpad_number_display")
+                            )
+                        }
 
                         Spacer(modifier = Modifier.size(AppSpacing.s600))
                     }
@@ -372,9 +528,9 @@ fun DialpadSheet(
                                     .pressScale()
                                     .clip(RoundedCornerShape(AppRadius.xl))
                                     .combinedClickable(
-                                        onClick = { onDigitPress(key.primary) },
+                                        onClick = { handleDigitInput(key.primary) },
                                         onLongClick = {
-                                            key.longPressChar?.let { onDigitPress(it) }
+                                            key.longPressChar?.let { handleDigitInput(it) }
                                         }
                                     )
                                     .testTag("dial_key_${key.primary}"),
@@ -560,8 +716,8 @@ fun DialpadSheet(
                         .pressScale()
                         .clip(CircleShape)
                         .combinedClickable(
-                            onClick = onBackspace,
-                            onLongClick = onClearAll
+                            onClick = handleBackspaceInput,
+                            onLongClick = handleClearInput
                         )
                         .testTag("dialpad_backspace_button"),
                     contentAlignment = Alignment.Center

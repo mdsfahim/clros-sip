@@ -154,6 +154,7 @@ fun SettingsScreen(
     onOpenFloatingOverlay: () -> Unit,
     onOpenBlocklist: () -> Unit,
     onOpenAdditionalSettings: () -> Unit,
+    onOpenAppInfo: () -> Unit = {},
     onToggleScreenPrivacyLock: (Boolean) -> Unit = {},
     onNotify: (String) -> Unit = {},
     modifier: Modifier = Modifier
@@ -481,7 +482,7 @@ fun SettingsScreen(
 
                 Spacer(modifier = Modifier.height(AppSpacing.s75))
 
-                // Security & Encryption overview + optional Screen Privacy Lock (OFF by default)
+                // Minimized Security & Encryption card + Screen Privacy Lock toggle
                 Surface(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -532,43 +533,6 @@ fun SettingsScreen(
                                     style = t.caption5,
                                     color = c.inkSecondary
                                 )
-                            }
-                        }
-
-                        FlowRow(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(AppSpacing.s50),
-                            verticalArrangement = Arrangement.spacedBy(AppSpacing.s50)
-                        ) {
-                            listOf(
-                                "AES-256 Storage",
-                                "HTTPS Checkups",
-                                "SRTP / TLS Calls",
-                                "Redacted Logs"
-                            ).forEach { badge ->
-                                Surface(
-                                    shape = CircleShape,
-                                    color = c.surfaceMuted,
-                                    border = BorderStroke(1.dp, c.outline)
-                                ) {
-                                    Row(
-                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
-                                    ) {
-                                        Icon(
-                                            imageVector = PhosphorIcons.Lock,
-                                            contentDescription = null,
-                                            tint = c.mint,
-                                            modifier = Modifier.size(11.dp)
-                                        )
-                                        Text(
-                                            text = badge,
-                                            style = t.monoCaption,
-                                            color = c.inkSecondary
-                                        )
-                                    }
-                                }
                             }
                         }
 
@@ -646,57 +610,55 @@ fun SettingsScreen(
                     }
                 }
 
-                // Developer credit footer + Telegram support link
-                Column(
+                // Bottom App info button opening dedicated App Info section
+                Surface(
+                    onClick = onOpenAppInfo,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(top = AppSpacing.s100, bottom = AppSpacing.s200)
-                        .testTag("settings_developer_credit"),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(AppSpacing.s50)
+                        .padding(top = AppSpacing.s25, bottom = AppSpacing.s200)
+                        .heightIn(min = 56.dp)
+                        .pressScale()
+                        .testTag("settings_app_info_button"),
+                    shape = RoundedCornerShape(cardRadius),
+                    color = c.surface,
+                    border = BorderStroke(1.dp, c.outline)
                 ) {
-                    Text(
-                        text = stringResource(R.string.settings_developer_credit_label),
-                        style = t.caption5,
-                        color = c.inkTertiary
-                    )
                     Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(AppSpacing.s75)
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(
+                                horizontal = metrics.cardPaddingHorizontal,
+                                vertical = metrics.cardPaddingVertical
+                            ),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text(
-                            text = stringResource(R.string.settings_developer_credit_name),
-                            style = t.caption2,
-                            color = c.inkSecondary
-                        )
-                        Surface(
-                            onClick = { openTelegramSupportLink(context, onNotify) },
-                            shape = CircleShape,
-                            color = c.mintSoft,
-                            border = BorderStroke(1.dp, c.mint.copy(alpha = 0.35f)),
+                        Box(
                             modifier = Modifier
-                                .heightIn(min = 32.dp)
-                                .pressScale()
-                                .testTag("settings_developer_telegram_link")
+                                .size(40.dp)
+                                .clip(RoundedCornerShape(nestedIconRadius))
+                                .background(c.surfaceMuted),
+                            contentAlignment = Alignment.Center
                         ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(5.dp)
-                            ) {
-                                Icon(
-                                    imageVector = PhosphorIcons.TelegramLogo,
-                                    contentDescription = stringResource(R.string.settings_developer_telegram_cd),
-                                    tint = c.mintOnSoft,
-                                    modifier = Modifier.size(14.dp)
-                                )
-                                Text(
-                                    text = stringResource(R.string.settings_developer_telegram_label),
-                                    style = t.caption3,
-                                    color = c.mintOnSoft
-                                )
-                            }
+                            Icon(
+                                imageVector = PhosphorIcons.Info,
+                                contentDescription = null,
+                                tint = c.inkPrimary,
+                                modifier = Modifier.size(20.dp)
+                            )
                         }
+                        Spacer(modifier = Modifier.width(AppSpacing.s100))
+                        Text(
+                            text = stringResource(R.string.settings_app_info_title),
+                            style = t.body3,
+                            color = c.inkPrimary,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Icon(
+                            imageVector = PhosphorIcons.CaretRight,
+                            contentDescription = null,
+                            tint = c.inkTertiary,
+                            modifier = Modifier.size(18.dp)
+                        )
                     }
                 }
             }
@@ -781,17 +743,21 @@ fun SettingsScreen(
         }
     }
 
-    // Dialer customize sheet (live keypad height slider + dual-SIM call button style preview)
+    // Dialer customize sheet (proportional mini phone display preview + 80%..160% height slider + call button style)
     if (showDialerHeightSheet) {
         val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
         val clampedScale = DialerHeightConfig.clamp(dialpadHeightScale)
         val currentLabel = DialerHeightConfig.labelForScale(clampedScale)
-        val previewKeyHeight = (DialerHeightConfig.resolveKeyHeightDp(metrics.dialpadKeyMinHeight.value, clampedScale) * 0.44f).dp
-        val previewRowGap = (DialerHeightConfig.resolveRowSpacingDp(metrics.dialpadRowSpacing.value, clampedScale) * 0.60f).dp
-        val previewPillHeight = (DialerHeightConfig.resolvePillHeightDp(metrics.dialpadPillMinHeight.value, clampedScale) * 0.56f).dp
+        val coveragePercent = DialerHeightConfig.estimatedScreenCoveragePercent(clampedScale)
+        val coverageFraction = DialerHeightConfig.estimatedScreenCoverageFraction(clampedScale)
         val isDefaultScale = kotlin.math.abs(clampedScale - DialerHeightConfig.DEFAULT_SCALE) < 0.015f
         val showCallButtonOption = callingMode == AppCallingMode.DEFAULT_DIALER_PLUS_SIP && sipFeatureEnabled
         val isDualSim = activeSimCount >= 2
+
+        val phoneScreenHeightDp = 340f
+        val dialpadPreviewHeightDp = (phoneScreenHeightDp * coverageFraction).dp
+        val previewPillHeight = (22f + (clampedScale - DialerHeightConfig.MIN_SCALE) * 10f).coerceIn(22f, 30f).dp
+        val previewKeyFontSize = (11f + (clampedScale - DialerHeightConfig.MIN_SCALE) * 3.5f).coerceIn(11f, 14f).sp
 
         ModalBottomSheet(
             onDismissRequest = { showDialerHeightSheet = false },
@@ -835,373 +801,297 @@ fun SettingsScreen(
                     }
                 }
 
-                // Live miniature dialpad preview matching the actual DialpadSheet layout & height in real time
-                Surface(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("dialer_height_live_preview"),
-                    shape = RoundedCornerShape(AppRadius.xxl),
-                    color = c.background,
-                    border = BorderStroke(1.dp, c.outline)
+                // Proportional mini phone display preview showing exact screen area covered by the dialpad
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(AppSpacing.s75)
                 ) {
                     Surface(
                         modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(top = AppSpacing.s100),
-                        shape = RoundedCornerShape(
-                            topStart = AppRadius.xxl,
-                            topEnd = AppRadius.xxl,
-                            bottomStart = AppRadius.xxl,
-                            bottomEnd = AppRadius.xxl
-                        ),
-                        color = c.surface,
-                        border = BorderStroke(1.dp, c.outline.copy(alpha = 0.7f))
+                            .width(196.dp)
+                            .height(phoneScreenHeightDp.dp + 12.dp)
+                            .testTag("dialer_height_live_preview"),
+                        shape = RoundedCornerShape(26.dp),
+                        color = c.surfaceRaised,
+                        border = BorderStroke(2.dp, c.outline)
                     ) {
-                        Column(
+                        Box(
                             modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = AppSpacing.s200, vertical = AppSpacing.s100),
-                            horizontalAlignment = Alignment.CenterHorizontally
+                                .fillMaxSize()
+                                .padding(5.dp)
+                                .clip(RoundedCornerShape(21.dp))
+                                .background(c.background)
                         ) {
-                            // Drag handle matching DialpadSheet
-                            Box(
-                                modifier = Modifier
-                                    .width(32.dp)
-                                    .height(3.5.dp)
-                                    .clip(CircleShape)
-                                    .background(c.outline)
-                            )
-                            Spacer(modifier = Modifier.height(AppSpacing.s75))
-                            // Number + carrier badge matching DialpadSheet header
-                            Text(
-                                text = "01712 345678",
-                                style = t.monoBody.copy(fontSize = 18.sp),
-                                color = c.inkPrimary,
-                                textAlign = TextAlign.Center,
-                                maxLines = 1
-                            )
-                            Spacer(modifier = Modifier.height(2.dp))
-                            Surface(
-                                shape = RoundedCornerShape(AppRadius.sm),
-                                color = c.surfaceMuted,
-                                border = BorderStroke(1.dp, c.outline)
-                            ) {
-                                Text(
-                                    text = "GP • BD",
-                                    style = t.caption5.copy(fontSize = 9.sp),
-                                    color = c.inkSecondary,
-                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
-                                )
-                            }
-                            Spacer(modifier = Modifier.height(AppSpacing.s75))
-
-                            // 3x4 T9 Keypad Grid matching DialpadSheet (clean borderless keys + T9 sub-labels)
-                            val previewRows = listOf(
-                                listOf('1' to "", '2' to "ABC", '3' to "DEF"),
-                                listOf('4' to "GHI", '5' to "JKL", '6' to "MNO"),
-                                listOf('7' to "PQRS", '8' to "TUV", '9' to "WXYZ"),
-                                listOf('*' to "", '0' to "+", '#' to "")
-                            )
-                            val previewKeyBoxHeight = (previewKeyHeight.value * 1.18f).dp
-                            Column(
-                                modifier = Modifier.fillMaxWidth(),
-                                verticalArrangement = Arrangement.spacedBy(previewRowGap)
-                            ) {
-                                previewRows.forEach { row ->
+                            Column(modifier = Modifier.fillMaxSize()) {
+                                // Top visible phone area (status bar + mock recents list behind dialpad)
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .weight(1f)
+                                        .padding(horizontal = 10.dp, vertical = 6.dp),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    // Mini phone status bar & camera punch-hole
                                     Row(
                                         modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.SpaceEvenly
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
                                     ) {
-                                        row.forEach { (digit, subLabel) ->
+                                        Text(
+                                            text = "9:41",
+                                            style = t.monoCaption.copy(fontSize = 8.sp, lineHeight = 10.sp),
+                                            color = c.inkSecondary
+                                        )
+                                        Box(
+                                            modifier = Modifier
+                                                .size(6.dp)
+                                                .clip(CircleShape)
+                                                .background(c.inkTertiary)
+                                        )
+                                        Row(
+                                            horizontalArrangement = Arrangement.spacedBy(3.dp),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
                                             Box(
                                                 modifier = Modifier
-                                                    .weight(1f)
-                                                    .heightIn(min = previewKeyBoxHeight)
-                                                    .padding(horizontal = 2.dp, vertical = 1.dp),
-                                                contentAlignment = Alignment.Center
-                                            ) {
-                                                Column(
-                                                    horizontalAlignment = Alignment.CenterHorizontally,
-                                                    verticalArrangement = Arrangement.Center
+                                                    .size(width = 6.dp, height = 4.dp)
+                                                    .clip(RoundedCornerShape(1.dp))
+                                                    .background(c.inkTertiary)
+                                            )
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(width = 10.dp, height = 5.dp)
+                                                    .clip(RoundedCornerShape(1.5.dp))
+                                                    .background(c.mint)
+                                            )
+                                        }
+                                    }
+
+                                    // Mini app bar
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text(
+                                            text = stringResource(R.string.app_name),
+                                            style = t.caption5.copy(fontSize = 9.sp, lineHeight = 11.sp),
+                                            color = c.inkPrimary,
+                                            maxLines = 1
+                                        )
+                                        Box(
+                                            modifier = Modifier
+                                                .size(6.dp)
+                                                .clip(CircleShape)
+                                                .background(c.mint)
+                                        )
+                                    }
+
+                                    // Mock recent call rows showing how much of the recents feed stays visible
+                                    val mockRows = listOf("Rahim Office" to "01712 • GP", "Support SIP" to "09649 • SIP", "Home" to "01846 • ROBI")
+                                    mockRows.forEach { (title, sub) ->
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(16.dp)
+                                                    .clip(CircleShape)
+                                                    .background(c.surfaceMuted)
+                                            )
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                Text(
+                                                    text = title,
+                                                    style = t.caption5.copy(fontSize = 8.sp, lineHeight = 10.sp),
+                                                    color = c.inkSecondary,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                                Text(
+                                                    text = sub,
+                                                    style = t.caption5.copy(fontSize = 7.sp, lineHeight = 9.sp),
+                                                    color = c.inkTertiary,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+
+                                // Docked live-scaling mini dialpad occupying exact coverageFraction of mini screen
+                                Surface(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(dialpadPreviewHeightDp),
+                                    shape = RoundedCornerShape(
+                                        topStart = 16.dp,
+                                        topEnd = 16.dp,
+                                        bottomStart = 0.dp,
+                                        bottomEnd = 0.dp
+                                    ),
+                                    color = c.surface,
+                                    border = BorderStroke(1.dp, c.outline)
+                                ) {
+                                    Column(
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .padding(horizontal = 8.dp, vertical = 5.dp),
+                                        horizontalAlignment = Alignment.CenterHorizontally
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .width(22.dp)
+                                                .height(2.5.dp)
+                                                .clip(CircleShape)
+                                                .background(c.outline)
+                                        )
+                                        Spacer(modifier = Modifier.height(3.dp))
+                                        Text(
+                                            text = "01712 345678",
+                                            style = t.monoCaption.copy(fontSize = 10.sp, lineHeight = 12.sp),
+                                            color = c.inkPrimary,
+                                            maxLines = 1
+                                        )
+                                        Spacer(modifier = Modifier.height(3.dp))
+
+                                        val previewRows = listOf(
+                                            listOf('1' to "", '2' to "ABC", '3' to "DEF"),
+                                            listOf('4' to "GHI", '5' to "JKL", '6' to "MNO"),
+                                            listOf('7' to "PQRS", '8' to "TUV", '9' to "WXYZ"),
+                                            listOf('*' to "", '0' to "+", '#' to "")
+                                        )
+                                        Column(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .weight(1f),
+                                            verticalArrangement = Arrangement.SpaceEvenly
+                                        ) {
+                                            previewRows.forEach { row ->
+                                                Row(
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .weight(1f),
+                                                    horizontalArrangement = Arrangement.SpaceEvenly,
+                                                    verticalAlignment = Alignment.CenterVertically
                                                 ) {
-                                                    Text(
-                                                        text = digit.toString(),
-                                                        style = t.monoDialKey.copy(fontSize = 17.sp, lineHeight = 19.sp),
-                                                        color = c.inkPrimary
-                                                    )
-                                                    if (digit == '1') {
-                                                        Icon(
-                                                            imageVector = PhosphorIcons.Voicemail,
-                                                            contentDescription = null,
-                                                            tint = c.inkTertiary,
-                                                            modifier = Modifier.size(10.dp)
-                                                        )
-                                                    } else {
-                                                        Text(
-                                                            text = subLabel,
-                                                            style = t.caption5.copy(fontSize = 8.sp, lineHeight = 10.sp),
-                                                            color = c.inkTertiary
-                                                        )
+                                                    row.forEach { (digit, subLabel) ->
+                                                        Column(
+                                                            modifier = Modifier.weight(1f),
+                                                            horizontalAlignment = Alignment.CenterHorizontally,
+                                                            verticalArrangement = Arrangement.Center
+                                                        ) {
+                                                            Text(
+                                                                text = digit.toString(),
+                                                                style = t.monoDialKey.copy(
+                                                                    fontSize = previewKeyFontSize,
+                                                                    lineHeight = (previewKeyFontSize.value + 1f).sp
+                                                                ),
+                                                                color = c.inkPrimary
+                                                            )
+                                                            if (subLabel.isNotEmpty()) {
+                                                                Text(
+                                                                    text = subLabel,
+                                                                    style = t.caption5.copy(fontSize = 6.sp, lineHeight = 7.sp),
+                                                                    color = c.inkTertiary
+                                                                )
+                                                            }
+                                                        }
                                                     }
                                                 }
                                             }
                                         }
-                                    }
-                                }
-                            }
-                            Spacer(modifier = Modifier.height(AppSpacing.s100))
 
-                            // Bottom Action Row matching DialpadSheet: Hide Dialpad | Smart Call Pill | Backspace
-                            val effectiveSimCount = activeSimCount.coerceAtLeast(1)
-                            val previewButtonMode = resolveDialpadCallButtonMode(
-                                callingMode = callingMode,
-                                activeSimCount = effectiveSimCount,
-                                sipAccountCount = configuredAccountCount.coerceAtLeast(
-                                    if (!isDualSim && dualSimCallButtonStyle == DualSimCallButtonStyle.AUTO) 1 else configuredAccountCount
-                                ),
-                                dualSimStyle = dualSimCallButtonStyle,
-                                sipFeatureEnabled = sipFeatureEnabled
-                            )
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(bottom = AppSpacing.s25),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(AppSpacing.s100)
-                            ) {
-                                Box(
-                                    modifier = Modifier.size(32.dp),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Icon(
-                                        imageVector = PhosphorIcons.Keypad,
-                                        contentDescription = null,
-                                        tint = c.inkPrimary,
-                                        modifier = Modifier.size(16.dp)
-                                    )
-                                }
+                                        Spacer(modifier = Modifier.height(4.dp))
 
-                                when {
-                                    previewButtonMode == DialpadCallButtonMode.SIM_ONLY -> {
+                                        // Bottom mini call button row reflecting selected Call Button Style
+                                        val effectiveSimCount = activeSimCount.coerceAtLeast(1)
+                                        val previewButtonMode = resolveDialpadCallButtonMode(
+                                            callingMode = callingMode,
+                                            activeSimCount = effectiveSimCount,
+                                            sipAccountCount = configuredAccountCount.coerceAtLeast(
+                                                if (!isDualSim && dualSimCallButtonStyle == DualSimCallButtonStyle.AUTO) 1 else configuredAccountCount
+                                            ),
+                                            dualSimStyle = dualSimCallButtonStyle,
+                                            sipFeatureEnabled = sipFeatureEnabled
+                                        )
                                         Row(
-                                            modifier = Modifier
-                                                .weight(1f)
-                                                .height(previewPillHeight)
-                                                .clip(RoundedCornerShape(AppRadius.xl))
-                                                .background(c.mint)
-                                                .padding(horizontal = 10.dp),
-                                            verticalAlignment = Alignment.CenterVertically
-                                        ) {
-                                            Row(
-                                                modifier = Modifier.weight(1f),
-                                                horizontalArrangement = Arrangement.Center,
-                                                verticalAlignment = Alignment.CenterVertically
-                                            ) {
-                                                Icon(
-                                                    imageVector = PhosphorIcons.PhoneFilled,
-                                                    contentDescription = null,
-                                                    tint = c.onAccent,
-                                                    modifier = Modifier.size(12.dp)
-                                                )
-                                                Spacer(modifier = Modifier.width(4.dp))
-                                                Text(text = "SIM 1", style = t.monoCaption, color = c.onAccent)
-                                            }
-                                            if (isDualSim) {
-                                                Box(
-                                                    modifier = Modifier
-                                                        .width(1.dp)
-                                                        .height(14.dp)
-                                                        .background(c.onAccent.copy(alpha = 0.35f))
-                                                )
-                                                Row(
-                                                    modifier = Modifier.weight(1f),
-                                                    horizontalArrangement = Arrangement.Center,
-                                                    verticalAlignment = Alignment.CenterVertically
-                                                ) {
-                                                    Icon(
-                                                        imageVector = PhosphorIcons.PhoneFilled,
-                                                        contentDescription = null,
-                                                        tint = c.onAccent,
-                                                        modifier = Modifier.size(12.dp)
-                                                    )
-                                                    Spacer(modifier = Modifier.width(3.dp))
-                                                    Text(text = "SIM 2", style = t.monoCaption, color = c.onAccent)
-                                                }
-                                            }
-                                        }
-                                    }
-
-                                    showCallButtonOption && previewButtonMode == DialpadCallButtonMode.SPLIT_ONE_SIM_ONE_SIP -> {
-                                        Row(
-                                            modifier = Modifier
-                                                .weight(1f)
-                                                .height(previewPillHeight)
-                                                .clip(RoundedCornerShape(AppRadius.xl))
-                                                .background(c.mint)
-                                                .padding(horizontal = 8.dp),
-                                            verticalAlignment = Alignment.CenterVertically
-                                        ) {
-                                            Row(
-                                                modifier = Modifier.weight(1f),
-                                                horizontalArrangement = Arrangement.Center,
-                                                verticalAlignment = Alignment.CenterVertically
-                                            ) {
-                                                Icon(
-                                                    imageVector = PhosphorIcons.PhoneFilled,
-                                                    contentDescription = null,
-                                                    tint = c.onAccent,
-                                                    modifier = Modifier.size(12.dp)
-                                                )
-                                                Spacer(modifier = Modifier.width(3.dp))
-                                                Text(text = "SIM 1", style = t.monoCaption, color = c.onAccent)
-                                            }
-                                            Box(
-                                                modifier = Modifier
-                                                    .width(1.dp)
-                                                    .height(14.dp)
-                                                    .background(c.onAccent.copy(alpha = 0.35f))
-                                            )
-                                            Row(
-                                                modifier = Modifier.weight(1f),
-                                                horizontalArrangement = Arrangement.Center,
-                                                verticalAlignment = Alignment.CenterVertically
-                                            ) {
-                                                Icon(
-                                                    imageVector = PhosphorIcons.PhoneFilled,
-                                                    contentDescription = null,
-                                                    tint = c.onAccent,
-                                                    modifier = Modifier.size(12.dp)
-                                                )
-                                                Spacer(modifier = Modifier.width(3.dp))
-                                                Text(text = "SIP 1", style = t.monoCaption, color = c.onAccent)
-                                            }
-                                        }
-                                    }
-
-                                    showCallButtonOption && previewButtonMode == DialpadCallButtonMode.SWIPEABLE_SIM_SIP -> {
-                                        Row(
-                                            modifier = Modifier
-                                                .weight(1f)
-                                                .height(previewPillHeight)
-                                                .clip(RoundedCornerShape(AppRadius.xl))
-                                                .background(c.mint)
-                                                .padding(horizontal = 10.dp),
-                                            verticalAlignment = Alignment.CenterVertically
-                                        ) {
-                                            Row(
-                                                modifier = Modifier.weight(1f),
-                                                horizontalArrangement = Arrangement.Center,
-                                                verticalAlignment = Alignment.CenterVertically
-                                            ) {
-                                                Icon(
-                                                    imageVector = PhosphorIcons.PhoneFilled,
-                                                    contentDescription = null,
-                                                    tint = c.onAccent,
-                                                    modifier = Modifier.size(12.dp)
-                                                )
-                                                Spacer(modifier = Modifier.width(4.dp))
-                                                Text(text = "SIM 1", style = t.monoCaption, color = c.onAccent)
-                                            }
-                                            if (isDualSim) {
-                                                Box(
-                                                    modifier = Modifier
-                                                        .width(1.dp)
-                                                        .height(14.dp)
-                                                        .background(c.onAccent.copy(alpha = 0.35f))
-                                                )
-                                                Row(
-                                                    modifier = Modifier.weight(1f),
-                                                    horizontalArrangement = Arrangement.Center,
-                                                    verticalAlignment = Alignment.CenterVertically
-                                                ) {
-                                                    Icon(
-                                                        imageVector = PhosphorIcons.PhoneFilled,
-                                                        contentDescription = null,
-                                                        tint = c.onAccent,
-                                                        modifier = Modifier.size(12.dp)
-                                                    )
-                                                    Spacer(modifier = Modifier.width(3.dp))
-                                                    Text(text = "SIM 2", style = t.monoCaption, color = c.onAccent)
-                                                }
-                                            }
-                                            Column(
-                                                verticalArrangement = Arrangement.spacedBy(2.dp),
-                                                horizontalAlignment = Alignment.CenterHorizontally
-                                            ) {
-                                                Box(
-                                                    modifier = Modifier
-                                                        .size(width = 2.5.dp, height = 5.dp)
-                                                        .clip(CircleShape)
-                                                        .background(c.onAccent)
-                                                )
-                                                Box(
-                                                    modifier = Modifier
-                                                        .size(2.5.dp)
-                                                        .clip(CircleShape)
-                                                        .background(c.onAccent.copy(alpha = 0.45f))
-                                                )
-                                            }
-                                        }
-                                    }
-
-                                    else -> {
-                                        val totalLines = (effectiveSimCount + configuredAccountCount).coerceAtLeast(1)
-                                        Row(
-                                            modifier = Modifier
-                                                .weight(1f)
-                                                .height(previewPillHeight)
-                                                .clip(RoundedCornerShape(AppRadius.xl))
-                                                .background(c.mint),
-                                            horizontalArrangement = Arrangement.Center,
-                                            verticalAlignment = Alignment.CenterVertically
+                                            modifier = Modifier.fillMaxWidth(),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
                                         ) {
                                             Icon(
-                                                imageVector = PhosphorIcons.PhoneFilled,
+                                                imageVector = PhosphorIcons.Keypad,
                                                 contentDescription = null,
-                                                tint = c.onAccent,
-                                                modifier = Modifier.size(14.dp)
+                                                tint = c.inkSecondary,
+                                                modifier = Modifier.size(11.dp)
                                             )
-                                            if (showCallButtonOption) {
-                                                Spacer(modifier = Modifier.width(5.dp))
-                                                Text(
-                                                    text = stringResource(R.string.dialpad_unified_call),
-                                                    style = t.caption3,
-                                                    color = c.onAccent
+                                            Row(
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .height(previewPillHeight)
+                                                    .clip(RoundedCornerShape(AppRadius.lg))
+                                                    .background(c.mint)
+                                                    .padding(horizontal = 6.dp),
+                                                horizontalArrangement = Arrangement.Center,
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                Icon(
+                                                    imageVector = PhosphorIcons.PhoneFilled,
+                                                    contentDescription = null,
+                                                    tint = c.onAccent,
+                                                    modifier = Modifier.size(10.dp)
                                                 )
-                                                Spacer(modifier = Modifier.width(5.dp))
-                                                Surface(
-                                                    shape = CircleShape,
-                                                    color = c.onAccent.copy(alpha = 0.22f)
-                                                ) {
-                                                    Text(
-                                                        text = "$totalLines",
-                                                        style = t.monoCaption,
-                                                        color = c.onAccent,
-                                                        modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
-                                                    )
+                                                Spacer(modifier = Modifier.width(3.dp))
+                                                val pillText = when {
+                                                    previewButtonMode == DialpadCallButtonMode.SIM_ONLY ->
+                                                        if (isDualSim) "SIM 1 | 2" else "SIM 1"
+                                                    showCallButtonOption && previewButtonMode == DialpadCallButtonMode.SPLIT_ONE_SIM_ONE_SIP ->
+                                                        "SIM | SIP"
+                                                    showCallButtonOption && previewButtonMode == DialpadCallButtonMode.SWIPEABLE_SIM_SIP ->
+                                                        if (isDualSim) "SIM 1 | 2" else "SIM 1"
+                                                    showCallButtonOption -> stringResource(R.string.dialpad_unified_call)
+                                                    else -> "SIP"
                                                 }
+                                                Text(
+                                                    text = pillText,
+                                                    style = t.monoCaption.copy(fontSize = 8.sp, lineHeight = 10.sp),
+                                                    color = c.onAccent,
+                                                    maxLines = 1
+                                                )
                                             }
+                                            Icon(
+                                                imageVector = PhosphorIcons.Backspace,
+                                                contentDescription = null,
+                                                tint = c.inkSecondary,
+                                                modifier = Modifier.size(11.dp)
+                                            )
                                         }
                                     }
-                                }
-
-                                Box(
-                                    modifier = Modifier.size(32.dp),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Icon(
-                                        imageVector = PhosphorIcons.Backspace,
-                                        contentDescription = null,
-                                        tint = c.inkPrimary,
-                                        modifier = Modifier.size(16.dp)
-                                    )
                                 }
                             }
                         }
                     }
+
+                    Surface(
+                        shape = CircleShape,
+                        color = c.surfaceMuted,
+                        border = BorderStroke(1.dp, c.outline),
+                        modifier = Modifier.testTag("dialer_height_coverage_badge")
+                    ) {
+                        Text(
+                            text = stringResource(R.string.settings_dialer_height_coverage_format, coveragePercent),
+                            style = t.caption4,
+                            color = c.inkSecondary,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = AppSpacing.s50)
+                        )
+                    }
                 }
 
-                // Clamped live height slider (0.80f .. 1.25f)
+                // Clamped live height slider (0.80f .. 1.60f)
                 Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Text(
                         text = stringResource(R.string.settings_dialer_height_section_label),
@@ -1237,6 +1127,11 @@ fun SettingsScreen(
                         )
                         Text(
                             text = stringResource(R.string.settings_dialer_height_tall),
+                            style = t.caption5,
+                            color = c.inkSecondary
+                        )
+                        Text(
+                            text = stringResource(R.string.settings_dialer_height_extra_tall),
                             style = t.caption5,
                             color = c.inkSecondary
                         )
@@ -1527,12 +1422,14 @@ fun formatSipCallOptionsSummary(
 fun CallingAccountsScreen(
     callingMode: AppCallingMode,
     sipFeatureEnabled: Boolean = true,
+    showProviderNameOnNotification: Boolean = true,
     accounts: List<SipAccountConfig>,
     accountStates: List<SipAccountRuntimeState>,
     displayNameHistory: List<String>,
     serverSuggestionHistory: List<SipServerSuggestion>,
     onBack: () -> Unit,
     onSetSipFeatureEnabled: (Boolean) -> Unit = {},
+    onSetShowProviderNameOnNotification: (Boolean) -> Unit = {},
     onUpdateAccountCallOptions: (accountId: String, receiveIncomingCalls: Boolean, keepAliveInBackground: Boolean) -> Unit = { _, _, _ -> },
     onAddAccount: (
         customName: String,
@@ -2338,6 +2235,81 @@ fun CallingAccountsScreen(
                                     style = t.caption4,
                                     color = c.mintOnSoft
                                 )
+                            }
+                        }
+                    }
+
+                    // Notification display preference directly below Add account button
+                    Surface(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("calling_accounts_notif_provider_card"),
+                        shape = RoundedCornerShape(AppRadius.xl),
+                        color = c.surface,
+                        border = BorderStroke(1.dp, c.outline)
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = AppSpacing.s200, vertical = 12.dp),
+                            verticalArrangement = Arrangement.spacedBy(AppSpacing.s100)
+                        ) {
+                            Text(
+                                text = stringResource(R.string.sip_notif_show_provider_title),
+                                style = t.body3,
+                                color = c.inkPrimary
+                            )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(AppSpacing.s100)
+                            ) {
+                                val yesSelected = showProviderNameOnNotification
+                                Surface(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .heightIn(min = 48.dp)
+                                        .clip(RoundedCornerShape(AppRadius.lg))
+                                        .pressScale()
+                                        .clickable { onSetShowProviderNameOnNotification(true) }
+                                        .testTag("notif_provider_name_yes"),
+                                    shape = RoundedCornerShape(AppRadius.lg),
+                                    color = if (yesSelected) c.mintSoft else c.surfaceMuted,
+                                    border = BorderStroke(
+                                        1.dp,
+                                        if (yesSelected) c.mint else c.outline
+                                    )
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Text(
+                                            text = stringResource(R.string.sip_notif_show_provider_yes),
+                                            style = if (yesSelected) t.buttonSm else t.body5,
+                                            color = if (yesSelected) c.mintOnSoft else c.inkSecondary
+                                        )
+                                    }
+                                }
+                                Surface(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .heightIn(min = 48.dp)
+                                        .clip(RoundedCornerShape(AppRadius.lg))
+                                        .pressScale()
+                                        .clickable { onSetShowProviderNameOnNotification(false) }
+                                        .testTag("notif_provider_name_no"),
+                                    shape = RoundedCornerShape(AppRadius.lg),
+                                    color = if (!yesSelected) c.mintSoft else c.surfaceMuted,
+                                    border = BorderStroke(
+                                        1.dp,
+                                        if (!yesSelected) c.mint else c.outline
+                                    )
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Text(
+                                            text = stringResource(R.string.sip_notif_show_provider_no),
+                                            style = if (!yesSelected) t.buttonSm else t.body5,
+                                            color = if (!yesSelected) c.mintOnSoft else c.inkSecondary
+                                        )
+                                    }
+                                }
                             }
                         }
                     }
