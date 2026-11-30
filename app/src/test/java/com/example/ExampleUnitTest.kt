@@ -2090,23 +2090,130 @@ class ExampleUnitTest {
     }
 
     @Test
-    fun sipForegroundService_resolvesNotificationProviderLabelWithoutServerAddress() {
-        val autoNamedAmarIp = SipAccountRuntimeState(
+    fun sipForegroundService_separatesDisplayNameAndProviderNameWithoutTransportOrServer() {
+        val officeAmarIp = SipAccountRuntimeState(
             id = "a1",
             slotIndex = 1,
-            displayName = "260",
+            displayName = "Office",
             username = "09649644260",
-            serverDomain = "sip.amarip.net",
+            serverDomain = "103.170.231.10",
             serverPort = 5060,
             transport = SipTransportProtocol.UDP,
             state = SipConnectionState.REGISTERED
         )
-        assertEquals("AmarIP", SipForegroundService.resolveNotificationProviderLabel(autoNamedAmarIp))
+        assertEquals("Office", SipForegroundService.resolveAccountDisplayLabel(officeAmarIp))
+        assertEquals("Bangla Call", SipForegroundService.resolveNotificationProviderName(officeAmarIp))
 
-        val customNamed = autoNamedAmarIp.copy(displayName = "Office Line")
-        assertEquals("Office Line", SipForegroundService.resolveNotificationProviderLabel(customNamed))
+        val weblink = officeAmarIp.copy(displayName = "Sales", username = "09647112233")
+        assertEquals("Sales", SipForegroundService.resolveAccountDisplayLabel(weblink))
+        assertEquals("Weblink", SipForegroundService.resolveNotificationProviderName(weblink))
 
-        val restrictedAutoNamed = autoNamedAmarIp.copy(displayName = "456", username = "09696123456")
-        assertEquals("456", SipForegroundService.resolveNotificationProviderLabel(restrictedAutoNamed))
+        val ksNet = officeAmarIp.copy(displayName = "Home", username = "09652112233")
+        assertEquals("KS Network", SipForegroundService.resolveNotificationProviderName(ksNet))
+
+        val ranksItt = officeAmarIp.copy(displayName = "Work", username = "09617112233")
+        assertEquals("Ranks ITT", SipForegroundService.resolveNotificationProviderName(ranksItt))
+
+        // Restricted app-only prefix & non-Bangladesh usernames omit provider name while preserving display name
+        val restricted = officeAmarIp.copy(displayName = "456", username = "09696123456")
+        assertEquals("456", SipForegroundService.resolveAccountDisplayLabel(restricted))
+        assertNull(SipForegroundService.resolveNotificationProviderName(restricted))
+
+        val intl = officeAmarIp.copy(displayName = "MyLine", username = "1001")
+        assertEquals("MyLine", SipForegroundService.resolveAccountDisplayLabel(intl))
+        assertNull(SipForegroundService.resolveNotificationProviderName(intl))
+
+        // Single-account body: username + provider (no transport tag, no server) or username only when off/unknown
+        assertEquals(
+            "09649644260 • Bangla Call",
+            SipForegroundService.formatSingleAccountNotificationBody(
+                username = "09649644260",
+                providerName = "Bangla Call",
+                showProviderName = true
+            )
+        )
+        assertEquals(
+            "09649644260",
+            SipForegroundService.formatSingleAccountNotificationBody(
+                username = "09649644260",
+                providerName = "Bangla Call",
+                showProviderName = false
+            )
+        )
+        assertEquals(
+            "09696123456",
+            SipForegroundService.formatSingleAccountNotificationBody(
+                username = "09696123456",
+                providerName = null,
+                showProviderName = true
+            )
+        )
+
+        // Multi-account expanded row: always keeps Display Name, toggles only provider name
+        assertEquals(
+            "Office (09649644260 • Bangla Call) • Online",
+            SipForegroundService.formatMultiAccountExpandedRow(
+                displayName = "Office",
+                username = "09649644260",
+                providerName = "Bangla Call",
+                statusLabel = "Online",
+                showProviderName = true
+            )
+        )
+        assertEquals(
+            "Office (09649644260) • Online",
+            SipForegroundService.formatMultiAccountExpandedRow(
+                displayName = "Office",
+                username = "09649644260",
+                providerName = "Bangla Call",
+                statusLabel = "Online",
+                showProviderName = false
+            )
+        )
+    }
+
+    @Test
+    fun sipServerSuggestions_suggestsAmarIpAndWeblinkIpOnly() {
+        assertEquals(
+            listOf("103.170.231.10", "sip.amarip.net"),
+            BangladeshNumberUtils.suggestSipServerAddresses("09649644260")
+        )
+        assertEquals(
+            listOf("103.170.231.10", "sip.amarip.net"),
+            BangladeshNumberUtils.suggestSipServerAddresses("+8809649")
+        )
+        assertEquals(
+            listOf("103.129.202.202"),
+            BangladeshNumberUtils.suggestSipServerAddresses("09647112233")
+        )
+        assertEquals(
+            listOf("103.129.202.202"),
+            BangladeshNumberUtils.suggestSipServerAddresses("8809647112233")
+        )
+        assertTrue(BangladeshNumberUtils.suggestSipServerAddresses("09652112233").isEmpty())
+        assertTrue(BangladeshNumberUtils.suggestSipServerAddresses("09696112233").isEmpty())
+
+        // buildServerSuggestions surfaces provider servers even with empty history and deduplicates
+        val firstAccountWeblink = com.example.sip.buildServerSuggestions(
+            existingAccounts = emptyList(),
+            historyServers = emptyList(),
+            query = "sip.example.com",
+            username = "09647112233"
+        )
+        assertEquals(listOf("103.129.202.202"), firstAccountWeblink.map { it.serverDomain })
+
+        val amarIpWithHistory = com.example.sip.buildServerSuggestions(
+            existingAccounts = emptyList(),
+            historyServers = listOf(
+                com.example.sip.SipServerSuggestion(serverDomain = "103.170.231.10"),
+                com.example.sip.SipServerSuggestion(serverDomain = "pbx.custom.net")
+            ),
+            query = "",
+            username = "09649644260"
+        )
+        assertEquals(
+            listOf("103.170.231.10", "sip.amarip.net", "pbx.custom.net"),
+            amarIpWithHistory.map { it.serverDomain }
+        )
     }
 }

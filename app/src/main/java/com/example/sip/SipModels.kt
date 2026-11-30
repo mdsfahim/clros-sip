@@ -369,16 +369,40 @@ fun buildDisplayNameSuggestions(
 }
 
 /**
- * Generates tap-to-fill server suggestions (domain + port + transport + outbound proxy)
- * based on previously configured accounts and remembered history.
+ * Generates tap-to-fill server suggestions (domain + port + transport + outbound proxy) combining:
+ * 1. Provider server addresses detected from AmarIP (`09649`) or Weblink (`09647`) usernames, and
+ * 2. Previously configured accounts and remembered server history.
  */
 fun buildServerSuggestions(
     existingAccounts: List<SipAccountConfig>,
     historyServers: List<SipServerSuggestion> = emptyList(),
-    query: String = ""
+    query: String = "",
+    username: String = ""
 ): List<SipServerSuggestion> {
-    if (existingAccounts.isEmpty() && historyServers.isEmpty()) return emptyList()
+    val providerHosts = com.example.data.BangladeshNumberUtils.suggestSipServerAddresses(username)
+    if (providerHosts.isEmpty() && existingAccounts.isEmpty() && historyServers.isEmpty()) return emptyList()
     val seen = LinkedHashMap<String, SipServerSuggestion>()
+    val providerKeys = HashSet<String>()
+
+    // 1. Always surface AmarIP / Weblink server suggestions first (even on the 1st account)
+    providerHosts.forEach { rawHost ->
+        val host = rawHost.trim()
+        if (host.isNotEmpty()) {
+            val port = SipTransportProtocol.UDP.defaultPort
+            val key = "${host.lowercase()}:$port:${SipTransportProtocol.UDP.name}:"
+            providerKeys.add(key)
+            seen.putIfAbsent(
+                key,
+                SipServerSuggestion(
+                    serverDomain = host,
+                    serverPort = port,
+                    transport = SipTransportProtocol.UDP,
+                    outboundProxy = ""
+                )
+            )
+        }
+    }
+
     existingAccounts.asReversed().forEach { acc ->
         val host = acc.serverDomain.trim()
         if (host.isNotEmpty()) {
@@ -403,13 +427,14 @@ fun buildServerSuggestions(
             seen.putIfAbsent(key, item.copy(serverDomain = host, serverPort = port, outboundProxy = item.outboundProxy.trim()))
         }
     }
-    val all = seen.values.toList()
+    val allEntries = seen.entries.toList()
     val q = query.trim()
     val filtered = if (q.isEmpty()) {
-        all
+        allEntries.map { it.value }
     } else {
-        all.filter { it.serverDomain.contains(q, ignoreCase = true) }
-            .ifEmpty { all }
+        allEntries.filter { (key, item) ->
+            key in providerKeys || item.serverDomain.contains(q, ignoreCase = true)
+        }.map { it.value }.ifEmpty { allEntries.map { it.value } }
     }
     return filtered.take(6)
 }

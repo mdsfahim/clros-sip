@@ -627,7 +627,9 @@ class SipForegroundService : Service() {
     private fun buildServiceNotificationKey(account: SipAccountStatus): String {
         val showProviderName = SecureSessionStore(applicationContext).isShowProviderNameOnNotification()
         val perAccount = account.accounts.joinToString(";") { acc ->
-            "${acc.id}:${resolveNotificationProviderLabel(acc)}:${acc.username}:${acc.transport.name}:${acc.state}:${acc.isPaused}"
+            val displayLabel = resolveAccountDisplayLabel(acc)
+            val providerLabel = resolveNotificationProviderName(acc).orEmpty()
+            "${acc.id}:$displayLabel:$providerLabel:${acc.username}:${acc.state}:${acc.isPaused}"
         }
         return "$showProviderName|${account.state}|${account.isNetworkAvailable}|${account.isManuallyOffline}|" +
             "${account.registeredCount}/${account.configuredCount}|$perAccount"
@@ -681,20 +683,17 @@ class SipForegroundService : Service() {
             fallbackBody = bodyText
         } else if (runtimeAccounts.size == 1) {
             val single = runtimeAccounts.first()
-            val accLabel = resolveNotificationProviderLabel(single)
+            val displayName = resolveAccountDisplayLabel(single)
+            val providerName = resolveNotificationProviderName(single)
             val statusLabel = statusLabelFor(single.state, single.isPaused, account.isNetworkAvailable)
             val iconRes = iconResForState(single.state, single.isPaused, account.isNetworkAvailable)
 
-            val headerText = if (showProviderName) {
-                "$appName • $accLabel ($statusLabel)"
-            } else {
-                "$appName ($statusLabel)"
-            }
-            val bodyText = if (showProviderName && !accLabel.equals(single.username, ignoreCase = true)) {
-                "${single.username} • $accLabel (${single.transport.label})"
-            } else {
-                "${single.username} (${single.transport.label})"
-            }
+            val headerText = "$appName • $displayName ($statusLabel)"
+            val bodyText = formatSingleAccountNotificationBody(
+                username = single.username,
+                providerName = providerName,
+                showProviderName = showProviderName
+            )
 
             collapsedViews.setViewVisibility(R.id.sip_notif_header_icon, View.VISIBLE)
             collapsedViews.setImageViewResource(R.id.sip_notif_header_icon, iconRes)
@@ -728,10 +727,9 @@ class SipForegroundService : Service() {
             expandedViews.setTextViewText(R.id.sip_big_title, headerText)
             expandedViews.setViewVisibility(R.id.sip_big_single_body, View.GONE)
 
-            val rawNames = runtimeAccounts.map { acc -> resolveNotificationProviderLabel(acc) }
-            val totalChars = rawNames.sumOf { it.length }
+            val rawDisplayNames = runtimeAccounts.map { acc -> resolveAccountDisplayLabel(acc) }
+            val totalChars = rawDisplayNames.sumOf { it.length }
             val (bodyTextSizeSp, maxNameChars) = when {
-                !showProviderName -> 11.5f to 0
                 runtimeAccounts.size == 2 && totalChars <= 22 -> 11.5f to 14
                 runtimeAccounts.size == 2 -> 10.5f to 10
                 runtimeAccounts.size == 3 && totalChars <= 18 -> 11.0f to 9
@@ -809,35 +807,34 @@ class SipForegroundService : Service() {
                     collapsedViews.setViewVisibility(slot.groupId, View.GONE)
                     expandedViews.setViewVisibility(exp.rowId, View.GONE)
                 } else {
-                    val fullName = rawNames[idx]
-                    val compactName = if (showProviderName) compactAccountName(fullName, maxNameChars) else ""
+                    val displayName = rawDisplayNames[idx]
+                    val compactDisplay = compactAccountName(displayName, maxNameChars)
+                    val providerName = resolveNotificationProviderName(acc)
                     val iconRes = iconResForState(acc.state, acc.isPaused, account.isNetworkAvailable)
                     val statusLabel = statusLabelFor(acc.state, acc.isPaused, account.isNetworkAvailable)
 
+                    // Collapsed view stays compact with account Display Names + status icons
                     collapsedViews.setViewVisibility(slot.groupId, View.VISIBLE)
-                    collapsedViews.setViewVisibility(slot.nameId, if (showProviderName) View.VISIBLE else View.GONE)
-                    if (showProviderName) {
-                        collapsedViews.setTextViewText(slot.nameId, compactName)
-                        collapsedViews.setTextViewTextSize(slot.nameId, TypedValue.COMPLEX_UNIT_SP, bodyTextSizeSp)
-                    }
+                    collapsedViews.setViewVisibility(slot.nameId, View.VISIBLE)
+                    collapsedViews.setTextViewText(slot.nameId, compactDisplay)
+                    collapsedViews.setTextViewTextSize(slot.nameId, TypedValue.COMPLEX_UNIT_SP, bodyTextSizeSp)
                     collapsedViews.setImageViewResource(slot.iconId, iconRes)
                     collapsedViews.setTextViewTextSize(slot.openId, TypedValue.COMPLEX_UNIT_SP, bodyTextSizeSp)
                     collapsedViews.setTextViewTextSize(slot.closeId, TypedValue.COMPLEX_UNIT_SP, bodyTextSizeSp)
 
+                    // Expanded view shows Display Name + username (and optional IPTSP provider name)
                     expandedViews.setViewVisibility(exp.rowId, View.VISIBLE)
                     expandedViews.setImageViewResource(exp.iconId, iconRes)
                     expandedViews.setTextViewTextSize(exp.textId, TypedValue.COMPLEX_UNIT_SP, expandedRowTextSp)
-                    val protoTag = if (acc.transport != SipTransportProtocol.UDP) " ${acc.transport.label}" else ""
-                    val expandedLine = if (showProviderName) {
-                        "$fullName (${acc.username}$protoTag) • $statusLabel"
-                    } else {
-                        "(${acc.username}$protoTag) • $statusLabel"
-                    }
-                    expandedViews.setTextViewText(exp.textId, expandedLine)
-                    fallbackParts.add(
-                        if (showProviderName) "($compactName: $statusLabel)"
-                        else "(${acc.username}: $statusLabel)"
+                    val expandedLine = formatMultiAccountExpandedRow(
+                        displayName = displayName,
+                        username = acc.username,
+                        providerName = providerName,
+                        statusLabel = statusLabel,
+                        showProviderName = showProviderName
                     )
+                    expandedViews.setTextViewText(exp.textId, expandedLine)
+                    fallbackParts.add("($compactDisplay: $statusLabel)")
                 }
             }
 
@@ -986,26 +983,59 @@ class SipForegroundService : Service() {
         private val notificationPrefsRevision = MutableStateFlow(0)
 
         /**
-         * Resolves a human-friendly provider/account label for SIP notifications without ever
-         * leaking the SIP server address, domain, or restricted provider names.
+         * Returns the user's account Display Name (defaulting to last 3 digits if blank),
+         * always kept intact across single-account headers and compact multi-account pills.
          */
-        fun resolveNotificationProviderLabel(acc: SipAccountRuntimeState): String {
-            val cleanDisplay = acc.displayName.trim()
-            val autoFallback = autoDefaultAccountName(acc.username)
-            val suggestedProvider = BangladeshNumberUtils
-                .suggestSipOperatorDisplayNames(acc.username)
-                .firstOrNull()
-                ?.trim()
-            if (cleanDisplay.isNotEmpty() &&
-                !cleanDisplay.equals(autoFallback, ignoreCase = true) &&
-                !cleanDisplay.equals(acc.username.trim(), ignoreCase = true)
-            ) {
-                return cleanDisplay
+        fun resolveAccountDisplayLabel(acc: SipAccountRuntimeState): String {
+            return acc.displayName.trim().ifBlank { autoDefaultAccountName(acc.username) }
+        }
+
+        /**
+         * Resolves the Bangladesh IPTSP provider name (e.g., Bangla Call, Weblink, KS Network,
+         * Ranks ITT) strictly from the SIP username prefix—never from user Display Name, never
+         * from server addresses, and returning null for restricted or unknown numbers.
+         */
+        fun resolveNotificationProviderName(acc: SipAccountRuntimeState): String? {
+            return BangladeshNumberUtils.detectSipNotificationProviderName(acc.username)
+        }
+
+        /**
+         * Formats the single-account notification body line without server address or transport tag.
+         */
+        fun formatSingleAccountNotificationBody(
+            username: String,
+            providerName: String?,
+            showProviderName: Boolean
+        ): String {
+            val cleanUser = username.trim()
+            val cleanProvider = providerName?.trim().orEmpty()
+            return if (showProviderName && cleanProvider.isNotEmpty()) {
+                "$cleanUser • $cleanProvider"
+            } else {
+                cleanUser
             }
-            if (!suggestedProvider.isNullOrEmpty()) {
-                return suggestedProvider
+        }
+
+        /**
+         * Formats each expanded row in multi-account notifications, preserving Display Name and
+         * toggling only the IPTSP provider name (never showing SIP server addresses).
+         */
+        fun formatMultiAccountExpandedRow(
+            displayName: String,
+            username: String,
+            providerName: String?,
+            statusLabel: String,
+            showProviderName: Boolean
+        ): String {
+            val cleanDisplay = displayName.trim()
+            val cleanUser = username.trim()
+            val cleanProvider = providerName?.trim().orEmpty()
+            val details = if (showProviderName && cleanProvider.isNotEmpty()) {
+                "$cleanUser • $cleanProvider"
+            } else {
+                cleanUser
             }
-            return cleanDisplay.ifEmpty { autoFallback }
+            return "$cleanDisplay ($details) • $statusLabel"
         }
 
         fun refreshNotification() {

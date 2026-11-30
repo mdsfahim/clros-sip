@@ -251,24 +251,77 @@ object BangladeshNumberUtils {
         "09642" to listOf("SSD-TECH")
     )
 
+    private val NotificationSipProviderNameOverrides: Map<String, String> = mapOf(
+        "09649" to "Bangla Call",
+        "09647" to "Weblink",
+        "09652" to "KS Network",
+        "09617" to "Ranks ITT",
+        "09604" to "FusionNet",
+        "09612" to "MetroNet",
+        "09677" to "BRACNet",
+        "09650" to "Global Voice",
+        "09614" to "Next Online",
+        "09642" to "SSD-TECH",
+        "09656" to "Dot Internet",
+        "09643" to "Race Online",
+        "09622" to "AccessTel",
+        "09609" to "Beximco"
+    )
+
+    /**
+     * Extracts the canonical local 5-digit Bangladesh IPTSP prefix (`096XX`) from local or
+     * country-prefixed SIP usernames (`096XX...`, `+88096XX...`, `88096XX...`, `0088096XX...`).
+     */
+    private fun extractBangladeshSipPrefix5(rawUsername: String): String? {
+        val trimmed = rawUsername.trim()
+        if (trimmed.isEmpty()) return null
+        val digits = trimmed.filter { it.isDigit() }
+        val localCandidate = when {
+            !trimmed.startsWith("+") && digits.startsWith("0088096") && digits.length >= 9 ->
+                "0" + digits.drop(5)
+            digits.startsWith("88096") && digits.length >= 7 ->
+                "0" + digits.drop(3)
+            !trimmed.startsWith("+") && digits.startsWith("096") && digits.length >= 5 ->
+                digits
+            else -> return null
+        }
+        return if (localCandidate.length >= 5) localCandidate.take(5) else null
+    }
+
     /**
      * Returns true when [rawUsername] begins with one of the restricted app-only Bangladesh 096XX
      * prefixes (either local `096XX...` or international `+88096XX...` / `88096XX...` / `0088096XX...`).
      */
     fun isRestrictedAppOnlySipUsername(rawUsername: String): Boolean {
-        val trimmed = rawUsername.trim()
-        if (trimmed.isEmpty()) return false
-        val digits = trimmed.filter { it.isDigit() }
-        val localCandidate = when {
-            !trimmed.startsWith("+") && digits.startsWith("0088096") && digits.length >= 10 ->
-                "0" + digits.drop(5)
-            digits.startsWith("88096") && digits.length >= 8 ->
-                "0" + digits.drop(3)
-            !trimmed.startsWith("+") && digits.startsWith("096") && digits.length >= 5 ->
-                digits
-            else -> return false
+        val prefix = extractBangladeshSipPrefix5(rawUsername) ?: return false
+        return prefix in RestrictedAppOnlySipPrefixes
+    }
+
+    /**
+     * Resolves the official Bangladesh IPTSP provider name for SIP status notifications (e.g.
+     * `Bangla Call`, `Weblink`, `KS Network`, `Ranks ITT`) strictly from the SIP username's
+     * `096XX` prefix—never from the user's custom account Display Name and never returning
+     * restricted app-only provider names or server addresses.
+     */
+    fun detectSipNotificationProviderName(rawUsername: String): String? {
+        val prefix = extractBangladeshSipPrefix5(rawUsername) ?: return null
+        if (prefix in RestrictedAppOnlySipPrefixes) return null
+        NotificationSipProviderNameOverrides[prefix]?.let { return it }
+        val entry = BangladeshSipPrefixMap[prefix] ?: return null
+        return entry.shortName.trim().takeIf { it.isNotEmpty() }
+    }
+
+    /**
+     * Suggests known SIP server addresses when the entered username belongs to AmarIP (`09649`)
+     * or Weblink (`09647`). Weblink intentionally suggests only its IP address (`103.129.202.202`).
+     */
+    fun suggestSipServerAddresses(rawUsername: String): List<String> {
+        val prefix = extractBangladeshSipPrefix5(rawUsername) ?: return emptyList()
+        return when (prefix) {
+            "09649" -> listOf("103.170.231.10", "sip.amarip.net")
+            "09647" -> listOf("103.129.202.202")
+            else -> emptyList()
         }
-        return localCandidate.length >= 5 && localCandidate.take(5) in RestrictedAppOnlySipPrefixes
     }
 
     /**

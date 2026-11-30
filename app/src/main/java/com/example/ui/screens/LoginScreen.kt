@@ -472,6 +472,30 @@ fun LoginScreen(
                                 colors = fieldColors
                             )
                         }
+                        val loginServerSuggestions = remember(state.username) {
+                            BangladeshNumberUtils.suggestSipServerAddresses(state.username)
+                        }
+                        if (loginServerSuggestions.isNotEmpty()) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(AppSpacing.s75)
+                            ) {
+                                loginServerSuggestions.forEachIndexed { chipIdx, suggestedHost ->
+                                    SuggestionChipPill(
+                                        text = suggestedHost,
+                                        selected = state.serverDomain.equals(suggestedHost, ignoreCase = true),
+                                        onClick = {
+                                            onServerChange(suggestedHost)
+                                            onPortChange("")
+                                            onTransportChange(SipTransportProtocol.UDP)
+                                        },
+                                        testTag = "login_server_suggestion_chip_$chipIdx"
+                                    )
+                                }
+                            }
+                        }
                         if (state.serverError != null) {
                             Text(
                                 text = state.serverError,

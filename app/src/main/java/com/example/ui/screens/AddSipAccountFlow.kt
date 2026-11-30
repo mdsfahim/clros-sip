@@ -768,9 +768,13 @@ private fun SipAccountFormFields(
             username = draft.username
         )
     }
-    val serverSuggestions = remember(accounts, serverSuggestionHistory, draft.server, showPreviousSuggestions) {
-        if (!showPreviousSuggestions) emptyList()
-        else buildServerSuggestions(accounts, serverSuggestionHistory, draft.server)
+    val serverSuggestions = remember(accounts, serverSuggestionHistory, draft.server, draft.username, showPreviousSuggestions) {
+        buildServerSuggestions(
+            existingAccounts = if (showPreviousSuggestions) accounts else emptyList(),
+            historyServers = if (showPreviousSuggestions) serverSuggestionHistory else emptyList(),
+            query = draft.server,
+            username = draft.username
+        )
     }
 
     val fieldColors = OutlinedTextFieldDefaults.colors(
@@ -1022,6 +1026,7 @@ private fun SipAccountFormFields(
             serverSuggestions.forEachIndexed { chipIdx, suggestion ->
                 SuggestionChipPill(
                     text = suggestion.displayLabel(),
+                    selected = draft.server.equals(suggestion.serverDomain, ignoreCase = true),
                     onClick = { onDraftChange(draft.applyServerSuggestion(suggestion)) },
                     testTag = "server_suggestion_chip_$chipIdx"
                 )
