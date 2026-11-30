@@ -986,4 +986,26 @@ object PhosphorIcons {
             verticalLineTo(11f)
         }
     }
+
+    val TelegramLogo: ImageVector by lazy {
+        stroked("PhTelegramLogo") {
+            moveTo(20.6f, 4.4f)
+            lineTo(3.4f, 11.1f)
+            curveTo(2.7f, 11.4f, 2.7f, 12.4f, 3.4f, 12.7f)
+            lineTo(8.2f, 14.3f)
+            lineTo(10.0f, 19.4f)
+            curveTo(10.3f, 20.1f, 11.2f, 20.2f, 11.7f, 19.7f)
+            lineTo(14.3f, 16.9f)
+            lineTo(17.9f, 19.6f)
+            curveTo(18.5f, 20.0f, 19.3f, 19.7f, 19.5f, 19.0f)
+            lineTo(21.6f, 5.4f)
+            curveTo(21.7f, 4.6f, 21.2f, 4.1f, 20.6f, 4.4f)
+            close()
+            moveTo(8.2f, 14.3f)
+            lineTo(17.8f, 7.6f)
+            moveTo(10.6f, 19.4f)
+            lineTo(11.4f, 15.1f)
+            lineTo(14.3f, 16.9f)
+        }
+    }
 }

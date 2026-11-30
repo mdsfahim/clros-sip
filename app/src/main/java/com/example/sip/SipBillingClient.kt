@@ -51,6 +51,25 @@ enum class SipBalanceTier {
     NORMAL
 }
 
+/**
+ * Per-account user consent state for showing SIP account balance:
+ * - [UNASKED]: Show the top "Show SIP balance?" Yes/No prompt banner and `"Balance"` pill.
+ * - [ENABLED]: User tapped Yes (AmarIP/Weblink checks balance; other SIPs show Unavailable + Support).
+ * - [DECLINED]: User tapped No (no balance network calls; pill displays `"Balance"` and re-asks on tap).
+ */
+enum class SipBalanceConsent {
+    UNASKED,
+    ENABLED,
+    DECLINED;
+
+    companion object {
+        fun fromStoredOrDefault(raw: String?): SipBalanceConsent {
+            if (raw.isNullOrBlank()) return UNASKED
+            return entries.firstOrNull { it.name.equals(raw.trim(), ignoreCase = true) } ?: UNASKED
+        }
+    }
+}
+
 data class SipCdrEntry(
     val id: Long,
     val callUuid: String,
@@ -88,6 +107,7 @@ data class SipAccountBillingUiState(
     val username: String,
     val accountSlot: Int,
     val provider: SipBillingProvider? = null,
+    val balanceConsent: SipBalanceConsent = SipBalanceConsent.UNASKED,
     val balance: Double? = null,
     val lastSyncedAtMillis: Long = 0L,
     val isLoading: Boolean = false,
@@ -99,13 +119,25 @@ data class SipAccountBillingUiState(
     val hasCustomPassword: Boolean = false,
     val lastCheckSucceeded: Boolean = false,
     val pendingCdrEntries: List<SipCdrEntry> = emptyList(),
-    val cdrBannerDismissed: Boolean = false
+    val cdrBannerDismissed: Boolean = false,
+    val lastCdrImportAtMillis: Long = 0L
 ) {
     val isSupported: Boolean
         get() = provider != null
 
+    val isBalanceOptedIn: Boolean
+        get() = balanceConsent == SipBalanceConsent.ENABLED
+
     val canRetry: Boolean
         get() = failedRetryCount < SipBillingClient.MAX_BALANCE_RETRIES
+
+    fun isCdrImportAvailableNow(nowMillis: Long = System.currentTimeMillis()): Boolean {
+        return SipBillingClient.canImportCdrToday(
+            isSupported = isSupported,
+            lastImportAtMillis = lastCdrImportAtMillis,
+            nowMillis = nowMillis
+        )
+    }
 }
 
 sealed class SipBillingFetchResult {
@@ -134,9 +166,35 @@ object SipBillingClient {
     private const val TAG = "SipBillingClient"
     const val TELEGRAM_SUPPORT_URL = "https://t.me/Fahim_Dev"
     const val BALANCE_COOLDOWN_MS = 45L * 60L * 1000L // 45 minutes (within 30-60 min policy)
+    const val MANUAL_CDR_IMPORT_COOLDOWN_MS = 24L * 60L * 60L * 1000L // 1 import per 24 hours per account
     const val MAX_BALANCE_RETRIES = 2
     const val LOW_BALANCE_YELLOW_THRESHOLD = 20.0
     const val CRITICAL_BALANCE_RED_THRESHOLD = 10.0
+
+    /**
+     * Automatic/post-call balance network checks are strictly allowed ONLY when the user explicitly
+     * tapped Yes for this SIP account AND the account belongs to a supported provider.
+     */
+    fun shouldAutoFetchBalance(
+        consent: SipBalanceConsent,
+        isSupported: Boolean
+    ): Boolean = isSupported && consent == SipBalanceConsent.ENABLED
+
+    /**
+     * Returns true when a SIP account is eligible to run an on-demand server call log import.
+     * Enforces 1 successful import per 24 hours per supported account (silently surfaced in UI
+     * as "Import unavailable, try again later").
+     */
+    fun canImportCdrToday(
+        isSupported: Boolean,
+        lastImportAtMillis: Long,
+        nowMillis: Long
+    ): Boolean {
+        if (!isSupported) return false
+        if (lastImportAtMillis <= 0L) return true
+        val elapsed = nowMillis - lastImportAtMillis
+        return elapsed >= MANUAL_CDR_IMPORT_COOLDOWN_MS
+    }
     private const val CONNECT_TIMEOUT_MS = 12_000
     private const val READ_TIMEOUT_MS = 15_000
 
@@ -238,7 +296,8 @@ object SipBillingClient {
         provider: SipBillingProvider,
         username: String,
         password: String,
-        cachedToken: String?
+        cachedToken: String?,
+        includeCdr: Boolean = true
     ): SipBillingFetchResult = withContext(Dispatchers.IO) {
         val cleanUser = username.trim()
         if (cleanUser.isEmpty() || password.isEmpty()) {
@@ -247,7 +306,7 @@ object SipBillingClient {
 
         // 1. Try existing Bearer token first to avoid unnecessary logins
         if (!cachedToken.isNullOrBlank()) {
-            when (val meResult = fetchClientsMe(provider, cachedToken)) {
+            when (val meResult = fetchClientsMe(provider, cachedToken, includeCdr = includeCdr)) {
                 is ClientsMeResponse.Success -> {
                     return@withContext SipBillingFetchResult.Success(
                         balance = meResult.balance,
@@ -276,7 +335,7 @@ object SipBillingClient {
         }
 
         // 3. Fetch GET /api/clients/me with fresh Bearer token
-        when (val meResult = fetchClientsMe(provider, freshToken)) {
+        when (val meResult = fetchClientsMe(provider, freshToken, includeCdr = includeCdr)) {
             is ClientsMeResponse.Success -> {
                 SipBillingFetchResult.Success(
                     balance = meResult.balance,
@@ -357,7 +416,8 @@ object SipBillingClient {
 
     private fun fetchClientsMe(
         provider: SipBillingProvider,
-        token: String
+        token: String,
+        includeCdr: Boolean
     ): ClientsMeResponse {
         val conn = openAllowlistedConnection("${provider.baseUrl}/api/clients/me", provider)
             ?: return ClientsMeResponse.NetworkError("Blocked invalid host")
@@ -376,7 +436,7 @@ object SipBillingClient {
                 return ClientsMeResponse.NetworkError("Server error ($code)")
             }
 
-            val parsed = parseClientsMePayload(body)
+            val parsed = parseClientsMePayload(body, includeCdr = includeCdr)
                 ?: return ClientsMeResponse.NetworkError("Balance unavailable in response")
             ClientsMeResponse.Success(balance = parsed.first, cdrEntries = parsed.second)
         } catch (t: Throwable) {
@@ -387,7 +447,28 @@ object SipBillingClient {
         }
     }
 
-    internal fun parseClientsMePayload(body: String): Pair<Double, List<SipCdrEntry>>? {
+    private val balanceFastRegex = Regex(""""balance"\s*:\s*"?(-?\d+(?:\.\d+)?)"?""")
+
+    internal fun parseClientsMePayload(
+        body: String,
+        includeCdr: Boolean = true
+    ): Pair<Double, List<SipCdrEntry>>? {
+        if (!includeCdr) {
+            // Fast path after initial one-time CDR import: extract balance only without
+            // allocating a full JSONArray of server CDR objects.
+            val fastBalance = balanceFastRegex.find(body)
+                ?.groupValues
+                ?.getOrNull(1)
+                ?.toDoubleOrNull()
+                ?.takeIf { it.isFinite() }
+            if (fastBalance != null) {
+                return fastBalance to emptyList()
+            }
+            val root = runCatching { JSONObject(body) }.getOrNull() ?: return null
+            val balance = extractBalance(root) ?: return null
+            return balance to emptyList()
+        }
+
         val root = runCatching { JSONObject(body) }.getOrNull() ?: return null
         val balance = extractBalance(root) ?: return null
         val cdrArray = root.optJSONArray("cdr")

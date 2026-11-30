@@ -82,6 +82,7 @@ import com.example.ui.components.collectDeduplicatedBottomMessages
 import com.example.ui.screens.AccountPickerBottomSheet
 import com.example.ui.screens.CallDetailsScreen
 import com.example.ui.screens.CallRecordingScreen
+import com.example.ui.screens.CallLogImporterScreen
 import com.example.ui.screens.CallingAccountsScreen
 import com.example.ui.screens.CallingModeScreen
 import com.example.ui.screens.ContactDetailsScreen
@@ -966,6 +967,7 @@ private fun CLrosSipApp(
         !uiState.showThemeSettingsScreen &&
         !uiState.showFloatingOverlayScreen &&
         !uiState.showCallingAccountsScreen &&
+        !uiState.showCallLogImporterScreen &&
         !uiState.showCallRecordingScreen &&
         uiState.callDetailNumber == null &&
         uiState.contactDetailId == null
@@ -1128,6 +1130,13 @@ private fun CLrosSipApp(
                         deleteCallLogsWithPermission(ids, exitEditMode = false)
                     },
                     onRetryAccountBalance = viewModel::retryAccountBalance,
+                    onRespondToBalanceOptIn = viewModel::respondToBalanceOptIn,
+                    onOpenBalanceOptInPrompt = viewModel::openBalanceOptInPrompt,
+                    onDismissBalanceOptInPrompt = viewModel::dismissBalanceOptInPrompt,
+                    onOpenBalanceUnavailableDialog = viewModel::openBalanceUnavailableDialog,
+                    onDismissBalanceUnavailableDialog = viewModel::dismissBalanceUnavailableDialog,
+                    onOpenBillingPasswordPrompt = viewModel::openBillingPasswordPrompt,
+                    onDismissBillingPasswordPrompt = viewModel::dismissBillingPasswordPrompt,
                     onSubmitBillingPassword = viewModel::submitBillingPasswordAndRetry,
                     onDismissBalanceErrorBanner = viewModel::dismissBalanceErrorBanner,
                     onDismissUnsupportedBalanceNotice = viewModel::dismissUnsupportedBalanceNotice,
@@ -1252,7 +1261,8 @@ private fun CLrosSipApp(
                         onOpenFloatingOverlay = viewModel::openFloatingOverlayScreen,
                         onOpenBlocklist = ::openSystemBlocklist,
                         onOpenAdditionalSettings = ::openSystemCallSettings,
-                        onToggleScreenPrivacyLock = viewModel::setScreenPrivacyLockEnabled
+                        onToggleScreenPrivacyLock = viewModel::setScreenPrivacyLockEnabled,
+                        onNotify = viewModel::notifyMessage
                     )
                 }
 
@@ -1336,7 +1346,34 @@ private fun CLrosSipApp(
                             )
                         },
                         onRemoveAccount = viewModel::removeCallingAccount,
-                        onReorderAccounts = viewModel::reorderCallingAccounts
+                        onReorderAccounts = viewModel::reorderCallingAccounts,
+                        onOpenCallLogImporter = viewModel::openCallLogImporterScreen
+                    )
+                }
+
+                // Call Log Importer Screen (Calling Accounts -> ⋮ -> Call logs)
+                AnimatedVisibility(
+                    visible = uiState.showCallLogImporterScreen,
+                    enter = AppMotion.screenEnter(reducedMotion),
+                    exit = AppMotion.screenExit(reducedMotion)
+                ) {
+                    CallLogImporterScreen(
+                        accounts = configuredAccounts,
+                        billingStates = billingStates,
+                        importingAccountIds = uiState.importingCdrAccountIds,
+                        authPromptAccountId = uiState.callLogImporterAuthAccountId,
+                        onBack = viewModel::closeCallLogImporterScreen,
+                        onImportAccountLogs = { accountId ->
+                            viewModel.importAccountCallLogsFromImporter(accountId)
+                        },
+                        onSubmitBillingPasswordAndImport = { accountId, password ->
+                            viewModel.importAccountCallLogsFromImporter(
+                                accountId = accountId,
+                                passwordOverride = password
+                            )
+                        },
+                        onDismissAuthPrompt = viewModel::dismissCallLogImporterAuthPrompt,
+                        onNotify = viewModel::notifyMessage
                     )
                 }
 
@@ -1410,6 +1447,7 @@ private fun CLrosSipApp(
                     onSelectAccount = { idx ->
                         runWithSipMicPermission(PendingCallAction.PickerSipConfirm(idx))
                     },
+                    onBalancePillClick = viewModel::openBalanceOptInPrompt,
                     onDismiss = viewModel::dismissAccountPicker
                 )
             } else {
@@ -1425,6 +1463,7 @@ private fun CLrosSipApp(
                     onSelectAccount = { idx ->
                         runWithSipMicPermission(PendingCallAction.PickerSipConfirm(idx))
                     },
+                    onBalancePillClick = viewModel::openBalanceOptInPrompt,
                     onDismiss = viewModel::dismissAccountPicker
                 )
             }
@@ -1551,6 +1590,7 @@ private fun CLrosSipApp(
             !uiState.showThemeSettingsScreen &&
             !uiState.showFloatingOverlayScreen &&
             !uiState.showCallingAccountsScreen &&
+            !uiState.showCallLogImporterScreen &&
             !uiState.showCallRecordingScreen &&
             uiState.callDetailNumber == null &&
             uiState.contactDetailId == null &&

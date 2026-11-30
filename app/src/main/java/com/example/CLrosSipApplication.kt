@@ -9,6 +9,7 @@ import com.example.data.BangladeshNumberUtils
 import com.example.data.DialerRepository
 import com.example.data.SecureSessionStore
 import com.example.data.local.CallDirection
+import com.example.security.AppCryptoVault
 import com.example.security.ScreenPrivacyController
 import com.example.sip.CallOverlayController
 import com.example.sip.OverlayPermissionChecker
@@ -35,6 +36,7 @@ class CLrosSipApplication : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        AppCryptoVault.init(applicationContext)
         val sessionStore = SecureSessionStore(applicationContext)
         ScreenPrivacyController.setEnabled(sessionStore.isScreenPrivacyLockEnabled())
         ThemePreferenceController.setThemeMode(sessionStore.getAppThemeMode())

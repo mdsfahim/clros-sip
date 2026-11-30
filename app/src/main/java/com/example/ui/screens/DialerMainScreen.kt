@@ -4,6 +4,7 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -119,6 +120,7 @@ import com.example.sip.SipAccountBillingUiState
 import com.example.sip.SipAccountConfig
 import com.example.sip.SipAccountRuntimeState
 import com.example.sip.SipAccountStatus
+import com.example.sip.SipBalanceConsent
 import com.example.sip.SipConnectionState
 import com.example.telecom.AccessibilityHelperHealth
 import com.example.telecom.TelecomSimInfo
@@ -133,9 +135,11 @@ import com.example.ui.components.DialerHeightConfig
 import com.example.ui.components.DialpadSheet
 import com.example.ui.components.SipBalanceBadgePill
 import com.example.ui.components.SipBalanceErrorTopBanner
+import com.example.ui.components.SipBalanceOptInDialog
+import com.example.ui.components.SipBalanceOptInTopBanner
+import com.example.ui.components.SipBalanceUnavailableDialog
 import com.example.ui.components.SipBillingPasswordDialog
 import com.example.ui.components.SipCdrImportBanner
-import com.example.ui.components.SipUnsupportedBalanceRow
 import com.example.ui.components.T9DialpadSuggestionsContent
 import com.example.ui.components.openTelegramSupportLink
 import com.example.ui.theme.AppColorPalette
@@ -201,6 +205,13 @@ fun DialerMainScreen(
     onFixAccessibilityHelper: () -> Unit = {},
     onDismissAccessibilityWarning: () -> Unit = {},
     onRetryAccountBalance: (String) -> Unit = {},
+    onRespondToBalanceOptIn: (String, Boolean) -> Unit = { _, _ -> },
+    onOpenBalanceOptInPrompt: (String) -> Unit = {},
+    onDismissBalanceOptInPrompt: () -> Unit = {},
+    onOpenBalanceUnavailableDialog: (String) -> Unit = {},
+    onDismissBalanceUnavailableDialog: () -> Unit = {},
+    onOpenBillingPasswordPrompt: (String) -> Unit = {},
+    onDismissBillingPasswordPrompt: () -> Unit = {},
     onSubmitBillingPassword: (String, String) -> Unit = { _, _ -> },
     onDismissBalanceErrorBanner: (String) -> Unit = {},
     onDismissUnsupportedBalanceNotice: (String) -> Unit = {},
@@ -216,7 +227,6 @@ fun DialerMainScreen(
     val reducedMotion = remember(context) { AppMotion.isReducedMotion(context) }
 
     var accountPopupExpanded by remember { mutableStateOf(false) }
-    var billingPasswordDialogAccountId by remember { mutableStateOf<String?>(null) }
     var activeSpotlightHold by remember { mutableStateOf<RecentSpotlightHoldState?>(null) }
     var displayedSpotlightHold by remember { mutableStateOf<RecentSpotlightHoldState?>(null) }
     var rootOriginInRoot by remember { mutableStateOf(Offset.Zero) }
@@ -534,14 +544,24 @@ fun DialerMainScreen(
                                                                     overflow = TextOverflow.Ellipsis
                                                                 )
                                                             }
-                                                            if (billing != null && billing.isSupported) {
+                                                            if (billing != null) {
                                                                 SipBalanceBadgePill(
                                                                     billing = billing,
                                                                     isAccountOnline = isOnline,
                                                                     compactForTightChip = true,
                                                                     onClick = {
                                                                         accountPopupExpanded = false
-                                                                        billingPasswordDialogAccountId = acc.id
+                                                                        when {
+                                                                            billing.balanceConsent != SipBalanceConsent.ENABLED -> {
+                                                                                onOpenBalanceOptInPrompt(acc.id)
+                                                                            }
+                                                                            !billing.isSupported -> {
+                                                                                onOpenBalanceUnavailableDialog(acc.id)
+                                                                            }
+                                                                            else -> {
+                                                                                onOpenBillingPasswordPrompt(acc.id)
+                                                                            }
+                                                                        }
                                                                     },
                                                                     testTag = "popup_sip_balance_${idx + 1}"
                                                                 )
@@ -572,24 +592,6 @@ fun DialerMainScreen(
                                                                         modifier = Modifier.size(16.dp)
                                                                     )
                                                                 }
-                                                            }
-                                                        }
-
-                                                        if (billing != null && !billing.isSupported && !billing.unsupportedNoticeDismissed) {
-                                                            Box(
-                                                                modifier = Modifier
-                                                                    .fillMaxWidth()
-                                                                    .padding(start = 17.dp, end = AppSpacing.s100, bottom = AppSpacing.s25)
-                                                            ) {
-                                                                SipUnsupportedBalanceRow(
-                                                                    onContactSupport = {
-                                                                        openTelegramSupportLink(context, onNotify)
-                                                                    },
-                                                                    onDismiss = {
-                                                                        onDismissUnsupportedBalanceNotice(acc.id)
-                                                                    },
-                                                                    testTagPrefix = "popup_sip_${idx + 1}"
-                                                                )
                                                             }
                                                         }
                                                     }
@@ -777,11 +779,35 @@ fun DialerMainScreen(
                     }
                 }
 
-                // Top Balance Error banner (AmarIP & Weblink only) in the exact Default Phone banner slot
+                // Top SIP Balance Opt-In banner (all configured SIP accounts until answered Yes/No)
+                val pendingBalanceOptIn = remember(billingStates, uiState.effectiveSipEnabled) {
+                    if (!uiState.effectiveSipEnabled) null
+                    else billingStates.values.firstOrNull {
+                        it.balanceConsent == SipBalanceConsent.UNASKED
+                    }
+                }
+                AnimatedVisibility(
+                    visible = pendingBalanceOptIn != null,
+                    enter = AppMotion.gentleExpandEnter(reducedMotion),
+                    exit = AppMotion.gentleExpandExit(reducedMotion)
+                ) {
+                    pendingBalanceOptIn?.let { optInState ->
+                        SipBalanceOptInTopBanner(
+                            billing = optInState,
+                            onConfirmYes = { onRespondToBalanceOptIn(optInState.accountId, true) },
+                            onDeclineNo = { onRespondToBalanceOptIn(optInState.accountId, false) }
+                        )
+                    }
+                }
+
+                // Top Balance Error banner (AmarIP & Weblink only, after user opted in)
                 val activeBalanceError = remember(billingStates, uiState.effectiveSipEnabled) {
                     if (!uiState.effectiveSipEnabled) null
                     else billingStates.values.firstOrNull {
-                        it.isSupported && it.hasError && !it.errorBannerDismissed
+                        it.isSupported &&
+                            it.balanceConsent == SipBalanceConsent.ENABLED &&
+                            it.hasError &&
+                            !it.errorBannerDismissed
                     }
                 }
                 AnimatedVisibility(
@@ -793,7 +819,7 @@ fun DialerMainScreen(
                         SipBalanceErrorTopBanner(
                             billing = errState,
                             onEnterDifferentPassword = {
-                                billingPasswordDialogAccountId = errState.accountId
+                                onOpenBillingPasswordPrompt(errState.accountId)
                             },
                             onRetry = { onRetryAccountBalance(errState.accountId) },
                             onDismiss = { onDismissBalanceErrorBanner(errState.accountId) }
@@ -966,6 +992,7 @@ fun DialerMainScreen(
                                         isDialpadOpen = uiState.isDialpadOpen,
                                         dialpadHeightScale = uiState.dialpadHeightScale,
                                         pendingCdrImportCount = pendingCdrCount,
+                                        isImportingCdrLogs = uiState.isBannerCdrImporting,
                                         recentlyImportedCdrUuids = uiState.recentlyImportedCdrUuids,
                                         onImportPendingCdrLogs = onImportPendingCdrLogs,
                                         onDismissCdrImportBanner = onDismissCdrImportBanner,
@@ -1151,16 +1178,39 @@ fun DialerMainScreen(
             }
         )
 
-        // Billing portal password entry dialog (accessible from Top Error Banner OR tapping Balance in Top SIP Popup)
-        billingPasswordDialogAccountId?.let { targetAccId ->
+        // Re-ask Yes / No dialog opened when tapping a "Balance" pill
+        uiState.balancePromptAccountId?.let { targetAccId ->
+            billingStates[targetAccId]?.let { targetBilling ->
+                SipBalanceOptInDialog(
+                    billing = targetBilling,
+                    onConfirmYes = { onRespondToBalanceOptIn(targetAccId, true) },
+                    onDeclineNo = { onRespondToBalanceOptIn(targetAccId, false) },
+                    onDismiss = onDismissBalanceOptInPrompt
+                )
+            }
+        }
+
+        // Balance unavailable popup dialog with Contact support button (for non-AmarIP/Weblink SIPs)
+        uiState.balanceUnavailableAccountId?.let { targetAccId ->
+            billingStates[targetAccId]?.let { targetBilling ->
+                SipBalanceUnavailableDialog(
+                    billing = targetBilling,
+                    onContactSupport = { openTelegramSupportLink(context, onNotify) },
+                    onDismiss = onDismissBalanceUnavailableDialog
+                )
+            }
+        }
+
+        // Billing portal password entry dialog (auto-opens if direct Yes check fails on AmarIP/Weblink,
+        // or manually via Top Error Banner / tapping Balance pill)
+        uiState.billingPasswordPromptAccountId?.let { targetAccId ->
             billingStates[targetAccId]?.takeIf { it.isSupported }?.let { targetBilling ->
                 SipBillingPasswordDialog(
                     billing = targetBilling,
                     onSubmit = { enteredPassword ->
-                        billingPasswordDialogAccountId = null
                         onSubmitBillingPassword(targetAccId, enteredPassword)
                     },
-                    onDismiss = { billingPasswordDialogAccountId = null }
+                    onDismiss = onDismissBillingPasswordPrompt
                 )
             }
         }
@@ -1462,6 +1512,7 @@ private fun PhoneRecentsTabContent(
     isDialpadOpen: Boolean,
     dialpadHeightScale: Float,
     pendingCdrImportCount: Int = 0,
+    isImportingCdrLogs: Boolean = false,
     recentlyImportedCdrUuids: Set<String> = emptySet(),
     onImportPendingCdrLogs: () -> Unit = {},
     onDismissCdrImportBanner: () -> Unit = {},
@@ -1643,12 +1694,13 @@ private fun PhoneRecentsTabContent(
 
         // CDR Call Log Import suggestion (shown ONLY in SIP Only mode after balance check succeeds)
         AnimatedVisibility(
-            visible = pendingCdrImportCount > 0 && !isEditMode && !dialFilterActive,
+            visible = (pendingCdrImportCount > 0 || isImportingCdrLogs) && !isEditMode && !dialFilterActive,
             enter = AppMotion.gentleExpandEnter(reducedMotionLocal),
             exit = AppMotion.gentleExpandExit(reducedMotionLocal)
         ) {
             SipCdrImportBanner(
                 pendingCount = pendingCdrImportCount,
+                isImporting = isImportingCdrLogs,
                 onImport = onImportPendingCdrLogs,
                 onDismiss = onDismissCdrImportBanner
             )
@@ -1910,28 +1962,44 @@ private fun RecentCallLogRowContent(
     val isIncoming = log.callDirection == CallDirection.INCOMING
     val showCdrBadge = group.hasCdrImported
 
-    val highlightBg by animateColorAsState(
-        targetValue = if (isFreshCdrHighlight) c.mintSoft.copy(alpha = 0.44f) else Color.Transparent,
-        animationSpec = tween(durationMillis = 350),
-        label = "cdrImportHighlightBg"
-    )
-    val highlightBorder by animateColorAsState(
-        targetValue = if (isFreshCdrHighlight) c.mint.copy(alpha = 0.24f) else Color.Transparent,
-        animationSpec = tween(durationMillis = 350),
-        label = "cdrImportHighlightBorder"
-    )
+    var trackHighlightFade by remember(group.groupKey) { mutableStateOf(isFreshCdrHighlight) }
+    if (isFreshCdrHighlight && !trackHighlightFade) {
+        trackHighlightFade = true
+    }
+
+    val rowHighlightModifier = if (trackHighlightFade) {
+        val highlightAlpha by animateFloatAsState(
+            targetValue = if (isFreshCdrHighlight) 1f else 0f,
+            animationSpec = tween(durationMillis = 350),
+            finishedListener = { finalValue ->
+                if (finalValue <= 0.005f && !isFreshCdrHighlight) {
+                    trackHighlightFade = false
+                }
+            },
+            label = "cdrImportHighlightAlpha"
+        )
+        if (highlightAlpha > 0.005f) {
+            val shape = RoundedCornerShape(AppRadius.lg)
+            Modifier
+                .clip(shape)
+                .background(c.mintSoft.copy(alpha = 0.44f * highlightAlpha))
+                .border(
+                    width = 1.dp,
+                    color = c.mint.copy(alpha = 0.24f * highlightAlpha),
+                    shape = shape
+                )
+        } else {
+            Modifier
+        }
+    } else {
+        Modifier
+    }
 
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = AppSpacing.s75, vertical = 1.dp)
-            .clip(RoundedCornerShape(AppRadius.lg))
-            .background(highlightBg)
-            .border(
-                width = 1.dp,
-                color = highlightBorder,
-                shape = RoundedCornerShape(AppRadius.lg)
-            )
+            .then(rowHighlightModifier)
             .padding(
                 start = (metrics.horizontalGutter - AppSpacing.s75).coerceAtLeast(8.dp),
                 end = if (isEditMode) {

@@ -31,12 +31,15 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Canvas as ComposeCanvas
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.CanvasDrawScope
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
@@ -46,9 +49,13 @@ import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.vector.PathParser
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.core.content.res.ResourcesCompat
 import com.example.R
 import com.example.data.BangladeshNumberUtils
@@ -540,6 +547,112 @@ fun rememberContactPhotoBitmap(photoUri: String?, maxEdgePx: Int = 160): Bitmap?
 }
 
 /**
+ * Process-wide bounded memory cache for rendered wave-motif avatar [ImageBitmap]s.
+ * Eliminates per-frame Bezier [Path] allocations, shadow blur shaders, and offscreen `saveLayer`
+ * FBO switches during LazyColumn scrolling on Android 11 ARM64 while keeping pixels identical.
+ */
+private object WaveAvatarBitmapCache {
+    private const val MAX_CACHE_KB = 4 * 1024 // 4 MB cap (~70 avatars at 120×120px)
+
+    private val cache = object : LruCache<String, ImageBitmap>(MAX_CACHE_KB) {
+        override fun sizeOf(key: String, value: ImageBitmap): Int {
+            return ((value.width * value.height * 4) / 1024).coerceAtLeast(1)
+        }
+    }
+
+    fun getOrRender(
+        spec: CallerAvatarSpec,
+        initialScript: AvatarLetterScript,
+        letterTypeface: Typeface?,
+        bgColor: Color,
+        targetPx: Int,
+        density: Density,
+        layoutDirection: LayoutDirection
+    ): ImageBitmap? {
+        val clampedPx = targetPx.coerceIn(48, 256)
+        val key = "${spec.kind.ordinal}|${spec.initial.orEmpty()}|${spec.repeatCountLabel.orEmpty()}|${bgColor.toArgb()}|$clampedPx"
+        cache.get(key)?.let { return it }
+
+        return runCatching {
+            val androidBitmap = Bitmap.createBitmap(clampedPx, clampedPx, Bitmap.Config.ARGB_8888)
+            val imageBitmap = androidBitmap.asImageBitmap()
+            val composeCanvas = ComposeCanvas(imageBitmap)
+            val drawSize = Size(clampedPx.toFloat(), clampedPx.toFloat())
+            CanvasDrawScope().draw(
+                density = density,
+                layoutDirection = layoutDirection,
+                canvas = composeCanvas,
+                size = drawSize
+            ) {
+                drawWaveAvatarLayers(
+                    spec = spec,
+                    initialScript = initialScript,
+                    letterTypeface = letterTypeface,
+                    bgColor = bgColor
+                )
+            }
+            cache.put(key, imageBitmap)
+            imageBitmap
+        }.getOrNull()
+    }
+}
+
+private fun DrawScope.drawWaveAvatarLayers(
+    spec: CallerAvatarSpec,
+    initialScript: AvatarLetterScript,
+    letterTypeface: Typeface?,
+    bgColor: Color
+) {
+    val s = this.size.minDimension / 512f
+    // 1. Base circle fill
+    drawRect(color = bgColor)
+
+    // 2. Signature wave motif (exact 9-wave cutout geometry for saved contacts;
+    //    existing motif preserved unchanged for Unsaved, Warning, Many-Calls, Spam)
+    if (CallerAvatarResolver.usesWaveCutoutStyle(spec.kind)) {
+        drawSavedAvatarWaveMotif(s)
+    } else {
+        drawSignatureWaveMotif(s)
+    }
+
+    // 3. Foreground glyph in #FFFDF4
+    when (spec.kind) {
+        CallerAvatarKind.SAVED_INITIAL -> {
+            drawWaveCutoutInitialGlyph(
+                letter = spec.initial ?: "?",
+                script = initialScript,
+                typeface = letterTypeface ?: Typeface.create(Typeface.SERIF, Typeface.BOLD),
+                bgColor = bgColor,
+                s = s
+            )
+        }
+        CallerAvatarKind.SAVED_SILHOUETTE -> {
+            drawWaveCutoutPersonSilhouette(
+                bgColor = bgColor,
+                s = s
+            )
+        }
+        CallerAvatarKind.UNSAVED -> {
+            drawPersonSilhouette(bgColor = bgColor, s = s)
+            drawQuestionBadge(bgColor = bgColor, s = s)
+        }
+        CallerAvatarKind.WARNING -> {
+            drawWarningTriangle(bgColor = bgColor, s = s)
+        }
+        CallerAvatarKind.WARNING_MANY_CALLS -> {
+            drawManyCallsGlyph(
+                countLabel = spec.repeatCountLabel ?: "25+",
+                bgColor = bgColor,
+                s = s
+            )
+        }
+        CallerAvatarKind.SPAM -> {
+            drawSpamGlyph(bgColor = bgColor, s = s)
+        }
+    }
+}
+
+/**
  * Renders the circular wave-motif caller avatar across Contacts, Recents, T9 Suggestions,
  * Call/Contact Details, and Active/Incoming Call screens.
  */
@@ -554,6 +667,8 @@ fun CallerWaveAvatar(
     contentDescriptionText: String? = null
 ) {
     val context = LocalContext.current
+    val density = LocalDensity.current
+    val layoutDirection = LocalLayoutDirection.current
     val resolvedPhotoBitmap = photoBitmap
         ?: if (spec.kind != CallerAvatarKind.SPAM && !photoUri.isNullOrBlank()) {
             rememberContactPhotoBitmap(photoUri = photoUri)
@@ -586,6 +701,25 @@ fun CallerWaveAvatar(
         }
     }
 
+    val targetPx = remember(size, density) {
+        with(density) { size.roundToPx().coerceIn(48, 256) }
+    }
+    val cachedWaveBitmap = remember(spec, initialScript, letterTypeface, bgColor, targetPx, resolvedPhotoBitmap) {
+        if (resolvedPhotoBitmap != null && spec.kind != CallerAvatarKind.SPAM) {
+            null
+        } else {
+            WaveAvatarBitmapCache.getOrRender(
+                spec = spec,
+                initialScript = initialScript,
+                letterTypeface = letterTypeface,
+                bgColor = bgColor,
+                targetPx = targetPx,
+                density = density,
+                layoutDirection = layoutDirection
+            )
+        }
+    }
+
     val desc = contentDescriptionText ?: when (spec.kind) {
         CallerAvatarKind.SAVED_INITIAL -> "Contact avatar"
         CallerAvatarKind.SAVED_SILHOUETTE -> "Contact avatar"
@@ -609,55 +743,21 @@ fun CallerWaveAvatar(
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.fillMaxSize()
             )
+        } else if (cachedWaveBitmap != null) {
+            Image(
+                bitmap = cachedWaveBitmap,
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize()
+            )
         } else {
             Canvas(modifier = Modifier.fillMaxSize()) {
-                val s = this.size.minDimension / 512f
-                // 1. Base circle fill
-                drawRect(color = bgColor)
-
-                // 2. Signature wave motif (exact 9-wave cutout geometry for saved contacts;
-                //    existing motif preserved unchanged for Unsaved, Warning, Many-Calls, Spam)
-                if (CallerAvatarResolver.usesWaveCutoutStyle(spec.kind)) {
-                    drawSavedAvatarWaveMotif(s)
-                } else {
-                    drawSignatureWaveMotif(s)
-                }
-
-                // 3. Foreground glyph in #FFFDF4
-                when (spec.kind) {
-                    CallerAvatarKind.SAVED_INITIAL -> {
-                        drawWaveCutoutInitialGlyph(
-                            letter = spec.initial ?: "?",
-                            script = initialScript,
-                            typeface = letterTypeface ?: Typeface.create(Typeface.SERIF, Typeface.BOLD),
-                            bgColor = bgColor,
-                            s = s
-                        )
-                    }
-                    CallerAvatarKind.SAVED_SILHOUETTE -> {
-                        drawWaveCutoutPersonSilhouette(
-                            bgColor = bgColor,
-                            s = s
-                        )
-                    }
-                    CallerAvatarKind.UNSAVED -> {
-                        drawPersonSilhouette(bgColor = bgColor, s = s)
-                        drawQuestionBadge(bgColor = bgColor, s = s)
-                    }
-                    CallerAvatarKind.WARNING -> {
-                        drawWarningTriangle(bgColor = bgColor, s = s)
-                    }
-                    CallerAvatarKind.WARNING_MANY_CALLS -> {
-                        drawManyCallsGlyph(
-                            countLabel = spec.repeatCountLabel ?: "25+",
-                            bgColor = bgColor,
-                            s = s
-                        )
-                    }
-                    CallerAvatarKind.SPAM -> {
-                        drawSpamGlyph(bgColor = bgColor, s = s)
-                    }
-                }
+                drawWaveAvatarLayers(
+                    spec = spec,
+                    initialScript = initialScript,
+                    letterTypeface = letterTypeface,
+                    bgColor = bgColor
+                )
             }
         }
     }

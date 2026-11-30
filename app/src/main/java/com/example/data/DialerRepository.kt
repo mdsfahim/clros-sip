@@ -22,6 +22,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
 import kotlin.math.abs
@@ -96,7 +97,7 @@ class DialerRepository(context: Context) {
             }
         }
         (localMapped + dedupedDevice).sortedBy { it.name.lowercase() }
-    }
+    }.flowOn(Dispatchers.Default)
 
     val callLogs: Flow<List<CallLogEntity>> = combine(
         callLogDao.observeAllCallLogs(),
@@ -135,7 +136,7 @@ class DialerRepository(context: Context) {
                     log
                 }
             }
-    }
+    }.flowOn(Dispatchers.Default)
 
     suspend fun refreshDeviceCallLogs(includeSystemSimLogs: Boolean) = withContext(Dispatchers.IO) {
         if (!includeSystemSimLogs) {
@@ -297,45 +298,32 @@ class DialerRepository(context: Context) {
     }
 
     /**
-     * Imports provider CDR call logs into the encrypted local call log database while skipping
-     * records already present by `cdrUuid` or by matching `(canonical number, timestamp window, duration)`.
+     * Imports provider CDR call logs into the encrypted local call log database while strictly
+     * preserving all existing device/local call logs (merge-only, zero deletions) and skipping
+     * duplicates by `cdrUuid` or by matching `(canonical number, timestamp window, duration)`.
      */
     suspend fun importCdrCallLogs(drafts: List<CdrCallLogDraft>): Int = withContext(Dispatchers.IO) {
         if (drafts.isEmpty()) return@withContext 0
         val existing = callLogDao.getAllCallLogsOnce().map(::decryptCallLogEntity)
-        val existingUuids = existing.mapNotNull { it.cdrUuid?.takeIf(String::isNotBlank) }.toHashSet()
+        val nonDuplicateDrafts = filterNewCdrDraftsForMerge(drafts, existing)
+        if (nonDuplicateDrafts.isEmpty()) return@withContext 0
 
-        val toInsert = mutableListOf<CallLogEntity>()
-        for (draft in drafts) {
-            if (draft.cdrUuid.isNotBlank() && !existingUuids.add(draft.cdrUuid)) continue
-            val draftKey = canonicalNumberKey(draft.number)
-            val alreadyRecorded = existing.any { row ->
-                val rowKey = canonicalNumberKey(row.number)
-                rowKey.isNotEmpty() &&
-                    rowKey == draftKey &&
-                    abs(row.timestampMillis - draft.timestampMillis) <= 120_000L &&
-                    abs(row.durationSeconds - draft.durationSeconds) <= 8
-            }
-            if (alreadyRecorded) continue
-            toInsert.add(
-                encryptCallLogEntity(
-                    CallLogEntity(
-                        number = draft.number,
-                        displayName = null,
-                        direction = draft.direction.name,
-                        durationSeconds = draft.durationSeconds,
-                        statusLabel = draft.statusLabel,
-                        timestampMillis = draft.timestampMillis,
-                        accountSlot = draft.accountSlot.coerceIn(1, MAX_SIP_ACCOUNTS),
-                        isCdrImported = true,
-                        cdrUuid = draft.cdrUuid
-                    )
+        val toInsert = nonDuplicateDrafts.map { draft ->
+            encryptCallLogEntity(
+                CallLogEntity(
+                    number = draft.number,
+                    displayName = null,
+                    direction = draft.direction.name,
+                    durationSeconds = draft.durationSeconds,
+                    statusLabel = draft.statusLabel,
+                    timestampMillis = draft.timestampMillis,
+                    accountSlot = draft.accountSlot.coerceIn(1, MAX_SIP_ACCOUNTS),
+                    isCdrImported = true,
+                    cdrUuid = draft.cdrUuid
                 )
             )
         }
-        if (toInsert.isNotEmpty()) {
-            callLogDao.insertCallLogs(toInsert)
-        }
+        callLogDao.insertCallLogs(toInsert)
         toInsert.size
     }
 
@@ -436,7 +424,7 @@ class DialerRepository(context: Context) {
     val recordings: Flow<List<CallRecordingEntity>> =
         callRecordingDao.observeAllRecordings().map { rows ->
             rows.map(::decryptRecordingEntity)
-        }
+        }.flowOn(Dispatchers.Default)
 
     suspend fun saveContactToSystemContacts(
         name: String,
@@ -650,6 +638,36 @@ class DialerRepository(context: Context) {
 
         fun numbersMatch(a: String, b: String): Boolean {
             return BangladeshNumberUtils.numbersMatch(a, b)
+        }
+
+        /**
+         * Filters provider CDR drafts against existing device/local call logs so merging never
+         * deletes pre-existing calls and avoids inserting duplicate records for calls already
+         * recorded on the device.
+         */
+        internal fun filterNewCdrDraftsForMerge(
+            drafts: List<CdrCallLogDraft>,
+            existingLogs: List<CallLogEntity>
+        ): List<CdrCallLogDraft> {
+            if (drafts.isEmpty()) return emptyList()
+            val existingUuids = existingLogs
+                .mapNotNull { it.cdrUuid?.takeIf(String::isNotBlank) }
+                .toHashSet()
+            val result = ArrayList<CdrCallLogDraft>(drafts.size)
+            for (draft in drafts) {
+                if (draft.cdrUuid.isNotBlank() && !existingUuids.add(draft.cdrUuid)) continue
+                val draftKey = canonicalNumberKey(draft.number)
+                val alreadyRecorded = existingLogs.any { row ->
+                    val rowKey = canonicalNumberKey(row.number)
+                    rowKey.isNotEmpty() &&
+                        rowKey == draftKey &&
+                        abs(row.timestampMillis - draft.timestampMillis) <= 120_000L &&
+                        abs(row.durationSeconds - draft.durationSeconds) <= 8
+                }
+                if (alreadyRecorded) continue
+                result.add(draft)
+            }
+            return result
         }
     }
 }

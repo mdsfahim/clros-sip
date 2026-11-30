@@ -3,6 +3,7 @@ package com.example.ui.screens
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -54,6 +55,7 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.example.R
+import com.example.data.BangladeshNumberUtils
 import com.example.sip.SipTransportProtocol
 import com.example.ui.LoginUiState
 import com.example.ui.theme.AppRadius
@@ -206,6 +208,26 @@ fun LoginScreen(
                             shape = RoundedCornerShape(innerFieldRadius),
                             colors = fieldColors
                         )
+                        val loginNameSuggestions = remember(state.username) {
+                            BangladeshNumberUtils.suggestSipOperatorDisplayNames(state.username)
+                        }
+                        if (loginNameSuggestions.isNotEmpty()) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(AppSpacing.s75)
+                            ) {
+                                loginNameSuggestions.forEachIndexed { chipIdx, suggestion ->
+                                    SuggestionChipPill(
+                                        text = suggestion,
+                                        selected = state.accountName.equals(suggestion, ignoreCase = true),
+                                        onClick = { onAccountNameChange(suggestion) },
+                                        testTag = "login_name_suggestion_chip_$chipIdx"
+                                    )
+                                }
+                            }
+                        }
                     }
 
                     // 2. Username

@@ -225,6 +225,52 @@ object BangladeshNumberUtils {
         "16525" to SipOperatorEntry("FUSIONNET", "FUSIONNET")
     )
 
+    private val FriendlySipDisplayNameOverrides: Map<String, List<String>> = mapOf(
+        "09649" to listOf("AmarIP", "BanglaCall"),
+        "09647" to listOf("Weblink"),
+        "09678" to listOf("Link3"),
+        "09638" to listOf("Brilliant"),
+        "09658" to listOf("Brilliant"),
+        "09604" to listOf("FusionNet"),
+        "09612" to listOf("MetroNet"),
+        "09611" to listOf("DhakaCom"),
+        "09677" to listOf("BRACNet"),
+        "09650" to listOf("Global Voice"),
+        "09614" to listOf("Next Online"),
+        "09642" to listOf("SSD-TECH")
+    )
+
+    /**
+     * Suggests human-friendly SIP account display name(s) once the user enters a complete 11-digit
+     * Bangladesh SIP username (`096XXXXXXXX`, or country-prefixed `88096XXXXXXXX` / `+88096XXXXXXXX`
+     * / `0088096XXXXXXXX`).
+     *
+     * Examples:
+     * - `09649******` -> `["AmarIP", "BanglaCall"]`
+     * - `09647******` -> `["Weblink"]`
+     * - Other `096XX******` -> matching IPTSP operator display name from [BangladeshSipPrefixMap].
+     */
+    fun suggestSipOperatorDisplayNames(rawUsername: String): List<String> {
+        val trimmed = rawUsername.trim()
+        if (trimmed.isEmpty()) return emptyList()
+        val digits = trimmed.filter { it.isDigit() }
+        val local11 = when {
+            !trimmed.startsWith("+") && digits.startsWith("0088096") && digits.length == 15 ->
+                "0" + digits.drop(5)
+            digits.startsWith("88096") && digits.length == 13 ->
+                "0" + digits.drop(3)
+            !trimmed.startsWith("+") && digits.startsWith("096") && digits.length == 11 ->
+                digits
+            else -> return emptyList()
+        }
+        val prefix = local11.take(5)
+        FriendlySipDisplayNameOverrides[prefix]?.let { return it }
+        val entry = BangladeshSipPrefixMap[prefix] ?: return emptyList()
+        val cleanShort = entry.shortName.trim()
+        if (cleanShort.isEmpty()) return emptyList()
+        return listOf(cleanShort.take(18))
+    }
+
     private fun detectBangladeshCarrier(raw: String, fullName: Boolean): String? {
         val trimmed = raw.trim()
         val digits = trimmed.filter { it.isDigit() }

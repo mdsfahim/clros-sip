@@ -10,6 +10,7 @@ import com.example.sip.MAX_SIP_ACCOUNTS
 import com.example.sip.OverlayPermissionChecker
 import com.example.sip.SIP_DEFAULT_DOMAIN
 import com.example.sip.SipAccountConfig
+import com.example.sip.SipBalanceConsent
 import com.example.sip.SipServerSuggestion
 import com.example.sip.SipTransportProtocol
 import com.example.sip.resolveAccountDisplayName
@@ -34,32 +35,8 @@ class SecureSessionStore(context: Context) {
 
     private val appContext = context.applicationContext
 
-    private val prefs: SharedPreferences by lazy {
-        createEncryptedPrefs()
-    }
-
-    private fun createEncryptedPrefs(): SharedPreferences {
-        return try {
-            buildEncryptedPrefs()
-        } catch (_: Exception) {
-            appContext.deleteSharedPreferences(PREFS_FILE_NAME)
-            buildEncryptedPrefs()
-        }
-    }
-
-    private fun buildEncryptedPrefs(): SharedPreferences {
-        val masterKey = MasterKey.Builder(appContext)
-            .setKeyScheme(MasterKey.KeyScheme.AES256_GCM)
-            .build()
-
-        return EncryptedSharedPreferences.create(
-            appContext,
-            PREFS_FILE_NAME,
-            masterKey,
-            EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,
-            EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM
-        )
-    }
+    private val prefs: SharedPreferences
+        get() = getOrCreateSharedPrefs(appContext)
 
     fun getCallingMode(): AppCallingMode {
         val stored = prefs.getString(KEY_CALLING_MODE, null) ?: return AppCallingMode.UNSET
@@ -609,15 +586,84 @@ class SecureSessionStore(context: Context) {
         prefs.edit().putString(KEY_IMPORTED_CDR_UUIDS, arr.toString()).apply()
     }
 
+    fun isInitialCdrImportSettled(accountId: String): Boolean {
+        if (accountId.isBlank()) return true
+        val stored = prefs.getStringSet(KEY_INITIAL_CDR_SETTLED_ACCOUNT_IDS, null)
+        if (stored != null) {
+            return accountId in stored
+        }
+        // Seamless upgrade: if this device already imported server CDRs before v1.1.5.2,
+        // treat existing accounts as already settled so we never re-query server call logs.
+        if (getImportedCdrUuids().isNotEmpty()) {
+            markInitialCdrImportSettled(accountId)
+            return true
+        }
+        return false
+    }
+
+    fun markInitialCdrImportSettled(accountId: String) {
+        if (accountId.isBlank()) return
+        markInitialCdrImportSettled(listOf(accountId))
+    }
+
+    fun markInitialCdrImportSettled(accountIds: Collection<String>) {
+        val clean = accountIds.map { it.trim() }.filter { it.isNotEmpty() }
+        if (clean.isEmpty()) return
+        val existing = prefs.getStringSet(KEY_INITIAL_CDR_SETTLED_ACCOUNT_IDS, emptySet())
+            ?.toMutableSet()
+            ?: mutableSetOf()
+        existing.addAll(clean)
+        prefs.edit().putStringSet(KEY_INITIAL_CDR_SETTLED_ACCOUNT_IDS, existing).apply()
+    }
+
+    fun getLastCdrImportAtMillis(accountId: String): Long {
+        if (accountId.isBlank()) return 0L
+        return prefs.getLong("$KEY_LAST_CDR_IMPORT_PREFIX$accountId", 0L).coerceAtLeast(0L)
+    }
+
+    fun setLastCdrImportAtMillis(accountId: String, timestampMillis: Long) {
+        if (accountId.isBlank()) return
+        prefs.edit()
+            .putLong("$KEY_LAST_CDR_IMPORT_PREFIX$accountId", timestampMillis.coerceAtLeast(0L))
+            .apply()
+    }
+
+    fun getBalanceConsent(accountId: String): SipBalanceConsent {
+        if (accountId.isBlank()) return SipBalanceConsent.UNASKED
+        val raw = prefs.getString("$KEY_BALANCE_CONSENT_PREFIX$accountId", null)
+        return SipBalanceConsent.fromStoredOrDefault(raw)
+    }
+
+    fun setBalanceConsent(accountId: String, consent: SipBalanceConsent) {
+        if (accountId.isBlank()) return
+        prefs.edit().apply {
+            if (consent == SipBalanceConsent.UNASKED) {
+                remove("$KEY_BALANCE_CONSENT_PREFIX$accountId")
+            } else {
+                putString("$KEY_BALANCE_CONSENT_PREFIX$accountId", consent.name)
+            }
+            apply()
+        }
+    }
+
     fun clearBillingDataForAccount(accountId: String) {
         if (accountId.isBlank()) return
         val updatedDismissed = getDismissedUnsupportedBalanceIds().toMutableSet().apply { remove(accountId) }
-        prefs.edit()
-            .remove("$KEY_BILLING_PASS_PREFIX$accountId")
-            .remove("$KEY_BILLING_TOKEN_PREFIX$accountId")
-            .remove("$KEY_BILLING_CACHE_PREFIX$accountId")
-            .putStringSet(KEY_DISMISSED_UNSUPPORTED_BALANCE_IDS, updatedDismissed)
-            .apply()
+        val updatedSettled = prefs.getStringSet(KEY_INITIAL_CDR_SETTLED_ACCOUNT_IDS, null)
+            ?.toMutableSet()
+            ?.apply { remove(accountId) }
+        prefs.edit().apply {
+            remove("$KEY_BILLING_PASS_PREFIX$accountId")
+            remove("$KEY_BILLING_TOKEN_PREFIX$accountId")
+            remove("$KEY_BILLING_CACHE_PREFIX$accountId")
+            remove("$KEY_LAST_CDR_IMPORT_PREFIX$accountId")
+            remove("$KEY_BALANCE_CONSENT_PREFIX$accountId")
+            putStringSet(KEY_DISMISSED_UNSUPPORTED_BALANCE_IDS, updatedDismissed)
+            if (updatedSettled != null) {
+                putStringSet(KEY_INITIAL_CDR_SETTLED_ACCOUNT_IDS, updatedSettled)
+            }
+            apply()
+        }
     }
 
     private fun readSimMissedRingEntries(): List<SimMissedRingEntry> {
@@ -719,10 +765,47 @@ class SecureSessionStore(context: Context) {
         private const val KEY_BILLING_CACHE_PREFIX = "pref_sip_billing_cache_"
         private const val KEY_DISMISSED_UNSUPPORTED_BALANCE_IDS = "pref_dismissed_unsupported_balance_ids_v1"
         private const val KEY_IMPORTED_CDR_UUIDS = "pref_imported_cdr_uuids_v1"
+        private const val KEY_INITIAL_CDR_SETTLED_ACCOUNT_IDS = "pref_initial_cdr_settled_account_ids_v1"
+        private const val KEY_LAST_CDR_IMPORT_PREFIX = "pref_sip_last_cdr_import_at_"
+        private const val KEY_BALANCE_CONSENT_PREFIX = "pref_sip_balance_consent_"
 
         private const val LEGACY_KEY_USERNAME = "sip_username"
         private const val LEGACY_KEY_PASSWORD = "sip_password"
         private const val LEGACY_KEY_TRANSPORT = "sip_transport"
+
+        private val prefsLock = Any()
+
+        @Volatile
+        private var sharedEncryptedPrefs: SharedPreferences? = null
+
+        private fun getOrCreateSharedPrefs(appContext: Context): SharedPreferences {
+            sharedEncryptedPrefs?.let { return it }
+            return synchronized(prefsLock) {
+                sharedEncryptedPrefs?.let { return@synchronized it }
+                val created = try {
+                    buildEncryptedPrefs(appContext)
+                } catch (_: Exception) {
+                    appContext.deleteSharedPreferences(PREFS_FILE_NAME)
+                    buildEncryptedPrefs(appContext)
+                }
+                sharedEncryptedPrefs = created
+                created
+            }
+        }
+
+        private fun buildEncryptedPrefs(appContext: Context): SharedPreferences {
+            val masterKey = MasterKey.Builder(appContext)
+                .setKeyScheme(MasterKey.KeyScheme.AES256_GCM)
+                .build()
+
+            return EncryptedSharedPreferences.create(
+                appContext,
+                PREFS_FILE_NAME,
+                masterKey,
+                EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,
+                EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM
+            )
+        }
     }
 }
 

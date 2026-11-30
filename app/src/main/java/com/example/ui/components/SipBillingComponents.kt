@@ -25,6 +25,7 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedButton
@@ -52,6 +53,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import com.example.R
 import com.example.sip.SipAccountBillingUiState
+import com.example.sip.SipBalanceConsent
 import com.example.sip.SipBalanceTier
 import com.example.sip.SipBillingClient
 import com.example.ui.theme.AppRadius
@@ -103,6 +105,18 @@ fun SipBalanceBadgePill(
     val borderColor: androidx.compose.ui.graphics.Color
 
     when {
+        billing.balanceConsent != SipBalanceConsent.ENABLED -> {
+            label = stringResource(R.string.sip_balance_label)
+            bgColor = c.surfaceMuted
+            fgColor = c.inkPrimary
+            borderColor = c.outline
+        }
+        !billing.isSupported -> {
+            label = stringResource(R.string.sip_balance_unavailable_short)
+            bgColor = c.destructiveSoft
+            fgColor = c.destructive
+            borderColor = c.destructive.copy(alpha = 0.35f)
+        }
         billing.isLoading -> {
             label = "Checking…"
             bgColor = c.surfaceMuted
@@ -164,7 +178,7 @@ fun SipBalanceBadgePill(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(4.dp)
             ) {
-                if (billing.hasError) {
+                if (billing.balanceConsent == SipBalanceConsent.ENABLED && billing.isSupported && billing.hasError) {
                     Icon(
                         imageVector = PhosphorIcons.Lock,
                         contentDescription = null,
@@ -198,6 +212,370 @@ fun SipBalanceBadgePill(
         }
     } else {
         pillContent(modifier.testTag(testTag))
+    }
+}
+
+/**
+ * Top opt-in prompt banner shown in the main top banner slot for any SIP account whose balance
+ * display preference has not yet been chosen (`UNASKED`).
+ */
+@Composable
+fun SipBalanceOptInTopBanner(
+    billing: SipAccountBillingUiState,
+    onConfirmYes: () -> Unit,
+    onDeclineNo: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val c = LocalAppColors.current
+    val t = LocalAppTextStyles.current
+    val metrics = LocalAppDisplayMetrics.current
+
+    Surface(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(
+                horizontal = metrics.horizontalGutter,
+                vertical = AppSpacing.s50
+            )
+            .testTag("sip_balance_opt_in_banner"),
+        shape = RoundedCornerShape(AppRadius.xl),
+        color = c.surface,
+        border = BorderStroke(1.dp, c.mint.copy(alpha = 0.35f))
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(
+                    start = AppSpacing.s100,
+                    end = AppSpacing.s100,
+                    top = AppSpacing.s75,
+                    bottom = AppSpacing.s75
+                ),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(AppSpacing.s75)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(32.dp)
+                    .clip(CircleShape)
+                    .background(c.mintSoft),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = "৳",
+                    style = t.heading6,
+                    color = c.mintOnSoft
+                )
+            }
+
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(1.dp)
+            ) {
+                Text(
+                    text = stringResource(R.string.sip_balance_opt_in_title),
+                    style = t.caption2,
+                    color = c.inkPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = stringResource(
+                        R.string.sip_balance_opt_in_subtitle,
+                        billing.accountLabel,
+                        billing.username
+                    ),
+                    style = t.caption5,
+                    color = c.inkSecondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+
+            Surface(
+                onClick = onDeclineNo,
+                shape = CircleShape,
+                color = c.surfaceMuted,
+                border = BorderStroke(1.dp, c.outline),
+                modifier = Modifier
+                    .heightIn(min = 38.dp)
+                    .pressScale()
+                    .testTag("sip_balance_opt_in_no_btn")
+            ) {
+                Box(
+                    modifier = Modifier.padding(horizontal = 13.dp, vertical = 8.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = stringResource(R.string.sip_balance_opt_in_no),
+                        style = t.buttonSm,
+                        color = c.inkSecondary,
+                        maxLines = 1
+                    )
+                }
+            }
+
+            Surface(
+                onClick = onConfirmYes,
+                shape = CircleShape,
+                color = c.mint,
+                modifier = Modifier
+                    .heightIn(min = 38.dp)
+                    .pressScale()
+                    .testTag("sip_balance_opt_in_yes_btn")
+            ) {
+                Box(
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = stringResource(R.string.sip_balance_opt_in_yes),
+                        style = t.buttonSm,
+                        color = c.onAccent,
+                        maxLines = 1
+                    )
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Confirmation dialog opened when the user taps a `"Balance"` pill to re-ask Yes / No.
+ */
+@Composable
+fun SipBalanceOptInDialog(
+    billing: SipAccountBillingUiState,
+    onConfirmYes: () -> Unit,
+    onDeclineNo: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    val c = LocalAppColors.current
+    val t = LocalAppTextStyles.current
+
+    Dialog(onDismissRequest = onDismiss) {
+        Surface(
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("sip_balance_opt_in_dialog"),
+            shape = RoundedCornerShape(AppRadius.xxl),
+            color = c.surface,
+            border = BorderStroke(1.dp, c.outline)
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(AppSpacing.s300),
+                verticalArrangement = Arrangement.spacedBy(AppSpacing.s100)
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(AppSpacing.s100)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(38.dp)
+                            .clip(CircleShape)
+                            .background(c.mintSoft),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = "৳",
+                            style = t.heading6,
+                            color = c.mintOnSoft
+                        )
+                    }
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = stringResource(R.string.sip_balance_opt_in_dialog_title),
+                            style = t.heading6,
+                            color = c.inkPrimary
+                        )
+                        Text(
+                            text = billing.accountLabel,
+                            style = t.caption5,
+                            color = c.inkSecondary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+
+                Text(
+                    text = stringResource(
+                        R.string.sip_balance_opt_in_dialog_desc,
+                        billing.accountLabel,
+                        billing.username
+                    ),
+                    style = t.body5,
+                    color = c.inkSecondary
+                )
+
+                Spacer(modifier = Modifier.height(AppSpacing.s25))
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.End,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    OutlinedButton(
+                        onClick = onDeclineNo,
+                        shape = CircleShape,
+                        border = BorderStroke(1.dp, c.outline),
+                        modifier = Modifier
+                            .heightIn(min = 44.dp)
+                            .testTag("sip_balance_dialog_no_btn")
+                    ) {
+                        Text(
+                            text = stringResource(R.string.sip_balance_opt_in_no),
+                            style = t.buttonSm,
+                            color = c.inkSecondary
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(AppSpacing.s75))
+                    Button(
+                        onClick = onConfirmYes,
+                        shape = CircleShape,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = c.mint,
+                            contentColor = c.onAccent
+                        ),
+                        modifier = Modifier
+                            .heightIn(min = 44.dp)
+                            .testTag("sip_balance_dialog_yes_btn")
+                    ) {
+                        Text(
+                            text = stringResource(R.string.sip_balance_opt_in_yes),
+                            style = t.buttonSm
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Popup dialog shown when a user enables balance display on a SIP provider other than
+ * AmarIP / BanglaCall or Weblink, offering direct Telegram Contact support.
+ */
+@Composable
+fun SipBalanceUnavailableDialog(
+    billing: SipAccountBillingUiState,
+    onContactSupport: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    val c = LocalAppColors.current
+    val t = LocalAppTextStyles.current
+
+    Dialog(onDismissRequest = onDismiss) {
+        Surface(
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("sip_balance_unavailable_dialog"),
+            shape = RoundedCornerShape(AppRadius.xxl),
+            color = c.surface,
+            border = BorderStroke(1.dp, c.outline)
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(AppSpacing.s300),
+                verticalArrangement = Arrangement.spacedBy(AppSpacing.s100)
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(AppSpacing.s100)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(38.dp)
+                            .clip(CircleShape)
+                            .background(c.destructiveSoft),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = PhosphorIcons.Prohibit,
+                            contentDescription = null,
+                            tint = c.destructive,
+                            modifier = Modifier.size(19.dp)
+                        )
+                    }
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = stringResource(R.string.sip_balance_unavailable_dialog_title),
+                            style = t.heading6,
+                            color = c.inkPrimary
+                        )
+                        Text(
+                            text = billing.accountLabel,
+                            style = t.caption5,
+                            color = c.inkSecondary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+
+                Text(
+                    text = stringResource(
+                        R.string.sip_balance_unavailable_dialog_desc,
+                        billing.accountLabel,
+                        billing.username
+                    ),
+                    style = t.body5,
+                    color = c.inkSecondary
+                )
+
+                Spacer(modifier = Modifier.height(AppSpacing.s25))
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.End,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    TextButton(
+                        onClick = onDismiss,
+                        modifier = Modifier
+                            .heightIn(min = 44.dp)
+                            .testTag("sip_balance_unavailable_close_btn")
+                    ) {
+                        Text(
+                            text = stringResource(R.string.sip_balance_unavailable_close),
+                            style = t.buttonSm,
+                            color = c.inkSecondary
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(AppSpacing.s75))
+                    Button(
+                        onClick = {
+                            onDismiss()
+                            onContactSupport()
+                        },
+                        shape = CircleShape,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = c.mint,
+                            contentColor = c.onAccent
+                        ),
+                        modifier = Modifier
+                            .heightIn(min = 44.dp)
+                            .testTag("sip_balance_unavailable_support_btn")
+                    ) {
+                        Icon(
+                            imageVector = PhosphorIcons.TelegramLogo,
+                            contentDescription = null,
+                            tint = c.onAccent,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = stringResource(R.string.sip_balance_contact_support),
+                            style = t.buttonSm
+                        )
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -433,6 +811,7 @@ fun SipUnsupportedBalanceRow(
 @Composable
 fun SipCdrImportBanner(
     pendingCount: Int,
+    isImporting: Boolean = false,
     onImport: () -> Unit,
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier
@@ -483,7 +862,11 @@ fun SipCdrImportBanner(
                     overflow = TextOverflow.Ellipsis
                 )
                 Text(
-                    text = stringResource(R.string.sip_cdr_import_subtitle, pendingCount),
+                    text = if (isImporting) {
+                        stringResource(R.string.call_log_importer_status_importing)
+                    } else {
+                        stringResource(R.string.sip_cdr_import_subtitle, pendingCount)
+                    },
                     style = t.caption5,
                     color = c.inkSecondary,
                     maxLines = 1,
@@ -492,27 +875,44 @@ fun SipCdrImportBanner(
             }
             Surface(
                 onClick = onImport,
+                enabled = !isImporting,
                 shape = CircleShape,
-                color = c.mint,
+                color = if (isImporting) c.mint.copy(alpha = 0.70f) else c.mint,
                 modifier = Modifier
                     .heightIn(min = 36.dp)
                     .pressScale()
                     .testTag("sip_cdr_import_action_btn")
             ) {
-                Box(
+                Row(
                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
-                    contentAlignment = Alignment.Center
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    Text(
-                        text = stringResource(R.string.sip_cdr_import_action),
-                        style = t.buttonSm,
-                        color = c.onAccent,
-                        maxLines = 1
-                    )
+                    if (isImporting) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(13.dp),
+                            strokeWidth = 2.dp,
+                            color = c.onAccent
+                        )
+                        Text(
+                            text = stringResource(R.string.sip_cdr_importing_action),
+                            style = t.buttonSm,
+                            color = c.onAccent,
+                            maxLines = 1
+                        )
+                    } else {
+                        Text(
+                            text = stringResource(R.string.sip_cdr_import_action),
+                            style = t.buttonSm,
+                            color = c.onAccent,
+                            maxLines = 1
+                        )
+                    }
                 }
             }
             IconButton(
                 onClick = onDismiss,
+                enabled = !isImporting,
                 modifier = Modifier
                     .size(44.dp)
                     .testTag("sip_cdr_import_dismiss_btn")
@@ -520,7 +920,7 @@ fun SipCdrImportBanner(
                 Icon(
                     imageVector = PhosphorIcons.X,
                     contentDescription = stringResource(R.string.suggestion_dismiss_cd),
-                    tint = c.inkSecondary,
+                    tint = if (isImporting) c.inkTertiary else c.inkSecondary,
                     modifier = Modifier.size(15.dp)
                 )
             }

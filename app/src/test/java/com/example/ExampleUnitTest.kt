@@ -1639,4 +1639,243 @@ class ExampleUnitTest {
             SipManager.resolveMediaEncryptionForTransport(SipTransportProtocol.TLS)
         )
     }
+
+    @Test
+    fun appCryptoVault_envelopeV2RoundTripLegacyV1ReadAndCacheWork() {
+        AppCryptoVault.clearCacheForTest()
+        val secretNumber = "+8801712345678"
+        val encryptedV2 = AppCryptoVault.encrypt(secretNumber)
+        assertTrue("New writes must use fast enc:v2 envelope format", encryptedV2.startsWith("enc:v2:"))
+        assertTrue(AppCryptoVault.isEncrypted(encryptedV2))
+        assertEquals(secretNumber, AppCryptoVault.decrypt(encryptedV2))
+
+        // Clearing cache forces fresh decryption with DEK and repopulates cache
+        AppCryptoVault.clearCacheForTest()
+        assertEquals(0, AppCryptoVault.cacheSizeForTest())
+        assertEquals(secretNumber, AppCryptoVault.decrypt(encryptedV2))
+        assertEquals(1, AppCryptoVault.cacheSizeForTest())
+
+        // Legacy enc:v1 rows remain transparently readable and cached
+        val legacyV1 = AppCryptoVault.encryptLegacyV1ForTest("Legacy Contact")
+        assertTrue(legacyV1.startsWith("enc:v1:"))
+        assertTrue(AppCryptoVault.isEncrypted(legacyV1))
+        assertEquals("Legacy Contact", AppCryptoVault.decrypt(legacyV1))
+        assertEquals(2, AppCryptoVault.cacheSizeForTest())
+    }
+
+    @Test
+    fun sipBillingClient_balanceOnlyModeSkipsCdrParsingCompletely() {
+        val samplePayload = """
+            {
+              "balance": "14.75",
+              "cdr": [
+                {
+                  "id": 9911,
+                  "call_uuid": "uuid-test-1",
+                  "caller_number": "09649644260",
+                  "callee_number": "01712345678",
+                  "status": "completed",
+                  "sip_status_code": 200,
+                  "hangup_cause": "switch_bye",
+                  "start_time": "2026-11-29T03:03:33.828000",
+                  "duration": 25,
+                  "billable_duration": 25
+                }
+              ]
+            }
+        """.trimIndent()
+
+        val balanceOnly = SipBillingClient.parseClientsMePayload(samplePayload, includeCdr = false)
+        assertEquals(14.75, balanceOnly?.first ?: -1.0, 0.001)
+        assertTrue("Subsequent balance syncs must skip server CDR entries", balanceOnly?.second?.isEmpty() == true)
+
+        val numericPayload = """{"client":{"balance":9.5},"cdr":[{"id":1,"call_uuid":"u1"}]}"""
+        val numericResult = SipBillingClient.parseClientsMePayload(numericPayload, includeCdr = false)
+        assertEquals(9.5, numericResult?.first ?: -1.0, 0.001)
+        assertTrue(numericResult?.second?.isEmpty() == true)
+    }
+
+    @Test
+    fun sipBillingClient_enforcesDailyCooldownForManualCdrImport() {
+        val t0 = 1_750_000_000_000L
+        // Unsupported provider is always unavailable
+        assertFalse(SipBillingClient.canImportCdrToday(isSupported = false, lastImportAtMillis = 0L, nowMillis = t0))
+        // Fresh supported account is available immediately
+        assertTrue(SipBillingClient.canImportCdrToday(isSupported = true, lastImportAtMillis = 0L, nowMillis = t0))
+        // Within 24 hours after an import -> unavailable
+        assertFalse(
+            SipBillingClient.canImportCdrToday(
+                isSupported = true,
+                lastImportAtMillis = t0,
+                nowMillis = t0 + 12L * 60L * 60L * 1000L
+            )
+        )
+        assertFalse(
+            SipBillingClient.canImportCdrToday(
+                isSupported = true,
+                lastImportAtMillis = t0,
+                nowMillis = t0 + SipBillingClient.MANUAL_CDR_IMPORT_COOLDOWN_MS - 1_000L
+            )
+        )
+        // At or past 24 hours -> available again
+        assertTrue(
+            SipBillingClient.canImportCdrToday(
+                isSupported = true,
+                lastImportAtMillis = t0,
+                nowMillis = t0 + SipBillingClient.MANUAL_CDR_IMPORT_COOLDOWN_MS
+            )
+        )
+    }
+
+    @Test
+    fun dialerRepository_mergeCdrDraftsPreservesExistingDeviceLogsAndDeduplicates() {
+        val baseTime = 1_750_000_000_000L
+        val existingDeviceCall = com.example.data.local.CallLogEntity(
+            id = 10L,
+            number = "01712345678",
+            displayName = "Rahim",
+            direction = CallDirection.OUTGOING.name,
+            durationSeconds = 42,
+            statusLabel = "Outgoing 0:42",
+            timestampMillis = baseTime,
+            accountSlot = 1,
+            isCdrImported = false,
+            cdrUuid = null
+        )
+        val alreadyImportedCdr = com.example.data.local.CallLogEntity(
+            id = 11L,
+            number = "01812345678",
+            displayName = null,
+            direction = CallDirection.INCOMING.name,
+            durationSeconds = 15,
+            statusLabel = "Incoming 0:15",
+            timestampMillis = baseTime - 3_600_000L,
+            accountSlot = 1,
+            isCdrImported = true,
+            cdrUuid = "cdr-uuid-existing"
+        )
+
+        val drafts = listOf(
+            // Same call already logged on device (within timestamp/duration window) -> skip duplicate
+            com.example.sip.CdrCallLogDraft(
+                cdrUuid = "cdr-uuid-device-match",
+                number = "+8801712345678",
+                direction = CallDirection.OUTGOING,
+                durationSeconds = 43,
+                statusLabel = "Outgoing 0:43",
+                timestampMillis = baseTime + 5_000L,
+                accountSlot = 1
+            ),
+            // Same UUID already imported earlier -> skip duplicate
+            com.example.sip.CdrCallLogDraft(
+                cdrUuid = "cdr-uuid-existing",
+                number = "01812345678",
+                direction = CallDirection.INCOMING,
+                durationSeconds = 15,
+                statusLabel = "Incoming 0:15",
+                timestampMillis = baseTime - 3_600_000L,
+                accountSlot = 1
+            ),
+            // Brand-new older server call not on device -> keep for merge
+            com.example.sip.CdrCallLogDraft(
+                cdrUuid = "cdr-uuid-new-older",
+                number = "01912345678",
+                direction = CallDirection.MISSED,
+                durationSeconds = 0,
+                statusLabel = "Missed call",
+                timestampMillis = baseTime - 7_200_000L,
+                accountSlot = 1
+            )
+        )
+
+        val toInsert = com.example.data.DialerRepository.filterNewCdrDraftsForMerge(
+            drafts = drafts,
+            existingLogs = listOf(existingDeviceCall, alreadyImportedCdr)
+        )
+        assertEquals(1, toInsert.size)
+        assertEquals("cdr-uuid-new-older", toInsert.first().cdrUuid)
+        assertEquals("01912345678", toInsert.first().number)
+    }
+
+    @Test
+    fun bangladeshNumberUtils_suggestsDisplayNamesForComplete11DigitSipUsernames() {
+        // Complete 11-digit AmarIP / BanglaCall number -> both AmarIP and BanglaCall chips
+        assertEquals(
+            listOf("AmarIP", "BanglaCall"),
+            BangladeshNumberUtils.suggestSipOperatorDisplayNames("09649123456")
+        )
+        // Country-code prefixed equivalent also resolves cleanly
+        assertEquals(
+            listOf("AmarIP", "BanglaCall"),
+            BangladeshNumberUtils.suggestSipOperatorDisplayNames("+8809649123456")
+        )
+        // Complete 11-digit Weblink number -> Weblink chip
+        assertEquals(
+            listOf("Weblink"),
+            BangladeshNumberUtils.suggestSipOperatorDisplayNames("09647123456")
+        )
+        // Other Bangladesh 096XX SIP operators resolve to readable display names
+        assertEquals(listOf("Link3"), BangladeshNumberUtils.suggestSipOperatorDisplayNames("09678123456"))
+        assertEquals(listOf("Brilliant"), BangladeshNumberUtils.suggestSipOperatorDisplayNames("09638123456"))
+        assertEquals(listOf("BDCOM"), BangladeshNumberUtils.suggestSipOperatorDisplayNames("09666123456"))
+        assertEquals(listOf("BTCL"), BangladeshNumberUtils.suggestSipOperatorDisplayNames("09695123456"))
+
+        // Incomplete (< 11 digits) or over-length (> 11 digits) usernames produce no premature chips
+        assertTrue(BangladeshNumberUtils.suggestSipOperatorDisplayNames("0964912345").isEmpty())
+        assertTrue(BangladeshNumberUtils.suggestSipOperatorDisplayNames("096491234567").isEmpty())
+        assertTrue(BangladeshNumberUtils.suggestSipOperatorDisplayNames("01712345678").isEmpty())
+
+        // buildDisplayNameSuggestions surfaces 11-digit operator chips even on the 1st SIP account
+        val firstAccountSuggestions = buildDisplayNameSuggestions(
+            existingAccounts = emptyList(),
+            historyNames = emptyList(),
+            query = "",
+            username = "09649644260"
+        )
+        assertEquals(listOf("AmarIP", "BanglaCall"), firstAccountSuggestions)
+    }
+
+    @Test
+    fun sipBillingClient_gatesAutomaticBalanceFetchOnPerAccountConsent() {
+        // Default UNASKED and explicit DECLINED never trigger automatic balance requests
+        assertFalse(
+            com.example.sip.SipBillingClient.shouldAutoFetchBalance(
+                consent = com.example.sip.SipBalanceConsent.UNASKED,
+                isSupported = true
+            )
+        )
+        assertFalse(
+            com.example.sip.SipBillingClient.shouldAutoFetchBalance(
+                consent = com.example.sip.SipBalanceConsent.DECLINED,
+                isSupported = true
+            )
+        )
+        // Unsupported providers never trigger automatic billing API calls even when ENABLED
+        assertFalse(
+            com.example.sip.SipBillingClient.shouldAutoFetchBalance(
+                consent = com.example.sip.SipBalanceConsent.ENABLED,
+                isSupported = false
+            )
+        )
+        // Only supported + ENABLED allows automatic/direct balance fetch
+        assertTrue(
+            com.example.sip.SipBillingClient.shouldAutoFetchBalance(
+                consent = com.example.sip.SipBalanceConsent.ENABLED,
+                isSupported = true
+            )
+        )
+        // Stored string parsing falls back cleanly to UNASKED
+        assertEquals(
+            com.example.sip.SipBalanceConsent.UNASKED,
+            com.example.sip.SipBalanceConsent.fromStoredOrDefault(null)
+        )
+        assertEquals(
+            com.example.sip.SipBalanceConsent.ENABLED,
+            com.example.sip.SipBalanceConsent.fromStoredOrDefault("ENABLED")
+        )
+        assertEquals(
+            com.example.sip.SipBalanceConsent.DECLINED,
+            com.example.sip.SipBalanceConsent.fromStoredOrDefault("DECLINED")
+        )
+    }
 }

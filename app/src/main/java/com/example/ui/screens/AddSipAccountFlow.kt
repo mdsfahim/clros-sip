@@ -73,6 +73,7 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import com.example.R
+import com.example.data.BangladeshNumberUtils
 import com.example.sip.SIP_DEFAULT_DOMAIN
 import com.example.sip.SipAccountConfig
 import com.example.sip.SipServerSuggestion
@@ -127,12 +128,26 @@ fun defaultAddSipAccountDraft(accounts: List<SipAccountConfig>): AddSipAccountDr
     )
 }
 
+fun SipAccountConfig.toAddSipAccountDraft(): AddSipAccountDraft {
+    return AddSipAccountDraft(
+        displayName = displayName,
+        username = username,
+        authUsername = authUsername,
+        password = password,
+        server = serverDomain,
+        port = if (effectivePort == transport.defaultPort) "" else effectivePort.toString(),
+        transport = transport,
+        outboundProxy = outboundProxy
+    )
+}
+
 /**
- * Gesture-driven bottom sheet for adding a SIP account:
- * - Enters smoothly from the bottom in compact mode (Username, Password, Server + More options),
- * - Swipe up expands smoothly to full screen height and reveals all advanced SIP options in place,
- * - Swipe down or Back button closes the popup cleanly,
- * - Tapping "More options" hands off the live draft to [AddSipAccountFullScreen].
+ * Gesture-driven bottom sheet for adding or editing a SIP account:
+ * - In Add mode (`isEditMode = false`), enters smoothly in compact mode (Username, Password,
+ *   Server + More options) and swipes up to expand all advanced SIP options in place.
+ * - In Edit mode (`isEditMode = true`, `startExpanded = true`), opens pre-expanded ("swiped up")
+ *   with all SIP options visible immediately and keyboard-safe smooth scrolling.
+ * - Swipe down or Back button closes the popup cleanly.
  */
 @Composable
 fun AddSipAccountBottomSheet(
@@ -143,8 +158,10 @@ fun AddSipAccountBottomSheet(
     displayNameHistory: List<String>,
     serverSuggestionHistory: List<SipServerSuggestion>,
     onDismiss: () -> Unit,
-    onOpenFullPage: () -> Unit,
-    onSave: (AddSipAccountDraft) -> String?
+    onOpenFullPage: () -> Unit = {},
+    onSave: (AddSipAccountDraft) -> String?,
+    isEditMode: Boolean = false,
+    startExpanded: Boolean = isEditMode
 ) {
     val context = LocalContext.current
     val reducedMotion = remember(context) { AppMotion.isReducedMotion(context) }
@@ -152,14 +169,14 @@ fun AddSipAccountBottomSheet(
     val t = LocalAppTextStyles.current
     val density = LocalDensity.current
 
-    var isExpanded by remember { mutableStateOf(false) }
+    var isExpanded by remember { mutableStateOf(startExpanded) }
     var dragDeltaPx by remember { mutableFloatStateOf(0f) }
     var formError by remember { mutableStateOf<String?>(null) }
     var passwordVisible by remember { mutableStateOf(false) }
 
-    LaunchedEffect(visible) {
+    LaunchedEffect(visible, startExpanded) {
         if (visible) {
-            isExpanded = false
+            isExpanded = startExpanded
             dragDeltaPx = 0f
             formError = null
             passwordVisible = false
@@ -371,7 +388,9 @@ fun AddSipAccountBottomSheet(
 
                                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                                     Text(
-                                        text = stringResource(R.string.add_sip_account_title),
+                                        text = stringResource(
+                                            if (isEditMode) R.string.edit_sip_account_title else R.string.add_sip_account_title
+                                        ),
                                         style = t.heading6,
                                         color = c.inkPrimary
                                     )
@@ -394,11 +413,13 @@ fun AddSipAccountBottomSheet(
                                     modifier = Modifier
                                         .size(48.dp)
                                         .pressScale()
-                                        .testTag("add_account_submit_button")
+                                        .testTag(if (isEditMode) "edit_account_submit_button" else "add_account_submit_button")
                                 ) {
                                     Icon(
                                         imageVector = PhosphorIcons.Check,
-                                        contentDescription = stringResource(R.string.add_sip_save_action),
+                                        contentDescription = stringResource(
+                                            if (isEditMode) R.string.edit_sip_save_action else R.string.add_sip_save_action
+                                        ),
                                         tint = saveIconTint,
                                         modifier = Modifier.size(24.dp)
                                     )
@@ -522,10 +543,12 @@ fun AddSipAccountBottomSheet(
                                         .padding(top = AppSpacing.s100)
                                         .heightIn(min = 50.dp)
                                         .pressScale()
-                                        .testTag("add_account_expanded_save_button")
+                                        .testTag(if (isEditMode) "edit_account_save_button" else "add_account_expanded_save_button")
                                 ) {
                                     Text(
-                                        text = stringResource(R.string.add_sip_save_action),
+                                        text = stringResource(
+                                            if (isEditMode) R.string.edit_sip_save_action else R.string.add_sip_save_action
+                                        ),
                                         style = t.buttonMd
                                     )
                                 }
@@ -697,9 +720,16 @@ private fun SipAccountFormFields(
     val t = LocalAppTextStyles.current
 
     val showPreviousSuggestions = accounts.isNotEmpty()
-    val nameSuggestions = remember(accounts, displayNameHistory, draft.displayName, showPreviousSuggestions) {
-        if (!showPreviousSuggestions) emptyList()
-        else buildDisplayNameSuggestions(accounts, displayNameHistory, draft.displayName)
+    val providerNameSuggestions = remember(draft.username) {
+        BangladeshNumberUtils.suggestSipOperatorDisplayNames(draft.username)
+    }
+    val nameSuggestions = remember(accounts, displayNameHistory, draft.displayName, draft.username, showPreviousSuggestions) {
+        buildDisplayNameSuggestions(
+            existingAccounts = if (showPreviousSuggestions) accounts else emptyList(),
+            historyNames = if (showPreviousSuggestions) displayNameHistory else emptyList(),
+            query = draft.displayName,
+            username = draft.username
+        )
     }
     val serverSuggestions = remember(accounts, serverSuggestionHistory, draft.server, showPreviousSuggestions) {
         if (!showPreviousSuggestions) emptyList()
@@ -716,7 +746,7 @@ private fun SipAccountFormFields(
         cursorColor = c.mint
     )
 
-    // Advanced top field: Display name + 2nd+ account suggestion chips
+    // Advanced top field: Display name + 11-digit provider & history suggestion chips
     AnimatedVisibility(
         visible = showAllOptions,
         enter = AppMotion.gentleExpandEnter(reducedMotion),
@@ -751,6 +781,7 @@ private fun SipAccountFormFields(
                     nameSuggestions.forEachIndexed { chipIdx, suggestion ->
                         SuggestionChipPill(
                             text = suggestion,
+                            selected = draft.displayName.equals(suggestion, ignoreCase = true),
                             onClick = { onDraftChange(draft.copy(displayName = suggestion)) },
                             testTag = "name_suggestion_chip_$chipIdx"
                         )
@@ -780,6 +811,40 @@ private fun SipAccountFormFields(
             .fillMaxWidth()
             .testTag("add_account_username_input")
     )
+
+    // Compact mode: show immediate tap-to-fill Display Name chips once an 11-digit SIP number is entered
+    AnimatedVisibility(
+        visible = !showAllOptions && providerNameSuggestions.isNotEmpty(),
+        enter = AppMotion.gentleExpandEnter(reducedMotion),
+        exit = AppMotion.gentleExpandExit(reducedMotion)
+    ) {
+        Column(verticalArrangement = Arrangement.spacedBy(AppSpacing.s50)) {
+            Text(
+                text = if (draft.displayName.isNotBlank()) {
+                    "${stringResource(R.string.sip_suggested_name_label)} · ${draft.displayName}"
+                } else {
+                    stringResource(R.string.sip_suggested_name_label)
+                },
+                style = t.caption5,
+                color = c.inkSecondary
+            )
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(AppSpacing.s75)
+            ) {
+                providerNameSuggestions.forEachIndexed { chipIdx, suggestion ->
+                    SuggestionChipPill(
+                        text = suggestion,
+                        selected = draft.displayName.equals(suggestion, ignoreCase = true),
+                        onClick = { onDraftChange(draft.copy(displayName = suggestion)) },
+                        testTag = "compact_name_suggestion_chip_$chipIdx"
+                    )
+                }
+            }
+        }
+    }
 
     // Advanced field: Authentication username ("If needed")
     AnimatedVisibility(

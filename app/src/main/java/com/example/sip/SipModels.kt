@@ -302,20 +302,37 @@ fun isValidOutboundProxy(proxy: String): Boolean {
 }
 
 /**
- * Generates tap-to-fill display name suggestions for the 2nd+ SIP account based on previously
- * entered account display names (e.g., if "Office" or "Office 1" exists, suggests "Office 2").
+ * Generates tap-to-fill display name suggestions combining:
+ * 1. Provider names detected from a complete 11-digit Bangladesh SIP username (e.g., `09649******`
+ *    -> `AmarIP`, `BanglaCall`; `09647******` -> `Weblink`; and other `096XX` operators), and
+ * 2. Previously entered account display names (e.g., if "Office" exists, suggests "Office 2").
  */
 fun buildDisplayNameSuggestions(
     existingAccounts: List<SipAccountConfig>,
     historyNames: List<String> = emptyList(),
-    query: String = ""
+    query: String = "",
+    username: String = ""
 ): List<String> {
-    if (existingAccounts.isEmpty() && historyNames.isEmpty()) return emptyList()
+    val providerSuggestions = com.example.data.BangladeshNumberUtils.suggestSipOperatorDisplayNames(username)
+    if (providerSuggestions.isEmpty() && existingAccounts.isEmpty() && historyNames.isEmpty()) {
+        return emptyList()
+    }
     val existingLower = existingAccounts.map { it.displayName.trim().lowercase() }.toSet()
     val suggestions = LinkedHashSet<String>()
+    val seenLower = HashSet<String>()
     val trailingNumRegex = Regex("^(.*?)(\\s*\\d+)$")
 
-    // First suggest next numbered increment from the most recently added accounts
+    fun addUnique(rawCandidate: String) {
+        val clean = rawCandidate.trim().take(18)
+        if (clean.isNotEmpty() && seenLower.add(clean.lowercase())) {
+            suggestions.add(clean)
+        }
+    }
+
+    // 1. Always surface 11-digit SIP operator name suggestions first (even on the 1st account)
+    providerSuggestions.forEach { addUnique(it) }
+
+    // 2. Suggest next numbered increment from the most recently added accounts
     existingAccounts.asReversed().forEach { acc ->
         val raw = acc.displayName.trim()
         if (raw.isEmpty() || raw.all { it.isDigit() }) return@forEach
@@ -326,7 +343,7 @@ fun buildDisplayNameSuggestions(
             while (nextNum <= 9) {
                 val candidate = "$base $nextNum".take(18)
                 if (candidate.lowercase() !in existingLower) {
-                    suggestions.add(candidate)
+                    addUnique(candidate)
                     break
                 }
                 nextNum++
@@ -334,19 +351,19 @@ fun buildDisplayNameSuggestions(
         }
     }
 
-    // Then include distinct previously used names not currently duplicated verbatim
+    // 3. Include distinct previously used names
     (existingAccounts.asReversed().map { it.displayName.trim() } + historyNames.map { it.trim() })
         .filter { it.isNotEmpty() && !it.all { ch -> ch.isDigit() } }
-        .forEach { name ->
-            suggestions.add(name.take(18))
-        }
+        .forEach { name -> addUnique(name) }
 
     val q = query.trim()
     val filtered = if (q.isEmpty()) {
         suggestions.toList()
     } else {
-        suggestions.filter { it.contains(q, ignoreCase = true) && !it.equals(q, ignoreCase = true) }
-            .ifEmpty { suggestions.toList() }
+        suggestions.filter {
+            (it in providerSuggestions) ||
+                (it.contains(q, ignoreCase = true) && !it.equals(q, ignoreCase = true))
+        }.ifEmpty { suggestions.toList() }
     }
     return filtered.take(6)
 }
