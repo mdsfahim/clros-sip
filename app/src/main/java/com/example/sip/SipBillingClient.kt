@@ -199,9 +199,113 @@ object SipBillingClient {
     const val BALANCE_COOLDOWN_MS = 45L * 60L * 1000L // 45 minutes (within 30-60 min policy)
     const val MANUAL_CDR_IMPORT_COOLDOWN_MS = 24L * 60L * 60L * 1000L // 1 import per 24 hours per account
     const val DAILY_CDR_CHECK_COOLDOWN_MS = 24L * 60L * 60L * 1000L // 1 server diff check per 24 hours per account
+    const val OFFLINE_MIN_DURATION_MS = 10L * 60L * 1000L // Require >= 10 minutes offline before checking
+    const val OFFLINE_MISSED_CHECK_COOLDOWN_MS = 30L * 60L * 1000L // Safety cooldown: 30 minutes per account
     const val MAX_BALANCE_RETRIES = 2
     const val LOW_BALANCE_YELLOW_THRESHOLD = 20.0
     const val CRITICAL_BALANCE_RED_THRESHOLD = 10.0
+
+    private const val COOKIE_TOKEN_PREFIX = "cookie:"
+
+    private val OFFLINE_MISSED_HANGUP_CAUSES = setOf(
+        "switch_not acceptable here",
+        "switch_not_acceptable_here",
+        "not acceptable here",
+        "local_offline_announce_cancelled",
+        "local_target_unknown"
+    )
+
+    /**
+     * Safety gate for automatic offline missed-call checks when a user comes back online:
+     * - User/account must have been offline for at least [minOfflineMs] (10 minutes).
+     * - At least [cooldownMs] (30 minutes) must have elapsed since the previous offline check
+     *   for this account to avoid repeated requests on flapping/unstable networks.
+     */
+    fun shouldCheckOfflineMissedCalls(
+        wentOfflineAtMillis: Long,
+        lastCheckAtMillis: Long,
+        nowMillis: Long,
+        minOfflineMs: Long = OFFLINE_MIN_DURATION_MS,
+        cooldownMs: Long = OFFLINE_MISSED_CHECK_COOLDOWN_MS
+    ): Boolean {
+        if (wentOfflineAtMillis <= 0L) return false
+        val offlineDuration = nowMillis - wentOfflineAtMillis
+        if (offlineDuration < minOfflineMs) return false
+        if (lastCheckAtMillis > 0L) {
+            val sinceLastCheck = nowMillis - lastCheckAtMillis
+            if (sinceLastCheck in 0L until cooldownMs) return false
+        }
+        return true
+    }
+
+    /**
+     * Returns true when a server CDR entry represents a missed incoming call for [ownUsername],
+     * including explicit server offline/failure indicators:
+     * - `"status": "failed"`
+     * - `"hangup_cause"` matching `switch_Not Acceptable Here`,
+     *   `local_offline_announce_cancelled`, or `local_target_unknown`
+     */
+    fun isServerMissedCallCdr(
+        entry: SipCdrEntry,
+        ownUsername: String
+    ): Boolean {
+        val ownKey = BangladeshNumberUtils.canonicalKey(ownUsername)
+        val callerKey = BangladeshNumberUtils.canonicalKey(entry.callerNumber)
+        val calleeKey = BangladeshNumberUtils.canonicalKey(entry.calleeNumber)
+        val isIncoming = ownKey.isNotEmpty() && calleeKey == ownKey && callerKey != ownKey
+        if (!isIncoming) return false
+
+        val wasConnected = entry.durationSeconds > 0 ||
+            (entry.status == "completed" && entry.sipStatusCode in 200..299 && entry.durationSeconds > 0)
+        if (wasConnected) return false
+
+        val normStatus = entry.status.trim().lowercase(Locale.ROOT)
+        val normCause = entry.hangupCause.trim().lowercase(Locale.ROOT)
+        val matchesExplicitCause = OFFLINE_MISSED_HANGUP_CAUSES.any { pattern ->
+            normCause == pattern || normCause.contains(pattern)
+        }
+        if (normStatus == "failed" || matchesExplicitCause) return true
+        // Any other unanswered incoming server CDR (missed / no_answer / cancelled / busy / 480 / 486 / 487 / 488)
+        return true
+    }
+
+    /**
+     * Builds ordered candidate login usernames to bridge formatting differences between SIP
+     * registration credentials and billing portal accounts (e.g., `09647...` <-> `8809647...`).
+     */
+    internal fun buildLoginUsernameCandidates(rawUsername: String): List<String> {
+        val trimmed = rawUsername.trim()
+        if (trimmed.isEmpty()) return emptyList()
+        val candidates = LinkedHashSet<String>()
+        candidates.add(trimmed)
+
+        val digits = trimmed.filter { it.isDigit() }
+        if (digits.isNotEmpty() && digits != trimmed) {
+            candidates.add(digits)
+        }
+        when {
+            digits.startsWith("0088096") && digits.length == 15 -> {
+                val local11 = "0" + digits.drop(5)
+                candidates.add(local11)
+                candidates.add("88$local11")
+                candidates.add(local11.drop(1))
+            }
+            digits.startsWith("88096") && digits.length == 13 -> {
+                val local11 = "0" + digits.drop(3)
+                candidates.add(local11)
+                candidates.add(local11.drop(1))
+            }
+            digits.startsWith("096") && digits.length == 11 -> {
+                candidates.add("88$digits")
+                candidates.add(digits.drop(1))
+            }
+            digits.startsWith("96") && digits.length == 10 -> {
+                candidates.add("0$digits")
+                candidates.add("880$digits")
+            }
+        }
+        return candidates.toList()
+    }
 
     /**
      * Automatic/post-call balance network checks are strictly allowed ONLY when the user explicitly
@@ -411,23 +515,40 @@ object SipBillingClient {
             }
         }
 
-        // 2. Authenticate via POST /api/login
-        val freshToken = when (val loginRes = performLogin(provider, cleanUser, password)) {
-            is LoginResponse.Success -> loginRes.token
-            is LoginResponse.Failure -> {
-                return@withContext SipBillingFetchResult.Failure(
-                    reason = loginRes.reason,
-                    isAuthError = loginRes.isAuthError
-                )
+        // 2. Authenticate via POST /api/login (trying canonical Bangladesh username format fallbacks on auth rejection)
+        val candidates = buildLoginUsernameCandidates(cleanUser)
+        var lastLoginFailure: LoginResponse.Failure? = null
+        var freshToken: String? = null
+        for (candidate in candidates) {
+            when (val loginRes = performLogin(provider, candidate, password)) {
+                is LoginResponse.Success -> {
+                    freshToken = loginRes.token
+                    break
+                }
+                is LoginResponse.Failure -> {
+                    lastLoginFailure = loginRes
+                    // Only try alternate username formatting if the server rejected credentials
+                    if (!loginRes.isAuthError) {
+                        return@withContext SipBillingFetchResult.Failure(
+                            reason = loginRes.reason,
+                            isAuthError = false
+                        )
+                    }
+                }
             }
         }
 
-        // 3. Fetch GET /api/clients/me with fresh Bearer token
-        when (val meResult = fetchClientsMe(provider, freshToken, includeCdr = includeCdr)) {
+        val resolvedToken = freshToken ?: return@withContext SipBillingFetchResult.Failure(
+            reason = lastLoginFailure?.reason ?: "Invalid billing password",
+            isAuthError = lastLoginFailure?.isAuthError ?: true
+        )
+
+        // 3. Fetch GET /api/clients/me with fresh Bearer token (or session cookie)
+        when (val meResult = fetchClientsMe(provider, resolvedToken, includeCdr = includeCdr)) {
             is ClientsMeResponse.Success -> {
                 SipBillingFetchResult.Success(
                     balance = meResult.balance,
-                    token = freshToken,
+                    token = resolvedToken,
                     cdrEntries = meResult.cdrEntries
                 )
             }
@@ -451,54 +572,134 @@ object SipBillingClient {
         data class NetworkError(val reason: String) : ClientsMeResponse()
     }
 
+    private data class RawHttpResult(
+        val code: Int,
+        val body: String,
+        val cookies: String
+    )
+
+    private fun executeAllowlistedRequest(
+        initialUrl: String,
+        provider: SipBillingProvider,
+        method: String,
+        headers: Map<String, String> = emptyMap(),
+        jsonBody: String? = null
+    ): RawHttpResult? {
+        var currentUrl = initialUrl
+        var currentMethod = method
+        var currentBody = jsonBody
+
+        for (redirectHop in 0..3) {
+            val conn = openAllowlistedConnection(currentUrl, provider) ?: return null
+            try {
+                conn.requestMethod = currentMethod
+                conn.setRequestProperty("Accept", "application/json, text/plain, */*")
+                headers.forEach { (k, v) -> conn.setRequestProperty(k, v) }
+                if (currentBody != null && (currentMethod == "POST" || currentMethod == "PUT")) {
+                    conn.doOutput = true
+                    conn.setRequestProperty("Content-Type", "application/json; charset=UTF-8")
+                    OutputStreamWriter(conn.outputStream, StandardCharsets.UTF_8).use { writer ->
+                        writer.write(currentBody)
+                        writer.flush()
+                    }
+                }
+
+                val code = conn.responseCode
+                if (code == HttpURLConnection.HTTP_MOVED_PERM ||
+                    code == HttpURLConnection.HTTP_MOVED_TEMP ||
+                    code == HttpURLConnection.HTTP_SEE_OTHER ||
+                    code == 307 ||
+                    code == 308
+                ) {
+                    val location = conn.getHeaderField("Location")?.trim().orEmpty()
+                    if (location.isEmpty()) {
+                        return RawHttpResult(code, readResponseBody(conn, isError = true), extractCookies(conn))
+                    }
+                    val resolved = runCatching { URL(URL(currentUrl), location) }.getOrNull() ?: return null
+                    if (!resolved.protocol.equals("https", ignoreCase = true) ||
+                        !resolved.host.equals(provider.allowedHost, ignoreCase = true)
+                    ) {
+                        // Never forward credentials or tokens off the allowlisted host
+                        return null
+                    }
+                    currentUrl = resolved.toString()
+                    if (code == HttpURLConnection.HTTP_SEE_OTHER) {
+                        currentMethod = "GET"
+                        currentBody = null
+                    }
+                    continue
+                }
+
+                val body = readResponseBody(conn, isError = code !in 200..299)
+                val cookies = extractCookies(conn)
+                return RawHttpResult(code = code, body = body, cookies = cookies)
+            } finally {
+                conn.disconnect()
+            }
+        }
+        return null
+    }
+
+    private fun extractCookies(conn: HttpURLConnection): String {
+        val rawHeaders = conn.headerFields?.entries
+            ?.filter { it.key.equals("Set-Cookie", ignoreCase = true) }
+            ?.flatMap { it.value.orEmpty() }
+            .orEmpty()
+        if (rawHeaders.isEmpty()) return ""
+        return rawHeaders
+            .mapNotNull { header -> header.substringBefore(';').trim().takeIf { it.contains('=') } }
+            .distinct()
+            .joinToString("; ")
+    }
+
     private fun performLogin(
         provider: SipBillingProvider,
         username: String,
         password: String
     ): LoginResponse {
-        val conn = openAllowlistedConnection("${provider.baseUrl}/api/login", provider)
-            ?: return LoginResponse.Failure("Blocked invalid host", isAuthError = false)
+        val payload = JSONObject()
+            .put("username", username)
+            .put("password", password)
+            .toString()
 
         return try {
-            conn.requestMethod = "POST"
-            conn.doOutput = true
-            conn.setRequestProperty("Content-Type", "application/json; charset=UTF-8")
-            conn.setRequestProperty("Accept", "application/json")
+            val result = executeAllowlistedRequest(
+                initialUrl = "${provider.baseUrl}/api/login",
+                provider = provider,
+                method = "POST",
+                jsonBody = payload
+            ) ?: return LoginResponse.Failure("Blocked invalid host", isAuthError = false)
 
-            val payload = JSONObject()
-                .put("username", username)
-                .put("password", password)
-                .toString()
-
-            OutputStreamWriter(conn.outputStream, StandardCharsets.UTF_8).use { writer ->
-                writer.write(payload)
-                writer.flush()
-            }
-
-            val code = conn.responseCode
-            val body = readResponseBody(conn, isError = code !in 200..299)
+            val code = result.code
+            val body = result.body
             if (code !in 200..299) {
                 val isAuth = code == HttpURLConnection.HTTP_UNAUTHORIZED ||
                     code == HttpURLConnection.HTTP_FORBIDDEN ||
-                    code == HttpURLConnection.HTTP_BAD_REQUEST
+                    code == HttpURLConnection.HTTP_BAD_REQUEST ||
+                    code == 422
+                val serverHint = extractServerErrorHint(body)
                 return LoginResponse.Failure(
-                    reason = if (isAuth) "Invalid billing password" else "Login failed ($code)",
+                    reason = when {
+                        isAuth && !serverHint.isNullOrBlank() -> serverHint
+                        isAuth -> "Invalid billing password"
+                        else -> "Server error ($code)"
+                    },
                     isAuthError = isAuth
                 )
             }
 
             val json = runCatching { JSONObject(body) }.getOrNull()
-                ?: return LoginResponse.Failure("Invalid login response", isAuthError = false)
-            val token = json.optString("token", "").trim()
-            if (token.isEmpty()) {
-                return LoginResponse.Failure("Missing session token", isAuthError = true)
+            val token = if (json != null) extractAuthToken(json) else ""
+            if (token.isNotEmpty()) {
+                return LoginResponse.Success(token)
             }
-            LoginResponse.Success(token)
+            if (result.cookies.isNotBlank()) {
+                return LoginResponse.Success("$COOKIE_TOKEN_PREFIX${result.cookies}")
+            }
+            LoginResponse.Failure("Missing session token", isAuthError = true)
         } catch (t: Throwable) {
             SecureLogger.w(TAG, "Billing login request failed for ${provider.id}", t)
             LoginResponse.Failure("Connection failed", isAuthError = false)
-        } finally {
-            conn.disconnect()
         }
     }
 
@@ -507,35 +708,65 @@ object SipBillingClient {
         token: String,
         includeCdr: Boolean
     ): ClientsMeResponse {
-        val conn = openAllowlistedConnection("${provider.baseUrl}/api/clients/me", provider)
-            ?: return ClientsMeResponse.NetworkError("Blocked invalid host")
+        val authHeaders = if (token.startsWith(COOKIE_TOKEN_PREFIX)) {
+            mapOf("Cookie" to token.removePrefix(COOKIE_TOKEN_PREFIX))
+        } else {
+            mapOf("Authorization" to "Bearer $token")
+        }
 
         return try {
-            conn.requestMethod = "GET"
-            conn.setRequestProperty("Authorization", "Bearer $token")
-            conn.setRequestProperty("Accept", "application/json")
+            val result = executeAllowlistedRequest(
+                initialUrl = "${provider.baseUrl}/api/clients/me",
+                provider = provider,
+                method = "GET",
+                headers = authHeaders
+            ) ?: return ClientsMeResponse.NetworkError("Blocked invalid host")
 
-            val code = conn.responseCode
+            val code = result.code
             if (code == HttpURLConnection.HTTP_UNAUTHORIZED || code == HttpURLConnection.HTTP_FORBIDDEN) {
                 return ClientsMeResponse.Unauthorized
             }
-            val body = readResponseBody(conn, isError = code !in 200..299)
             if (code !in 200..299) {
                 return ClientsMeResponse.NetworkError("Server error ($code)")
             }
 
-            val parsed = parseClientsMePayload(body, includeCdr = includeCdr)
+            val parsed = parseClientsMePayload(result.body, includeCdr = includeCdr)
                 ?: return ClientsMeResponse.NetworkError("Balance unavailable in response")
             ClientsMeResponse.Success(balance = parsed.first, cdrEntries = parsed.second)
         } catch (t: Throwable) {
             SecureLogger.w(TAG, "Billing profile fetch failed for ${provider.id}", t)
             ClientsMeResponse.NetworkError("Network error")
-        } finally {
-            conn.disconnect()
         }
     }
 
-    private val balanceFastRegex = Regex(""""balance"\s*:\s*"?(-?\d+(?:\.\d+)?)"?""")
+    internal fun extractAuthToken(json: JSONObject): String {
+        val keys = listOf("token", "access_token", "accessToken", "jwt", "auth_token", "bearer_token")
+        for (key in keys) {
+            val direct = json.optString(key, "").trim()
+            if (direct.isNotEmpty() && !direct.equals("null", ignoreCase = true)) return direct
+        }
+        val nestedContainers = listOf("data", "result", "user", "client", "session")
+        for (containerKey in nestedContainers) {
+            val nested = json.optJSONObject(containerKey) ?: continue
+            for (key in keys) {
+                val found = nested.optString(key, "").trim()
+                if (found.isNotEmpty() && !found.equals("null", ignoreCase = true)) return found
+            }
+        }
+        return ""
+    }
+
+    private fun extractServerErrorHint(body: String): String? {
+        val json = runCatching { JSONObject(body) }.getOrNull() ?: return null
+        val candidate = json.optString("detail", "").trim()
+            .ifEmpty { json.optString("message", "").trim() }
+            .ifEmpty { json.optString("error", "").trim() }
+        return candidate.takeIf { it.isNotBlank() && !it.equals("null", ignoreCase = true) }?.take(72)
+    }
+
+    private val balanceFastRegex = Regex(
+        """"(?:balance|account_balance|current_balance|remaining_balance|wallet_balance|available_balance|credit)"\s*:\s*(?:"([^"]+)"|(-?\d+(?:\.\d+)?))"""
+    )
 
     internal fun parseClientsMePayload(
         body: String,
@@ -544,11 +775,10 @@ object SipBillingClient {
         if (!includeCdr) {
             // Fast path after initial one-time CDR import: extract balance only without
             // allocating a full JSONArray of server CDR objects.
-            val fastBalance = balanceFastRegex.find(body)
-                ?.groupValues
-                ?.getOrNull(1)
-                ?.toDoubleOrNull()
-                ?.takeIf { it.isFinite() }
+            val match = balanceFastRegex.find(body)
+            val rawFastValue = match?.groupValues?.getOrNull(1)?.takeIf { it.isNotEmpty() }
+                ?: match?.groupValues?.getOrNull(2)?.takeIf { it.isNotEmpty() }
+            val fastBalance = parseDoubleFlexible(rawFastValue)
             if (fastBalance != null) {
                 return fastBalance to emptyList()
             }
@@ -559,28 +789,77 @@ object SipBillingClient {
 
         val root = runCatching { JSONObject(body) }.getOrNull() ?: return null
         val balance = extractBalance(root) ?: return null
-        val cdrArray = root.optJSONArray("cdr")
-            ?: root.optJSONObject("client")?.optJSONArray("cdr")
-            ?: root.optJSONObject("data")?.optJSONArray("cdr")
+        val cdrArray = findCdrArray(root)
         val entries = if (cdrArray != null) parseCdrArray(cdrArray) else emptyList()
         return balance to entries
     }
 
-    private fun extractBalance(root: JSONObject): Double? {
-        if (root.has("balance") && !root.isNull("balance")) {
-            val raw = root.opt("balance")
-            parseDoubleFlexible(raw)?.let { return it }
+    private fun findCdrArray(root: JSONObject): JSONArray? {
+        val arrayKeys = listOf("cdr", "cdrs", "calls", "call_logs", "records")
+        for (key in arrayKeys) {
+            root.optJSONArray(key)?.let { return it }
         }
-        val nested = root.optJSONObject("client") ?: root.optJSONObject("data")
-        if (nested != null && nested.has("balance") && !nested.isNull("balance")) {
-            parseDoubleFlexible(nested.opt("balance"))?.let { return it }
+        val nestedContainers = listOf("client", "data", "account", "user", "result")
+        for (container in nestedContainers) {
+            val obj = root.optJSONObject(container) ?: continue
+            for (key in arrayKeys) {
+                obj.optJSONArray(key)?.let { return it }
+            }
         }
         return null
     }
 
-    private fun parseDoubleFlexible(raw: Any?): Double? = when (raw) {
+    internal fun extractBalance(root: JSONObject): Double? {
+        val balanceKeys = listOf(
+            "balance",
+            "account_balance",
+            "current_balance",
+            "remaining_balance",
+            "wallet_balance",
+            "available_balance",
+            "credit"
+        )
+        for (key in balanceKeys) {
+            if (root.has(key) && !root.isNull(key)) {
+                parseDoubleFlexible(root.opt(key))?.let { return it }
+            }
+        }
+        val containers = listOf("client", "data", "account", "user", "result", "profile")
+        for (container in containers) {
+            val nested = root.optJSONObject(container) ?: continue
+            for (key in balanceKeys) {
+                if (nested.has(key) && !nested.isNull(key)) {
+                    parseDoubleFlexible(nested.opt(key))?.let { return it }
+                }
+            }
+            // Check 2-level nesting such as data.client.balance
+            val subNested = nested.optJSONObject("client") ?: nested.optJSONObject("account")
+            if (subNested != null) {
+                for (key in balanceKeys) {
+                    if (subNested.has(key) && !subNested.isNull(key)) {
+                        parseDoubleFlexible(subNested.opt(key))?.let { return it }
+                    }
+                }
+            }
+        }
+        return null
+    }
+
+    internal fun parseDoubleFlexible(raw: Any?): Double? = when (raw) {
         is Number -> raw.toDouble().takeIf { it.isFinite() }
-        is String -> raw.trim().toDoubleOrNull()?.takeIf { it.isFinite() }
+        is String -> {
+            val trimmed = raw.trim()
+            trimmed.toDoubleOrNull()?.takeIf { it.isFinite() } ?: run {
+                val cleaned = trimmed
+                    .replace(",", "")
+                    .replace("৳", "")
+                    .replace("BDT", "", ignoreCase = true)
+                    .replace("TK", "", ignoreCase = true)
+                    .replace("$", "")
+                    .trim()
+                cleaned.toDoubleOrNull()?.takeIf { it.isFinite() }
+            }
+        }
         else -> null
     }
 
@@ -686,6 +965,12 @@ object SipBillingClient {
         )
     }
 
+    /**
+     * Parses server CDR timestamps into UTC epoch millis.
+     * Billing servers emit international UTC (+0) timestamps (with or without a trailing `Z`),
+     * so all zone-less timestamps are explicitly parsed in UTC (+0) and automatically render in
+     * the user's device local timezone across missed-call notifications and call log imports.
+     */
     internal fun parseIsoTimestampMillis(raw: String): Long {
         val trimmed = raw.trim()
         if (trimmed.isEmpty()) return 0L
@@ -693,10 +978,18 @@ object SipBillingClient {
         val hasExplicitZone = trimmed.endsWith("Z", ignoreCase = true) ||
             Regex("[+-]\\d{2}:?\\d{2}$").containsMatchIn(trimmed)
 
-        // Trim microseconds (`2026-11-29T03:03:33.828000` -> `2026-11-29T03:03:33.828`)
-        val normalized = Regex("""(\.\d{3})\d+""").replace(trimmed, "$1")
-            .replace(" ", "T")
+        // Normalize fractional seconds to exactly 3 digits (ms) and space separator to 'T'
+        val spaceNormalized = trimmed.replace(" ", "T")
+        val normalized = Regex("""\.(\d+)""").replace(spaceNormalized) { match ->
+            val frac = match.groupValues[1]
+            val ms = when {
+                frac.length >= 3 -> frac.substring(0, 3)
+                else -> frac.padEnd(3, '0')
+            }
+            ".$ms"
+        }
 
+        val utcZone = TimeZone.getTimeZone("UTC")
         val patterns = if (hasExplicitZone) {
             listOf(
                 "yyyy-MM-dd'T'HH:mm:ss.SSSXXX",
@@ -715,11 +1008,8 @@ object SipBillingClient {
             val parsed = runCatching {
                 val sdf = SimpleDateFormat(pattern, Locale.US).apply {
                     isLenient = false
-                    timeZone = if (pattern.endsWith("'Z'")) {
-                        TimeZone.getTimeZone("UTC")
-                    } else {
-                        TimeZone.getDefault()
-                    }
+                    // Always default to UTC (+0) so naive server timestamps convert cleanly to local device time
+                    timeZone = utcZone
                 }
                 sdf.parse(normalized)?.time ?: 0L
             }.getOrDefault(0L)
@@ -743,7 +1033,10 @@ object SipBillingClient {
             conn.useCaches = false
             conn.connectTimeout = CONNECT_TIMEOUT_MS
             conn.readTimeout = READ_TIMEOUT_MS
-            conn.setRequestProperty("User-Agent", "CLrosPhone/1.1")
+            conn.setRequestProperty(
+                "User-Agent",
+                "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) CLrosPhone/1.1.5.5"
+            )
             conn
         }.getOrNull()
     }

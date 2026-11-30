@@ -1008,4 +1008,27 @@ object PhosphorIcons {
             lineTo(14.3f, 16.9f)
         }
     }
+
+    val ChartBar: ImageVector by lazy {
+        stroked("PhChartBar") {
+            // Baseline
+            moveTo(3.5f, 19.5f)
+            lineTo(20.5f, 19.5f)
+            // Left bar
+            moveTo(5.5f, 19.5f)
+            verticalLineTo(12.5f)
+            lineTo(9.5f, 12.5f)
+            verticalLineTo(19.5f)
+            // Middle bar
+            moveTo(10f, 19.5f)
+            verticalLineTo(8.5f)
+            lineTo(14f, 8.5f)
+            verticalLineTo(19.5f)
+            // Right tallest bar
+            moveTo(14.5f, 19.5f)
+            verticalLineTo(4.5f)
+            lineTo(18.5f, 4.5f)
+            verticalLineTo(19.5f)
+        }
+    }
 }

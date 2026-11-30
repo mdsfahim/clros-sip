@@ -6,12 +6,19 @@ import androidx.lifecycle.viewModelScope
 import com.example.R
 import com.example.data.BangladeshNumberUtils
 import com.example.data.CallRecordingPlayer
+import com.example.data.CallUsageFilter
+import com.example.data.CallUsageStatsCalculator
+import com.example.data.ClipboardPhoneParser
+import com.example.data.WeeklyCallUsageSummary
 import com.example.data.ContactItem
 import com.example.data.ContactPhoneType
 import com.example.data.DialerRepository
 import com.example.data.DualSimCallButtonStyle
 import com.example.data.RecordingPlaybackState
 import com.example.data.SecureSessionStore
+import com.example.data.T9ContactIndex
+import com.example.data.T9ContactMatch
+import com.example.data.T9SearchEngine
 import com.example.data.local.CallDirection
 import com.example.data.local.CallLogEntity
 import com.example.data.local.CallRecordingEntity
@@ -26,6 +33,7 @@ import com.example.sip.SipAccountBillingUiState
 import com.example.sip.SipAccountConfig
 import com.example.sip.SipAccountRuntimeState
 import com.example.sip.SipAccountStatus
+import com.example.sip.SipAudioCodecItem
 import com.example.sip.SipBalanceConsent
 import com.example.sip.SipBillingClient
 import com.example.sip.SipBillingFetchResult
@@ -69,10 +77,19 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import java.util.UUID
+
+private data class PreNormalizedCallLog(
+    val entity: CallLogEntity,
+    val normalizedDigits: String,
+    val canonicalKey: String
+)
 
 enum class DialerTab {
     PHONE,
@@ -123,6 +140,7 @@ data class DialerUiState(
     val callHistoryFilter: CallHistoryFilter = CallHistoryFilter.ALL,
     val isDialpadOpen: Boolean = false,
     val dialedNumber: String = "",
+    val clipboardSuggestedNumber: String? = null,
     val contactSearchQuery: String = "",
     val isEditMode: Boolean = false,
     val selectedLogIds: Set<Long> = emptySet(),
@@ -132,6 +150,9 @@ data class DialerUiState(
     val showThemeSettingsScreen: Boolean = false,
     val showFloatingOverlayScreen: Boolean = false,
     val showCallingAccountsScreen: Boolean = false,
+    val showAudioCodecsScreen: Boolean = false,
+    val showUsageStatisticsScreen: Boolean = false,
+    val usageStatsFilter: CallUsageFilter = CallUsageFilter.ALL,
     val showCallLogImporterScreen: Boolean = false,
     val showCallRecordingScreen: Boolean = false,
     val showAppInfoScreen: Boolean = false,
@@ -145,6 +166,7 @@ data class DialerUiState(
     val undoDeleteContact: ContactItem? = null,
     val hasContactsPermission: Boolean = false,
     val autoRecordCalls: Boolean = false,
+    val noiseCancellationEnabled: Boolean = true,
     val simSpeakerAssistEnabled: Boolean = false,
     val simRecordAudioSource: SimRecordAudioSource = SimRecordAudioSource.AUTO,
     val oemRecordingReadiness: OemRecordingReadiness = OemRecordingReadiness(),
@@ -190,6 +212,7 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
     val connectionState: StateFlow<SipConnectionState> = sipManager.connectionState
     val accountStates: StateFlow<List<SipAccountRuntimeState>> = sipManager.accountStates
     val accountStatus: StateFlow<SipAccountStatus> = sipManager.accountStatus
+    val audioCodecs: StateFlow<List<SipAudioCodecItem>> = sipManager.audioCodecs
     val playbackState: StateFlow<RecordingPlaybackState> = recordingPlayer.playbackState
 
     // Unified CallUiState combining native Telecom SIM calls and Linphone SIP UDP calls
@@ -260,6 +283,7 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
             hasOverlayPermission = initialOverlayGranted,
             isFloatingOverlayEnabled = initialOverlayEnabled,
             autoRecordCalls = sessionStore.isAutoRecordEnabled(),
+            noiseCancellationEnabled = sessionStore.isNoiseCancellationEnabled(),
             simSpeakerAssistEnabled = sessionStore.isSimSpeakerAssistEnabled(),
             simRecordAudioSource = sessionStore.getSimRecordAudioSource(),
             oemRecordingReadiness = OemRecordingHelper.readReadiness(application),
@@ -278,23 +302,130 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
     )
     val uiState: StateFlow<DialerUiState> = _uiState.asStateFlow()
 
+    // Pre-indexed T9 contact search & pre-normalized call-log filtering on Dispatchers.Default
+    // eliminates main-thread typing lag on large contact lists and call histories.
+    private val t9ContactIndex: StateFlow<T9ContactIndex> = contacts
+        .map { list -> T9SearchEngine.buildIndex(list) }
+        .flowOn(Dispatchers.Default)
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5000L),
+            initialValue = T9ContactIndex(emptyList())
+        )
+
+    private val indexedCallLogs: StateFlow<List<PreNormalizedCallLog>> = callLogs
+        .map { list ->
+            list.map { log ->
+                PreNormalizedCallLog(
+                    entity = log,
+                    normalizedDigits = DialerRepository.normalizeDigits(log.number),
+                    canonicalKey = BangladeshNumberUtils.canonicalKey(log.number)
+                )
+            }
+        }
+        .flowOn(Dispatchers.Default)
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5000L),
+            initialValue = emptyList()
+        )
+
+    val t9Matches: StateFlow<List<T9ContactMatch>> = combine(
+        _uiState.map { it.dialedNumber }.distinctUntilChanged(),
+        t9ContactIndex
+    ) { dialed, index ->
+        if (dialed.isBlank()) emptyList() else T9SearchEngine.searchIndexed(dialed, index)
+    }
+        .flowOn(Dispatchers.Default)
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5000L),
+            initialValue = emptyList()
+        )
+
+    val filteredCallLogs: StateFlow<List<CallLogEntity>> = combine(
+        indexedCallLogs,
+        _uiState.map { it.dialedNumber }.distinctUntilChanged(),
+        _uiState.map { it.callHistoryFilter }.distinctUntilChanged()
+    ) { logs, dialed, filter ->
+        val byFilter = when (filter) {
+            CallHistoryFilter.ALL -> logs
+            CallHistoryFilter.MISSED -> logs.filter { it.entity.callDirection == CallDirection.MISSED }
+            CallHistoryFilter.INCOMING -> logs.filter { it.entity.callDirection == CallDirection.INCOMING }
+            CallHistoryFilter.OUTGOING -> logs.filter { it.entity.callDirection == CallDirection.OUTGOING }
+        }
+        val query = DialerRepository.normalizeDigits(dialed)
+        if (query.isEmpty()) {
+            byFilter.map { it.entity }
+        } else {
+            val canonicalQuery = BangladeshNumberUtils.canonicalKey(dialed)
+            byFilter.mapNotNull { entry ->
+                val matched = entry.normalizedDigits.contains(query) ||
+                    (canonicalQuery.isNotEmpty() && entry.canonicalKey.contains(canonicalQuery)) ||
+                    (entry.entity.displayName?.contains(dialed, ignoreCase = true) == true)
+                if (matched) entry.entity else null
+            }
+        }
+    }
+        .flowOn(Dispatchers.Default)
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5000L),
+            initialValue = emptyList()
+        )
+
+    // 7-day Usage Statistics summary (preview always uses ALL; full screen follows usageStatsFilter)
+    val weeklyUsagePreviewSummary: StateFlow<WeeklyCallUsageSummary> = callLogs
+        .map { logs ->
+            CallUsageStatsCalculator.computeLast7Days(
+                logs = logs,
+                filter = CallUsageFilter.ALL
+            )
+        }
+        .flowOn(Dispatchers.Default)
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5000L),
+            initialValue = CallUsageStatsCalculator.computeLast7Days(emptyList(), CallUsageFilter.ALL)
+        )
+
+    val weeklyUsageSummary: StateFlow<WeeklyCallUsageSummary> = combine(
+        callLogs,
+        _uiState.map { it.usageStatsFilter }.distinctUntilChanged()
+    ) { logs, filter ->
+        CallUsageStatsCalculator.computeLast7Days(
+            logs = logs,
+            filter = filter
+        )
+    }
+        .flowOn(Dispatchers.Default)
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5000L),
+            initialValue = CallUsageStatsCalculator.computeLast7Days(emptyList(), CallUsageFilter.ALL)
+        )
+
     private val _messages = MutableSharedFlow<String>(extraBufferCapacity = 8)
     val messages: SharedFlow<String> = _messages.asSharedFlow()
 
     private var rememberMeSession: Boolean = true
     private var pendingOverlayOptIn: Boolean = false
     private var pendingFirstOpenOverlayPrompt: Boolean = false
+    private var lastDismissedClipboardNumber: String? = null
 
     init {
         val autoRecord = sessionStore.isAutoRecordEnabled()
+        val noiseCancel = sessionStore.isNoiseCancellationEnabled()
         val speakerAssist = sessionStore.isSimSpeakerAssistEnabled()
         val audioSource = sessionStore.getSimRecordAudioSource()
         ThemePreferenceController.setThemeMode(sessionStore.getAppThemeMode())
         ThemePreferenceController.setColorSource(sessionStore.getAppColorSource())
         ThemePreferenceController.setCustomColorShade(sessionStore.getCustomColorShade())
         sipManager.setAutoRecordEnabled(autoRecord)
+        sipManager.setNoiseCancellationEnabled(noiseCancel)
         SimCallBridge.init(appContext)
         SimCallBridge.setAutoRecordEnabled(autoRecord)
+        SimCallBridge.setNoiseCancellationEnabled(noiseCancel)
         SimCallBridge.setSimSpeakerAssistEnabled(speakerAssist)
         SimCallBridge.setPreferredAudioSource(audioSource)
 
@@ -757,8 +888,10 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
                 activeTab = DialerTab.PHONE,
                 isDialpadOpen = true,
                 dialedNumber = cleaned,
+                clipboardSuggestedNumber = null,
                 showSettingsScreen = false,
                 showCallingAccountsScreen = false,
+                showAudioCodecsScreen = false,
                 showCallRecordingScreen = false,
                 callDetailNumber = null,
                 contactDetailId = null
@@ -1144,6 +1277,7 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
                 showThemeSettingsScreen = false,
                 showFloatingOverlayScreen = false,
                 showCallingAccountsScreen = false,
+                showAudioCodecsScreen = false,
                 showCallRecordingScreen = false,
                 showAppInfoScreen = false,
                 isDialpadOpen = false
@@ -1158,6 +1292,7 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
                 showThemeSettingsScreen = false,
                 showFloatingOverlayScreen = false,
                 showCallingAccountsScreen = false,
+                showAudioCodecsScreen = false,
                 showCallRecordingScreen = false,
                 showAppInfoScreen = false
             )
@@ -1172,6 +1307,7 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
                 showThemeSettingsScreen = false,
                 showFloatingOverlayScreen = false,
                 showCallingAccountsScreen = false,
+                showAudioCodecsScreen = false,
                 showCallLogImporterScreen = false,
                 showCallRecordingScreen = false,
                 isDialpadOpen = false
@@ -1190,6 +1326,7 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
                 showThemeSettingsScreen = true,
                 showFloatingOverlayScreen = false,
                 showCallingAccountsScreen = false,
+                showAudioCodecsScreen = false,
                 showCallRecordingScreen = false,
                 showAppInfoScreen = false,
                 isDialpadOpen = false
@@ -1209,6 +1346,7 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
                 showFloatingOverlayScreen = true,
                 showThemeSettingsScreen = false,
                 showCallingAccountsScreen = false,
+                showAudioCodecsScreen = false,
                 showCallRecordingScreen = false,
                 showAppInfoScreen = false,
                 isDialpadOpen = false
@@ -1266,11 +1404,30 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
         SipForegroundService.refreshNotification()
     }
 
+    fun setNoiseCancellationEnabled(enabled: Boolean) {
+        sessionStore.setNoiseCancellationEnabled(enabled)
+        sipManager.setNoiseCancellationEnabled(enabled)
+        SimCallBridge.setNoiseCancellationEnabled(enabled)
+        _uiState.update { it.copy(noiseCancellationEnabled = enabled) }
+        viewModelScope.launch {
+            _messages.emit(if (enabled) "Noise cancellation enabled" else "Noise cancellation turned off")
+        }
+    }
+
+    fun refreshNoiseCancellationPreference() {
+        val enabled = sessionStore.isNoiseCancellationEnabled()
+        if (_uiState.value.noiseCancellationEnabled != enabled) {
+            _uiState.update { it.copy(noiseCancellationEnabled = enabled) }
+        }
+    }
+
     fun openCallingAccountsScreen(fromSettings: Boolean = false) {
         _uiState.update {
             it.copy(
                 showSettingsScreen = fromSettings || it.showSettingsScreen,
                 showCallingAccountsScreen = true,
+                showAudioCodecsScreen = false,
+                showUsageStatisticsScreen = false,
                 showCallLogImporterScreen = false,
                 showThemeSettingsScreen = false,
                 showFloatingOverlayScreen = false,
@@ -1285,9 +1442,74 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
         _uiState.update {
             it.copy(
                 showCallingAccountsScreen = false,
+                showAudioCodecsScreen = false,
+                showUsageStatisticsScreen = false,
                 showCallLogImporterScreen = false,
                 callLogImporterAuthAccountId = null
             )
+        }
+    }
+
+    fun openUsageStatisticsScreen() {
+        _uiState.update {
+            it.copy(
+                showUsageStatisticsScreen = true,
+                showAudioCodecsScreen = false,
+                showCallLogImporterScreen = false
+            )
+        }
+    }
+
+    fun closeUsageStatisticsScreen() {
+        _uiState.update { it.copy(showUsageStatisticsScreen = false) }
+    }
+
+    fun setUsageStatsFilter(filter: CallUsageFilter) {
+        _uiState.update { it.copy(usageStatsFilter = filter) }
+    }
+
+    fun openAudioCodecsScreen() {
+        sipManager.refreshAudioCodecs()
+        _uiState.update {
+            it.copy(
+                showAudioCodecsScreen = true,
+                showUsageStatisticsScreen = false,
+                showCallLogImporterScreen = false
+            )
+        }
+    }
+
+    fun closeAudioCodecsScreen() {
+        _uiState.update { it.copy(showAudioCodecsScreen = false) }
+    }
+
+    fun toggleAudioCodec(codecId: String, enabled: Boolean) {
+        val current = sipManager.audioCodecs.value
+        val updated = current.map { codec ->
+            if (codec.id == codecId) codec.copy(enabled = enabled) else codec
+        }
+        if (updated.none { it.enabled }) {
+            viewModelScope.launch {
+                _messages.emit(appContext.getString(R.string.audio_codecs_min_one_error))
+            }
+            return
+        }
+        sipManager.updateAudioCodecs(updated)
+    }
+
+    fun moveAudioCodec(fromIndex: Int, toIndex: Int) {
+        val current = sipManager.audioCodecs.value
+        if (fromIndex !in current.indices || toIndex !in current.indices || fromIndex == toIndex) return
+        val mutable = current.toMutableList()
+        val moved = mutable.removeAt(fromIndex)
+        mutable.add(toIndex, moved)
+        sipManager.updateAudioCodecs(mutable)
+    }
+
+    fun resetAudioCodecsToDefaults() {
+        sipManager.resetAudioCodecsToDefaults()
+        viewModelScope.launch {
+            _messages.emit("Audio codecs reset to defaults")
         }
     }
 
@@ -1296,6 +1518,8 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
         _uiState.update {
             it.copy(
                 showCallLogImporterScreen = true,
+                showAudioCodecsScreen = false,
+                showUsageStatisticsScreen = false,
                 callLogImporterAuthAccountId = null
             )
         }
@@ -2012,14 +2236,86 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
         _uiState.update { it.copy(isDialpadOpen = false) }
     }
 
+    fun checkClipboardForPhoneNumber(rawClipboardText: String?) {
+        val extracted = ClipboardPhoneParser.extractPhoneNumber(rawClipboardText)
+        if (extracted.isNullOrBlank()) {
+            return
+        }
+        if (extracted == lastDismissedClipboardNumber) {
+            return
+        }
+        val state = _uiState.value
+        if (state.dialedNumber.isNotEmpty()) {
+            return
+        }
+        if (state.clipboardSuggestedNumber != extracted) {
+            val canAutoOpenDialpad = state.isLoggedIn &&
+                state.callingMode != AppCallingMode.UNSET &&
+                !state.showSettingsScreen &&
+                !state.showThemeSettingsScreen &&
+                !state.showFloatingOverlayScreen &&
+                !state.showCallingAccountsScreen &&
+                !state.showAudioCodecsScreen &&
+                !state.showUsageStatisticsScreen &&
+                !state.showCallLogImporterScreen &&
+                !state.showCallRecordingScreen &&
+                !state.showAppInfoScreen &&
+                state.callDetailNumber == null &&
+                state.contactDetailId == null &&
+                !state.isEditMode
+            _uiState.update {
+                it.copy(
+                    clipboardSuggestedNumber = extracted,
+                    activeTab = if (canAutoOpenDialpad) DialerTab.PHONE else it.activeTab,
+                    isDialpadOpen = if (canAutoOpenDialpad) true else it.isDialpadOpen
+                )
+            }
+        }
+    }
+
+    fun pasteClipboardSuggestion() {
+        val suggested = _uiState.value.clipboardSuggestedNumber?.trim().orEmpty()
+        if (suggested.isEmpty()) return
+        lastDismissedClipboardNumber = suggested
+        _uiState.update {
+            it.copy(
+                dialedNumber = suggested.take(24),
+                clipboardSuggestedNumber = null
+            )
+        }
+    }
+
+    fun dismissClipboardSuggestion() {
+        val current = _uiState.value.clipboardSuggestedNumber
+        if (!current.isNullOrBlank()) {
+            lastDismissedClipboardNumber = current
+        }
+        _uiState.update { it.copy(clipboardSuggestedNumber = null) }
+    }
+
     fun appendDialDigit(digit: Char) {
         sipManager.playKeypadTone(digit)
-        _uiState.update { it.copy(dialedNumber = (it.dialedNumber + digit).take(24)) }
+        _uiState.update {
+            if (!it.clipboardSuggestedNumber.isNullOrBlank()) {
+                lastDismissedClipboardNumber = it.clipboardSuggestedNumber
+            }
+            it.copy(
+                dialedNumber = (it.dialedNumber + digit).take(24),
+                clipboardSuggestedNumber = null
+            )
+        }
     }
 
     fun backspaceDialDigit() {
         _uiState.update {
-            if (it.dialedNumber.isNotEmpty()) it.copy(dialedNumber = it.dialedNumber.dropLast(1)) else it
+            when {
+                it.dialedNumber.isNotEmpty() -> it.copy(dialedNumber = it.dialedNumber.dropLast(1))
+                !it.clipboardSuggestedNumber.isNullOrBlank() -> {
+                    lastDismissedClipboardNumber = it.clipboardSuggestedNumber
+                    it.copy(clipboardSuggestedNumber = null)
+                }
+                else -> it
+            }
         }
     }
 
@@ -2027,20 +2323,37 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
         if (toneDigit != null) {
             sipManager.playKeypadTone(toneDigit)
         }
-        _uiState.update { it.copy(dialedNumber = number.take(24)) }
+        _uiState.update {
+            if (!it.clipboardSuggestedNumber.isNullOrBlank()) {
+                lastDismissedClipboardNumber = it.clipboardSuggestedNumber
+            }
+            it.copy(
+                dialedNumber = number.take(24),
+                clipboardSuggestedNumber = null
+            )
+        }
     }
 
     fun clearDialedNumber() {
-        _uiState.update { it.copy(dialedNumber = "") }
+        _uiState.update {
+            if (!it.clipboardSuggestedNumber.isNullOrBlank()) {
+                lastDismissedClipboardNumber = it.clipboardSuggestedNumber
+            }
+            it.copy(dialedNumber = "", clipboardSuggestedNumber = null)
+        }
     }
 
     fun setDialedNumber(number: String) {
         val cleaned = number.trim().take(24)
         _uiState.update {
+            if (!it.clipboardSuggestedNumber.isNullOrBlank()) {
+                lastDismissedClipboardNumber = it.clipboardSuggestedNumber
+            }
             it.copy(
                 activeTab = DialerTab.PHONE,
                 isDialpadOpen = true,
-                dialedNumber = cleaned
+                dialedNumber = cleaned,
+                clipboardSuggestedNumber = null
             )
         }
     }

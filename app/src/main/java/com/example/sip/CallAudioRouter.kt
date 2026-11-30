@@ -64,7 +64,8 @@ class CallAudioRouter(context: Context) {
         core: Core?,
         call: Call?,
         speakerOn: Boolean,
-        micMuted: Boolean
+        micMuted: Boolean,
+        noiseCancellationEnabled: Boolean = true
     ) {
         preparedIncomingCall = null
         requestVoiceAudioFocus()
@@ -80,8 +81,29 @@ class CallAudioRouter(context: Context) {
             Log.w(TAG, "Failed to set AudioManager MODE_IN_COMMUNICATION", it)
         }
 
+        applyNoiseCancellation(core, noiseCancellationEnabled)
         routeSystemAudio(speakerOn)
         routeLinphoneAudio(core, call, speakerOn, micMuted)
+    }
+
+    /**
+     * Applies live voice noise cancellation and acoustic echo cancellation to Linphone [Core]
+     * and Android's voice-communication audio pipeline.
+     */
+    fun applyNoiseCancellation(core: Core?, enabled: Boolean) {
+        runCatching {
+            core?.let { linphoneCore ->
+                linphoneCore.isEchoCancellationEnabled = enabled
+                linphoneCore.config.setInt("sound", "ec_enabled", if (enabled) 1 else 0)
+                linphoneCore.config.setInt("sound", "ns_enabled", if (enabled) 1 else 0)
+                linphoneCore.config.setInt("sound", "noise_gate", if (enabled) 1 else 0)
+                linphoneCore.config.setInt("sound", "agctype", if (enabled) 1 else 0)
+                linphoneCore.config.setInt("sound", "echolimiter", if (enabled) 1 else 0)
+            }
+        }.onFailure {
+            Log.w(TAG, "Unable to update Linphone noise cancellation ($enabled)", it)
+        }
+        applySystemNoiseSuppressionHint(audioManager, enabled)
     }
 
     /**
@@ -317,6 +339,26 @@ class CallAudioRouter(context: Context) {
         fun shouldResetAudioModeForRing(currentMode: Int): Boolean {
             return currentMode == AudioManager.MODE_IN_COMMUNICATION ||
                 currentMode == AudioManager.MODE_IN_CALL
+        }
+
+        /**
+         * Requests Android's hardware/HAL uplink noise suppression for active SIM or SIP calls
+         * on devices whose audio HAL honors `noise_suppression` parameters.
+         */
+        fun applySystemNoiseSuppressionHint(context: Context, enabled: Boolean) {
+            val am = context.applicationContext.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+                ?: return
+            applySystemNoiseSuppressionHint(am, enabled)
+        }
+
+        internal fun applySystemNoiseSuppressionHint(audioManager: AudioManager, enabled: Boolean) {
+            val toggle = if (enabled) "on" else "off"
+            runCatching {
+                audioManager.setParameters("noise_suppression=$toggle")
+            }
+            runCatching {
+                audioManager.setParameters("fluencetype=${if (enabled) "dualmic" else "none"}")
+            }
         }
     }
 }

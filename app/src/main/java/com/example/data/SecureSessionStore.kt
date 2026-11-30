@@ -12,6 +12,7 @@ import com.example.sip.MAX_SIP_ACCOUNTS
 import com.example.sip.OverlayPermissionChecker
 import com.example.sip.SIP_DEFAULT_DOMAIN
 import com.example.sip.SipAccountConfig
+import com.example.sip.SipAudioCodecItem
 import com.example.sip.SipBalanceConsent
 import com.example.sip.SipServerSuggestion
 import com.example.sip.SipTransportProtocol
@@ -419,6 +420,112 @@ class SecureSessionStore(context: Context) {
         prefs.edit().putBoolean(KEY_SHOW_PROVIDER_NAME_ON_NOTIFICATION, show).apply()
     }
 
+    fun isNoiseCancellationEnabled(): Boolean =
+        prefs.getBoolean(KEY_NOISE_CANCELLATION_ENABLED, true)
+
+    fun setNoiseCancellationEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_NOISE_CANCELLATION_ENABLED, enabled).apply()
+    }
+
+    fun getAudioCodecPreferences(): List<SipAudioCodecItem>? {
+        val raw = prefs.getString(KEY_AUDIO_CODECS_JSON, null) ?: return null
+        return runCatching {
+            val arr = JSONArray(raw)
+            buildList {
+                for (i in 0 until arr.length()) {
+                    val obj = arr.optJSONObject(i) ?: continue
+                    val mime = obj.optString("m", "").trim()
+                    if (mime.isEmpty()) continue
+                    val rate = obj.optInt("r", 8000).coerceAtLeast(8000)
+                    val ch = obj.optInt("c", 1).coerceIn(1, 2)
+                    val enabled = obj.optBoolean("e", true)
+                    add(
+                        SipAudioCodecItem(
+                            mimeType = mime,
+                            clockRate = rate,
+                            channels = ch,
+                            enabled = enabled
+                        )
+                    )
+                }
+            }.takeIf { it.isNotEmpty() }
+        }.getOrNull()
+    }
+
+    fun setAudioCodecPreferences(codecs: List<SipAudioCodecItem>?) {
+        prefs.edit().apply {
+            if (codecs.isNullOrEmpty()) {
+                remove(KEY_AUDIO_CODECS_JSON)
+            } else {
+                val arr = JSONArray()
+                codecs.forEach { codec ->
+                    arr.put(
+                        JSONObject()
+                            .put("m", codec.mimeType)
+                            .put("r", codec.clockRate)
+                            .put("c", codec.channels)
+                            .put("e", codec.enabled)
+                    )
+                }
+                putString(KEY_AUDIO_CODECS_JSON, arr.toString())
+            }
+            apply()
+        }
+    }
+
+    fun getAccountOfflineSinceMillis(accountId: String): Long {
+        if (accountId.isBlank()) return 0L
+        return prefs.getLong("$KEY_OFFLINE_SINCE_PREFIX$accountId", 0L).coerceAtLeast(0L)
+    }
+
+    fun setAccountOfflineSinceMillis(accountId: String, timestampMillis: Long) {
+        if (accountId.isBlank()) return
+        prefs.edit().apply {
+            if (timestampMillis <= 0L) {
+                remove("$KEY_OFFLINE_SINCE_PREFIX$accountId")
+            } else {
+                putLong("$KEY_OFFLINE_SINCE_PREFIX$accountId", timestampMillis)
+            }
+            apply()
+        }
+    }
+
+    fun getLastOfflineMissedCheckAtMillis(accountId: String): Long {
+        if (accountId.isBlank()) return 0L
+        return prefs.getLong("$KEY_LAST_OFFLINE_MISSED_CHECK_PREFIX$accountId", 0L).coerceAtLeast(0L)
+    }
+
+    fun setLastOfflineMissedCheckAtMillis(accountId: String, timestampMillis: Long) {
+        if (accountId.isBlank()) return
+        prefs.edit()
+            .putLong("$KEY_LAST_OFFLINE_MISSED_CHECK_PREFIX$accountId", timestampMillis.coerceAtLeast(0L))
+            .apply()
+    }
+
+    fun getNotifiedOfflineMissedUuids(): Set<String> {
+        val raw = prefs.getString(KEY_NOTIFIED_OFFLINE_MISSED_UUIDS, null) ?: return emptySet()
+        return runCatching {
+            val arr = JSONArray(raw)
+            buildSet {
+                for (i in 0 until arr.length()) {
+                    val v = arr.optString(i, "").trim()
+                    if (v.isNotEmpty()) add(v)
+                }
+            }
+        }.getOrDefault(emptySet())
+    }
+
+    fun markOfflineMissedUuidsNotified(uuids: Collection<String>) {
+        val clean = uuids.map { it.trim() }.filter { it.isNotEmpty() }
+        if (clean.isEmpty()) return
+        val merged = LinkedHashSet<String>(clean).apply {
+            addAll(getNotifiedOfflineMissedUuids())
+        }.take(400)
+        val arr = JSONArray()
+        merged.forEach { arr.put(it) }
+        prefs.edit().putString(KEY_NOTIFIED_OFFLINE_MISSED_UUIDS, arr.toString()).apply()
+    }
+
     fun getSuccessfulRecordingCount(): Int = prefs.getInt(KEY_SUCCESSFUL_RECORDING_COUNT, 0).coerceAtLeast(0)
 
     fun incrementSuccessfulRecordingCount(): Int {
@@ -735,6 +842,8 @@ class SecureSessionStore(context: Context) {
             remove("$KEY_LAST_CDR_CHECK_PREFIX$accountId")
             remove("$KEY_CACHED_CDR_DRAFTS_PREFIX$accountId")
             remove("$KEY_BALANCE_CONSENT_PREFIX$accountId")
+            remove("$KEY_OFFLINE_SINCE_PREFIX$accountId")
+            remove("$KEY_LAST_OFFLINE_MISSED_CHECK_PREFIX$accountId")
             putStringSet(KEY_DISMISSED_UNSUPPORTED_BALANCE_IDS, updatedDismissed)
             if (updatedSettled != null) {
                 putStringSet(KEY_INITIAL_CDR_SETTLED_ACCOUNT_IDS, updatedSettled)
@@ -838,6 +947,11 @@ class SecureSessionStore(context: Context) {
         private const val KEY_SHOWN_FLOATING_OVERLAY_SUGGESTION = "pref_shown_floating_overlay_suggestion_v1"
         private const val KEY_SCREEN_PRIVACY_LOCK = "pref_screen_privacy_lock_v1"
         private const val KEY_SHOW_PROVIDER_NAME_ON_NOTIFICATION = "pref_show_provider_name_on_notification_v1"
+        private const val KEY_NOISE_CANCELLATION_ENABLED = "pref_noise_cancellation_enabled_v1"
+        private const val KEY_AUDIO_CODECS_JSON = "pref_sip_audio_codecs_v1"
+        private const val KEY_OFFLINE_SINCE_PREFIX = "pref_sip_offline_since_"
+        private const val KEY_LAST_OFFLINE_MISSED_CHECK_PREFIX = "pref_sip_last_offline_missed_check_"
+        private const val KEY_NOTIFIED_OFFLINE_MISSED_UUIDS = "pref_notified_offline_missed_uuids_v1"
         private const val KEY_BILLING_PASS_PREFIX = "pref_sip_billing_pass_"
         private const val KEY_BILLING_TOKEN_PREFIX = "pref_sip_billing_token_"
         private const val KEY_BILLING_CACHE_PREFIX = "pref_sip_billing_cache_"

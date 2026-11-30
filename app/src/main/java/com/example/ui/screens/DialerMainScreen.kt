@@ -111,7 +111,7 @@ import com.example.R
 import com.example.data.BangladeshNumberUtils
 import com.example.data.ContactItem
 import com.example.data.DialerRepository
-import com.example.data.T9SearchEngine
+import com.example.data.T9ContactMatch
 import com.example.data.local.CallDirection
 import com.example.data.local.CallLogEntity
 import com.example.sip.AppCallingMode
@@ -167,7 +167,9 @@ fun DialerMainScreen(
     billingStates: Map<String, SipAccountBillingUiState> = emptyMap(),
     activeSims: List<TelecomSimInfo>,
     callLogs: List<CallLogEntity>,
+    filteredCallLogs: List<CallLogEntity> = callLogs,
     contacts: List<ContactItem>,
+    t9Matches: List<T9ContactMatch> = emptyList(),
     onSelectTab: (DialerTab) -> Unit,
     onSelectCallHistoryFilter: (CallHistoryFilter) -> Unit,
     onToggleEditMode: () -> Unit,
@@ -189,6 +191,8 @@ fun DialerMainScreen(
     onUpdateDialedNumber: ((String, Char?) -> Unit)? = null,
     onDialClear: () -> Unit,
     onFillDialpadNumber: (String) -> Unit,
+    onPasteClipboardNumber: () -> Unit = {},
+    onDismissClipboardNumber: () -> Unit = {},
     onCallSimFromDialpad: (TelecomSimInfo?) -> Unit,
     onCallFromDialpad: (Int) -> Unit,
     onOpenUnifiedAccountPicker: () -> Unit = {},
@@ -264,11 +268,6 @@ fun DialerMainScreen(
         }
     }
 
-    val t9Matches = remember(uiState.dialedNumber, contacts) {
-        if (uiState.dialedNumber.isBlank()) emptyList()
-        else T9SearchEngine.search(uiState.dialedNumber, contacts)
-    }
-
     val matchedDialContact = remember(t9Matches) {
         t9Matches.firstOrNull()?.let { "${it.contact.name} (${it.matchedPhoneNumber})" }
     }
@@ -279,23 +278,6 @@ fun DialerMainScreen(
 
     val burstStats = remember(callLogs) {
         CallerAvatarResolver.computeRecentBurstStats(callLogs)
-    }
-
-    val filteredCallLogs = remember(callLogs, uiState.dialedNumber, uiState.callHistoryFilter) {
-        val byFilter = when (uiState.callHistoryFilter) {
-            CallHistoryFilter.ALL -> callLogs
-            CallHistoryFilter.MISSED -> callLogs.filter { it.callDirection == CallDirection.MISSED }
-            CallHistoryFilter.INCOMING -> callLogs.filter { it.callDirection == CallDirection.INCOMING }
-            CallHistoryFilter.OUTGOING -> callLogs.filter { it.callDirection == CallDirection.OUTGOING }
-        }
-        val query = DialerRepository.normalizeDigits(uiState.dialedNumber)
-        val canonicalQuery = BangladeshNumberUtils.canonicalKey(uiState.dialedNumber)
-        if (query.isEmpty()) byFilter
-        else byFilter.filter { log ->
-            DialerRepository.normalizeDigits(log.number).contains(query) ||
-                (canonicalQuery.isNotEmpty() && BangladeshNumberUtils.canonicalKey(log.number).contains(canonicalQuery)) ||
-                (log.displayName?.contains(uiState.dialedNumber, ignoreCase = true) == true)
-        }
     }
 
     Box(
@@ -1125,6 +1107,9 @@ fun DialerMainScreen(
                     onCollapseClick = onCloseDialpad,
                     onSaveNumberClick = onOpenAddContact,
                     onUpdateDialedNumber = onUpdateDialedNumber,
+                    clipboardSuggestedNumber = uiState.clipboardSuggestedNumber,
+                    onPasteClipboardNumber = onPasteClipboardNumber,
+                    onDismissClipboardNumber = onDismissClipboardNumber,
                     dialpadHeightScale = uiState.dialpadHeightScale,
                     dualSimCallButtonStyle = uiState.dualSimCallButtonStyle,
                     sipFeatureEnabled = uiState.effectiveSipEnabled
@@ -1607,7 +1592,7 @@ private fun PhoneRecentsTabContent(
                     matchedContact = matchedContactsByBucket[bucketKey],
                     callCount = items.size,
                     allLogIds = items.map { it.id }.toSet(),
-                    hasCdrImported = items.any { it.isCdrImported },
+                    hasCdrImported = latest.isCdrImported,
                     cdrUuids = items.mapNotNull { it.cdrUuid?.takeIf { uuid -> uuid.isNotBlank() } }.toSet()
                 )
             }

@@ -170,6 +170,7 @@ data class CallUiState(
     val isMuted: Boolean = false,
     val isOnHold: Boolean = false,
     val isSpeakerOn: Boolean = false,
+    val isNoiseCancellationEnabled: Boolean = true,
     val isRecording: Boolean = false,
     val recordingSeconds: Int = 0,
     val recordingStandby: Boolean = false,
@@ -223,10 +224,61 @@ data class CompletedCallEvent(
     val accountLabel: String,
     val isIncoming: Boolean,
     val wasConnected: Boolean,
+    val wasDeclined: Boolean = false,
     val durationSeconds: Int,
     val ringDurationSeconds: Int = 0,
     val endReason: String
 )
+
+/**
+ * Represents a configurable SIP audio codec entry (ordered by SDP negotiation priority).
+ */
+data class SipAudioCodecItem(
+    val mimeType: String,
+    val clockRate: Int,
+    val channels: Int = 1,
+    val enabled: Boolean = true
+) {
+    val id: String
+        get() = "${mimeType.trim().uppercase()}_${clockRate}_$channels"
+
+    val displayName: String
+        get() = when (mimeType.trim().uppercase()) {
+            "OPUS" -> "Opus"
+            "PCMU" -> "PCMU (G.711u)"
+            "PCMA" -> "PCMA (G.711a)"
+            "G722" -> "G.722 (HD)"
+            "G729" -> "G.729"
+            "GSM" -> "GSM"
+            "SPEEX" -> "Speex"
+            "ILBC" -> "iLBC"
+            "AMR" -> "AMR-NB"
+            "AMR-WB" -> "AMR-WB"
+            else -> mimeType.trim()
+        }
+
+    val rateSummary: String
+        get() {
+            val khz = if (clockRate % 1000 == 0) {
+                "${clockRate / 1000} kHz"
+            } else {
+                String.format(java.util.Locale.US, "%.1f kHz", clockRate / 1000.0)
+            }
+            val ch = if (channels > 1) "Stereo" else "Mono"
+            return "$khz • $ch"
+        }
+
+    val qualityHint: String
+        get() = when (mimeType.trim().uppercase()) {
+            "OPUS" -> "Adaptive wideband voice"
+            "G722" -> "HD wideband voice"
+            "PCMU", "PCMA" -> "Universal PSTN compatibility"
+            "G729" -> "Low bandwidth"
+            "GSM" -> "Legacy mobile low bandwidth"
+            "SPEEX" -> "Flexible VoIP voice"
+            else -> "Standard SIP audio"
+        }
+}
 
 data class CompletedRecordingEvent(
     val filePath: String,

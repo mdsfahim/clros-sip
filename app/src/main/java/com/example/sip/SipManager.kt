@@ -67,6 +67,7 @@ class SipManager private constructor(context: Context) {
     private var ringbackToneGenerator: ToneGenerator? = null
 
     private var callWasConnected = false
+    private var callWasDeclinedLocally = false
     private var resolvedNameLookup: ((String) -> String?)? = null
     private var resolvedPhotoUriLookup: ((String) -> String?)? = null
     private var beforeCallAudioTransitionListener: (() -> Unit)? = null
@@ -91,8 +92,9 @@ class SipManager private constructor(context: Context) {
     @Volatile private var isSipFeatureEnabled: Boolean = true
     @Volatile private var isAppInForeground: Boolean = true
 
-    // Active call recording & ring duration tracking
+    // Active call recording, noise cancellation & ring duration tracking
     private var autoRecordEnabled: Boolean = SecureSessionStore(appContext).isAutoRecordEnabled()
+    private var noiseCancellationEnabled: Boolean = SecureSessionStore(appContext).isNoiseCancellationEnabled()
     private var preparedRecordingFile: File? = null
     private var recordingCapturedAudio: Boolean = false
     private var recordingFinalizedForCall: Boolean = false
@@ -182,6 +184,14 @@ class SipManager private constructor(context: Context) {
     private val _feedbackMessages = MutableSharedFlow<String>(extraBufferCapacity = 8)
     val feedbackMessages: SharedFlow<String> = _feedbackMessages.asSharedFlow()
 
+    private val _audioCodecs = MutableStateFlow<List<SipAudioCodecItem>>(
+        SecureSessionStore(appContext).getAudioCodecPreferences() ?: defaultAudioCodecCatalog()
+    )
+    val audioCodecs: StateFlow<List<SipAudioCodecItem>> = _audioCodecs.asStateFlow()
+
+    private val _accountReconnectedAfterOffline = MutableSharedFlow<AccountOfflineReconnectEvent>(extraBufferCapacity = 8)
+    val accountReconnectedAfterOffline: SharedFlow<AccountOfflineReconnectEvent> = _accountReconnectedAfterOffline.asSharedFlow()
+
     private val coreListener = object : CoreListenerStub() {
 
         override fun onAccountRegistrationStateChanged(
@@ -263,6 +273,17 @@ class SipManager private constructor(context: Context) {
                     }
                 }
             }
+            matchedConfig?.let { cfg ->
+                val pausedNow = pausedAccountIds.contains(cfg.id)
+                if (isSipFeatureEnabled && !pausedNow) {
+                    val effectiveNow = _accountStates.value.firstOrNull { it.id == cfg.id }?.state
+                    if (effectiveNow == SipConnectionState.REGISTERED) {
+                        handleAccountBackOnlineForOfflineMissedCheck(cfg)
+                    } else if (effectiveNow == SipConnectionState.OFFLINE || effectiveNow == SipConnectionState.ERROR) {
+                        markAccountOfflineTimestampIfUnset(cfg.id)
+                    }
+                }
+            }
             recomputeAggregateStatus()
         }
 
@@ -323,6 +344,9 @@ class SipManager private constructor(context: Context) {
                         audioRouter.prepareForIncomingRing(core, call)
                     }
                     callWasConnected = false
+                    if (!isSameIncoming) {
+                        callWasDeclinedLocally = false
+                    }
                     if (incomingRingStartMillis == 0L) {
                         incomingRingStartMillis = System.currentTimeMillis()
                     }
@@ -351,6 +375,7 @@ class SipManager private constructor(context: Context) {
                         accountSlot = slot,
                         accountLabel = accLabel,
                         isIncoming = true,
+                        isNoiseCancellationEnabled = noiseCancellationEnabled,
                         isMinimized = if (isSameIncoming) existing.isMinimized else !openFullScreenImmediately,
                         isRingerMuted = if (isSameIncoming) existing.isRingerMuted else false,
                         recordingStandby = if (isSameIncoming) existing.recordingStandby else autoRecordEnabled,
@@ -366,12 +391,14 @@ class SipManager private constructor(context: Context) {
                 Call.State.OutgoingInit -> {
                     activeCall = call
                     callWasConnected = false
+                    callWasDeclinedLocally = false
                     val current = _callState.value
                     audioRouter.activateCallAudio(
                         core = core,
                         call = call,
                         speakerOn = current.isSpeakerOn,
-                        micMuted = current.isMuted
+                        micMuted = current.isMuted,
+                        noiseCancellationEnabled = noiseCancellationEnabled
                     )
                     _callState.update {
                         it.copy(
@@ -379,6 +406,7 @@ class SipManager private constructor(context: Context) {
                             remoteNumber = remoteNum,
                             displayName = remoteDisplay,
                             isIncoming = false,
+                            isNoiseCancellationEnabled = noiseCancellationEnabled,
                             statusDetail = "Calling…"
                         )
                     }
@@ -392,7 +420,8 @@ class SipManager private constructor(context: Context) {
                         core = core,
                         call = call,
                         speakerOn = current.isSpeakerOn,
-                        micMuted = current.isMuted
+                        micMuted = current.isMuted,
+                        noiseCancellationEnabled = noiseCancellationEnabled
                     )
                     _callState.update {
                         it.copy(
@@ -434,7 +463,8 @@ class SipManager private constructor(context: Context) {
                         core = core,
                         call = call,
                         speakerOn = current.isSpeakerOn,
-                        micMuted = current.isMuted
+                        micMuted = current.isMuted,
+                        noiseCancellationEnabled = noiseCancellationEnabled
                     )
                     scheduleAudioRouteReinforcement(call)
                     _callState.update {
@@ -443,6 +473,7 @@ class SipManager private constructor(context: Context) {
                             remoteNumber = remoteNum,
                             displayName = remoteDisplay,
                             isIncoming = false,
+                            isNoiseCancellationEnabled = noiseCancellationEnabled,
                             statusDetail = "Ringing…"
                         )
                     }
@@ -451,6 +482,7 @@ class SipManager private constructor(context: Context) {
                 Call.State.Connected, Call.State.StreamsRunning -> {
                     activeCall = call
                     callWasConnected = true
+                    callWasDeclinedLocally = false
                     incomingRingStartMillis = 0L
                     stopRingbackTone()
                     SipTelecomBridge.markConnected()
@@ -459,7 +491,8 @@ class SipManager private constructor(context: Context) {
                         core = core,
                         call = call,
                         speakerOn = current.isSpeakerOn,
-                        micMuted = current.isMuted
+                        micMuted = current.isMuted,
+                        noiseCancellationEnabled = noiseCancellationEnabled
                     )
                     SipTelecomBridge.syncSpeakerRoute(current.isSpeakerOn)
                     scheduleAudioRouteReinforcement(call)
@@ -509,10 +542,14 @@ class SipManager private constructor(context: Context) {
                     val snapshot = _callState.value
                     val isRealActive = activeCall == call || snapshot.isActive
 
+                    val declinedLocally = callWasDeclinedLocally ||
+                        (!callWasConnected && snapshot.isIncoming && call.reason == Reason.Declined)
+
                     if (activeCall == call || core.callsNb == 0) {
                         finalizeRecordingIfNeeded(call, snapshot, emitToast = false)
                         val causeCode = when {
                             state == Call.State.Error -> DisconnectCause.ERROR
+                            declinedLocally -> DisconnectCause.REJECTED
                             !callWasConnected && snapshot.isIncoming -> DisconnectCause.MISSED
                             else -> DisconnectCause.LOCAL
                         }
@@ -520,18 +557,25 @@ class SipManager private constructor(context: Context) {
                     }
 
                     if (isRealActive && state != Call.State.Released) {
-                        val ringSecs = if (!callWasConnected && snapshot.isIncoming && incomingRingStartMillis > 0L) {
+                        val ringSecs = if (!callWasConnected && !declinedLocally && snapshot.isIncoming && incomingRingStartMillis > 0L) {
                             ((System.currentTimeMillis() - incomingRingStartMillis) / 1000L).toInt().coerceAtLeast(1)
                         } else {
                             0
                         }
                         val reason = when {
                             state == Call.State.Error -> message.ifBlank { "Call failed" }
+                            declinedLocally -> "Declined"
                             !callWasConnected && snapshot.isIncoming -> "Missed"
                             !callWasConnected -> "Not connected"
                             else -> "Completed"
                         }
-                        emitCompletedCall(snapshot, callWasConnected, ringSecs, reason)
+                        emitCompletedCall(
+                            snapshot = snapshot,
+                            wasConnected = callWasConnected,
+                            wasDeclined = declinedLocally,
+                            ringDurationSeconds = ringSecs,
+                            endReason = reason
+                        )
                         if (state == Call.State.Error && message.isNotBlank()) {
                             _feedbackMessages.tryEmit("Call error: $message")
                         }
@@ -541,6 +585,7 @@ class SipManager private constructor(context: Context) {
                         audioRouter.releaseCallAudio()
                         activeCall = null
                         callWasConnected = false
+                        callWasDeclinedLocally = false
                         incomingRingStartMillis = 0L
                         preparedRecordingFile = null
                         recordingCapturedAudio = false
@@ -655,7 +700,7 @@ class SipManager private constructor(context: Context) {
             created.isMediaEncryptionMandatory = false
             created.avpfMode = AVPFMode.Disabled
             created.useRfc2833ForDtmf = true
-            created.isEchoCancellationEnabled = true
+            created.isEchoCancellationEnabled = noiseCancellationEnabled
             created.isMicEnabled = false
             created.micGainDb = 0f
             created.playbackGainDb = 0f
@@ -663,11 +708,9 @@ class SipManager private constructor(context: Context) {
             created.isNativeRingingEnabled = false
             created.isKeepAliveEnabled = true
             created.isIpv6Enabled = false
+            audioRouter.applyNoiseCancellation(created, noiseCancellationEnabled)
 
-            val preferredAudioCodecs = setOf("PCMU", "PCMA", "opus", "G722", "GSM", "G729")
-            created.audioPayloadTypes.forEach { payload ->
-                payload.enable(preferredAudioCodecs.any { it.equals(payload.mimeType, ignoreCase = true) })
-            }
+            applySavedAudioCodecsToCore(created)
 
             // Enable ephemeral local ports for UDP, TCP, and TLS so per-account transport works seamlessly
             val transports = created.transports
@@ -1468,6 +1511,11 @@ class SipManager private constructor(context: Context) {
             val state = _callState.value
             if (!state.isActive) return@runOnMain
 
+            val isDecliningIncoming = state.isIncoming && state.phase == CallPhase.INCOMING_RINGING
+            if (isDecliningIncoming) {
+                callWasDeclinedLocally = true
+            }
+
             runCatching { beforeCallAudioTransitionListener?.invoke() }
             stopRingbackTone()
             cancelAudioRouteReinforcement()
@@ -1475,16 +1523,25 @@ class SipManager private constructor(context: Context) {
             if (call != null) {
                 runCatching {
                     finalizeRecordingIfNeeded(call, state, emitToast = false)
-                    call.terminate()
+                    if (isDecliningIncoming) {
+                        val declined = runCatching { call.decline(Reason.Declined) }.isSuccess
+                        if (!declined) {
+                            call.terminate()
+                        }
+                    } else {
+                        call.terminate()
+                    }
                 }.onFailure {
                     stopCallTimer()
                     audioRouter.releaseCallAudio()
                     activeCall = null
+                    callWasDeclinedLocally = false
                     _callState.value = CallUiState()
                 }
             } else {
                 stopCallTimer()
                 audioRouter.releaseCallAudio()
+                callWasDeclinedLocally = false
                 _callState.value = CallUiState()
             }
         }
@@ -1509,6 +1566,207 @@ class SipManager private constructor(context: Context) {
             val newMuted = !current.isMuted
             audioRouter.applyMute(core, activeCall, newMuted)
             _callState.update { it.copy(isMuted = newMuted) }
+        }
+    }
+
+    fun setNoiseCancellationEnabled(enabled: Boolean) {
+        runOnMain {
+            noiseCancellationEnabled = enabled
+            audioRouter.applyNoiseCancellation(core, enabled)
+            _callState.update { state ->
+                if (state.isActive) state.copy(isNoiseCancellationEnabled = enabled) else state
+            }
+        }
+    }
+
+    fun toggleNoiseCancellation() {
+        runOnMain {
+            val next = !noiseCancellationEnabled
+            noiseCancellationEnabled = next
+            SecureSessionStore(appContext).setNoiseCancellationEnabled(next)
+            audioRouter.applyNoiseCancellation(core, next)
+            _callState.update { state ->
+                if (state.isActive) state.copy(isNoiseCancellationEnabled = next) else state
+            }
+            _feedbackMessages.tryEmit(
+                if (next) "Noise cancellation on" else "Noise cancellation off"
+            )
+        }
+    }
+
+    /**
+     * Loads the current ordered audio codec list from Linphone [Core] (synchronizing with saved
+     * user preferences) or falls back to the persisted / default codec catalog if Core is idle.
+     */
+    fun refreshAudioCodecs() {
+        runOnMain {
+            val linphoneCore = core
+            if (linphoneCore != null) {
+                applySavedAudioCodecsToCore(linphoneCore)
+            } else {
+                val saved = SecureSessionStore(appContext).getAudioCodecPreferences()
+                _audioCodecs.value = saved ?: defaultAudioCodecCatalog()
+            }
+        }
+    }
+
+    /**
+     * Persists and immediately applies a user-ordered audio codec configuration to Linphone [Core].
+     * Guarantees at least one codec remains enabled.
+     */
+    fun updateAudioCodecs(updated: List<SipAudioCodecItem>): Boolean {
+        if (updated.none { it.enabled }) {
+            return false
+        }
+        SecureSessionStore(appContext).setAudioCodecPreferences(updated)
+        _audioCodecs.value = updated
+        runOnMain {
+            core?.let { linphoneCore ->
+                applyCodecItemsToCore(linphoneCore, updated)
+            }
+        }
+        return true
+    }
+
+    /**
+     * Restores the default recommended audio codec priority order and enabled states.
+     */
+    fun resetAudioCodecsToDefaults() {
+        SecureSessionStore(appContext).setAudioCodecPreferences(null)
+        runOnMain {
+            val linphoneCore = core
+            if (linphoneCore != null) {
+                applySavedAudioCodecsToCore(linphoneCore)
+            } else {
+                _audioCodecs.value = defaultAudioCodecCatalog()
+            }
+        }
+    }
+
+    private fun applySavedAudioCodecsToCore(linphoneCore: Core) {
+        val saved = SecureSessionStore(appContext).getAudioCodecPreferences()
+        val rawPayloads = runCatching { linphoneCore.audioPayloadTypes.toList() }.getOrDefault(emptyList())
+        if (rawPayloads.isEmpty()) {
+            _audioCodecs.value = saved ?: defaultAudioCodecCatalog()
+            return
+        }
+
+        val orderedItems = if (!saved.isNullOrEmpty()) {
+            val savedById = saved.associateBy { it.id }
+            val result = mutableListOf<SipAudioCodecItem>()
+            // 1. Add codecs matching saved order first
+            saved.forEach { pref ->
+                val matched = rawPayloads.firstOrNull { payloadKey(it) == pref.id }
+                if (matched != null) {
+                    result.add(
+                        SipAudioCodecItem(
+                            mimeType = matched.mimeType,
+                            clockRate = matched.clockRate,
+                            channels = matched.channels,
+                            enabled = pref.enabled
+                        )
+                    )
+                }
+            }
+            // 2. Append any newly discovered Linphone codecs at the bottom
+            val seen = result.map { it.id }.toSet()
+            rawPayloads.forEach { p ->
+                val key = payloadKey(p)
+                if (key !in seen) {
+                    val defaultEnabled = DEFAULT_ENABLED_CODECS.any { it.equals(p.mimeType, ignoreCase = true) }
+                    result.add(
+                        SipAudioCodecItem(
+                            mimeType = p.mimeType,
+                            clockRate = p.clockRate,
+                            channels = p.channels,
+                            enabled = savedById[key]?.enabled ?: defaultEnabled
+                        )
+                    )
+                }
+            }
+            if (result.none { it.enabled } && result.isNotEmpty()) {
+                result[0] = result[0].copy(enabled = true)
+            }
+            result
+        } else {
+            // Default order: recommended codecs first in priority order, then remaining SDK codecs
+            val sortedPayloads = rawPayloads.sortedWith(
+                compareBy<org.linphone.core.PayloadType> { p ->
+                    val idx = DEFAULT_CODEC_PRIORITY_ORDER.indexOfFirst { it.equals(p.mimeType, ignoreCase = true) }
+                    if (idx >= 0) idx else 100
+                }.thenByDescending { it.clockRate }
+            )
+            sortedPayloads.map { p ->
+                SipAudioCodecItem(
+                    mimeType = p.mimeType,
+                    clockRate = p.clockRate,
+                    channels = p.channels,
+                    enabled = DEFAULT_ENABLED_CODECS.any { it.equals(p.mimeType, ignoreCase = true) }
+                )
+            }
+        }
+
+        applyCodecItemsToCore(linphoneCore, orderedItems)
+        _audioCodecs.value = orderedItems
+    }
+
+    private fun applyCodecItemsToCore(linphoneCore: Core, orderedItems: List<SipAudioCodecItem>) {
+        runCatching {
+            val rawPayloads = linphoneCore.audioPayloadTypes.toList()
+            if (rawPayloads.isEmpty()) return
+            val byId = rawPayloads.associateBy { payloadKey(it) }
+            val reordered = ArrayList<org.linphone.core.PayloadType>(rawPayloads.size)
+            val placed = HashSet<String>()
+
+            orderedItems.forEach { item ->
+                val payload = byId[item.id]
+                if (payload != null && placed.add(item.id)) {
+                    payload.enable(item.enabled)
+                    reordered.add(payload)
+                }
+            }
+            rawPayloads.forEach { payload ->
+                val key = payloadKey(payload)
+                if (placed.add(key)) {
+                    reordered.add(payload)
+                }
+            }
+            linphoneCore.audioPayloadTypes = reordered.toTypedArray()
+        }
+    }
+
+    private fun payloadKey(payload: org.linphone.core.PayloadType): String {
+        return "${payload.mimeType.trim().uppercase()}_${payload.clockRate}_${payload.channels}"
+    }
+
+    private fun markAccountOfflineTimestampIfUnset(accountId: String) {
+        if (accountId.isBlank()) return
+        val store = SecureSessionStore(appContext)
+        if (store.getAccountOfflineSinceMillis(accountId) <= 0L) {
+            store.setAccountOfflineSinceMillis(accountId, System.currentTimeMillis())
+        }
+    }
+
+    private fun handleAccountBackOnlineForOfflineMissedCheck(account: SipAccountConfig) {
+        val store = SecureSessionStore(appContext)
+        val offlineSince = store.getAccountOfflineSinceMillis(account.id)
+        if (offlineSince <= 0L) return
+        val now = System.currentTimeMillis()
+        store.setAccountOfflineSinceMillis(account.id, 0L)
+        val lastCheck = store.getLastOfflineMissedCheckAtMillis(account.id)
+        if (SipBillingClient.shouldCheckOfflineMissedCalls(
+                wentOfflineAtMillis = offlineSince,
+                lastCheckAtMillis = lastCheck,
+                nowMillis = now
+            )
+        ) {
+            _accountReconnectedAfterOffline.tryEmit(
+                AccountOfflineReconnectEvent(
+                    account = account,
+                    wentOfflineAtMillis = offlineSince,
+                    reconnectedAtMillis = now
+                )
+            )
         }
     }
 
@@ -1842,6 +2100,11 @@ class SipManager private constructor(context: Context) {
                     !it.isPaused && it.state != SipConnectionState.OFFLINE
                 }
                 if (wasAvailable || hasUnpausedNonOffline) {
+                    configuredAccounts.forEach { acc ->
+                        if (!pausedAccountIds.contains(acc.id)) {
+                            markAccountOfflineTimestampIfUnset(acc.id)
+                        }
+                    }
                     runCatching { core?.isNetworkReachable = false }
                     _accountStates.update { list ->
                         list.map { item ->
@@ -2097,6 +2360,7 @@ class SipManager private constructor(context: Context) {
     private fun emitCompletedCall(
         snapshot: CallUiState,
         wasConnected: Boolean,
+        wasDeclined: Boolean,
         ringDurationSeconds: Int,
         endReason: String
     ) {
@@ -2109,6 +2373,7 @@ class SipManager private constructor(context: Context) {
                 accountLabel = snapshot.accountLabel,
                 isIncoming = snapshot.isIncoming,
                 wasConnected = wasConnected,
+                wasDeclined = wasDeclined,
                 durationSeconds = snapshot.durationSeconds,
                 ringDurationSeconds = ringDurationSeconds,
                 endReason = endReason
@@ -2138,6 +2403,37 @@ class SipManager private constructor(context: Context) {
 
     companion object {
         private const val TAG = "SipManager"
+
+        val DEFAULT_CODEC_PRIORITY_ORDER: List<String> = listOf(
+            "opus",
+            "G722",
+            "PCMU",
+            "PCMA",
+            "G729",
+            "GSM",
+            "speex",
+            "iLBC"
+        )
+
+        private val DEFAULT_ENABLED_CODECS: Set<String> = setOf(
+            "opus",
+            "G722",
+            "PCMU",
+            "PCMA",
+            "G729",
+            "GSM"
+        )
+
+        fun defaultAudioCodecCatalog(): List<SipAudioCodecItem> = listOf(
+            SipAudioCodecItem("opus", 48000, 2, enabled = true),
+            SipAudioCodecItem("G722", 8000, 1, enabled = true),
+            SipAudioCodecItem("PCMU", 8000, 1, enabled = true),
+            SipAudioCodecItem("PCMA", 8000, 1, enabled = true),
+            SipAudioCodecItem("G729", 8000, 1, enabled = true),
+            SipAudioCodecItem("GSM", 8000, 1, enabled = true),
+            SipAudioCodecItem("speex", 16000, 1, enabled = false),
+            SipAudioCodecItem("speex", 8000, 1, enabled = false)
+        )
 
         @Volatile
         private var INSTANCE: SipManager? = null
@@ -2181,3 +2477,9 @@ class SipManager private constructor(context: Context) {
         }
     }
 }
+
+data class AccountOfflineReconnectEvent(
+    val account: SipAccountConfig,
+    val wentOfflineAtMillis: Long,
+    val reconnectedAtMillis: Long
+)

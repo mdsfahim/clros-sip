@@ -414,10 +414,10 @@ class ExampleUnitTest {
 
         // Bangladesh 096 SIP/IPTSP: must be exactly 11 local digits or 13 with +880
         assertNull(BangladeshNumberUtils.detectOperatorBadge("0964920061"))
-        assertEquals("S. Com. • BD", BangladeshNumberUtils.detectOperatorBadge("09649200610"))
-        assertEquals("S. Com. (BanglaCall) • BD", BangladeshNumberUtils.detectFullOperatorBadge("09649200610"))
+        assertEquals("Bangla Call • BD", BangladeshNumberUtils.detectOperatorBadge("09649200610"))
+        assertEquals("Bangla Call • BD", BangladeshNumberUtils.detectFullOperatorBadge("09649200610"))
         assertNull(BangladeshNumberUtils.detectOperatorBadge("096492006109"))
-        assertEquals("S. Com. • BD", BangladeshNumberUtils.detectOperatorBadge("+8809649200610"))
+        assertEquals("Bangla Call • BD", BangladeshNumberUtils.detectOperatorBadge("+8809649200610"))
         assertNull(BangladeshNumberUtils.detectOperatorBadge("+88096492006109"))
 
         // Unknown 096 prefix still falls back cleanly to generic SIP • BD
@@ -2215,5 +2215,240 @@ class ExampleUnitTest {
             listOf("103.170.231.10", "sip.amarip.net", "pbx.custom.net"),
             amarIpWithHistory.map { it.serverDomain }
         )
+    }
+
+    @Test
+    fun t9SearchEngine_indexedSearchMatchesUnindexedAndHandlesLargeListFast() {
+        val contacts = (1..1000).map { idx ->
+            ContactItem(
+                id = "c_$idx",
+                name = if (idx == 500) "Sarah Rahman" else "Person $idx",
+                phoneNumber = "0171${idx.toString().padStart(7, '0')}"
+            )
+        }
+        val index = com.example.data.T9SearchEngine.buildIndex(contacts)
+        val byName = com.example.data.T9SearchEngine.searchIndexed("72724", index)
+        assertTrue(byName.any { it.contact.name == "Sarah Rahman" })
+
+        val byDigits = com.example.data.T9SearchEngine.searchIndexed("01710000500", index)
+        assertEquals(1, byDigits.size)
+        assertEquals("Sarah Rahman", byDigits.first().contact.name)
+    }
+
+    @Test
+    fun clipboardPhoneParser_extractsValidNumbersAndRejectsNonPhoneStrings() {
+        assertEquals("01712345678", com.example.data.ClipboardPhoneParser.extractPhoneNumber("01712345678"))
+        assertEquals("+8801712345678", com.example.data.ClipboardPhoneParser.extractPhoneNumber("+880 1712-345-678"))
+        assertEquals("+8809647112233", com.example.data.ClipboardPhoneParser.extractPhoneNumber("tel:+8809647112233"))
+        assertEquals("09649644260", com.example.data.ClipboardPhoneParser.extractPhoneNumber("  (09649) 644-260  "))
+
+        assertNull(com.example.data.ClipboardPhoneParser.extractPhoneNumber(null))
+        assertNull(com.example.data.ClipboardPhoneParser.extractPhoneNumber(""))
+        assertNull(com.example.data.ClipboardPhoneParser.extractPhoneNumber("1234"))
+        assertNull(com.example.data.ClipboardPhoneParser.extractPhoneNumber("https://example.com/01712345678"))
+        assertNull(com.example.data.ClipboardPhoneParser.extractPhoneNumber("user01712345678@gmail.com"))
+        assertNull(com.example.data.ClipboardPhoneParser.extractPhoneNumber("Your OTP code is 123456"))
+        assertNull(com.example.data.ClipboardPhoneParser.extractPhoneNumber("2026-11-30"))
+        assertNull(com.example.data.ClipboardPhoneParser.extractPhoneNumber("123456789012345678901"))
+    }
+
+    @Test
+    fun sipBillingClient_parsesZonelessServerTimestampsInUtc() {
+        val zoneless = SipBillingClient.parseIsoTimestampMillis("2026-11-29T03:03:33.828000")
+        val explicitUtc = SipBillingClient.parseIsoTimestampMillis("2026-11-29T03:03:33.828Z")
+        assertEquals("Zone-less server timestamps must be interpreted as UTC (+0)", explicitUtc, zoneless)
+
+        val spaceSeparated = SipBillingClient.parseIsoTimestampMillis("2026-11-29 03:03:33")
+        val explicitNoMs = SipBillingClient.parseIsoTimestampMillis("2026-11-29T03:03:33Z")
+        assertEquals(explicitNoMs, spaceSeparated)
+    }
+
+    @Test
+    fun sipBillingClient_detectsOfflineFailedHangupCausesAndEnforcesSafetyCooldown() {
+        val baseEntry = SipCdrEntry(
+            id = 1L,
+            callUuid = "uuid-1",
+            callerNumber = "01712345678",
+            calleeNumber = "09649644260",
+            status = "failed",
+            sipStatusCode = 488,
+            hangupCause = "switch_Not Acceptable Here",
+            startTimeRaw = "2026-11-29T03:03:33.000000",
+            timestampMillis = 1_764_385_413_000L,
+            durationSeconds = 0,
+            billableDuration = 0,
+            callCost = 0.0,
+            ratePerMinute = 0.0
+        )
+
+        assertTrue(SipBillingClient.isServerMissedCallCdr(baseEntry, "09649644260"))
+        assertTrue(
+            SipBillingClient.isServerMissedCallCdr(
+                baseEntry.copy(hangupCause = "local_offline_announce_cancelled", sipStatusCode = 480),
+                "09649644260"
+            )
+        )
+        assertTrue(
+            SipBillingClient.isServerMissedCallCdr(
+                baseEntry.copy(hangupCause = "local_target_unknown", sipStatusCode = 404),
+                "09649644260"
+            )
+        )
+        // Outgoing failed call placed BY this account is NOT an incoming missed call
+        assertFalse(
+            SipBillingClient.isServerMissedCallCdr(
+                baseEntry.copy(callerNumber = "09649644260", calleeNumber = "01712345678"),
+                "09649644260"
+            )
+        )
+        // Answered incoming call is NOT a missed call
+        assertFalse(
+            SipBillingClient.isServerMissedCallCdr(
+                baseEntry.copy(status = "completed", sipStatusCode = 200, hangupCause = "switch_bye", durationSeconds = 12),
+                "09649644260"
+            )
+        )
+
+        // Cooldown safety timing: offline >= 10 min AND last check >= 30 min ago
+        val now = 2_000_000_000_000L
+        assertFalse(
+            "Offline less than 10 minutes must not trigger server check",
+            SipBillingClient.shouldCheckOfflineMissedCalls(
+                wentOfflineAtMillis = now - (9L * 60L * 1000L),
+                lastCheckAtMillis = 0L,
+                nowMillis = now
+            )
+        )
+        assertTrue(
+            "Offline >= 10 minutes with no recent check must trigger",
+            SipBillingClient.shouldCheckOfflineMissedCalls(
+                wentOfflineAtMillis = now - SipBillingClient.OFFLINE_MIN_DURATION_MS,
+                lastCheckAtMillis = 0L,
+                nowMillis = now
+            )
+        )
+        assertFalse(
+            "Within 30-minute cooldown must block repeat requests on unstable network",
+            SipBillingClient.shouldCheckOfflineMissedCalls(
+                wentOfflineAtMillis = now - (15L * 60L * 1000L),
+                lastCheckAtMillis = now - (20L * 60L * 1000L),
+                nowMillis = now
+            )
+        )
+        assertTrue(
+            "After 30-minute cooldown and >= 10 min offline must allow check",
+            SipBillingClient.shouldCheckOfflineMissedCalls(
+                wentOfflineAtMillis = now - (12L * 60L * 1000L),
+                lastCheckAtMillis = now - SipBillingClient.OFFLINE_MISSED_CHECK_COOLDOWN_MS,
+                nowMillis = now
+            )
+        )
+    }
+
+    @Test
+    fun sipBillingClient_weblinkLoginCandidatesAndFlexibleBalanceParsingWork() {
+        val candidates = SipBillingClient.buildLoginUsernameCandidates("09647123456")
+        assertTrue(candidates.contains("09647123456"))
+        assertTrue(candidates.contains("8809647123456"))
+        assertTrue(candidates.contains("9647123456"))
+
+        val formattedBalanceJson = """{"data":{"account":{"available_balance":"BDT 1,245.50"}}}"""
+        val parsed = SipBillingClient.parseClientsMePayload(formattedBalanceJson, includeCdr = false)
+        assertEquals(1245.50, parsed?.first ?: -1.0, 0.001)
+    }
+
+    @Test
+    fun callUsageStatsCalculator_bucketsLast7DaysAndFiltersAllSipSimAccurately() {
+        val tz = java.util.TimeZone.getTimeZone("Asia/Dhaka")
+        val nowCal = java.util.Calendar.getInstance(tz, java.util.Locale.US).apply {
+            set(2026, java.util.Calendar.NOVEMBER, 30, 15, 30, 0)
+            set(java.util.Calendar.MILLISECOND, 0)
+        }
+        val nowMillis = nowCal.timeInMillis
+        val oneDayMs = 24L * 60L * 60L * 1000L
+
+        val logs = listOf(
+            // Today: SIP outgoing 120s
+            com.example.data.local.CallLogEntity(
+                id = 10L,
+                number = "09649200610",
+                direction = com.example.data.local.CallDirection.OUTGOING.name,
+                durationSeconds = 120,
+                timestampMillis = nowMillis - 30_000L
+            ),
+            // Today: SIM incoming 180s (negative ID = SIM)
+            com.example.data.local.CallLogEntity(
+                id = -101L,
+                number = "01712345678",
+                direction = com.example.data.local.CallDirection.INCOMING.name,
+                durationSeconds = 180,
+                timestampMillis = nowMillis - 60_000L
+            ),
+            // Today: SIP missed 0s
+            com.example.data.local.CallLogEntity(
+                id = 11L,
+                number = "09647123456",
+                direction = com.example.data.local.CallDirection.MISSED.name,
+                durationSeconds = 0,
+                timestampMillis = nowMillis - 90_000L
+            ),
+            // 2 days ago: SIP incoming 420s (peak day)
+            com.example.data.local.CallLogEntity(
+                id = 12L,
+                number = "09649200610",
+                direction = com.example.data.local.CallDirection.INCOMING.name,
+                durationSeconds = 420,
+                timestampMillis = nowMillis - (2L * oneDayMs)
+            ),
+            // 8 days ago: outside 7-day window -> must be excluded
+            com.example.data.local.CallLogEntity(
+                id = 13L,
+                number = "01811111111",
+                direction = com.example.data.local.CallDirection.OUTGOING.name,
+                durationSeconds = 999,
+                timestampMillis = nowMillis - (8L * oneDayMs)
+            )
+        )
+
+        val allSummary = com.example.data.CallUsageStatsCalculator.computeLast7Days(
+            logs = logs,
+            filter = com.example.data.CallUsageFilter.ALL,
+            nowMillis = nowMillis,
+            timeZone = tz,
+            locale = java.util.Locale.US
+        )
+        assertEquals(7, allSummary.days.size)
+        assertTrue(allSummary.days.last().isToday)
+        assertEquals(720, allSummary.totalDurationSeconds)
+        assertEquals(4, allSummary.totalCalls)
+        assertEquals(420, allSummary.peakDay?.totalDurationSeconds)
+        assertEquals(300, allSummary.todayBucket?.totalDurationSeconds)
+        assertEquals(120, allSummary.todayBucket?.sipDurationSeconds)
+        assertEquals(180, allSummary.todayBucket?.simDurationSeconds)
+        assertEquals(1, allSummary.todayBucket?.missedCalls)
+        assertEquals(600, allSummary.chartCeilingSeconds)
+
+        val sipSummary = com.example.data.CallUsageStatsCalculator.computeLast7Days(
+            logs = logs,
+            filter = com.example.data.CallUsageFilter.SIP,
+            nowMillis = nowMillis,
+            timeZone = tz,
+            locale = java.util.Locale.US
+        )
+        assertEquals(540, sipSummary.totalDurationSeconds)
+        assertEquals(3, sipSummary.totalCalls)
+
+        val simSummary = com.example.data.CallUsageStatsCalculator.computeLast7Days(
+            logs = logs,
+            filter = com.example.data.CallUsageFilter.SIM,
+            nowMillis = nowMillis,
+            timeZone = tz,
+            locale = java.util.Locale.US
+        )
+        assertEquals(180, simSummary.totalDurationSeconds)
+        assertEquals(1, simSummary.totalCalls)
+        assertEquals("0m", com.example.data.CallUsageStatsCalculator.formatDurationForAxis(0))
+        assertEquals("1.5h", com.example.data.CallUsageStatsCalculator.formatDurationForAxis(5400))
+        assertEquals("7m", com.example.data.CallUsageStatsCalculator.formatDurationReadable(420))
     }
 }

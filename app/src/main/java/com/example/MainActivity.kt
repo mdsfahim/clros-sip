@@ -2,6 +2,7 @@ package com.example
 
 import android.Manifest
 import android.app.AppOpsManager
+import android.content.ClipboardManager
 import android.content.ContentUris
 import android.content.Context
 import android.content.Intent
@@ -81,6 +82,7 @@ import com.example.ui.components.TranslucentBottomBannerSurface
 import com.example.ui.components.collectDeduplicatedBottomMessages
 import com.example.ui.screens.AccountPickerBottomSheet
 import com.example.ui.screens.AppInfoScreen
+import com.example.ui.screens.AudioCodecsScreen
 import com.example.ui.screens.CallDetailsScreen
 import com.example.ui.screens.CallRecordingScreen
 import com.example.ui.screens.CallLogImporterScreen
@@ -98,6 +100,7 @@ import com.example.ui.screens.OverlayPermissionDialog
 import com.example.ui.screens.SettingsScreen
 import com.example.ui.screens.SipAccountDialDialog
 import com.example.ui.screens.ThemeSettingsScreen
+import com.example.ui.screens.UsageStatisticsScreen
 import com.example.ui.theme.AppMotion
 import com.example.ui.theme.AppRadius
 import com.example.ui.theme.AppSpacing
@@ -123,6 +126,9 @@ class MainActivity : ComponentActivity() {
 
     private val _showLaunchSplash = MutableStateFlow(false)
     private val showLaunchSplash = _showLaunchSplash.asStateFlow()
+
+    private val _clipboardFocusEvent = MutableStateFlow<Pair<Long, String?>?>(null)
+    private val clipboardFocusEvent = _clipboardFocusEvent.asStateFlow()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         installSplashScreen()
@@ -168,12 +174,14 @@ class MainActivity : ComponentActivity() {
                 val pendingDial by incomingDialNumber.collectAsStateWithLifecycle()
                 val missedAction by pendingMissedAction.collectAsStateWithLifecycle()
                 val splashVisible by showLaunchSplash.collectAsStateWithLifecycle()
+                val clipboardEvent by clipboardFocusEvent.collectAsStateWithLifecycle()
                 Box(modifier = Modifier.fillMaxSize()) {
                     CLrosSipApp(
                         pendingDialIntentNumber = pendingDial,
                         onConsumedDialIntent = { _incomingDialNumber.value = null },
                         pendingMissedAction = missedAction,
-                        onConsumedMissedAction = { _pendingMissedAction.value = null }
+                        onConsumedMissedAction = { _pendingMissedAction.value = null },
+                        clipboardFocusEvent = clipboardEvent
                     )
                     AnimatedVisibility(
                         visible = splashVisible,
@@ -195,6 +203,22 @@ class MainActivity : ComponentActivity() {
             _showLaunchSplash.value = false
         }
         handleLaunchIntent(intent)
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus) {
+            val clipText = runCatching {
+                val cm = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                val clip = cm?.primaryClip
+                if (clip != null && clip.itemCount > 0) {
+                    clip.getItemAt(0).coerceToText(this)?.toString()
+                } else {
+                    null
+                }
+            }.getOrNull()
+            _clipboardFocusEvent.value = System.nanoTime() to clipText
+        }
     }
 
     private fun isUrgentLaunchIntent(intent: Intent?): Boolean {
@@ -324,6 +348,7 @@ private fun CLrosSipApp(
     onConsumedDialIntent: () -> Unit,
     pendingMissedAction: PendingMissedNotificationAction?,
     onConsumedMissedAction: () -> Unit,
+    clipboardFocusEvent: Pair<Long, String?>?,
     viewModel: DialerViewModel = viewModel()
 ) {
     val context = LocalContext.current
@@ -337,9 +362,14 @@ private fun CLrosSipApp(
     val configuredAccounts by viewModel.configuredAccounts.collectAsStateWithLifecycle()
     val accountStates by viewModel.accountStates.collectAsStateWithLifecycle()
     val billingStates by viewModel.billingStates.collectAsStateWithLifecycle()
+    val audioCodecs by viewModel.audioCodecs.collectAsStateWithLifecycle()
+    val weeklyUsagePreviewSummary by viewModel.weeklyUsagePreviewSummary.collectAsStateWithLifecycle()
+    val weeklyUsageSummary by viewModel.weeklyUsageSummary.collectAsStateWithLifecycle()
     val activeSims by viewModel.activeSims.collectAsStateWithLifecycle()
     val callLogs by viewModel.callLogs.collectAsStateWithLifecycle()
+    val filteredCallLogs by viewModel.filteredCallLogs.collectAsStateWithLifecycle()
     val contacts by viewModel.contacts.collectAsStateWithLifecycle()
+    val t9Matches by viewModel.t9Matches.collectAsStateWithLifecycle()
     val recordings by viewModel.recordings.collectAsStateWithLifecycle()
     val playbackState by viewModel.playbackState.collectAsStateWithLifecycle()
     val callState by viewModel.callState.collectAsStateWithLifecycle()
@@ -628,6 +658,12 @@ private fun CLrosSipApp(
         }
     }
 
+    // Detect copied phone numbers from device clipboard on app launch / window focus
+    LaunchedEffect(clipboardFocusEvent) {
+        val text = clipboardFocusEvent?.second ?: return@LaunchedEffect
+        viewModel.checkClipboardForPhoneNumber(text)
+    }
+
     // Real-time AppOps listener for instant SYSTEM_ALERT_WINDOW grant/revoke detection on ColorOS & Android
     DisposableEffect(context) {
         val appOps = context.getSystemService(Context.APP_OPS_SERVICE) as? AppOpsManager
@@ -665,6 +701,7 @@ private fun CLrosSipApp(
                 viewModel.refreshTelecomEnvironment()
                 viewModel.refreshOemRecordingReadiness()
                 viewModel.refreshDeviceContacts()
+                viewModel.refreshNoiseCancellationPreference()
                 viewModel.clearMissedCallBadgesIfViewingRecents()
             }
         }
@@ -988,6 +1025,8 @@ private fun CLrosSipApp(
         !uiState.showThemeSettingsScreen &&
         !uiState.showFloatingOverlayScreen &&
         !uiState.showCallingAccountsScreen &&
+        !uiState.showAudioCodecsScreen &&
+        !uiState.showUsageStatisticsScreen &&
         !uiState.showCallLogImporterScreen &&
         !uiState.showCallRecordingScreen &&
         !uiState.showAppInfoScreen &&
@@ -1085,7 +1124,9 @@ private fun CLrosSipApp(
                     billingStates = billingStates,
                     activeSims = activeSims,
                     callLogs = callLogs,
+                    filteredCallLogs = filteredCallLogs,
                     contacts = contacts,
+                    t9Matches = t9Matches,
                     onSelectTab = viewModel::selectTab,
                     onSelectCallHistoryFilter = viewModel::selectCallHistoryFilter,
                     onToggleEditMode = viewModel::toggleEditMode,
@@ -1117,6 +1158,8 @@ private fun CLrosSipApp(
                     onUpdateDialedNumber = viewModel::updateDialedNumber,
                     onDialClear = viewModel::clearDialedNumber,
                     onFillDialpadNumber = viewModel::setDialedNumber,
+                    onPasteClipboardNumber = viewModel::pasteClipboardSuggestion,
+                    onDismissClipboardNumber = viewModel::dismissClipboardSuggestion,
                     onCallSimFromDialpad = { simInfo ->
                         runWithSimCallPermission(PendingCallAction.DialpadSimCall(simInfo))
                     },
@@ -1253,6 +1296,7 @@ private fun CLrosSipApp(
                         activeSimCount = activeSims.size,
                         configuredAccountCount = configuredAccounts.size,
                         autoRecordEnabled = uiState.autoRecordCalls,
+                        noiseCancellationEnabled = uiState.noiseCancellationEnabled,
                         recordingsCount = recordings.size,
                         hasOverlayPermission = uiState.hasOverlayPermission,
                         isFloatingOverlayEnabled = uiState.isFloatingOverlayEnabled,
@@ -1280,6 +1324,7 @@ private fun CLrosSipApp(
                         },
                         onOpenCallingAccounts = { viewModel.openCallingAccountsScreen(fromSettings = true) },
                         onOpenCallRecording = viewModel::openCallRecordingScreen,
+                        onToggleNoiseCancellation = viewModel::setNoiseCancellationEnabled,
                         onOpenFloatingOverlay = viewModel::openFloatingOverlayScreen,
                         onOpenBlocklist = ::openSystemBlocklist,
                         onOpenAdditionalSettings = ::openSystemCallSettings,
@@ -1384,7 +1429,39 @@ private fun CLrosSipApp(
                         },
                         onRemoveAccount = viewModel::removeCallingAccount,
                         onReorderAccounts = viewModel::reorderCallingAccounts,
-                        onOpenCallLogImporter = viewModel::openCallLogImporterScreen
+                        onOpenCallLogImporter = viewModel::openCallLogImporterScreen,
+                        onOpenAudioCodecs = viewModel::openAudioCodecsScreen,
+                        usagePreviewSummary = weeklyUsagePreviewSummary,
+                        onOpenUsageStatistics = viewModel::openUsageStatisticsScreen
+                    )
+                }
+
+                // Usage Statistics Screen (Calling Accounts -> inline preview card or ⋮ -> Usage statistics)
+                AnimatedVisibility(
+                    visible = uiState.showUsageStatisticsScreen,
+                    enter = AppMotion.screenEnter(reducedMotion),
+                    exit = AppMotion.screenExit(reducedMotion)
+                ) {
+                    UsageStatisticsScreen(
+                        summary = weeklyUsageSummary,
+                        activeFilter = uiState.usageStatsFilter,
+                        onSelectFilter = viewModel::setUsageStatsFilter,
+                        onBack = viewModel::closeUsageStatisticsScreen
+                    )
+                }
+
+                // Audio Codecs Screen (Calling Accounts -> ⋮ -> Audio codecs)
+                AnimatedVisibility(
+                    visible = uiState.showAudioCodecsScreen,
+                    enter = AppMotion.screenEnter(reducedMotion),
+                    exit = AppMotion.screenExit(reducedMotion)
+                ) {
+                    AudioCodecsScreen(
+                        codecs = audioCodecs,
+                        onBack = viewModel::closeAudioCodecsScreen,
+                        onToggleCodec = viewModel::toggleAudioCodec,
+                        onMoveCodec = viewModel::moveAudioCodec,
+                        onResetToDefaults = viewModel::resetAudioCodecsToDefaults
                     )
                 }
 
@@ -1631,6 +1708,8 @@ private fun CLrosSipApp(
             !uiState.showThemeSettingsScreen &&
             !uiState.showFloatingOverlayScreen &&
             !uiState.showCallingAccountsScreen &&
+            !uiState.showAudioCodecsScreen &&
+            !uiState.showUsageStatisticsScreen &&
             !uiState.showCallLogImporterScreen &&
             !uiState.showCallRecordingScreen &&
             !uiState.showAppInfoScreen &&

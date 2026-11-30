@@ -66,6 +66,7 @@ class CLrosInCallService : InCallService() {
 
         val sessionStore = SecureSessionStore(applicationContext)
         SimCallBridge.setAutoRecordEnabled(sessionStore.isAutoRecordEnabled())
+        SimCallBridge.setNoiseCancellationEnabled(sessionStore.isNoiseCancellationEnabled())
         SimCallBridge.setSimSpeakerAssistEnabled(sessionStore.isSimSpeakerAssistEnabled())
         SimCallBridge.setPreferredAudioSource(sessionStore.getSimRecordAudioSource())
         CallOverlayController.setRuntimeOptIn(sessionStore.isFloatingOverlayEnabled())
@@ -297,6 +298,7 @@ object SimCallBridge {
     private var recordingStartJob: Job? = null
     private var contactResolver: ((String) -> Pair<String?, String?>)? = null
     private var autoRecordEnabled: Boolean = false
+    private var noiseCancellationEnabled: Boolean = true
     private var simSpeakerAssistEnabled: Boolean = false
     private var preferredAudioSource: SimRecordAudioSource = SimRecordAudioSource.AUTO
     private var speakerActivatedByAssist: Boolean = false
@@ -344,6 +346,29 @@ object SimCallBridge {
         autoRecordEnabled = enabled
     }
 
+    fun setNoiseCancellationEnabled(enabled: Boolean) {
+        noiseCancellationEnabled = enabled
+        appContext?.let { ctx ->
+            if (_callState.value.isActive) {
+                com.example.sip.CallAudioRouter.applySystemNoiseSuppressionHint(ctx, enabled)
+            }
+        }
+        _callState.update { if (it.isActive) it.copy(isNoiseCancellationEnabled = enabled) else it }
+    }
+
+    fun toggleNoiseCancellation() {
+        val next = !noiseCancellationEnabled
+        noiseCancellationEnabled = next
+        appContext?.let { ctx ->
+            SecureSessionStore(ctx).setNoiseCancellationEnabled(next)
+            com.example.sip.CallAudioRouter.applySystemNoiseSuppressionHint(ctx, next)
+        }
+        _callState.update { if (it.isActive) it.copy(isNoiseCancellationEnabled = next) else it }
+        _feedbackMessages.tryEmit(
+            if (next) "Noise cancellation on" else "Noise cancellation off"
+        )
+    }
+
     fun setSimSpeakerAssistEnabled(enabled: Boolean) {
         simSpeakerAssistEnabled = enabled
     }
@@ -376,7 +401,12 @@ object SimCallBridge {
         simCallEndedEmittedForCall = false
         ringRecordedForCall = false
         call.registerCallback(callCallback)
+        appContext?.let { ctx ->
+            noiseCancellationEnabled = SecureSessionStore(ctx).isNoiseCancellationEnabled()
+            com.example.sip.CallAudioRouter.applySystemNoiseSuppressionHint(ctx, noiseCancellationEnabled)
+        }
         syncFromCall(call, readCallState(call), initialMinimizedOverride = startMinimized)
+        _callState.update { if (it.isActive) it.copy(isNoiseCancellationEnabled = noiseCancellationEnabled) else it }
     }
 
     fun onCallRemoved(call: Call) {

@@ -32,6 +32,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import com.example.data.SecureSessionStore
 import com.example.security.ScreenPrivacyController
 import com.example.sip.CallOverlayController
 import com.example.sip.CallPhase
@@ -297,6 +298,17 @@ private fun StandaloneCallScreenHost(
                 },
                 onToggleRecording = {
                     runWithMicPermission(PendingCallScreenMicAction.TOGGLE_RECORDING)
+                },
+                onToggleNoiseCancellation = {
+                    val nextEnabled = !callState.isNoiseCancellationEnabled
+                    SecureSessionStore(context.applicationContext).setNoiseCancellationEnabled(nextEnabled)
+                    if (callState.isSimCall) {
+                        SimCallBridge.setNoiseCancellationEnabled(nextEnabled)
+                        sipManager.setNoiseCancellationEnabled(nextEnabled)
+                    } else {
+                        sipManager.setNoiseCancellationEnabled(nextEnabled)
+                        SimCallBridge.setNoiseCancellationEnabled(nextEnabled)
+                    }
                 },
                 onAddCall = { targetNumber ->
                     if (callState.isSimCall) {

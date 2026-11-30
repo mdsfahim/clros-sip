@@ -271,6 +271,9 @@ fun DialpadSheet(
     onCollapseClick: () -> Unit,
     onSaveNumberClick: (String) -> Unit,
     onUpdateDialedNumber: ((String, Char?) -> Unit)? = null,
+    clipboardSuggestedNumber: String? = null,
+    onPasteClipboardNumber: () -> Unit = {},
+    onDismissClipboardNumber: () -> Unit = {},
     dialpadHeightScale: Float = DialerHeightConfig.DEFAULT_SCALE,
     dualSimCallButtonStyle: DualSimCallButtonStyle = DualSimCallButtonStyle.AUTO,
     sipFeatureEnabled: Boolean = true,
@@ -310,7 +313,12 @@ fun DialpadSheet(
         }
     }
 
+    val hasClipboardPrefill = dialedNumber.isEmpty() && !clipboardSuggestedNumber.isNullOrBlank()
+
     val handleDigitInput: (Char) -> Unit = { digit ->
+        if (hasClipboardPrefill) {
+            onDismissClipboardNumber()
+        }
         if (onUpdateDialedNumber != null) {
             val result = DialpadTextEditor.insertDigit(
                 current = dialedNumber,
@@ -327,7 +335,9 @@ fun DialpadSheet(
     }
 
     val handleBackspaceInput: () -> Unit = {
-        if (onUpdateDialedNumber != null) {
+        if (hasClipboardPrefill) {
+            onDismissClipboardNumber()
+        } else if (onUpdateDialedNumber != null) {
             val result = DialpadTextEditor.deleteBackward(
                 current = dialedNumber,
                 selectionStart = selection.start,
@@ -344,6 +354,9 @@ fun DialpadSheet(
     }
 
     val handleClearInput: () -> Unit = {
+        if (hasClipboardPrefill) {
+            onDismissClipboardNumber()
+        }
         lastLocalEditText = ""
         selection = TextRange(0)
         onClearAll()
@@ -382,12 +395,66 @@ fun DialpadSheet(
                 )
             }
 
-            // Expandable Dialed Number Preview
+            // Expandable Dialed Number Preview (or Launch Clipboard Prefill)
             AnimatedVisibility(
-                visible = dialedNumber.isNotEmpty(),
+                visible = dialedNumber.isNotEmpty() || hasClipboardPrefill,
                 enter = expandVertically(animationSpec = AppMotion.stateSpec()) + fadeIn(animationSpec = AppMotion.stateSpec()),
                 exit = shrinkVertically(animationSpec = AppMotion.stateSpec()) + fadeOut(animationSpec = AppMotion.stateSpec())
             ) {
+                if (hasClipboardPrefill) {
+                    val clipNum = clipboardSuggestedNumber.orEmpty()
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(AppRadius.xl))
+                            .pressScale()
+                            .clickable(onClick = onPasteClipboardNumber)
+                            .padding(
+                                horizontal = AppSpacing.s100,
+                                vertical = AppSpacing.s75
+                            )
+                            .testTag("dialpad_clipboard_prefill"),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(AppSpacing.s50)
+                    ) {
+                        val prefillStyle = if (clipNum.length > 13) t.monoTitle else t.monoHeading
+                        Text(
+                            text = clipNum,
+                            style = prefillStyle,
+                            color = c.inkSecondary,
+                            textAlign = TextAlign.Center,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Surface(
+                            shape = CircleShape,
+                            color = c.mintSoft,
+                            border = BorderStroke(1.dp, c.mint.copy(alpha = 0.35f))
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(
+                                    horizontal = AppSpacing.s100,
+                                    vertical = 3.dp
+                                ),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                            ) {
+                                Icon(
+                                    imageVector = PhosphorIcons.Copy,
+                                    contentDescription = null,
+                                    tint = c.mintOnSoft,
+                                    modifier = Modifier.size(12.dp)
+                                )
+                                Text(
+                                    text = stringResource(R.string.dialpad_clipboard_tap_to_paste),
+                                    style = t.caption3,
+                                    color = c.mintOnSoft,
+                                    maxLines = 1
+                                )
+                            }
+                        }
+                    }
+                } else {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -506,6 +573,7 @@ fun DialpadSheet(
                             }
                         }
                     }
+                }
                 }
             }
 
@@ -725,7 +793,7 @@ fun DialpadSheet(
                     Icon(
                         imageVector = PhosphorIcons.Backspace,
                         contentDescription = "Delete digit",
-                        tint = if (dialedNumber.isNotEmpty()) c.inkPrimary else c.inkTertiary,
+                        tint = if (dialedNumber.isNotEmpty() || hasClipboardPrefill) c.inkPrimary else c.inkTertiary,
                         modifier = Modifier.size(22.dp)
                     )
                 }

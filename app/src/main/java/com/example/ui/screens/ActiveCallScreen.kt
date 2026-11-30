@@ -224,6 +224,7 @@ fun ActiveCallScreen(
     onToggleSpeaker: () -> Unit,
     onToggleKeypad: () -> Unit,
     onToggleRecording: () -> Unit,
+    onToggleNoiseCancellation: () -> Unit = {},
     onAddCall: (String) -> Unit,
     onSendDtmf: (Char) -> Unit,
     onMinimize: () -> Unit,
@@ -751,7 +752,7 @@ fun ActiveCallScreen(
                             )
                         }
 
-                        // Row 2: Mute (aligned under first column matching HTML 3-column grid)
+                        // Row 2: Mute | Noise cancel (aligned under 3-column grid)
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween
@@ -771,7 +772,19 @@ fun ActiveCallScreen(
                                 testTag = "call_mute_button",
                                 modifier = Modifier.weight(1f)
                             )
-                            Spacer(modifier = Modifier.weight(1f))
+                            MinimalCallControlItem(
+                                icon = PhosphorIcons.Waveform,
+                                label = stringResource(R.string.action_noise_cancel),
+                                active = state.isNoiseCancellationEnabled,
+                                activeBg = c.mintSoft,
+                                activeTint = c.mintOnSoft,
+                                onClick = {
+                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    onToggleNoiseCancellation()
+                                },
+                                testTag = "call_noise_cancel_button",
+                                modifier = Modifier.weight(1f)
+                            )
                             Spacer(modifier = Modifier.weight(1f))
                         }
                         }

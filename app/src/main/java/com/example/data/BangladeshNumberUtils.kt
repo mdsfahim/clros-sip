@@ -213,7 +213,7 @@ object BangladeshNumberUtils {
         "09617" to SipOperatorEntry("Ranks", "Ranks ITT"),
         "09640" to SipOperatorEntry("RedData", "RedData"),
         "09603" to SipOperatorEntry("Royal Green", "ROYAL GREEN"),
-        "09649" to SipOperatorEntry("S. Com.", "S. Com. (BanglaCall)"),
+        "09649" to SipOperatorEntry("Bangla Call", "Bangla Call"),
         "09657" to SipOperatorEntry("Skyview", "Skyview Online Ltd"),
         "09642" to SipOperatorEntry("SSD-TECH", "SSD-TECH"),
         "09645" to SipOperatorEntry("Stardust", "STARDUST Telecom Ltd"),

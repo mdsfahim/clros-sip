@@ -13,6 +13,8 @@ import com.example.security.AppCryptoVault
 import com.example.security.ScreenPrivacyController
 import com.example.sip.CallOverlayController
 import com.example.sip.OverlayPermissionChecker
+import com.example.sip.SipBillingClient
+import com.example.sip.SipBillingFetchResult
 import com.example.sip.SipManager
 import com.example.telecom.MissedCallNotifier
 import com.example.telecom.OemRecordingHelper
@@ -49,9 +51,12 @@ class CLrosSipApplication : Application() {
         val sipManager = SipManager.getInstance(applicationContext)
 
         val autoRecord = sessionStore.isAutoRecordEnabled()
+        val noiseCancel = sessionStore.isNoiseCancellationEnabled()
         sipManager.setAutoRecordEnabled(autoRecord)
+        sipManager.setNoiseCancellationEnabled(noiseCancel)
         SimCallBridge.init(applicationContext)
         SimCallBridge.setAutoRecordEnabled(autoRecord)
+        SimCallBridge.setNoiseCancellationEnabled(noiseCancel)
         SimCallBridge.setSimSpeakerAssistEnabled(sessionStore.isSimSpeakerAssistEnabled())
         SimCallBridge.setPreferredAudioSource(sessionStore.getSimRecordAudioSource())
 
@@ -67,12 +72,16 @@ class CLrosSipApplication : Application() {
                     event.isIncoming -> CallDirection.INCOMING
                     else -> CallDirection.OUTGOING
                 }
-                val statusLabel = BangladeshNumberUtils.formatCallStatusLabel(
-                    direction = direction,
-                    durationSeconds = event.durationSeconds,
-                    ringDurationSeconds = event.ringDurationSeconds,
-                    wasConnected = event.wasConnected
-                )
+                val statusLabel = if (event.wasDeclined) {
+                    "Declined"
+                } else {
+                    BangladeshNumberUtils.formatCallStatusLabel(
+                        direction = direction,
+                        durationSeconds = event.durationSeconds,
+                        ringDurationSeconds = event.ringDurationSeconds,
+                        wasConnected = event.wasConnected
+                    )
+                }
                 repository.logCall(
                     number = event.number,
                     displayName = event.displayName,
@@ -84,13 +93,102 @@ class CLrosSipApplication : Application() {
                 if (event.wasConnected) {
                     sessionStore.incrementCompletedCallCount()
                 }
-                if (direction == CallDirection.MISSED) {
+                // Never show a missed-call notification when the user explicitly declined the call
+                if (direction == CallDirection.MISSED && !event.wasDeclined) {
                     MissedCallNotifier.recordAndShowSipMissedCall(
                         context = applicationContext,
                         number = event.number,
                         displayName = event.displayName,
                         accountSlot = event.accountSlot
                     )
+                }
+            }
+        }
+
+        // Offline Missed Call Alert: when a supported SIP account returns online after >= 10 minutes
+        // offline (guarded by a 30-minute per-account cooldown), check server CDRs once and notify.
+        appScope.launch {
+            val inFlightOfflineChecks = java.util.Collections.synchronizedSet(mutableSetOf<String>())
+            sipManager.accountReconnectedAfterOffline.collect { reconnect ->
+                val account = reconnect.account
+                val provider = SipBillingClient.detectBillingProvider(account) ?: return@collect
+                val now = System.currentTimeMillis()
+                val lastCheck = sessionStore.getLastOfflineMissedCheckAtMillis(account.id)
+                if (!SipBillingClient.shouldCheckOfflineMissedCalls(
+                        wentOfflineAtMillis = reconnect.wentOfflineAtMillis,
+                        lastCheckAtMillis = lastCheck,
+                        nowMillis = now
+                    )
+                ) {
+                    return@collect
+                }
+                if (!inFlightOfflineChecks.add(account.id)) return@collect
+                // Stamp cooldown immediately so unstable/flapping networks never repeat server requests
+                sessionStore.setLastOfflineMissedCheckAtMillis(account.id, now)
+
+                launch {
+                    try {
+                        val effectivePassword = sessionStore.getBillingPasswordOverride(account.id)
+                            ?: account.password
+                        val cachedToken = sessionStore.getBillingToken(account.id)
+                        val result = SipBillingClient.fetchBalanceAndCdr(
+                            provider = provider,
+                            username = account.username,
+                            password = effectivePassword,
+                            cachedToken = cachedToken,
+                            includeCdr = true
+                        )
+                        if (result is SipBillingFetchResult.Success) {
+                            sessionStore.setBillingToken(account.id, result.token)
+                            sessionStore.saveCachedBillingSnapshot(account.id, result.balance, now)
+
+                            val notifiedUuids = sessionStore.getNotifiedOfflineMissedUuids()
+                            val windowStart = reconnect.wentOfflineAtMillis - 120_000L
+                            val savedAccounts = sessionStore.getSavedSession()?.accounts.orEmpty()
+                            val slotIdx = (savedAccounts.indexOfFirst { it.id == account.id }.takeIf { it >= 0 } ?: 0) + 1
+                            val accountLabel = account.callLineLabel(slotIdx)
+
+                            val candidateMissedDrafts = result.cdrEntries
+                                .filter { entry ->
+                                    entry.timestampMillis >= windowStart &&
+                                        entry.callUuid !in notifiedUuids &&
+                                        SipBillingClient.isServerMissedCallCdr(entry, account.username)
+                                }
+                                .mapNotNull { entry ->
+                                    SipBillingClient.toCallLogDraft(
+                                        entry = entry,
+                                        ownUsername = account.username,
+                                        accountSlot = slotIdx
+                                    )
+                                }
+                                .filter { it.direction == CallDirection.MISSED }
+
+                            if (candidateMissedDrafts.isNotEmpty()) {
+                                val unmatched = repository.findUnmatchedCdrDrafts(candidateMissedDrafts)
+                                if (unmatched.isNotEmpty()) {
+                                    repository.importCdrCallLogs(unmatched)
+                                    sessionStore.markOfflineMissedUuidsNotified(unmatched.map { it.cdrUuid })
+                                    sessionStore.markCdrUuidsImported(unmatched.map { it.cdrUuid })
+                                    MissedCallNotifier.showOfflineMissedCallsNotification(
+                                        context = applicationContext,
+                                        items = unmatched.map { draft ->
+                                            MissedCallNotifier.OfflineMissedCallItem(
+                                                number = draft.number,
+                                                displayName = null,
+                                                accountSlot = draft.accountSlot,
+                                                accountLabel = accountLabel,
+                                                timestampMillis = draft.timestampMillis
+                                            )
+                                        }
+                                    )
+                                } else {
+                                    sessionStore.markOfflineMissedUuidsNotified(candidateMissedDrafts.map { it.cdrUuid })
+                                }
+                            }
+                        }
+                    } finally {
+                        inFlightOfflineChecks.remove(account.id)
+                    }
                 }
             }
         }

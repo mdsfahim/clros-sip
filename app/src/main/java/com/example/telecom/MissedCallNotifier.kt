@@ -40,6 +40,7 @@ object MissedCallNotifier {
 
     const val NOTIFICATION_ID_SIM_MISSED = 2201
     const val NOTIFICATION_ID_SIP_MISSED = 2202
+    const val NOTIFICATION_ID_OFFLINE_MISSED = 2203
 
     const val EXTRA_OPEN_MISSED_CALLS = "com.example.EXTRA_OPEN_MISSED_CALLS"
     const val EXTRA_MISSED_ACTION = "com.example.EXTRA_MISSED_ACTION"
@@ -58,6 +59,8 @@ object MissedCallNotifier {
     private const val REQ_CALLBACK_SIP = 4205
     private const val REQ_DISMISS_SIM = 4206
     private const val REQ_DISMISS_SIP = 4207
+    private const val REQ_OPEN_OFFLINE_MISSED = 4208
+    private const val REQ_CALLBACK_OFFLINE_SIP = 4209
 
     private const val PREFS_NAME = "clros_missed_badge_prefs_enc"
     private const val LEGACY_PREFS_NAME = "clros_missed_badge_prefs"
@@ -407,6 +410,121 @@ object MissedCallNotifier {
         LauncherBadgeHelper.applyLauncherBadgeCount(appCtx, totalRemaining)
     }
 
+    data class OfflineMissedCallItem(
+        val number: String,
+        val displayName: String?,
+        val accountSlot: Int,
+        val accountLabel: String,
+        val timestampMillis: Long
+    )
+
+    /**
+     * Posts a dedicated "Missed call (offline)" notification when server CDR sync detects calls
+     * that arrived while the user was offline. All timestamps are already converted from UTC (+0)
+     * to epoch millis and rendered in the device's local timezone.
+     */
+    fun showOfflineMissedCallsNotification(
+        context: Context,
+        items: List<OfflineMissedCallItem>
+    ) {
+        if (items.isEmpty()) return
+        val appCtx = context.applicationContext
+        val notificationManager =
+            appCtx.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
+        CallNotificationBuilder.ensureChannels(appCtx, notificationManager)
+        if (!canPostNotifications(appCtx)) return
+
+        val sorted = items.sortedByDescending { it.timestampMillis }
+        val latest = sorted.first()
+        val cleanNumber = latest.number.trim()
+        val resolvedName = latest.displayName?.trim()?.takeIf { it.isNotBlank() }
+            ?: if (cleanNumber.isNotBlank()) resolveCallerDisplayName(appCtx, cleanNumber) else null
+        val unknownLabel = appCtx.getString(R.string.missed_call_unknown_caller)
+        val callerDisplay = when {
+            !resolvedName.isNullOrBlank() -> resolvedName
+            cleanNumber.isNotBlank() -> cleanNumber
+            else -> unknownLabel
+        }
+
+        val localTimeLabel = formatLocalNotificationTime(appCtx, latest.timestampMillis)
+        val count = sorted.size
+        val title = if (count == 1) {
+            appCtx.getString(R.string.missed_call_offline_title_single)
+        } else {
+            appCtx.getString(R.string.missed_call_offline_title_multiple, count)
+        }
+        val lineLabel = latest.accountLabel.ifBlank { "SIP ${latest.accountSlot.coerceAtLeast(1)}" }
+        val contentText = if (count == 1) {
+            "$callerDisplay • $lineLabel • $localTimeLabel"
+        } else {
+            "Latest: $callerDisplay • $localTimeLabel"
+        }
+
+        val openMissedIntent = createOpenMissedCallsPendingIntent(appCtx, REQ_OPEN_OFFLINE_MISSED)
+        val whenMillis = latest.timestampMillis.takeIf { it > 0L } ?: System.currentTimeMillis()
+        val builder = NotificationCompat.Builder(appCtx, CallNotificationBuilder.CHANNEL_MISSED_CALL_ID)
+            .setSmallIcon(R.drawable.ic_stat_missed_call)
+            .setColor(ContextCompat.getColor(appCtx, R.color.missed_call_notification_accent))
+            .setContentTitle(title)
+            .setContentText(contentText)
+            .setCategory(NotificationCompat.CATEGORY_MISSED_CALL)
+            .setPriority(NotificationCompat.PRIORITY_DEFAULT)
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            .setAutoCancel(true)
+            .setNumber(count)
+            .setBadgeIconType(NotificationCompat.BADGE_ICON_SMALL)
+            .setShowWhen(true)
+            .setWhen(whenMillis)
+            .setContentIntent(openMissedIntent)
+
+        if (count > 1) {
+            val inbox = NotificationCompat.InboxStyle().setBigContentTitle(title)
+            sorted.take(5).forEach { item ->
+                val itemNum = item.number.trim()
+                val itemName = item.displayName?.trim()?.takeIf { it.isNotBlank() }
+                    ?: if (itemNum.isNotBlank()) resolveCallerDisplayName(appCtx, itemNum) else null
+                val itemCaller = itemName ?: itemNum.ifBlank { unknownLabel }
+                val itemTime = formatLocalNotificationTime(appCtx, item.timestampMillis)
+                inbox.addLine("$itemCaller • $itemTime")
+            }
+            builder.setStyle(inbox)
+        }
+
+        val distinctCallers = sorted.map {
+            BangladeshNumberUtils.canonicalKey(it.number).ifBlank { it.number.trim() }
+        }.toSet()
+        if (distinctCallers.size == 1 && cleanNumber.isNotBlank()) {
+            val callbackIntent = createActionPendingIntent(
+                context = appCtx,
+                requestCode = REQ_CALLBACK_OFFLINE_SIP,
+                action = ACTION_CALLBACK_SIP,
+                number = cleanNumber,
+                displayName = resolvedName,
+                sipSlot = latest.accountSlot.coerceAtLeast(1)
+            )
+            builder.addAction(
+                0,
+                appCtx.getString(R.string.missed_call_action_callback),
+                callbackIntent
+            )
+        }
+
+        val notification = builder.build()
+        LauncherBadgeHelper.applyNotificationBadgeCount(notification, count)
+        notificationManager.notify(NOTIFICATION_ID_OFFLINE_MISSED, notification)
+    }
+
+    private fun formatLocalNotificationTime(context: Context, timestampMillis: Long): String {
+        if (timestampMillis <= 0L) return ""
+        val timeText = android.text.format.DateFormat.getTimeFormat(context).format(java.util.Date(timestampMillis))
+        return if (android.text.format.DateUtils.isToday(timestampMillis)) {
+            timeText
+        } else {
+            val dateText = android.text.format.DateFormat.getMediumDateFormat(context).format(java.util.Date(timestampMillis))
+            "$dateText, $timeText"
+        }
+    }
+
     fun clearSipMissedNotification(context: Context) {
         val appCtx = context.applicationContext
         val totalRemaining = synchronized(countLock) {
@@ -422,6 +540,7 @@ object MissedCallNotifier {
         val notificationManager =
             appCtx.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
         notificationManager?.cancel(NOTIFICATION_ID_SIP_MISSED)
+        notificationManager?.cancel(NOTIFICATION_ID_OFFLINE_MISSED)
         LauncherBadgeHelper.applyLauncherBadgeCount(appCtx, totalRemaining)
     }
 

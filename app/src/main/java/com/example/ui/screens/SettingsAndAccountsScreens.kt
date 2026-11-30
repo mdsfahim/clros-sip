@@ -105,7 +105,10 @@ import com.example.sip.SipTransportProtocol
 import com.example.sip.buildDisplayNameSuggestions
 import com.example.sip.buildServerSuggestions
 import com.example.telecom.TelecomSimInfo
+import com.example.data.CallUsageFilter
+import com.example.data.CallUsageStatsCalculator
 import com.example.data.DualSimCallButtonStyle
+import com.example.data.WeeklyCallUsageSummary
 import com.example.ui.AccountPickerTarget
 import com.example.ui.components.DialerHeightConfig
 import com.example.ui.components.DialpadCallButtonMode
@@ -136,6 +139,7 @@ fun SettingsScreen(
     activeSimCount: Int,
     configuredAccountCount: Int,
     autoRecordEnabled: Boolean,
+    noiseCancellationEnabled: Boolean = true,
     recordingsCount: Int,
     hasOverlayPermission: Boolean,
     isFloatingOverlayEnabled: Boolean,
@@ -151,6 +155,7 @@ fun SettingsScreen(
     onRequestDefaultDialerRole: () -> Unit,
     onOpenCallingAccounts: () -> Unit,
     onOpenCallRecording: () -> Unit,
+    onToggleNoiseCancellation: (Boolean) -> Unit = {},
     onOpenFloatingOverlay: () -> Unit,
     onOpenBlocklist: () -> Unit,
     onOpenAdditionalSettings: () -> Unit,
@@ -390,6 +395,77 @@ fun SettingsScreen(
                         )
                     }
                 )
+
+                // 2b. Noise cancellation (SIM + SIP)
+                Surface(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(cardRadius))
+                        .toggleable(
+                            value = noiseCancellationEnabled,
+                            role = Role.Switch,
+                            onValueChange = onToggleNoiseCancellation
+                        )
+                        .testTag("settings_noise_cancellation_row"),
+                    shape = RoundedCornerShape(cardRadius),
+                    color = c.surface,
+                    border = BorderStroke(1.dp, c.outline)
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 64.dp)
+                            .padding(
+                                horizontal = metrics.cardPaddingHorizontal,
+                                vertical = metrics.cardPaddingVertical
+                            ),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(40.dp)
+                                .clip(RoundedCornerShape(nestedIconRadius))
+                                .background(if (noiseCancellationEnabled) c.mintSoft else c.surfaceMuted),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = PhosphorIcons.Waveform,
+                                contentDescription = null,
+                                tint = if (noiseCancellationEnabled) c.mintOnSoft else c.inkSecondary,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                        Spacer(modifier = Modifier.width(AppSpacing.s100))
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            Text(
+                                text = stringResource(R.string.settings_noise_cancellation_title),
+                                style = t.body3,
+                                color = c.inkPrimary
+                            )
+                            Text(
+                                text = stringResource(R.string.settings_noise_cancellation_desc),
+                                style = t.caption5,
+                                color = c.inkSecondary
+                            )
+                        }
+                        Spacer(modifier = Modifier.width(AppSpacing.s75))
+                        Switch(
+                            checked = noiseCancellationEnabled,
+                            onCheckedChange = null,
+                            colors = SwitchDefaults.colors(
+                                checkedThumbColor = c.onAccent,
+                                checkedTrackColor = c.mint,
+                                uncheckedThumbColor = c.inkSecondary,
+                                uncheckedTrackColor = c.surfaceMuted,
+                                uncheckedBorderColor = c.outline
+                            ),
+                            modifier = Modifier.testTag("settings_noise_cancellation_switch")
+                        )
+                    }
+                }
 
                 // 3. Floating call overlay -> opens dedicated Floating Overlay section
                 val overlayActive = hasOverlayPermission && isFloatingOverlayEnabled
@@ -1455,6 +1531,9 @@ fun CallingAccountsScreen(
     onRemoveAccount: (String) -> Unit,
     onReorderAccounts: (fromIndex: Int, toIndex: Int) -> Unit,
     onOpenCallLogImporter: () -> Unit = {},
+    onOpenAudioCodecs: () -> Unit = {},
+    usagePreviewSummary: WeeklyCallUsageSummary = CallUsageStatsCalculator.computeLast7Days(emptyList(), CallUsageFilter.ALL),
+    onOpenUsageStatistics: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     BackHandler(onBack = onBack)
@@ -1589,6 +1668,50 @@ fun CallingAccountsScreen(
                                     onOpenCallLogImporter()
                                 },
                                 modifier = Modifier.testTag("calling_accounts_menu_call_logs")
+                            )
+                            DropdownMenuItem(
+                                text = {
+                                    Text(
+                                        text = stringResource(R.string.calling_accounts_menu_audio_codecs),
+                                        style = t.body3,
+                                        color = c.inkPrimary
+                                    )
+                                },
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = PhosphorIcons.SlidersHorizontal,
+                                        contentDescription = null,
+                                        tint = c.mint,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                },
+                                onClick = {
+                                    showOverflowMenu = false
+                                    onOpenAudioCodecs()
+                                },
+                                modifier = Modifier.testTag("calling_accounts_menu_audio_codecs")
+                            )
+                            DropdownMenuItem(
+                                text = {
+                                    Text(
+                                        text = stringResource(R.string.calling_accounts_menu_usage_stats),
+                                        style = t.body3,
+                                        color = c.inkPrimary
+                                    )
+                                },
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = PhosphorIcons.ChartBar,
+                                        contentDescription = null,
+                                        tint = c.mint,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                },
+                                onClick = {
+                                    showOverflowMenu = false
+                                    onOpenUsageStatistics()
+                                },
+                                modifier = Modifier.testTag("calling_accounts_menu_usage_stats")
                             )
                         }
                     }
@@ -2333,6 +2456,12 @@ fun CallingAccountsScreen(
                         )
                     }
                 }
+
+                // Inline 7-day Usage Statistics preview card (opens full-screen interactive view)
+                UsageStatisticsPreviewCard(
+                    summary = usagePreviewSummary,
+                    onOpenDetails = onOpenUsageStatistics
+                )
 
                 Spacer(modifier = Modifier.height(AppSpacing.s200))
             }

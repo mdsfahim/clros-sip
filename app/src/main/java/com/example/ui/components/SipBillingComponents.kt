@@ -649,7 +649,7 @@ fun SipBalanceErrorTopBanner(
                         text = billing.errorMessage ?: "Could not verify web billing login",
                         style = t.caption5,
                         color = c.inkSecondary,
-                        maxLines = 1,
+                        maxLines = 2,
                         overflow = TextOverflow.Ellipsis
                     )
                 }
