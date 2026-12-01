@@ -12,13 +12,11 @@
   <a href="#maintainer--support">Support</a>
 </p>
 
-<p>
-  <a href="https://github.com/mdsfahim/clros-sip/releases/latest"><img src="https://img.shields.io/github/v/release/mdsfahim/clros-sip?style=flat&color=25C16F&labelColor=0F172A&logo=github&label=release" alt="Latest Release"></a>
-  <a href="https://github.com/mdsfahim/clros-sip/releases"><img src="https://img.shields.io/github/downloads/mdsfahim/clros-sip/total?style=flat&color=25C16F&labelColor=0F172A&logo=android&label=downloads" alt="Total Downloads"></a>
-  <a href="https://github.com/mdsfahim/clros-sip/stargazers"><img src="https://img.shields.io/github/stars/mdsfahim/clros-sip?style=flat&color=0EA5E9&labelColor=0F172A&label=stars" alt="GitHub Stars"></a>
-  <a href="https://github.com/mdsfahim/clros-sip/issues"><img src="https://img.shields.io/github/issues/mdsfahim/clros-sip?style=flat&color=F59E0B&labelColor=0F172A&label=issues" alt="Open Issues"></a>
-  <a href="LICENSE"><img src="https://img.shields.io/badge/license-GPL--3.0-25C16F?style=flat&labelColor=0F172A" alt="GPL-3.0 License"></a>
-</p>
+[![Latest Release](https://img.shields.io/github/v/release/mdsfahim/clros-sip?style=flat&color=25C16F&labelColor=0F172A&logo=github&label=release&cacheSeconds=3600)](https://github.com/mdsfahim/clros-sip/releases/latest)
+[![Total Downloads](https://img.shields.io/github/downloads/mdsfahim/clros-sip/total?style=flat&color=25C16F&labelColor=0F172A&logo=android&label=downloads&cacheSeconds=3600)](https://github.com/mdsfahim/clros-sip/releases)
+[![GitHub Stars](https://img.shields.io/github/stars/mdsfahim/clros-sip?style=flat&color=0EA5E9&labelColor=0F172A&label=stars&cacheSeconds=3600)](https://github.com/mdsfahim/clros-sip/stargazers)
+[![Open Issues](https://img.shields.io/github/issues/mdsfahim/clros-sip?style=flat&color=F59E0B&labelColor=0F172A&label=issues&cacheSeconds=3600)](https://github.com/mdsfahim/clros-sip/issues)
+[![GPL-3.0 License](https://img.shields.io/badge/license-GPL--3.0-25C16F?style=flat&labelColor=0F172A)](LICENSE)
 
 <p>
   <img src="https://img.shields.io/badge/Android-10%20%E2%80%93%2017%20(API%2029%2B)-0F172A?style=flat&logo=android&logoColor=25C16F" alt="Android 10 to 17">
@@ -55,7 +53,7 @@
 
 - **Package ID:** `mdsfahim.app.clrosphone`
 - **Minimum Requirements:** Android 10+ (`minSdk 29`, `targetSdk 36`, tested for Android 10–17 on Snapdragon & MediaTek devices)
-- **All Builds & Checksums:** [GitHub Releases](https://github.com/mdsfahim/clros-sip/releases) · Latest Downloads: [![Latest downloads](https://img.shields.io/github/downloads/mdsfahim/clros-sip/latest/total?style=flat&color=25C16F&labelColor=0F172A&label=)](https://github.com/mdsfahim/clros-sip/releases/latest)
+- **All Builds & Checksums:** [GitHub Releases](https://github.com/mdsfahim/clros-sip/releases) · Latest Downloads: [![Latest downloads](https://img.shields.io/github/downloads/mdsfahim/clros-sip/latest/total?style=flat&color=25C16F&labelColor=0F172A&label=&cacheSeconds=3600)](https://github.com/mdsfahim/clros-sip/releases/latest)
 
 ### Choose the Right APK
 
