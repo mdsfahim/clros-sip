@@ -23,6 +23,7 @@
 -keep class org.linphone.** { *; }
 -keep interface org.linphone.** { *; }
 -dontwarn org.linphone.**
+-keep class com.example.sip.Bcg729PluginBridge { *; }
 
 # Room local database, DAOs, and entity constructors
 -keep class com.example.data.local.** { *; }

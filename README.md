@@ -77,12 +77,12 @@ Download both the `.apk` and its matching `SHA256-*.sha256` file from the releas
 
 ```bash
 # Linux / macOS / Termux (Android)
-sha256sum -c SHA256-CLros-Phone-v1.1.6-arm64-v8a-release.apk.sha256
+sha256sum -c SHA256-CLros-Phone-v1.1.6.1-arm64-v8a-release.apk.sha256
 ```
 
 ```powershell
 # Windows (PowerShell)
-Get-FileHash .\CLros-Phone-v1.1.6-arm64-v8a-release.apk -Algorithm SHA256
+Get-FileHash .\CLros-Phone-v1.1.6.1-arm64-v8a-release.apk -Algorithm SHA256
 ```
 
 Compare the output hash against the checksum published in the GitHub Release notes.
@@ -118,7 +118,7 @@ Compare the output hash against the checksum published in the GitHub Release not
       <ul>
         <li>Fast <strong>T9 dialpad search</strong> across contacts and history with one-time smart clipboard number paste.</li>
         <li>Automatic <strong>Bangladesh (<code>01</code> / <code>096</code>) &amp; international carrier badges</strong> for instant caller identification.</li>
-        <li>Built-in <strong>SIP balance check</strong> and <strong>CDR call log import</strong> for supported VoIP portals (AmarIP / BanglaCall &amp; Weblink).</li>
+        <li>Built-in <strong>SIP balance check</strong> and <strong>CDR call log import</strong> for supported VoIP providers.</li>
       </ul>
     </td>
     <td width="50%" valign="top">
@@ -182,7 +182,7 @@ CLros Phone ships with Belledonne's open-source **`bcg729`** plugin (`libmsbcg72
 
 <br>
 
-CLros Phone includes built-in support for checking account balance and importing remote call detail records (CDRs) on supported VoIP billing portals (**AmarIP / BanglaCall** and **Weblink**):
+CLros Phone includes built-in support for checking account balance and importing remote call detail records (CDRs) on supported VoIP providers:
 
 - Balance refreshes cleanly from your active SIP header without leaving the dialer.
 - Open **Call Log Importer** in Settings to fetch and merge historical SIP records into your local history.

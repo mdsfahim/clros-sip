@@ -667,6 +667,7 @@ class SipManager private constructor(context: Context) {
             config.setBool("misc", "store_friends", false)
             config.setBool("misc", "enable_remote_provisioning", false)
             config.setBool("misc", "use_rls_presence", false)
+            config.setBool("misc", "auto_add_new_codecs", true)
             config.setString("misc", "friends_database_path", "")
             config.setString("misc", "chat_database_path", "")
             config.setBool("audio", "android_disable_audio_focus_requests", true)
@@ -682,15 +683,12 @@ class SipManager private constructor(context: Context) {
             config.setString("sound", "remote_ring", "")
 
             val created = factory.createCoreWithConfig(config, appContext)
-            // Ensure bundled native codec plugins (e.g., libmsbcg729.so for G.729) are loaded even
-            // if the OEM/Android linker did not auto-enumerate them during Core creation.
-            if (!nativeLibDir.isNullOrBlank()) {
-                val hasG729 = runCatching {
-                    created.audioPayloadTypes.any { it.mimeType.equals("G729", ignoreCase = true) }
-                }.getOrDefault(false)
-                if (!hasG729) {
-                    runCatching { created.reloadMsPlugins(nativeLibDir) }
-                }
+            // Explicitly register the bundled native G.729 (bcg729) plugin into MSFactory and
+            // refresh Core audio codecs (Android's libmediastreamer2 only auto-loads Linphone's
+            // hardcoded BuildConfig.PLUGINS_ARRAY and ignores setMspluginsDir).
+            val g729Ready = Bcg729PluginBridge.ensureG729Registered(created, nativeLibDir)
+            if (!g729Ready) {
+                SecureLogger.w(TAG, "Native G.729 codec plugin did not appear in Core audioPayloadTypes")
             }
             created.setUserAgent(
                 "${BuildConfig.SIP_PROVIDER_NAME} ${BuildConfig.VERSION_NAME}",

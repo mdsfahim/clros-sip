@@ -3,6 +3,12 @@
 All notable changes to **CLros Phone** are documented in this file.
 The GitHub Release workflow automatically pulls the matching version section below as Release Highlights and appends the git commit changelog.
 
+## [1.1.6.1]
+
+### Highlights
+- **Fixed Native G.729 Plugin Registration After SIP Sign-In:** Added a direct JNI registration bridge (`Bcg729PluginBridge`) inside `libmsbcg729.so` across all ABIs (`arm64-v8a`, `armeabi-v7a`, `x86_64`, `x86`) and wired it into Linphone Core initialization so **G.729 (8 kHz)** is reliably loaded into `MSFactory` and stays visible and active in **Audio Codecs** after adding a SIP account.
+- **GitHub README & GPL-3.0 Licensing:** Added the project `README.md` with multi-ABI APK downloads, SHA-256 verification steps, collapsible Audio Codec/SIP guides, and the matching `GPL-3.0` license.
+
 ## [1.1.6]
 
 ### Highlights
