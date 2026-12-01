@@ -61,6 +61,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.BuildConfig
 import com.example.R
 import com.example.data.CallUsageFilter
 import com.example.data.CallUsageStatsCalculator
@@ -389,42 +390,44 @@ fun UsageStatisticsScreen(
                     .padding(horizontal = metrics.horizontalGutter, vertical = AppSpacing.s75),
                 verticalArrangement = Arrangement.spacedBy(AppSpacing.s200)
             ) {
-                // Filter chips row: All | SIP | SIM
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(AppSpacing.s75)
-                ) {
-                    CallUsageFilter.entries.forEach { filter ->
-                        val selected = filter == activeFilter
-                        val chipBg by animateColorAsState(
-                            targetValue = if (selected) c.mintSoft else c.surface,
-                            label = "usage_filter_bg_${filter.name}"
-                        )
-                        val chipBorder by animateColorAsState(
-                            targetValue = if (selected) c.mint else c.outline,
-                            label = "usage_filter_border_${filter.name}"
-                        )
-                        Surface(
-                            modifier = Modifier
-                                .weight(1f)
-                                .heightIn(min = 48.dp)
-                                .clip(CircleShape)
-                                .pressScale()
-                                .clickable(
-                                    role = Role.Tab,
-                                    onClick = { onSelectFilter(filter) }
-                                )
-                                .testTag("usage_stats_filter_${filter.name.lowercase()}"),
-                            shape = CircleShape,
-                            color = chipBg,
-                            border = BorderStroke(1.dp, chipBorder)
-                        ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Text(
-                                    text = filter.label,
-                                    style = if (selected) t.buttonSm else t.body4,
-                                    color = if (selected) c.mintOnSoft else c.inkSecondary
-                                )
+                // Filter chips row: All | SIP | SIM (hidden in dedicated CLros Sip edition)
+                if (!BuildConfig.SIP_ONLY_EDITION) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(AppSpacing.s75)
+                    ) {
+                        CallUsageFilter.entries.forEach { filter ->
+                            val selected = filter == activeFilter
+                            val chipBg by animateColorAsState(
+                                targetValue = if (selected) c.mintSoft else c.surface,
+                                label = "usage_filter_bg_${filter.name}"
+                            )
+                            val chipBorder by animateColorAsState(
+                                targetValue = if (selected) c.mint else c.outline,
+                                label = "usage_filter_border_${filter.name}"
+                            )
+                            Surface(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .heightIn(min = 48.dp)
+                                    .clip(CircleShape)
+                                    .pressScale()
+                                    .clickable(
+                                        role = Role.Tab,
+                                        onClick = { onSelectFilter(filter) }
+                                    )
+                                    .testTag("usage_stats_filter_${filter.name.lowercase()}"),
+                                shape = CircleShape,
+                                color = chipBg,
+                                border = BorderStroke(1.dp, chipBorder)
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Text(
+                                        text = filter.label,
+                                        style = if (selected) t.buttonSm else t.body4,
+                                        color = if (selected) c.mintOnSoft else c.inkSecondary
+                                    )
+                                }
                             }
                         }
                     }

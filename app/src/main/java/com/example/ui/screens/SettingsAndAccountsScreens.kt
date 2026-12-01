@@ -91,6 +91,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
+import com.example.BuildConfig
 import com.example.R
 import com.example.sip.AppCallingMode
 import com.example.sip.MAX_SIP_ACCOUNTS
@@ -288,53 +289,55 @@ fun SettingsScreen(
                     }
                 )
 
-                // 0. Calling mode
+                // 0. Calling mode (hidden in dedicated CLros Sip edition)
                 val isDefaultMode = callingMode == AppCallingMode.DEFAULT_DIALER_PLUS_SIP
                 val isSipActive = !isDefaultMode || sipFeatureEnabled
-                SettingsRowCard(
-                    icon = if (isDefaultMode) PhosphorIcons.DeviceMobile else PhosphorIcons.Globe,
-                    iconBg = c.mintSoft,
-                    iconTint = c.mintOnSoft,
-                    title = stringResource(R.string.settings_calling_mode),
-                    subtitle = if (isDefaultMode) {
-                        when {
-                            isDefaultDialer && !sipFeatureEnabled -> "Default dialer (SIM only) • SIP calling turned off"
-                            isDefaultDialer -> "Default dialer + SIP • SIM and SIP calling active"
-                            else -> "Default dialer + SIP • Tap to switch or set default"
-                        }
-                    } else {
-                        "Only SIP account • SIM calling turned off"
-                    },
-                    onClick = { showModeSwitcherSheet = true },
-                    testTag = "settings_calling_mode_row",
-                    trailing = {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Surface(
-                                shape = CircleShape,
-                                color = if (isDefaultMode && !isDefaultDialer) c.warningSoft else c.mintSoft
-                            ) {
-                                Text(
-                                    text = when {
-                                        isDefaultMode && isDefaultDialer && !sipFeatureEnabled -> "SIM only"
-                                        isDefaultMode && isDefaultDialer -> "SIM + SIP"
-                                        isDefaultMode -> "Set default"
-                                        else -> "SIP only"
-                                    },
-                                    style = t.caption3,
-                                    color = if (isDefaultMode && !isDefaultDialer) c.warning else c.mintOnSoft,
-                                    modifier = Modifier.padding(horizontal = AppSpacing.s100, vertical = AppSpacing.s50)
+                if (!BuildConfig.SIP_ONLY_EDITION) {
+                    SettingsRowCard(
+                        icon = if (isDefaultMode) PhosphorIcons.DeviceMobile else PhosphorIcons.Globe,
+                        iconBg = c.mintSoft,
+                        iconTint = c.mintOnSoft,
+                        title = stringResource(R.string.settings_calling_mode),
+                        subtitle = if (isDefaultMode) {
+                            when {
+                                isDefaultDialer && !sipFeatureEnabled -> "Default dialer (SIM only) • SIP calling turned off"
+                                isDefaultDialer -> "Default dialer + SIP • SIM and SIP calling active"
+                                else -> "Default dialer + SIP • Tap to switch or set default"
+                            }
+                        } else {
+                            "Only SIP account • SIM calling turned off"
+                        },
+                        onClick = { showModeSwitcherSheet = true },
+                        testTag = "settings_calling_mode_row",
+                        trailing = {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Surface(
+                                    shape = CircleShape,
+                                    color = if (isDefaultMode && !isDefaultDialer) c.warningSoft else c.mintSoft
+                                ) {
+                                    Text(
+                                        text = when {
+                                            isDefaultMode && isDefaultDialer && !sipFeatureEnabled -> "SIM only"
+                                            isDefaultMode && isDefaultDialer -> "SIM + SIP"
+                                            isDefaultMode -> "Set default"
+                                            else -> "SIP only"
+                                        },
+                                        style = t.caption3,
+                                        color = if (isDefaultMode && !isDefaultDialer) c.warning else c.mintOnSoft,
+                                        modifier = Modifier.padding(horizontal = AppSpacing.s100, vertical = AppSpacing.s50)
+                                    )
+                                }
+                                Spacer(modifier = Modifier.width(AppSpacing.s75))
+                                Icon(
+                                    imageVector = PhosphorIcons.CaretRight,
+                                    contentDescription = null,
+                                    tint = c.inkTertiary,
+                                    modifier = Modifier.size(18.dp)
                                 )
                             }
-                            Spacer(modifier = Modifier.width(AppSpacing.s75))
-                            Icon(
-                                imageVector = PhosphorIcons.CaretRight,
-                                contentDescription = null,
-                                tint = c.inkTertiary,
-                                modifier = Modifier.size(18.dp)
-                            )
                         }
-                    }
-                )
+                    )
+                }
 
                 // 1. Calling accounts
                 SettingsRowCard(
@@ -518,43 +521,45 @@ fun SettingsScreen(
                     }
                 )
 
-                // 4. Blocklist (redirects to Android system blocked numbers manager)
-                SettingsRowCard(
-                    icon = PhosphorIcons.Prohibit,
-                    iconBg = c.destructiveSoft,
-                    iconTint = c.destructive,
-                    title = stringResource(R.string.settings_blocklist),
-                    subtitle = stringResource(R.string.settings_blocklist_desc),
-                    onClick = onOpenBlocklist,
-                    testTag = "settings_blocklist_row",
-                    trailing = {
-                        Icon(
-                            imageVector = PhosphorIcons.CaretRight,
-                            contentDescription = null,
-                            tint = c.inkTertiary,
-                            modifier = Modifier.size(18.dp)
-                        )
-                    }
-                )
+                if (!BuildConfig.SIP_ONLY_EDITION) {
+                    // 4. Blocklist (redirects to Android system blocked numbers manager)
+                    SettingsRowCard(
+                        icon = PhosphorIcons.Prohibit,
+                        iconBg = c.destructiveSoft,
+                        iconTint = c.destructive,
+                        title = stringResource(R.string.settings_blocklist),
+                        subtitle = stringResource(R.string.settings_blocklist_desc),
+                        onClick = onOpenBlocklist,
+                        testTag = "settings_blocklist_row",
+                        trailing = {
+                            Icon(
+                                imageVector = PhosphorIcons.CaretRight,
+                                contentDescription = null,
+                                tint = c.inkTertiary,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    )
 
-                // 5. Additional settings (redirects to Android Calling Accounts / System Call Settings)
-                SettingsRowCard(
-                    icon = PhosphorIcons.SlidersHorizontal,
-                    iconBg = c.mintSoft,
-                    iconTint = c.mintOnSoft,
-                    title = stringResource(R.string.settings_additional_settings),
-                    subtitle = stringResource(R.string.settings_additional_settings_desc),
-                    onClick = onOpenAdditionalSettings,
-                    testTag = "settings_additional_settings_row",
-                    trailing = {
-                        Icon(
-                            imageVector = PhosphorIcons.CaretRight,
-                            contentDescription = null,
-                            tint = c.inkTertiary,
-                            modifier = Modifier.size(18.dp)
-                        )
-                    }
-                )
+                    // 5. Additional settings (redirects to Android Calling Accounts / System Call Settings)
+                    SettingsRowCard(
+                        icon = PhosphorIcons.SlidersHorizontal,
+                        iconBg = c.mintSoft,
+                        iconTint = c.mintOnSoft,
+                        title = stringResource(R.string.settings_additional_settings),
+                        subtitle = stringResource(R.string.settings_additional_settings_desc),
+                        onClick = onOpenAdditionalSettings,
+                        testTag = "settings_additional_settings_row",
+                        trailing = {
+                            Icon(
+                                imageVector = PhosphorIcons.CaretRight,
+                                contentDescription = null,
+                                tint = c.inkTertiary,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    )
+                }
 
                 Spacer(modifier = Modifier.height(AppSpacing.s75))
 
@@ -1553,7 +1558,7 @@ fun CallingAccountsScreen(
     var pendingDeleteAccount by remember { mutableStateOf<SipAccountConfig?>(null) }
 
     val stateById = remember(accountStates) { accountStates.associateBy { it.id } }
-    val rowSwapThresholdPx = with(LocalDensity.current) { 78.dp.toPx() }
+    val rowSwapThresholdPx = with(LocalDensity.current) { 64.dp.toPx() }
     var draggingAccountId by remember { mutableStateOf<String?>(null) }
     var dragOffsetY by remember { mutableFloatStateOf(0f) }
 
@@ -1725,8 +1730,8 @@ fun CallingAccountsScreen(
                 modifier = Modifier
                     .fillMaxSize()
                     .verticalScroll(rememberScrollState())
-                    .padding(horizontal = metrics.horizontalGutter, vertical = AppSpacing.s75),
-                verticalArrangement = Arrangement.spacedBy(metrics.sectionSpacing)
+                    .padding(horizontal = metrics.horizontalGutter, vertical = AppSpacing.s50),
+                verticalArrangement = Arrangement.spacedBy(AppSpacing.s75)
             ) {
                 // Master SIP feature switch when running in Default Phone mode
                 if (isSipToggleAvailable) {
@@ -1840,11 +1845,11 @@ fun CallingAccountsScreen(
                         modifier = Modifier.padding(horizontal = AppSpacing.s50)
                     )
 
-                    // Reorderable SIP account cards
+                    // Reorderable compact SIP account cards
                     if (accounts.isNotEmpty()) {
                         Column(
                             modifier = Modifier.animateContentSize(animationSpec = AppMotion.stateSpec()),
-                            verticalArrangement = Arrangement.spacedBy(AppSpacing.s100)
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
                             accounts.forEachIndexed { index, account ->
                                 key(account.id) {
@@ -1878,7 +1883,7 @@ fun CallingAccountsScreen(
                                                 scaleY = if (isDragging) 1.02f else 1f
                                             }
                                             .testTag("sip_account_card_${index + 1}"),
-                                        shape = RoundedCornerShape(AppRadius.xxl),
+                                        shape = RoundedCornerShape(AppRadius.xl),
                                         color = c.surface,
                                         border = BorderStroke(
                                             width = if (isDragging) 1.5.dp else 1.dp,
@@ -1889,14 +1894,15 @@ fun CallingAccountsScreen(
                                             Row(
                                                 modifier = Modifier
                                                     .fillMaxWidth()
-                                                    .padding(horizontal = AppSpacing.s100, vertical = AppSpacing.s100),
+                                                    .padding(horizontal = 6.dp, vertical = 6.dp),
                                                 verticalAlignment = Alignment.CenterVertically
                                             ) {
-                                                // Drag handle
+                                                // Compact drag handle
                                                 Box(
                                                     modifier = Modifier
-                                                        .size(44.dp)
-                                                        .clip(RoundedCornerShape(AppRadius.lg))
+                                                        .width(28.dp)
+                                                        .height(38.dp)
+                                                        .clip(RoundedCornerShape(AppRadius.md))
                                                         .pointerInput(account.id) {
                                                             detectDragGestures(
                                                                 onDragStart = {
@@ -1934,40 +1940,40 @@ fun CallingAccountsScreen(
                                                         imageVector = PhosphorIcons.DotsSixVertical,
                                                         contentDescription = "Drag to reorder ${account.displayName}",
                                                         tint = if (isDragging) c.mint else c.inkTertiary,
-                                                        modifier = Modifier.size(20.dp)
+                                                        modifier = Modifier.size(18.dp)
                                                     )
                                                 }
 
-                                                // Slot priority badge (1, 2, 3)
+                                                // Compact slot priority badge (1..5)
                                                 Box(
                                                     modifier = Modifier
-                                                        .size(32.dp)
+                                                        .size(26.dp)
                                                         .clip(CircleShape)
                                                         .background(if (index == 0) c.mint else c.mintSoft),
                                                     contentAlignment = Alignment.Center
                                                 ) {
                                                     Text(
                                                         text = "${index + 1}",
-                                                        style = t.monoBodySm,
+                                                        style = t.monoCaption,
                                                         color = if (index == 0) c.onAccent else c.mintOnSoft
                                                     )
                                                 }
 
-                                                Spacer(modifier = Modifier.width(AppSpacing.s100))
+                                                Spacer(modifier = Modifier.width(AppSpacing.s75))
 
                                                 Column(
                                                     modifier = Modifier
                                                         .weight(1f)
-                                                        .clip(RoundedCornerShape(AppRadius.md))
+                                                        .clip(RoundedCornerShape(AppRadius.sm))
                                                         .clickable { optionsExpanded = !optionsExpanded }
                                                 ) {
                                                     Row(
                                                         verticalAlignment = Alignment.CenterVertically,
-                                                        horizontalArrangement = Arrangement.spacedBy(AppSpacing.s75)
+                                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
                                                     ) {
                                                         Text(
                                                             text = account.displayName,
-                                                            style = t.body1,
+                                                            style = t.body3,
                                                             color = c.inkPrimary,
                                                             maxLines = 1,
                                                             overflow = TextOverflow.Ellipsis,
@@ -1976,16 +1982,17 @@ fun CallingAccountsScreen(
                                                         Surface(shape = CircleShape, color = badgeBg) {
                                                             Text(
                                                                 text = badgeLabel,
-                                                                style = t.caption3,
+                                                                style = t.caption5,
                                                                 color = badgeText,
+                                                                maxLines = 1,
                                                                 modifier = Modifier.padding(
-                                                                    horizontal = AppSpacing.s75,
-                                                                    vertical = AppSpacing.s25
+                                                                    horizontal = 6.dp,
+                                                                    vertical = 1.dp
                                                                 )
                                                             )
                                                         }
                                                     }
-                                                    Spacer(modifier = Modifier.height(AppSpacing.s25))
+                                                    Spacer(modifier = Modifier.height(1.dp))
                                                     Text(
                                                         text = "${account.username} • ${account.formattedServerEndpoint()}",
                                                         style = t.monoCaption,
@@ -2001,7 +2008,7 @@ fun CallingAccountsScreen(
                                                         editAccountDraft = account.toAddSipAccountDraft()
                                                     },
                                                     modifier = Modifier
-                                                        .size(40.dp)
+                                                        .size(36.dp)
                                                         .pressScale()
                                                         .testTag("edit_account_${index + 1}")
                                                 ) {
@@ -2009,47 +2016,14 @@ fun CallingAccountsScreen(
                                                         imageVector = PhosphorIcons.PencilSimple,
                                                         contentDescription = "Edit ${account.displayName}",
                                                         tint = c.mintOnSoft,
-                                                        modifier = Modifier.size(18.dp)
+                                                        modifier = Modifier.size(17.dp)
                                                     )
-                                                }
-
-                                                if (accounts.size > 1) {
-                                                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                                        IconButton(
-                                                            onClick = { onReorderAccounts(index, index - 1) },
-                                                            enabled = index > 0,
-                                                            modifier = Modifier
-                                                                .size(32.dp)
-                                                                .testTag("move_up_account_${index + 1}")
-                                                        ) {
-                                                            Icon(
-                                                                imageVector = PhosphorIcons.CaretUp,
-                                                                contentDescription = "Move up",
-                                                                tint = if (index > 0) c.inkSecondary else c.outline,
-                                                                modifier = Modifier.size(16.dp)
-                                                            )
-                                                        }
-                                                        IconButton(
-                                                            onClick = { onReorderAccounts(index, index + 1) },
-                                                            enabled = index < accounts.lastIndex,
-                                                            modifier = Modifier
-                                                                .size(32.dp)
-                                                                .testTag("move_down_account_${index + 1}")
-                                                        ) {
-                                                            Icon(
-                                                                imageVector = PhosphorIcons.CaretDown,
-                                                                contentDescription = "Move down",
-                                                                tint = if (index < accounts.lastIndex) c.inkSecondary else c.outline,
-                                                                modifier = Modifier.size(16.dp)
-                                                            )
-                                                        }
-                                                    }
                                                 }
 
                                                 IconButton(
                                                     onClick = { pendingDeleteAccount = account },
                                                     modifier = Modifier
-                                                        .size(40.dp)
+                                                        .size(36.dp)
                                                         .pressScale()
                                                         .testTag("remove_account_${index + 1}")
                                                 ) {
@@ -2057,17 +2031,17 @@ fun CallingAccountsScreen(
                                                         imageVector = PhosphorIcons.Trash,
                                                         contentDescription = "Remove ${account.displayName}",
                                                         tint = c.destructive,
-                                                        modifier = Modifier.size(19.dp)
+                                                        modifier = Modifier.size(17.dp)
                                                     )
                                                 }
                                             }
 
                                             HorizontalDivider(
-                                                color = c.outline.copy(alpha = 0.55f),
-                                                modifier = Modifier.padding(horizontal = AppSpacing.s100)
+                                                color = c.outline.copy(alpha = 0.45f),
+                                                modifier = Modifier.padding(horizontal = AppSpacing.s75)
                                             )
 
-                                            // Shrunk summary bar (tap to expand or shrink Receive calls & Background alive)
+                                            // Compact summary bar (tap to expand or collapse Receive calls & Background alive)
                                             val summaryDotColor = when {
                                                 !account.receiveIncomingCalls -> c.inkTertiary
                                                 account.keepAliveInBackground -> c.mint
@@ -2076,16 +2050,16 @@ fun CallingAccountsScreen(
                                             Row(
                                                 modifier = Modifier
                                                     .fillMaxWidth()
-                                                    .heightIn(min = 48.dp)
+                                                    .heightIn(min = 34.dp)
                                                     .clickable { optionsExpanded = !optionsExpanded }
-                                                    .padding(horizontal = AppSpacing.s200, vertical = AppSpacing.s75)
+                                                    .padding(horizontal = AppSpacing.s100, vertical = 5.dp)
                                                     .testTag("sip_acc_options_toggle_${index + 1}"),
                                                 verticalAlignment = Alignment.CenterVertically,
-                                                horizontalArrangement = Arrangement.spacedBy(AppSpacing.s75)
+                                                horizontalArrangement = Arrangement.spacedBy(6.dp)
                                             ) {
                                                 Box(
                                                     modifier = Modifier
-                                                        .size(6.dp)
+                                                        .size(5.dp)
                                                         .clip(CircleShape)
                                                         .background(summaryDotColor)
                                                 )
@@ -2094,7 +2068,7 @@ fun CallingAccountsScreen(
                                                         receiveIncomingCalls = account.receiveIncomingCalls,
                                                         keepAliveInBackground = account.keepAliveInBackground
                                                     ),
-                                                    style = t.caption4,
+                                                    style = t.caption5,
                                                     color = c.inkSecondary,
                                                     maxLines = 1,
                                                     overflow = TextOverflow.Ellipsis,
@@ -2108,7 +2082,7 @@ fun CallingAccountsScreen(
                                                     ),
                                                     tint = c.inkSecondary,
                                                     modifier = Modifier
-                                                        .size(16.dp)
+                                                        .size(14.dp)
                                                         .rotate(chevronRotation)
                                                 )
                                             }
@@ -2126,16 +2100,16 @@ fun CallingAccountsScreen(
                                                         .fillMaxWidth()
                                                         .background(c.surfaceMuted.copy(alpha = 0.45f))
                                                         .padding(
-                                                            horizontal = AppSpacing.s200,
-                                                            vertical = AppSpacing.s75
+                                                            horizontal = AppSpacing.s100,
+                                                            vertical = 4.dp
                                                         ),
-                                                    verticalArrangement = Arrangement.spacedBy(AppSpacing.s50)
+                                                    verticalArrangement = Arrangement.spacedBy(2.dp)
                                                 ) {
                                                     // 1. Receive calls (Yes / No)
                                                     Row(
                                                         modifier = Modifier
                                                             .fillMaxWidth()
-                                                            .heightIn(min = 48.dp),
+                                                            .heightIn(min = 40.dp),
                                                         verticalAlignment = Alignment.CenterVertically,
                                                         horizontalArrangement = Arrangement.spacedBy(AppSpacing.s75)
                                                     ) {
@@ -2173,8 +2147,8 @@ fun CallingAccountsScreen(
                                                             val yesSelected = account.receiveIncomingCalls
                                                             Box(
                                                                 modifier = Modifier
-                                                                    .heightIn(min = 36.dp)
-                                                                    .widthIn(min = 48.dp)
+                                                                    .heightIn(min = 32.dp)
+                                                                    .widthIn(min = 42.dp)
                                                                     .clip(RoundedCornerShape(AppRadius.sm))
                                                                     .clickable {
                                                                         if (!yesSelected) {
@@ -2197,14 +2171,14 @@ fun CallingAccountsScreen(
                                                                         text = stringResource(R.string.sip_receive_calls_yes),
                                                                         style = if (yesSelected) t.caption3 else t.caption4,
                                                                         color = if (yesSelected) c.mintOnSoft else c.inkSecondary,
-                                                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                                                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
                                                                     )
                                                                 }
                                                             }
                                                             Box(
                                                                 modifier = Modifier
-                                                                    .heightIn(min = 36.dp)
-                                                                    .widthIn(min = 48.dp)
+                                                                    .heightIn(min = 32.dp)
+                                                                    .widthIn(min = 42.dp)
                                                                     .clip(RoundedCornerShape(AppRadius.sm))
                                                                     .clickable {
                                                                         if (yesSelected) {
@@ -2227,7 +2201,7 @@ fun CallingAccountsScreen(
                                                                         text = stringResource(R.string.sip_receive_calls_no),
                                                                         style = if (!yesSelected) t.caption3 else t.caption4,
                                                                         color = if (!yesSelected) c.inkPrimary else c.inkSecondary,
-                                                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                                                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
                                                                     )
                                                                 }
                                                             }
@@ -2240,7 +2214,7 @@ fun CallingAccountsScreen(
                                                     Row(
                                                         modifier = Modifier
                                                             .fillMaxWidth()
-                                                            .heightIn(min = 48.dp),
+                                                            .heightIn(min = 40.dp),
                                                         verticalAlignment = Alignment.CenterVertically,
                                                         horizontalArrangement = Arrangement.spacedBy(AppSpacing.s75)
                                                     ) {
@@ -2287,7 +2261,7 @@ fun CallingAccountsScreen(
                                                                 uncheckedBorderColor = c.outline
                                                             ),
                                                             modifier = Modifier
-                                                                .scale(0.84f)
+                                                                .scale(0.80f)
                                                                 .testTag("sip_acc_bg_alive_${index + 1}")
                                                         )
                                                     }

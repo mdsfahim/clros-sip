@@ -16,6 +16,7 @@ import android.telecom.PhoneAccountHandle
 import android.telecom.TelecomManager
 import android.telephony.SubscriptionManager
 import androidx.core.content.ContextCompat
+import com.example.BuildConfig
 import com.example.data.BangladeshNumberUtils
 import com.example.data.SecureSessionStore
 import com.example.data.local.CallDirection
@@ -37,6 +38,7 @@ object TelecomHelper {
     private const val DELETE_BATCH_SIZE = 200
 
     fun isSimCallingEnabled(context: Context): Boolean {
+        if (BuildConfig.SIP_ONLY_EDITION) return false
         return SecureSessionStore(context.applicationContext).getCallingMode() ==
             AppCallingMode.DEFAULT_DIALER_PLUS_SIP
     }
@@ -46,6 +48,7 @@ object TelecomHelper {
      * Only SIP mode the app does not bind to or intercept cellular SIM calls.
      */
     fun setInCallServiceEnabled(context: Context, enabled: Boolean) {
+        if (BuildConfig.SIP_ONLY_EDITION) return
         runCatching {
             val appCtx = context.applicationContext
             val component = ComponentName(appCtx, CLrosInCallService::class.java)
@@ -65,6 +68,7 @@ object TelecomHelper {
     }
 
     fun isDefaultDialer(context: Context): Boolean {
+        if (BuildConfig.SIP_ONLY_EDITION) return false
         val roleManager = context.getSystemService(RoleManager::class.java)
         if (roleManager != null && roleManager.isRoleAvailable(RoleManager.ROLE_DIALER)) {
             if (roleManager.isRoleHeld(RoleManager.ROLE_DIALER)) return true

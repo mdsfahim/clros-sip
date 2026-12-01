@@ -9,7 +9,7 @@ on:
   workflow_dispatch:
     inputs:
       version_tag:
-        description: "Release tag (leave blank to use app versionName, e.g. v1.0.5)"
+        description: "Release tag (leave blank to use app versionName, e.g. v1.1.5.7)"
         required: false
         default: ""
         type: string
@@ -33,7 +33,7 @@ concurrency:
 
 jobs:
   release-apk:
-    name: Build & Publish Release APK
+    name: Build & Publish Dual-Edition Release APKs
     runs-on: ubuntu-latest
 
     steps:
@@ -138,7 +138,7 @@ jobs:
             echo "signing_mode=production" >> "$GITHUB_OUTPUT"
             echo "Configured production release keystore from repository secrets."
           else
-            echo "::warning::RELEASE_KEYSTORE_BASE64 / STORE_PASSWORD / KEY_PASSWORD secrets are not configured. Generating a temporary upload keystore so the Release APK can still be built and installed. Configure those 3 secrets in GitHub Settings -> Secrets and variables -> Actions for consistent signing across updates."
+            echo "::warning::RELEASE_KEYSTORE_BASE64 / STORE_PASSWORD / KEY_PASSWORD secrets are not configured. Generating a temporary upload keystore so the Release APKs can still be built and installed. Configure those 3 secrets in GitHub Settings -> Secrets and variables -> Actions for consistent signing across updates."
             FALLBACK_PASS="clrosphone-ci-ephemeral-key"
             echo "::add-mask::$FALLBACK_PASS"
             rm -f "$KEYSTORE_FILE"
@@ -157,11 +157,18 @@ jobs:
             echo "signing_mode=fallback" >> "$GITHUB_OUTPUT"
           fi
 
-      - name: Build Release APK
-        run: gradle :app:assembleRelease --no-daemon --no-configuration-cache --stacktrace
-
-      - name: Verify Multi-ABI APK Alignment, Signatures & 16 KB ELF Layout
+      - name: Build Edition 1 — CLros Phone (Default + SIP) Release APKs
         run: |
+          rm -rf app/build/outputs/apk/release
+          gradle :app:assembleRelease --no-daemon --no-configuration-cache --stacktrace
+
+      - name: Verify & Stage CLros Phone (Default + SIP) APKs
+        id: stage_phone
+        env:
+          APP_VERSION: ${{ steps.version.outputs.app_version }}
+        run: |
+          set -euo pipefail
+          mkdir -p release-assets
           SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
           ZIPALIGN="$(find "$SDK_ROOT/build-tools" -name zipalign -type f 2>/dev/null | sort -V | tail -n 1 || true)"
           APKSIGNER="$(find "$SDK_ROOT/build-tools" -name apksigner -type f 2>/dev/null | sort -V | tail -n 1 || true)"
@@ -172,13 +179,13 @@ jobs:
           UNIV_APK="$(find app/build/outputs/apk/release -maxdepth 2 -type f -name '*universal*release.apk' ! -name '*-unsigned.apk' | head -n 1 || true)"
 
           if [ -z "$ARM64_APK" ] || [ -z "$ARM32_APK" ] || [ -z "$UNIV_APK" ]; then
-            echo "::error::Expected arm64-v8a, armeabi-v7a, and universal release APKs under app/build/outputs/apk/release/"
+            echo "::error::Expected arm64-v8a, armeabi-v7a, and universal CLros Phone release APKs under app/build/outputs/apk/release/"
             ls -la app/build/outputs/apk/release || true
             exit 1
           fi
 
           for apk in "$ARM64_APK" "$ARM32_APK" "$UNIV_APK"; do
-            echo "=== Verifying $(basename "$apk") ==="
+            echo "=== Verifying CLros Phone $(basename "$apk") ==="
             if [ -x "$ZIPALIGN" ]; then
               "$ZIPALIGN" -c -P 16 -v 4 "$apk" | tail -n 5
             fi
@@ -186,7 +193,9 @@ jobs:
               "$APKSIGNER" verify --verbose --min-sdk-version 29 "$apk"
             fi
             if [ -x "$AAPT2" ]; then
-              "$AAPT2" dump badging "$apk" | grep -E "^(package:|sdkVersion:|targetSdkVersion:|native-code:)" || true
+              BADGING="$("$AAPT2" dump badging "$apk")"
+              printf '%s\n' "$BADGING" | grep -E "^(package:|application-label:|sdkVersion:|targetSdkVersion:|native-code:)" || true
+              printf '%s\n' "$BADGING" | grep -q "package: name='mdsfahim.app.clrosphone'"
             fi
           done
 
@@ -198,7 +207,7 @@ jobs:
               so_files = [n for n in zf.namelist() if n.endswith('.so')]
               non_arm64 = [n for n in so_files if not n.startswith('lib/arm64-v8a/')]
               if non_arm64:
-                  print(f"Unexpected non-arm64 libraries in primary APK: {non_arm64}", file=sys.stderr)
+                  print(f"Unexpected non-arm64 libraries in CLros Phone primary APK: {non_arm64}", file=sys.stderr)
                   sys.exit(1)
               bad_align = []
               for name in so_files:
@@ -216,78 +225,203 @@ jobs:
                           if p_align < 0x4000:
                               bad_align.append((name, hex(p_align)))
               if bad_align:
-                  print(f"16KB ELF alignment check failed: {bad_align}", file=sys.stderr)
+                  print(f"16KB ELF alignment check failed (CLros Phone): {bad_align}", file=sys.stderr)
                   sys.exit(1)
-              print(f"Verified {len(so_files)} arm64-v8a .so libraries with >=16KB PT_LOAD alignment.")
+              print(f"Verified {len(so_files)} CLros Phone arm64-v8a .so libraries with >=16KB PT_LOAD alignment.")
           EOF
 
-      - name: Package versioned multi-ABI APKs and SHA-256 checksums
-        id: package
-        env:
-          APP_VERSION: ${{ steps.version.outputs.app_version }}
-        run: |
-          mkdir -p release-assets
-          echo "Listing app/build/outputs/apk/release:"
-          ls -la app/build/outputs/apk/release || true
+          PHONE_ARM64_NAME="CLros-Phone-v${APP_VERSION}-arm64-v8a-release.apk"
+          PHONE_ARM32_NAME="CLros-Phone-v${APP_VERSION}-armeabi-v7a-release.apk"
+          PHONE_UNIV_NAME="CLros-Phone-v${APP_VERSION}-universal-release.apk"
 
-          ARM64_SOURCE="$(find app/build/outputs/apk/release -maxdepth 2 -type f -name '*arm64-v8a*release.apk' ! -name '*-unsigned.apk' | head -n 1)"
-          ARM32_SOURCE="$(find app/build/outputs/apk/release -maxdepth 2 -type f -name '*armeabi-v7a*release.apk' ! -name '*-unsigned.apk' | head -n 1)"
-          UNIV_SOURCE="$(find app/build/outputs/apk/release -maxdepth 2 -type f -name '*universal*release.apk' ! -name '*-unsigned.apk' | head -n 1)"
+          PHONE_ARM64_SHA_FILE="SHA256-${PHONE_ARM64_NAME}.sha256"
+          PHONE_ARM32_SHA_FILE="SHA256-${PHONE_ARM32_NAME}.sha256"
+          PHONE_UNIV_SHA_FILE="SHA256-${PHONE_UNIV_NAME}.sha256"
 
-          ARM64_NAME="CLros-Phone-v${APP_VERSION}-arm64-v8a-release.apk"
-          ARM32_NAME="CLros-Phone-v${APP_VERSION}-armeabi-v7a-release.apk"
-          UNIV_NAME="CLros-Phone-v${APP_VERSION}-universal-release.apk"
-
-          cp "$ARM64_SOURCE" "release-assets/${ARM64_NAME}"
-          cp "$ARM32_SOURCE" "release-assets/${ARM32_NAME}"
-          cp "$UNIV_SOURCE" "release-assets/${UNIV_NAME}"
+          cp "$ARM64_APK" "release-assets/${PHONE_ARM64_NAME}"
+          cp "$ARM32_APK" "release-assets/${PHONE_ARM32_NAME}"
+          cp "$UNIV_APK" "release-assets/${PHONE_UNIV_NAME}"
 
           (
             cd release-assets
-            sha256sum "${ARM64_NAME}" > "${ARM64_NAME}.sha256"
-            sha256sum "${ARM32_NAME}" > "${ARM32_NAME}.sha256"
-            sha256sum "${UNIV_NAME}" > "${UNIV_NAME}.sha256"
+            sha256sum "${PHONE_ARM64_NAME}" > "${PHONE_ARM64_SHA_FILE}"
+            sha256sum "${PHONE_ARM32_NAME}" > "${PHONE_ARM32_SHA_FILE}"
+            sha256sum "${PHONE_UNIV_NAME}" > "${PHONE_UNIV_SHA_FILE}"
           )
 
-          ARM64_SHA256="$(awk '{print $1}' "release-assets/${ARM64_NAME}.sha256")"
-          ARM32_SHA256="$(awk '{print $1}' "release-assets/${ARM32_NAME}.sha256")"
-          UNIV_SHA256="$(awk '{print $1}' "release-assets/${UNIV_NAME}.sha256")"
+          PHONE_ARM64_SHA256="$(awk '{print $1}' "release-assets/${PHONE_ARM64_SHA_FILE}")"
+          PHONE_ARM32_SHA256="$(awk '{print $1}' "release-assets/${PHONE_ARM32_SHA_FILE}")"
+          PHONE_UNIV_SHA256="$(awk '{print $1}' "release-assets/${PHONE_UNIV_SHA_FILE}")"
 
-          ARM64_SIZE="$(awk -v bytes="$(stat -c%s "release-assets/${ARM64_NAME}")" 'BEGIN { printf "%.2f MB", bytes / 1048576 }')"
-          ARM32_SIZE="$(awk -v bytes="$(stat -c%s "release-assets/${ARM32_NAME}")" 'BEGIN { printf "%.2f MB", bytes / 1048576 }')"
-          UNIV_SIZE="$(awk -v bytes="$(stat -c%s "release-assets/${UNIV_NAME}")" 'BEGIN { printf "%.2f MB", bytes / 1048576 }')"
+          PHONE_ARM64_SIZE="$(awk -v bytes="$(stat -c%s "release-assets/${PHONE_ARM64_NAME}")" 'BEGIN { printf "%.2f MB", bytes / 1048576 }')"
+          PHONE_ARM32_SIZE="$(awk -v bytes="$(stat -c%s "release-assets/${PHONE_ARM32_NAME}")" 'BEGIN { printf "%.2f MB", bytes / 1048576 }')"
+          PHONE_UNIV_SIZE="$(awk -v bytes="$(stat -c%s "release-assets/${PHONE_UNIV_NAME}")" 'BEGIN { printf "%.2f MB", bytes / 1048576 }')"
 
-          echo "arm64_name=${ARM64_NAME}" >> "$GITHUB_OUTPUT"
-          echo "arm64_path=release-assets/${ARM64_NAME}" >> "$GITHUB_OUTPUT"
-          echo "arm64_sha_path=release-assets/${ARM64_NAME}.sha256" >> "$GITHUB_OUTPUT"
-          echo "arm64_sha256=${ARM64_SHA256}" >> "$GITHUB_OUTPUT"
-          echo "arm64_size=${ARM64_SIZE}" >> "$GITHUB_OUTPUT"
+          echo "arm64_name=${PHONE_ARM64_NAME}" >> "$GITHUB_OUTPUT"
+          echo "arm64_path=release-assets/${PHONE_ARM64_NAME}" >> "$GITHUB_OUTPUT"
+          echo "arm64_sha_path=release-assets/${PHONE_ARM64_SHA_FILE}" >> "$GITHUB_OUTPUT"
+          echo "arm64_sha256=${PHONE_ARM64_SHA256}" >> "$GITHUB_OUTPUT"
+          echo "arm64_size=${PHONE_ARM64_SIZE}" >> "$GITHUB_OUTPUT"
 
-          echo "arm32_name=${ARM32_NAME}" >> "$GITHUB_OUTPUT"
-          echo "arm32_path=release-assets/${ARM32_NAME}" >> "$GITHUB_OUTPUT"
-          echo "arm32_sha_path=release-assets/${ARM32_NAME}.sha256" >> "$GITHUB_OUTPUT"
-          echo "arm32_sha256=${ARM32_SHA256}" >> "$GITHUB_OUTPUT"
-          echo "arm32_size=${ARM32_SIZE}" >> "$GITHUB_OUTPUT"
+          echo "arm32_name=${PHONE_ARM32_NAME}" >> "$GITHUB_OUTPUT"
+          echo "arm32_path=release-assets/${PHONE_ARM32_NAME}" >> "$GITHUB_OUTPUT"
+          echo "arm32_sha_path=release-assets/${PHONE_ARM32_SHA_FILE}" >> "$GITHUB_OUTPUT"
+          echo "arm32_sha256=${PHONE_ARM32_SHA256}" >> "$GITHUB_OUTPUT"
+          echo "arm32_size=${PHONE_ARM32_SIZE}" >> "$GITHUB_OUTPUT"
 
-          echo "univ_name=${UNIV_NAME}" >> "$GITHUB_OUTPUT"
-          echo "univ_path=release-assets/${UNIV_NAME}" >> "$GITHUB_OUTPUT"
-          echo "univ_sha_path=release-assets/${UNIV_NAME}.sha256" >> "$GITHUB_OUTPUT"
-          echo "univ_sha256=${UNIV_SHA256}" >> "$GITHUB_OUTPUT"
-          echo "univ_size=${UNIV_SIZE}" >> "$GITHUB_OUTPUT"
+          echo "univ_name=${PHONE_UNIV_NAME}" >> "$GITHUB_OUTPUT"
+          echo "univ_path=release-assets/${PHONE_UNIV_NAME}" >> "$GITHUB_OUTPUT"
+          echo "univ_sha_path=release-assets/${PHONE_UNIV_SHA_FILE}" >> "$GITHUB_OUTPUT"
+          echo "univ_sha256=${PHONE_UNIV_SHA256}" >> "$GITHUB_OUTPUT"
+          echo "univ_size=${PHONE_UNIV_SIZE}" >> "$GITHUB_OUTPUT"
+
+      - name: Build Edition 2 — CLros Sip (SIP Only) Release APKs
+        run: |
+          rm -rf app/build/outputs/apk/release
+          gradle :app:assembleRelease -PsipOnlyEdition=true --no-daemon --no-configuration-cache --stacktrace
+
+      - name: Verify & Stage CLros Sip (SIP Only) APKs
+        id: stage_sip
+        env:
+          APP_VERSION: ${{ steps.version.outputs.app_version }}
+        run: |
+          set -euo pipefail
+          mkdir -p release-assets
+          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          ZIPALIGN="$(find "$SDK_ROOT/build-tools" -name zipalign -type f 2>/dev/null | sort -V | tail -n 1 || true)"
+          APKSIGNER="$(find "$SDK_ROOT/build-tools" -name apksigner -type f 2>/dev/null | sort -V | tail -n 1 || true)"
+          AAPT2="$(find "$SDK_ROOT/build-tools" -name aapt2 -type f 2>/dev/null | sort -V | tail -n 1 || true)"
+
+          ARM64_APK="$(find app/build/outputs/apk/release -maxdepth 2 -type f -name '*arm64-v8a*release.apk' ! -name '*-unsigned.apk' | head -n 1 || true)"
+          ARM32_APK="$(find app/build/outputs/apk/release -maxdepth 2 -type f -name '*armeabi-v7a*release.apk' ! -name '*-unsigned.apk' | head -n 1 || true)"
+          UNIV_APK="$(find app/build/outputs/apk/release -maxdepth 2 -type f -name '*universal*release.apk' ! -name '*-unsigned.apk' | head -n 1 || true)"
+
+          if [ -z "$ARM64_APK" ] || [ -z "$ARM32_APK" ] || [ -z "$UNIV_APK" ]; then
+            echo "::error::Expected arm64-v8a, armeabi-v7a, and universal CLros Sip release APKs under app/build/outputs/apk/release/"
+            ls -la app/build/outputs/apk/release || true
+            exit 1
+          fi
+
+          for apk in "$ARM64_APK" "$ARM32_APK" "$UNIV_APK"; do
+            echo "=== Verifying CLros Sip $(basename "$apk") ==="
+            if [ -x "$ZIPALIGN" ]; then
+              "$ZIPALIGN" -c -P 16 -v 4 "$apk" | tail -n 5
+            fi
+            if [ -x "$APKSIGNER" ]; then
+              "$APKSIGNER" verify --verbose --min-sdk-version 29 "$apk"
+            fi
+            if [ -x "$AAPT2" ]; then
+              BADGING="$("$AAPT2" dump badging "$apk")"
+              printf '%s\n' "$BADGING" | grep -E "^(package:|application-label:|sdkVersion:|targetSdkVersion:|native-code:)" || true
+              printf '%s\n' "$BADGING" | grep -q "package: name='mdsfahim.app.clrossip'"
+
+              PERMS="$("$AAPT2" dump permissions "$apk")"
+              if printf '%s\n' "$PERMS" | grep -qE "CALL_PHONE|READ_PHONE_STATE|READ_CALL_LOG|WRITE_CALL_LOG|FOREGROUND_SERVICE_MICROPHONE"; then
+                echo "::error::CLros Sip APK unexpectedly contains SIM or extra SIM-recording permissions!"
+                printf '%s\n' "$PERMS"
+                exit 1
+              fi
+            fi
+          done
+
+          python3 - "$ARM64_APK" << 'EOF'
+          import struct, sys, zipfile
+
+          apk_path = sys.argv[1]
+          with zipfile.ZipFile(apk_path, 'r') as zf:
+              so_files = [n for n in zf.namelist() if n.endswith('.so')]
+              non_arm64 = [n for n in so_files if not n.startswith('lib/arm64-v8a/')]
+              if non_arm64:
+                  print(f"Unexpected non-arm64 libraries in CLros Sip primary APK: {non_arm64}", file=sys.stderr)
+                  sys.exit(1)
+              bad_align = []
+              for name in so_files:
+                  data = zf.read(name)
+                  if data[:4] != b'\x7fELF' or data[4] != 2:
+                      bad_align.append((name, 'not-elf64'))
+                      continue
+                  e_phoff = struct.unpack_from('<Q', data, 32)[0]
+                  e_phentsize, e_phnum = struct.unpack_from('<HH', data, 54)
+                  for i in range(e_phnum):
+                      off = e_phoff + i * e_phentsize
+                      p_type = struct.unpack_from('<I', data, off)[0]
+                      if p_type == 1:
+                          p_align = struct.unpack_from('<Q', data, off + 48)[0]
+                          if p_align < 0x4000:
+                              bad_align.append((name, hex(p_align)))
+              if bad_align:
+                  print(f"16KB ELF alignment check failed (CLros Sip): {bad_align}", file=sys.stderr)
+                  sys.exit(1)
+              print(f"Verified {len(so_files)} CLros Sip arm64-v8a .so libraries with >=16KB PT_LOAD alignment.")
+          EOF
+
+          SIP_ARM64_NAME="CLros-Sip-v${APP_VERSION}-arm64-v8a-release.apk"
+          SIP_ARM32_NAME="CLros-Sip-v${APP_VERSION}-armeabi-v7a-release.apk"
+          SIP_UNIV_NAME="CLros-Sip-v${APP_VERSION}-universal-release.apk"
+
+          SIP_ARM64_SHA_FILE="SHA256-${SIP_ARM64_NAME}.sha256"
+          SIP_ARM32_SHA_FILE="SHA256-${SIP_ARM32_NAME}.sha256"
+          SIP_UNIV_SHA_FILE="SHA256-${SIP_UNIV_NAME}.sha256"
+
+          cp "$ARM64_APK" "release-assets/${SIP_ARM64_NAME}"
+          cp "$ARM32_APK" "release-assets/${SIP_ARM32_NAME}"
+          cp "$UNIV_APK" "release-assets/${SIP_UNIV_NAME}"
+
+          (
+            cd release-assets
+            sha256sum "${SIP_ARM64_NAME}" > "${SIP_ARM64_SHA_FILE}"
+            sha256sum "${SIP_ARM32_NAME}" > "${SIP_ARM32_SHA_FILE}"
+            sha256sum "${SIP_UNIV_NAME}" > "${SIP_UNIV_SHA_FILE}"
+          )
+
+          SIP_ARM64_SHA256="$(awk '{print $1}' "release-assets/${SIP_ARM64_SHA_FILE}")"
+          SIP_ARM32_SHA256="$(awk '{print $1}' "release-assets/${SIP_ARM32_SHA_FILE}")"
+          SIP_UNIV_SHA256="$(awk '{print $1}' "release-assets/${SIP_UNIV_SHA_FILE}")"
+
+          SIP_ARM64_SIZE="$(awk -v bytes="$(stat -c%s "release-assets/${SIP_ARM64_NAME}")" 'BEGIN { printf "%.2f MB", bytes / 1048576 }')"
+          SIP_ARM32_SIZE="$(awk -v bytes="$(stat -c%s "release-assets/${SIP_ARM32_NAME}")" 'BEGIN { printf "%.2f MB", bytes / 1048576 }')"
+          SIP_UNIV_SIZE="$(awk -v bytes="$(stat -c%s "release-assets/${SIP_UNIV_NAME}")" 'BEGIN { printf "%.2f MB", bytes / 1048576 }')"
+
+          echo "arm64_name=${SIP_ARM64_NAME}" >> "$GITHUB_OUTPUT"
+          echo "arm64_path=release-assets/${SIP_ARM64_NAME}" >> "$GITHUB_OUTPUT"
+          echo "arm64_sha_path=release-assets/${SIP_ARM64_SHA_FILE}" >> "$GITHUB_OUTPUT"
+          echo "arm64_sha256=${SIP_ARM64_SHA256}" >> "$GITHUB_OUTPUT"
+          echo "arm64_size=${SIP_ARM64_SIZE}" >> "$GITHUB_OUTPUT"
+
+          echo "arm32_name=${SIP_ARM32_NAME}" >> "$GITHUB_OUTPUT"
+          echo "arm32_path=release-assets/${SIP_ARM32_NAME}" >> "$GITHUB_OUTPUT"
+          echo "arm32_sha_path=release-assets/${SIP_ARM32_SHA_FILE}" >> "$GITHUB_OUTPUT"
+          echo "arm32_sha256=${SIP_ARM32_SHA256}" >> "$GITHUB_OUTPUT"
+          echo "arm32_size=${SIP_ARM32_SIZE}" >> "$GITHUB_OUTPUT"
+
+          echo "univ_name=${SIP_UNIV_NAME}" >> "$GITHUB_OUTPUT"
+          echo "univ_path=release-assets/${SIP_UNIV_NAME}" >> "$GITHUB_OUTPUT"
+          echo "univ_sha_path=release-assets/${SIP_UNIV_SHA_FILE}" >> "$GITHUB_OUTPUT"
+          echo "univ_sha256=${SIP_UNIV_SHA256}" >> "$GITHUB_OUTPUT"
+          echo "univ_size=${SIP_UNIV_SIZE}" >> "$GITHUB_OUTPUT"
 
       - name: Generate Release Notes (Highlights + Commit Changelog)
         env:
           RELEASE_TAG: ${{ steps.version.outputs.release_tag }}
           APP_VERSION: ${{ steps.version.outputs.app_version }}
-          ARM64_NAME: ${{ steps.package.outputs.arm64_name }}
-          ARM64_SHA256: ${{ steps.package.outputs.arm64_sha256 }}
-          ARM64_SIZE: ${{ steps.package.outputs.arm64_size }}
-          ARM32_NAME: ${{ steps.package.outputs.arm32_name }}
-          ARM32_SHA256: ${{ steps.package.outputs.arm32_sha256 }}
-          ARM32_SIZE: ${{ steps.package.outputs.arm32_size }}
-          UNIV_NAME: ${{ steps.package.outputs.univ_name }}
-          UNIV_SHA256: ${{ steps.package.outputs.univ_sha256 }}
-          UNIV_SIZE: ${{ steps.package.outputs.univ_size }}
+          PHONE_ARM64_NAME: ${{ steps.stage_phone.outputs.arm64_name }}
+          PHONE_ARM64_SHA256: ${{ steps.stage_phone.outputs.arm64_sha256 }}
+          PHONE_ARM64_SIZE: ${{ steps.stage_phone.outputs.arm64_size }}
+          PHONE_ARM32_NAME: ${{ steps.stage_phone.outputs.arm32_name }}
+          PHONE_ARM32_SHA256: ${{ steps.stage_phone.outputs.arm32_sha256 }}
+          PHONE_ARM32_SIZE: ${{ steps.stage_phone.outputs.arm32_size }}
+          PHONE_UNIV_NAME: ${{ steps.stage_phone.outputs.univ_name }}
+          PHONE_UNIV_SHA256: ${{ steps.stage_phone.outputs.univ_sha256 }}
+          PHONE_UNIV_SIZE: ${{ steps.stage_phone.outputs.univ_size }}
+          SIP_ARM64_NAME: ${{ steps.stage_sip.outputs.arm64_name }}
+          SIP_ARM64_SHA256: ${{ steps.stage_sip.outputs.arm64_sha256 }}
+          SIP_ARM64_SIZE: ${{ steps.stage_sip.outputs.arm64_size }}
+          SIP_ARM32_NAME: ${{ steps.stage_sip.outputs.arm32_name }}
+          SIP_ARM32_SHA256: ${{ steps.stage_sip.outputs.arm32_sha256 }}
+          SIP_ARM32_SIZE: ${{ steps.stage_sip.outputs.arm32_size }}
+          SIP_UNIV_NAME: ${{ steps.stage_sip.outputs.univ_name }}
+          SIP_UNIV_SHA256: ${{ steps.stage_sip.outputs.univ_sha256 }}
+          SIP_UNIV_SIZE: ${{ steps.stage_sip.outputs.univ_size }}
           SIGNING_MODE: ${{ steps.signing.outputs.signing_mode }}
           CUSTOM_HIGHLIGHTS: ${{ inputs.release_highlights }}
           REPO_SLUG: ${{ github.repository }}
@@ -298,7 +432,7 @@ jobs:
           PREV_TAG="$(git tag --list 'v*' --sort=-v:refname | grep -Fxv "$RELEASE_TAG" | head -n 1 || true)"
 
           {
-            echo "## CLros Phone v${APP_VERSION}"
+            echo "## CLros Phone & CLros Sip v${APP_VERSION}"
             echo ""
           } > "$NOTES_FILE"
 
@@ -344,17 +478,29 @@ jobs:
               echo ""
             fi
 
-            # Section 3: APK Metadata & Verification
-            echo "### APK Downloads & Verification"
+            # Section 3: APK Metadata & Verification (Both Editions)
+            echo "### Edition 1 — CLros Phone (Default Dialer + SIP)"
             echo "- **Version:** \`${APP_VERSION}\`"
             echo "- **Package ID:** \`mdsfahim.app.clrosphone\`"
             echo "- **Android Support:** Android 10–17 (API 29+) • Snapdragon & MediaTek"
             echo ""
             echo "| Variant | Recommended For | Size | SHA-256 |"
             echo "| --- | --- | --- | --- |"
-            echo "| \`${ARM64_NAME}\` | **Primary** — Modern 64-bit Snapdragon & MediaTek (16 KB aligned) | ${ARM64_SIZE} | \`${ARM64_SHA256}\` |"
-            echo "| \`${ARM32_NAME}\` | Legacy 32-bit ARM devices | ${ARM32_SIZE} | \`${ARM32_SHA256}\` |"
-            echo "| \`${UNIV_NAME}\` | Combined fallback for any ARM device | ${UNIV_SIZE} | \`${UNIV_SHA256}\` |"
+            echo "| \`${PHONE_ARM64_NAME}\` | **Primary** — Modern 64-bit Snapdragon & MediaTek (16 KB aligned) | ${PHONE_ARM64_SIZE} | \`${PHONE_ARM64_SHA256}\` |"
+            echo "| \`${PHONE_ARM32_NAME}\` | Legacy 32-bit ARM devices | ${PHONE_ARM32_SIZE} | \`${PHONE_ARM32_SHA256}\` |"
+            echo "| \`${PHONE_UNIV_NAME}\` | Combined fallback for any ARM device | ${PHONE_UNIV_SIZE} | \`${PHONE_UNIV_SHA256}\` |"
+            echo ""
+
+            echo "### Edition 2 — CLros Sip (SIP Only • Minimal Permissions)"
+            echo "- **Version:** \`${APP_VERSION}\`"
+            echo "- **Package ID:** \`mdsfahim.app.clrossip\` *(can be installed side-by-side with CLros Phone)*"
+            echo "- **Scope:** Pure SIP VoIP client — strips SIM, Default Dialer, and extra SIM call-recording permissions"
+            echo ""
+            echo "| Variant | Recommended For | Size | SHA-256 |"
+            echo "| --- | --- | --- | --- |"
+            echo "| \`${SIP_ARM64_NAME}\` | **Primary** — Modern 64-bit Snapdragon & MediaTek (16 KB aligned) | ${SIP_ARM64_SIZE} | \`${SIP_ARM64_SHA256}\` |"
+            echo "| \`${SIP_ARM32_NAME}\` | Legacy 32-bit ARM devices | ${SIP_ARM32_SIZE} | \`${SIP_ARM32_SHA256}\` |"
+            echo "| \`${SIP_UNIV_NAME}\` | Combined fallback for any ARM device | ${SIP_UNIV_SIZE} | \`${SIP_UNIV_SHA256}\` |"
 
             if [ "$SIGNING_MODE" != "production" ]; then
               echo ""
@@ -365,14 +511,20 @@ jobs:
       - name: Upload Release APK workflow artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: CLros-Phone-v${{ steps.version.outputs.app_version }}-release-apks
+          name: CLros-v${{ steps.version.outputs.app_version }}-dual-edition-release-apks
           path: |
-            ${{ steps.package.outputs.arm64_path }}
-            ${{ steps.package.outputs.arm64_sha_path }}
-            ${{ steps.package.outputs.arm32_path }}
-            ${{ steps.package.outputs.arm32_sha_path }}
-            ${{ steps.package.outputs.univ_path }}
-            ${{ steps.package.outputs.univ_sha_path }}
+            ${{ steps.stage_phone.outputs.arm64_path }}
+            ${{ steps.stage_phone.outputs.arm32_path }}
+            ${{ steps.stage_phone.outputs.univ_path }}
+            ${{ steps.stage_sip.outputs.arm64_path }}
+            ${{ steps.stage_sip.outputs.arm32_path }}
+            ${{ steps.stage_sip.outputs.univ_path }}
+            ${{ steps.stage_phone.outputs.arm64_sha_path }}
+            ${{ steps.stage_phone.outputs.arm32_sha_path }}
+            ${{ steps.stage_phone.outputs.univ_sha_path }}
+            ${{ steps.stage_sip.outputs.arm64_sha_path }}
+            ${{ steps.stage_sip.outputs.arm32_sha_path }}
+            ${{ steps.stage_sip.outputs.univ_sha_path }}
           retention-days: 30
           if-no-files-found: error
 
@@ -382,12 +534,18 @@ jobs:
           REPO_SLUG: ${{ github.repository }}
           RELEASE_TAG: ${{ steps.version.outputs.release_tag }}
           APP_VERSION: ${{ steps.version.outputs.app_version }}
-          ARM64_PATH: ${{ steps.package.outputs.arm64_path }}
-          ARM64_SHA_PATH: ${{ steps.package.outputs.arm64_sha_path }}
-          ARM32_PATH: ${{ steps.package.outputs.arm32_path }}
-          ARM32_SHA_PATH: ${{ steps.package.outputs.arm32_sha_path }}
-          UNIV_PATH: ${{ steps.package.outputs.univ_path }}
-          UNIV_SHA_PATH: ${{ steps.package.outputs.univ_sha_path }}
+          PHONE_ARM64_PATH: ${{ steps.stage_phone.outputs.arm64_path }}
+          PHONE_ARM32_PATH: ${{ steps.stage_phone.outputs.arm32_path }}
+          PHONE_UNIV_PATH: ${{ steps.stage_phone.outputs.univ_path }}
+          SIP_ARM64_PATH: ${{ steps.stage_sip.outputs.arm64_path }}
+          SIP_ARM32_PATH: ${{ steps.stage_sip.outputs.arm32_path }}
+          SIP_UNIV_PATH: ${{ steps.stage_sip.outputs.univ_path }}
+          PHONE_ARM64_SHA_PATH: ${{ steps.stage_phone.outputs.arm64_sha_path }}
+          PHONE_ARM32_SHA_PATH: ${{ steps.stage_phone.outputs.arm32_sha_path }}
+          PHONE_UNIV_SHA_PATH: ${{ steps.stage_phone.outputs.univ_sha_path }}
+          SIP_ARM64_SHA_PATH: ${{ steps.stage_sip.outputs.arm64_sha_path }}
+          SIP_ARM32_SHA_PATH: ${{ steps.stage_sip.outputs.arm32_sha_path }}
+          SIP_UNIV_SHA_PATH: ${{ steps.stage_sip.outputs.univ_sha_path }}
           IS_PRERELEASE: ${{ inputs.prerelease }}
           TARGET_SHA: ${{ github.sha }}
         run: |
@@ -454,7 +612,9 @@ jobs:
             exit 1
           fi
 
-          # Stage B: Upload each release asset separately with --clobber and retries
+          # Stage B: Upload assets in strict order:
+          # 1) 3 CLros Phone APKs, 2) 3 CLros Sip APKs, 3) 6 SHA-256 checksum files
+          # (GitHub automatically appends Source code zip & tar.gz after all custom assets)
           upload_asset_with_retry() {
             local asset_path="$1"
             local delay=5
@@ -478,13 +638,25 @@ jobs:
             return 1
           }
 
-          upload_asset_with_retry "$ARM64_PATH"
-          upload_asset_with_retry "$ARM64_SHA_PATH"
-          upload_asset_with_retry "$ARM32_PATH"
-          upload_asset_with_retry "$ARM32_SHA_PATH"
-          upload_asset_with_retry "$UNIV_PATH"
-          upload_asset_with_retry "$UNIV_SHA_PATH"
-          echo "Successfully published GitHub Release ${RELEASE_TAG} with arm64-v8a, armeabi-v7a, and universal APKs + SHA-256 checksums."
+          # 1. Three CLros Phone APKs (Default + SIP)
+          upload_asset_with_retry "$PHONE_ARM64_PATH"
+          upload_asset_with_retry "$PHONE_ARM32_PATH"
+          upload_asset_with_retry "$PHONE_UNIV_PATH"
+
+          # 2. Three CLros Sip APKs (SIP Only)
+          upload_asset_with_retry "$SIP_ARM64_PATH"
+          upload_asset_with_retry "$SIP_ARM32_PATH"
+          upload_asset_with_retry "$SIP_UNIV_PATH"
+
+          # 3. Six SHA-256 checksum files (3 Phone + 3 Sip)
+          upload_asset_with_retry "$PHONE_ARM64_SHA_PATH"
+          upload_asset_with_retry "$PHONE_ARM32_SHA_PATH"
+          upload_asset_with_retry "$PHONE_UNIV_SHA_PATH"
+          upload_asset_with_retry "$SIP_ARM64_SHA_PATH"
+          upload_asset_with_retry "$SIP_ARM32_SHA_PATH"
+          upload_asset_with_retry "$SIP_UNIV_SHA_PATH"
+
+          echo "Successfully published GitHub Release ${RELEASE_TAG} with 3 CLros Phone APKs, 3 CLros Sip APKs, and 6 SHA-256 checksums."
 
       - name: Clean up temporary keystore
         if: always()

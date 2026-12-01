@@ -153,7 +153,7 @@ fun AppInfoScreen(
                                 )
                                 Image(
                                     painter = painterResource(R.drawable.ic_launcher_foreground),
-                                    contentDescription = stringResource(R.string.app_name),
+                                    contentDescription = BuildConfig.APP_BRAND_NAME,
                                     contentScale = ContentScale.Fit,
                                     modifier = Modifier
                                         .fillMaxSize()
@@ -162,7 +162,7 @@ fun AppInfoScreen(
                             }
 
                             Text(
-                                text = stringResource(R.string.app_name),
+                                text = BuildConfig.APP_BRAND_NAME,
                                 style = t.heading5,
                                 color = c.inkPrimary,
                                 textAlign = TextAlign.Center,

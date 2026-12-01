@@ -3,6 +3,7 @@ package com.example.ui
 import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.BuildConfig
 import com.example.R
 import com.example.data.BangladeshNumberUtils
 import com.example.data.CallRecordingPlayer
@@ -278,7 +279,8 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
         DialerUiState(
             callingMode = sessionStore.getCallingMode(),
             isSipFeatureEnabled = sessionStore.isSipFeatureEnabled(),
-            isDefaultDialer = sessionStore.getCallingMode() == AppCallingMode.DEFAULT_DIALER_PLUS_SIP &&
+            isDefaultDialer = !BuildConfig.SIP_ONLY_EDITION &&
+                sessionStore.getCallingMode() == AppCallingMode.DEFAULT_DIALER_PLUS_SIP &&
                 TelecomHelper.isDefaultDialer(application),
             hasOverlayPermission = initialOverlayGranted,
             isFloatingOverlayEnabled = initialOverlayEnabled,
@@ -286,8 +288,13 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
             noiseCancellationEnabled = sessionStore.isNoiseCancellationEnabled(),
             simSpeakerAssistEnabled = sessionStore.isSimSpeakerAssistEnabled(),
             simRecordAudioSource = sessionStore.getSimRecordAudioSource(),
-            oemRecordingReadiness = OemRecordingHelper.readReadiness(application),
-            hasLinkedOemRecordingsFolder = !sessionStore.getOemRecordingsFolderUri().isNullOrBlank(),
+            oemRecordingReadiness = if (BuildConfig.SIP_ONLY_EDITION) {
+                OemRecordingReadiness()
+            } else {
+                OemRecordingHelper.readReadiness(application)
+            },
+            hasLinkedOemRecordingsFolder = !BuildConfig.SIP_ONLY_EDITION &&
+                !sessionStore.getOemRecordingsFolderUri().isNullOrBlank(),
             themeMode = sessionStore.getAppThemeMode(),
             colorSource = sessionStore.getAppColorSource(),
             customColorShade = sessionStore.getCustomColorShade(),
@@ -411,7 +418,7 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
     private var rememberMeSession: Boolean = true
     private var pendingOverlayOptIn: Boolean = false
     private var pendingFirstOpenOverlayPrompt: Boolean = false
-    private var lastDismissedClipboardNumber: String? = null
+    private var lastDismissedClipboardNumber: String? = sessionStore.getLastDetectedClipboardNumber()
 
     init {
         val autoRecord = sessionStore.isAutoRecordEnabled()
@@ -423,11 +430,13 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
         ThemePreferenceController.setCustomColorShade(sessionStore.getCustomColorShade())
         sipManager.setAutoRecordEnabled(autoRecord)
         sipManager.setNoiseCancellationEnabled(noiseCancel)
-        SimCallBridge.init(appContext)
-        SimCallBridge.setAutoRecordEnabled(autoRecord)
-        SimCallBridge.setNoiseCancellationEnabled(noiseCancel)
-        SimCallBridge.setSimSpeakerAssistEnabled(speakerAssist)
-        SimCallBridge.setPreferredAudioSource(audioSource)
+        if (!BuildConfig.SIP_ONLY_EDITION) {
+            SimCallBridge.init(appContext)
+            SimCallBridge.setAutoRecordEnabled(autoRecord)
+            SimCallBridge.setNoiseCancellationEnabled(noiseCancel)
+            SimCallBridge.setSimSpeakerAssistEnabled(speakerAssist)
+            SimCallBridge.setPreferredAudioSource(audioSource)
+        }
 
         sipManager.setDisplayNameResolver { number ->
             findContactByNumber(number)?.name
@@ -437,9 +446,11 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
             findContactByNumber(number)?.photoUri
         }
 
-        SimCallBridge.setContactResolver { number ->
-            val match = findContactByNumber(number)
-            Pair(match?.name, match?.photoUri)
+        if (!BuildConfig.SIP_ONLY_EDITION) {
+            SimCallBridge.setContactResolver { number ->
+                val match = findContactByNumber(number)
+                Pair(match?.name, match?.photoUri)
+            }
         }
 
         // Forward SIP & SIM engine feedback messages to UI snackbars
@@ -450,9 +461,11 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
             }
         }
 
-        viewModelScope.launch {
-            SimCallBridge.feedbackMessages.collect { msg ->
-                _messages.emit(msg)
+        if (!BuildConfig.SIP_ONLY_EDITION) {
+            viewModelScope.launch {
+                SimCallBridge.feedbackMessages.collect { msg ->
+                    _messages.emit(msg)
+                }
             }
         }
 
@@ -466,9 +479,11 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
         }
 
         // Reactively refresh SIM recording readiness whenever Android binds or drops the Accessibility Helper
-        viewModelScope.launch {
-            CallRecordingAccessibilityService.serviceConnectedFlow.collect {
-                refreshOemRecordingReadiness()
+        if (!BuildConfig.SIP_ONLY_EDITION) {
+            viewModelScope.launch {
+                CallRecordingAccessibilityService.serviceConnectedFlow.collect {
+                    refreshOemRecordingReadiness()
+                }
             }
         }
 
@@ -577,6 +592,7 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
         val storedSipEnabled = sessionStore.isSipFeatureEnabled()
 
         val resolvedMode = when {
+            BuildConfig.SIP_ONLY_EDITION -> AppCallingMode.ONLY_SIP
             storedMode != AppCallingMode.UNSET -> storedMode
             savedAccounts.isNotEmpty() -> {
                 sessionStore.setCallingMode(AppCallingMode.ONLY_SIP)
@@ -707,6 +723,10 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
     // --- Calling Mode Selection & Switching ---
 
     fun activateDefaultDialerMode(openDialpadWithHint: Boolean) {
+        if (BuildConfig.SIP_ONLY_EDITION) {
+            activateOnlySipMode()
+            return
+        }
         sessionStore.setCallingMode(AppCallingMode.DEFAULT_DIALER_PLUS_SIP)
         TelecomHelper.setInCallServiceEnabled(appContext, true)
         val sipEnabled = sessionStore.isSipFeatureEnabled()
@@ -1594,9 +1614,11 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
 
         val next = FeatureSuggestionEngine.nextSuggestion(
             FeatureSuggestionSnapshot(
-                pendingRecordingSetupOnRestriction = sessionStore.hasPendingRecordingSetupSuggestion(),
-                isSimRecordingSetupReady = isSimSetupReady,
-                hasShownRecordingSetupSuggestion = sessionStore.hasShownRecordingSetupSuggestion(),
+                pendingRecordingSetupOnRestriction = !BuildConfig.SIP_ONLY_EDITION &&
+                    sessionStore.hasPendingRecordingSetupSuggestion(),
+                isSimRecordingSetupReady = BuildConfig.SIP_ONLY_EDITION || isSimSetupReady,
+                hasShownRecordingSetupSuggestion = BuildConfig.SIP_ONLY_EDITION ||
+                    sessionStore.hasShownRecordingSetupSuggestion(),
                 successfulRecordingCount = sessionStore.getSuccessfulRecordingCount(),
                 autoRecordEnabled = current.autoRecordCalls,
                 hasShownAutoRecordSuggestion = sessionStore.hasShownAutoRecordSuggestion(),
@@ -2241,7 +2263,9 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
         if (extracted.isNullOrBlank()) {
             return
         }
-        if (extracted == lastDismissedClipboardNumber) {
+        val persistedLastNumber = sessionStore.getLastDetectedClipboardNumber()
+        if (extracted == lastDismissedClipboardNumber || extracted == persistedLastNumber) {
+            lastDismissedClipboardNumber = extracted
             return
         }
         val state = _uiState.value
@@ -2249,6 +2273,11 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
             return
         }
         if (state.clipboardSuggestedNumber != extracted) {
+            // Remember this clipboard number immediately so subsequent launches with the same
+            // copied number will not show the paste suggestion again; only a new number triggers it.
+            lastDismissedClipboardNumber = extracted
+            sessionStore.setLastDetectedClipboardNumber(extracted)
+
             val canAutoOpenDialpad = state.isLoggedIn &&
                 state.callingMode != AppCallingMode.UNSET &&
                 !state.showSettingsScreen &&
@@ -2277,6 +2306,7 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
         val suggested = _uiState.value.clipboardSuggestedNumber?.trim().orEmpty()
         if (suggested.isEmpty()) return
         lastDismissedClipboardNumber = suggested
+        sessionStore.setLastDetectedClipboardNumber(suggested)
         _uiState.update {
             it.copy(
                 dialedNumber = suggested.take(24),
@@ -2289,6 +2319,7 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
         val current = _uiState.value.clipboardSuggestedNumber
         if (!current.isNullOrBlank()) {
             lastDismissedClipboardNumber = current
+            sessionStore.setLastDetectedClipboardNumber(current)
         }
         _uiState.update { it.copy(clipboardSuggestedNumber = null) }
     }
@@ -2298,6 +2329,7 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
         _uiState.update {
             if (!it.clipboardSuggestedNumber.isNullOrBlank()) {
                 lastDismissedClipboardNumber = it.clipboardSuggestedNumber
+                sessionStore.setLastDetectedClipboardNumber(it.clipboardSuggestedNumber)
             }
             it.copy(
                 dialedNumber = (it.dialedNumber + digit).take(24),
@@ -2312,6 +2344,7 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
                 it.dialedNumber.isNotEmpty() -> it.copy(dialedNumber = it.dialedNumber.dropLast(1))
                 !it.clipboardSuggestedNumber.isNullOrBlank() -> {
                     lastDismissedClipboardNumber = it.clipboardSuggestedNumber
+                    sessionStore.setLastDetectedClipboardNumber(it.clipboardSuggestedNumber)
                     it.copy(clipboardSuggestedNumber = null)
                 }
                 else -> it
@@ -2326,6 +2359,7 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
         _uiState.update {
             if (!it.clipboardSuggestedNumber.isNullOrBlank()) {
                 lastDismissedClipboardNumber = it.clipboardSuggestedNumber
+                sessionStore.setLastDetectedClipboardNumber(it.clipboardSuggestedNumber)
             }
             it.copy(
                 dialedNumber = number.take(24),
@@ -2338,6 +2372,7 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
         _uiState.update {
             if (!it.clipboardSuggestedNumber.isNullOrBlank()) {
                 lastDismissedClipboardNumber = it.clipboardSuggestedNumber
+                sessionStore.setLastDetectedClipboardNumber(it.clipboardSuggestedNumber)
             }
             it.copy(dialedNumber = "", clipboardSuggestedNumber = null)
         }
@@ -2348,6 +2383,7 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
         _uiState.update {
             if (!it.clipboardSuggestedNumber.isNullOrBlank()) {
                 lastDismissedClipboardNumber = it.clipboardSuggestedNumber
+                sessionStore.setLastDetectedClipboardNumber(it.clipboardSuggestedNumber)
             }
             it.copy(
                 activeTab = DialerTab.PHONE,

@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.SharedPreferences
 import androidx.security.crypto.EncryptedSharedPreferences
 import androidx.security.crypto.MasterKey
+import com.example.BuildConfig
 import com.example.data.local.CallDirection
 import com.example.sip.AppCallingMode
 import com.example.sip.CachedBillingSnapshot
@@ -42,24 +43,39 @@ class SecureSessionStore(context: Context) {
         get() = getOrCreateSharedPrefs(appContext)
 
     fun getCallingMode(): AppCallingMode {
+        if (BuildConfig.SIP_ONLY_EDITION) return AppCallingMode.ONLY_SIP
         val stored = prefs.getString(KEY_CALLING_MODE, null) ?: return AppCallingMode.UNSET
         return runCatching { AppCallingMode.valueOf(stored) }.getOrDefault(AppCallingMode.UNSET)
     }
 
     fun setCallingMode(mode: AppCallingMode) {
-        prefs.edit().putString(KEY_CALLING_MODE, mode.name).apply()
+        val effectiveMode = if (BuildConfig.SIP_ONLY_EDITION) AppCallingMode.ONLY_SIP else mode
+        prefs.edit().putString(KEY_CALLING_MODE, effectiveMode.name).apply()
     }
 
-    fun isSipFeatureEnabled(): Boolean = prefs.getBoolean(KEY_SIP_FEATURE_ENABLED, true)
+    fun isSipFeatureEnabled(): Boolean {
+        if (BuildConfig.SIP_ONLY_EDITION) return true
+        return prefs.getBoolean(KEY_SIP_FEATURE_ENABLED, true)
+    }
 
     fun setSipFeatureEnabled(enabled: Boolean) {
-        prefs.edit().putBoolean(KEY_SIP_FEATURE_ENABLED, enabled).apply()
+        val effectiveEnabled = if (BuildConfig.SIP_ONLY_EDITION) true else enabled
+        prefs.edit().putBoolean(KEY_SIP_FEATURE_ENABLED, effectiveEnabled).apply()
     }
 
     fun hasSeenSipSwipeHint(): Boolean = prefs.getBoolean(KEY_SIP_SWIPE_HINT_SHOWN, false)
 
     fun markSipSwipeHintShown() {
         prefs.edit().putBoolean(KEY_SIP_SWIPE_HINT_SHOWN, true).apply()
+    }
+
+    fun getLastDetectedClipboardNumber(): String? =
+        prefs.getString(KEY_LAST_DETECTED_CLIPBOARD_NUMBER, null)?.takeIf { it.isNotBlank() }
+
+    fun setLastDetectedClipboardNumber(number: String) {
+        val trimmed = number.trim()
+        if (trimmed.isEmpty()) return
+        prefs.edit().putString(KEY_LAST_DETECTED_CLIPBOARD_NUMBER, trimmed).apply()
     }
 
     fun saveAccounts(accounts: List<SipAccountConfig>, rememberMe: Boolean) {
@@ -962,6 +978,7 @@ class SecureSessionStore(context: Context) {
         private const val KEY_LAST_CDR_CHECK_PREFIX = "pref_sip_last_cdr_check_at_"
         private const val KEY_CACHED_CDR_DRAFTS_PREFIX = "pref_sip_cached_cdr_drafts_"
         private const val KEY_BALANCE_CONSENT_PREFIX = "pref_sip_balance_consent_"
+        private const val KEY_LAST_DETECTED_CLIPBOARD_NUMBER = "pref_last_detected_clipboard_number_v1"
 
         private const val LEGACY_KEY_USERNAME = "sip_username"
         private const val LEGACY_KEY_PASSWORD = "sip_password"

@@ -1,7 +1,15 @@
 # Changelog
 
-All notable changes to **CLros Sip** are documented in this file.
+All notable changes to **CLros Phone** and **CLros Sip** are documented in this file.
 The GitHub Release workflow automatically pulls the matching version section below as Release Highlights and appends the git commit changelog.
+
+## [1.1.5.7]
+
+### Highlights
+- **Dual-Edition Releases (`CLros Phone` + `CLros Sip`):** Every release now ships both **CLros Phone** (`mdsfahim.app.clrosphone` — Default Dialer + SIP) and the new dedicated **CLros Sip** (`mdsfahim.app.clrossip` — SIP-only edition) across `arm64-v8a`, `armeabi-v7a`, and `universal` APKs. Both editions can be installed side-by-side, and **CLros Sip** strips all SIM, Default Dialer, and extra SIM call-recording permissions and services.
+- **Compact Calling Account Cards:** Tightened spacing and padding across SIP account cards in Calling Accounts and removed stacked Up/Down arrow buttons while keeping smooth drag-to-reorder and quick expand/collapse call options.
+- **One-Time Clipboard Paste Auto-Detect:** Dialpad clipboard number detection now remembers the last detected phone number across app launches—showing the paste option once per unique number and only reappearing when a new phone number is copied.
+- **Slimmer Recent Calls Hold Popup:** Reduced the horizontal width and side padding of the Recent Calls long-press spotlight menu for a cleaner, tighter action list.
 
 ## [1.1.2.5]
 

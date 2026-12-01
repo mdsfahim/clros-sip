@@ -240,7 +240,7 @@ object SipTelecomBridge {
         val tm = ctx.getSystemService(TelecomManager::class.java) ?: return null
         val handle = getPhoneAccountHandle(ctx)
         return runCatching {
-            val builder = PhoneAccount.builder(handle, ctx.getString(R.string.app_name))
+            val builder = PhoneAccount.builder(handle, com.example.BuildConfig.APP_BRAND_NAME)
                 .setAddress(Uri.fromParts(PhoneAccount.SCHEME_SIP, "sip", null))
                 .setCapabilities(PhoneAccount.CAPABILITY_SELF_MANAGED)
                 .addSupportedUriScheme(PhoneAccount.SCHEME_SIP)

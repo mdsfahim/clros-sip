@@ -22,6 +22,7 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -107,6 +108,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.DialogWindowProvider
+import com.example.BuildConfig
 import com.example.R
 import com.example.data.BangladeshNumberUtils
 import com.example.data.ContactItem
@@ -329,7 +331,7 @@ fun DialerMainScreen(
                         }
                     } else {
                         Text(
-                            text = stringResource(R.string.app_name),
+                            text = BuildConfig.APP_BRAND_NAME,
                             style = t.heading6,
                             color = c.inkPrimary,
                             modifier = Modifier.padding(start = AppSpacing.s50)
@@ -2250,7 +2252,7 @@ private fun RecentSpotlightHoldOverlay(
         val menuWidthPx = if (measuredMenuSize.width > 0) {
             measuredMenuSize.width.toFloat()
         } else {
-            with(density) { 248.dp.toPx() }
+            with(density) { 192.dp.toPx() }
         }
         val maxMenuLeftPx = (containerWidthPx - horizontalMarginPx - menuWidthPx).coerceAtLeast(horizontalMarginPx)
         val menuLeftPx = (rowLeftPx + horizontalMarginPx).coerceIn(horizontalMarginPx, maxMenuLeftPx)
@@ -2333,7 +2335,7 @@ private fun RecentSpotlightHoldOverlay(
             ) {
                 Surface(
                     modifier = Modifier
-                        .widthIn(min = 228.dp, max = 276.dp)
+                        .widthIn(min = 168.dp, max = 212.dp)
                         .heightIn(max = maxMenuHeightDp)
                         .testTag("call_log_context_menu_${log.id}"),
                     shape = RoundedCornerShape(AppRadius.xl),
@@ -2343,6 +2345,7 @@ private fun RecentSpotlightHoldOverlay(
                 ) {
                     Column(
                         modifier = Modifier
+                            .width(IntrinsicSize.Max)
                             .verticalScroll(rememberScrollState())
                             .padding(vertical = AppSpacing.s50)
                     ) {
@@ -2442,10 +2445,10 @@ private fun SpotlightMenuActionRow(
             .fillMaxWidth()
             .heightIn(min = 48.dp)
             .clickable(onClick = onClick)
-            .padding(horizontal = AppSpacing.s200, vertical = AppSpacing.s75)
+            .padding(horizontal = 12.dp, vertical = AppSpacing.s75)
             .testTag(testTag),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(AppSpacing.s100)
+        horizontalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         Icon(
             imageVector = icon,
