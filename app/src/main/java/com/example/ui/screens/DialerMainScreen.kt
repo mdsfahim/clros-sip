@@ -913,7 +913,12 @@ fun DialerMainScreen(
                     }
                 }
 
-                Spacer(modifier = Modifier.height(AppSpacing.s75))
+                val isCompactT9Open = pagerState.currentPage == 0 &&
+                    uiState.dialedNumber.isNotEmpty() &&
+                    uiState.isDialpadOpen
+                if (!isCompactT9Open) {
+                    Spacer(modifier = Modifier.height(AppSpacing.s75))
+                }
 
                 HorizontalPager(
                     state = pagerState,

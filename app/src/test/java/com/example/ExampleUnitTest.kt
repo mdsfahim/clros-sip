@@ -2451,4 +2451,36 @@ class ExampleUnitTest {
         assertEquals("1.5h", com.example.data.CallUsageStatsCalculator.formatDurationForAxis(5400))
         assertEquals("7m", com.example.data.CallUsageStatsCalculator.formatDurationReadable(420))
     }
+
+    @Test
+    fun sipBillingClient_salvagesTruncatedStreamBalanceAndClassifiesNetworkErrors() {
+        // Simulate a large Weblink /api/clients/me payload truncated mid-stream inside the CDR array
+        val truncatedPrefix = """{"id":42,"username":"09647123456","balance":"125.40","cdr":[{"id":1,"caller"""
+        val salvagedBalanceOnly = SipBillingClient.parseClientsMePayload(truncatedPrefix, includeCdr = false)
+        assertEquals(125.40, salvagedBalanceOnly?.first ?: -1.0, 0.001)
+
+        val salvagedFromFull = SipBillingClient.parseClientsMePayload(truncatedPrefix, includeCdr = true)
+        assertEquals(125.40, salvagedFromFull?.first ?: -1.0, 0.001)
+
+        // Header value sanitization strips CR/LF to prevent HttpURLConnection IllegalArgumentException
+        assertEquals("abc.def.ghi", SipBillingClient.sanitizeHeaderValue("  abc.def.ghi\r\n "))
+
+        // Network exception classifier returns clear, actionable diagnostics
+        assertEquals(
+            "Server timed out" to false,
+            SipBillingClient.classifyNetworkException(java.net.SocketTimeoutException("read timed out"))
+        )
+        assertEquals(
+            "No internet or DNS error" to true,
+            SipBillingClient.classifyNetworkException(java.net.UnknownHostException("billing.webvoice.net"))
+        )
+        assertEquals(
+            "SSL certificate error" to false,
+            SipBillingClient.classifyNetworkException(javax.net.ssl.SSLHandshakeException("handshake"))
+        )
+        assertEquals(
+            "Connection reset by server" to false,
+            SipBillingClient.classifyNetworkException(java.io.EOFException("unexpected end of stream"))
+        )
+    }
 }

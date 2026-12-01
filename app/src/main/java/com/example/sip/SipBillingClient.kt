@@ -4,14 +4,21 @@ import com.example.data.BangladeshNumberUtils
 import com.example.data.local.CallDirection
 import com.example.security.SecureLogger
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.BufferedReader
+import java.io.EOFException
+import java.io.IOException
 import java.io.InputStreamReader
 import java.io.OutputStreamWriter
+import java.net.ConnectException
 import java.net.HttpURLConnection
+import java.net.SocketException
+import java.net.SocketTimeoutException
 import java.net.URL
+import java.net.UnknownHostException
 import java.nio.charset.StandardCharsets
 import java.text.DecimalFormat
 import java.text.DecimalFormatSymbols
@@ -19,6 +26,8 @@ import java.text.SimpleDateFormat
 import java.util.Locale
 import java.util.TimeZone
 import javax.net.ssl.HttpsURLConnection
+import javax.net.ssl.SSLException
+import javax.net.ssl.SSLHandshakeException
 import kotlin.math.abs
 
 /**
@@ -387,8 +396,9 @@ object SipBillingClient {
             SipCdrImporterStatus.CHECKING
         }
     }
-    private const val CONNECT_TIMEOUT_MS = 12_000
-    private const val READ_TIMEOUT_MS = 15_000
+    private const val CONNECT_TIMEOUT_MS = 15_000
+    private const val READ_TIMEOUT_MS = 30_000
+    private const val MAX_TRANSIENT_IO_ATTEMPTS = 2
 
     private val ALLOWED_HOSTS = SipBillingProvider.entries.map { it.allowedHost }.toSet()
 
@@ -510,7 +520,10 @@ object SipBillingClient {
                     // Fall through to fresh /api/login
                 }
                 is ClientsMeResponse.NetworkError -> {
-                    return@withContext SipBillingFetchResult.Failure(meResult.reason, isAuthError = false)
+                    if (meResult.isOfflineDns) {
+                        return@withContext SipBillingFetchResult.Failure(meResult.reason, isAuthError = false)
+                    }
+                    // Stale/corrupted cached session or transient proxy reset: fall through to fresh /api/login
                 }
             }
         }
@@ -569,7 +582,7 @@ object SipBillingClient {
     private sealed class ClientsMeResponse {
         data class Success(val balance: Double, val cdrEntries: List<SipCdrEntry>) : ClientsMeResponse()
         data object Unauthorized : ClientsMeResponse()
-        data class NetworkError(val reason: String) : ClientsMeResponse()
+        data class NetworkError(val reason: String, val isOfflineDns: Boolean = false) : ClientsMeResponse()
     }
 
     private data class RawHttpResult(
@@ -578,12 +591,43 @@ object SipBillingClient {
         val cookies: String
     )
 
+    internal fun sanitizeHeaderValue(raw: String): String {
+        return raw.replace("\r", "").replace("\n", "").trim()
+    }
+
+    internal fun classifyNetworkException(t: Throwable): Pair<String, Boolean> {
+        val cause = t.cause
+        return when {
+            t is UnknownHostException || cause is UnknownHostException ->
+                "No internet or DNS error" to true
+            t is SocketTimeoutException || cause is SocketTimeoutException ->
+                "Server timed out" to false
+            t is SSLHandshakeException || t is SSLException || cause is SSLException ->
+                "SSL certificate error" to false
+            t is ConnectException || cause is ConnectException ->
+                "Could not reach server" to false
+            t is EOFException || t is SocketException || cause is EOFException || cause is SocketException ->
+                "Connection reset by server" to false
+            else -> {
+                val label = t.javaClass.simpleName.takeIf { it.isNotBlank() }?.take(28) ?: "IO"
+                "Network error ($label)" to false
+            }
+        }
+    }
+
+    private fun isRetryableIoFailure(t: Throwable): Boolean {
+        if (t is UnknownHostException || t.cause is UnknownHostException) return false
+        if (t is SSLHandshakeException || t is SSLException || t.cause is SSLException) return false
+        return t is IOException || t.cause is IOException
+    }
+
     private fun executeAllowlistedRequest(
         initialUrl: String,
         provider: SipBillingProvider,
         method: String,
         headers: Map<String, String> = emptyMap(),
-        jsonBody: String? = null
+        jsonBody: String? = null,
+        stopWhenBalanceFound: Boolean = false
     ): RawHttpResult? {
         var currentUrl = initialUrl
         var currentMethod = method
@@ -594,7 +638,15 @@ object SipBillingClient {
             try {
                 conn.requestMethod = currentMethod
                 conn.setRequestProperty("Accept", "application/json, text/plain, */*")
-                headers.forEach { (k, v) -> conn.setRequestProperty(k, v) }
+                conn.setRequestProperty("Connection", "close")
+                conn.setRequestProperty("Origin", provider.baseUrl)
+                conn.setRequestProperty("Referer", "${provider.baseUrl}/")
+                headers.forEach { (k, v) ->
+                    val safeVal = sanitizeHeaderValue(v)
+                    if (safeVal.isNotEmpty()) {
+                        conn.setRequestProperty(k, safeVal)
+                    }
+                }
                 if (currentBody != null && (currentMethod == "POST" || currentMethod == "PUT")) {
                     conn.doOutput = true
                     conn.setRequestProperty("Content-Type", "application/json; charset=UTF-8")
@@ -630,7 +682,11 @@ object SipBillingClient {
                     continue
                 }
 
-                val body = readResponseBody(conn, isError = code !in 200..299)
+                val body = readResponseBody(
+                    conn = conn,
+                    isError = code !in 200..299,
+                    stopWhenBalanceFound = stopWhenBalanceFound && code in 200..299
+                )
                 val cookies = extractCookies(conn)
                 return RawHttpResult(code = code, body = body, cookies = cookies)
             } finally {
@@ -652,7 +708,7 @@ object SipBillingClient {
             .joinToString("; ")
     }
 
-    private fun performLogin(
+    private suspend fun performLogin(
         provider: SipBillingProvider,
         username: String,
         password: String
@@ -662,81 +718,103 @@ object SipBillingClient {
             .put("password", password)
             .toString()
 
-        return try {
-            val result = executeAllowlistedRequest(
-                initialUrl = "${provider.baseUrl}/api/login",
-                provider = provider,
-                method = "POST",
-                jsonBody = payload
-            ) ?: return LoginResponse.Failure("Blocked invalid host", isAuthError = false)
+        var lastThrowable: Throwable? = null
+        for (attempt in 1..MAX_TRANSIENT_IO_ATTEMPTS) {
+            try {
+                val result = executeAllowlistedRequest(
+                    initialUrl = "${provider.baseUrl}/api/login",
+                    provider = provider,
+                    method = "POST",
+                    jsonBody = payload
+                ) ?: return LoginResponse.Failure("Blocked invalid host", isAuthError = false)
 
-            val code = result.code
-            val body = result.body
-            if (code !in 200..299) {
-                val isAuth = code == HttpURLConnection.HTTP_UNAUTHORIZED ||
-                    code == HttpURLConnection.HTTP_FORBIDDEN ||
-                    code == HttpURLConnection.HTTP_BAD_REQUEST ||
-                    code == 422
-                val serverHint = extractServerErrorHint(body)
-                return LoginResponse.Failure(
-                    reason = when {
-                        isAuth && !serverHint.isNullOrBlank() -> serverHint
-                        isAuth -> "Invalid billing password"
-                        else -> "Server error ($code)"
-                    },
-                    isAuthError = isAuth
-                )
-            }
+                val code = result.code
+                val body = result.body
+                if (code !in 200..299) {
+                    val isAuth = code == HttpURLConnection.HTTP_UNAUTHORIZED ||
+                        code == HttpURLConnection.HTTP_FORBIDDEN ||
+                        code == HttpURLConnection.HTTP_BAD_REQUEST ||
+                        code == 422
+                    val serverHint = extractServerErrorHint(body)
+                    return LoginResponse.Failure(
+                        reason = when {
+                            isAuth && !serverHint.isNullOrBlank() -> serverHint
+                            isAuth -> "Invalid billing password"
+                            else -> "Server error ($code)"
+                        },
+                        isAuthError = isAuth
+                    )
+                }
 
-            val json = runCatching { JSONObject(body) }.getOrNull()
-            val token = if (json != null) extractAuthToken(json) else ""
-            if (token.isNotEmpty()) {
-                return LoginResponse.Success(token)
+                val json = runCatching { JSONObject(body) }.getOrNull()
+                val token = if (json != null) extractAuthToken(json) else ""
+                if (token.isNotEmpty()) {
+                    return LoginResponse.Success(sanitizeHeaderValue(token))
+                }
+                if (result.cookies.isNotBlank()) {
+                    return LoginResponse.Success("$COOKIE_TOKEN_PREFIX${sanitizeHeaderValue(result.cookies)}")
+                }
+                return LoginResponse.Failure("Missing session token", isAuthError = true)
+            } catch (t: Throwable) {
+                lastThrowable = t
+                SecureLogger.w(TAG, "Billing login attempt $attempt failed for ${provider.id}", t)
+                if (attempt < MAX_TRANSIENT_IO_ATTEMPTS && isRetryableIoFailure(t)) {
+                    delay(350L)
+                    continue
+                }
+                break
             }
-            if (result.cookies.isNotBlank()) {
-                return LoginResponse.Success("$COOKIE_TOKEN_PREFIX${result.cookies}")
-            }
-            LoginResponse.Failure("Missing session token", isAuthError = true)
-        } catch (t: Throwable) {
-            SecureLogger.w(TAG, "Billing login request failed for ${provider.id}", t)
-            LoginResponse.Failure("Connection failed", isAuthError = false)
         }
+        val (reason, _) = lastThrowable?.let { classifyNetworkException(it) } ?: ("Connection failed" to false)
+        return LoginResponse.Failure(reason, isAuthError = false)
     }
 
-    private fun fetchClientsMe(
+    private suspend fun fetchClientsMe(
         provider: SipBillingProvider,
         token: String,
         includeCdr: Boolean
     ): ClientsMeResponse {
-        val authHeaders = if (token.startsWith(COOKIE_TOKEN_PREFIX)) {
-            mapOf("Cookie" to token.removePrefix(COOKIE_TOKEN_PREFIX))
+        val cleanToken = sanitizeHeaderValue(token)
+        val authHeaders = if (cleanToken.startsWith(COOKIE_TOKEN_PREFIX)) {
+            mapOf("Cookie" to cleanToken.removePrefix(COOKIE_TOKEN_PREFIX))
         } else {
-            mapOf("Authorization" to "Bearer $token")
+            mapOf("Authorization" to "Bearer $cleanToken")
         }
 
-        return try {
-            val result = executeAllowlistedRequest(
-                initialUrl = "${provider.baseUrl}/api/clients/me",
-                provider = provider,
-                method = "GET",
-                headers = authHeaders
-            ) ?: return ClientsMeResponse.NetworkError("Blocked invalid host")
+        var lastThrowable: Throwable? = null
+        for (attempt in 1..MAX_TRANSIENT_IO_ATTEMPTS) {
+            try {
+                val result = executeAllowlistedRequest(
+                    initialUrl = "${provider.baseUrl}/api/clients/me",
+                    provider = provider,
+                    method = "GET",
+                    headers = authHeaders,
+                    stopWhenBalanceFound = !includeCdr
+                ) ?: return ClientsMeResponse.NetworkError("Blocked invalid host")
 
-            val code = result.code
-            if (code == HttpURLConnection.HTTP_UNAUTHORIZED || code == HttpURLConnection.HTTP_FORBIDDEN) {
-                return ClientsMeResponse.Unauthorized
-            }
-            if (code !in 200..299) {
-                return ClientsMeResponse.NetworkError("Server error ($code)")
-            }
+                val code = result.code
+                if (code == HttpURLConnection.HTTP_UNAUTHORIZED || code == HttpURLConnection.HTTP_FORBIDDEN) {
+                    return ClientsMeResponse.Unauthorized
+                }
+                if (code !in 200..299) {
+                    return ClientsMeResponse.NetworkError("Server error ($code)")
+                }
 
-            val parsed = parseClientsMePayload(result.body, includeCdr = includeCdr)
-                ?: return ClientsMeResponse.NetworkError("Balance unavailable in response")
-            ClientsMeResponse.Success(balance = parsed.first, cdrEntries = parsed.second)
-        } catch (t: Throwable) {
-            SecureLogger.w(TAG, "Billing profile fetch failed for ${provider.id}", t)
-            ClientsMeResponse.NetworkError("Network error")
+                val parsed = parseClientsMePayload(result.body, includeCdr = includeCdr)
+                    ?: return ClientsMeResponse.NetworkError("Balance unavailable in response")
+                return ClientsMeResponse.Success(balance = parsed.first, cdrEntries = parsed.second)
+            } catch (t: Throwable) {
+                lastThrowable = t
+                SecureLogger.w(TAG, "Billing profile fetch attempt $attempt failed for ${provider.id}", t)
+                if (attempt < MAX_TRANSIENT_IO_ATTEMPTS && isRetryableIoFailure(t)) {
+                    delay(350L)
+                    continue
+                }
+                break
+            }
         }
+        val (reason, isOfflineDns) = lastThrowable?.let { classifyNetworkException(it) } ?: ("Network error" to false)
+        return ClientsMeResponse.NetworkError(reason = reason, isOfflineDns = isOfflineDns)
     }
 
     internal fun extractAuthToken(json: JSONObject): String {
@@ -768,6 +846,13 @@ object SipBillingClient {
         """"(?:balance|account_balance|current_balance|remaining_balance|wallet_balance|available_balance|credit)"\s*:\s*(?:"([^"]+)"|(-?\d+(?:\.\d+)?))"""
     )
 
+    internal fun extractFastBalance(body: String): Double? {
+        val match = balanceFastRegex.find(body) ?: return null
+        val rawFastValue = match.groupValues.getOrNull(1)?.takeIf { it.isNotEmpty() }
+            ?: match.groupValues.getOrNull(2)?.takeIf { it.isNotEmpty() }
+        return parseDoubleFlexible(rawFastValue)
+    }
+
     internal fun parseClientsMePayload(
         body: String,
         includeCdr: Boolean = true
@@ -775,10 +860,7 @@ object SipBillingClient {
         if (!includeCdr) {
             // Fast path after initial one-time CDR import: extract balance only without
             // allocating a full JSONArray of server CDR objects.
-            val match = balanceFastRegex.find(body)
-            val rawFastValue = match?.groupValues?.getOrNull(1)?.takeIf { it.isNotEmpty() }
-                ?: match?.groupValues?.getOrNull(2)?.takeIf { it.isNotEmpty() }
-            val fastBalance = parseDoubleFlexible(rawFastValue)
+            val fastBalance = extractFastBalance(body)
             if (fastBalance != null) {
                 return fastBalance to emptyList()
             }
@@ -787,10 +869,21 @@ object SipBillingClient {
             return balance to emptyList()
         }
 
-        val root = runCatching { JSONObject(body) }.getOrNull() ?: return null
-        val balance = extractBalance(root) ?: return null
-        val cdrArray = findCdrArray(root)
-        val entries = if (cdrArray != null) parseCdrArray(cdrArray) else emptyList()
+        val root = runCatching { JSONObject(body) }.getOrNull()
+        if (root == null) {
+            // If a very large CDR payload was truncated or reset mid-stream, salvage the balance cleanly.
+            val salvaged = extractFastBalance(body) ?: return null
+            return salvaged to emptyList()
+        }
+        val balance = runCatching { extractBalance(root) }.getOrNull()
+            ?: extractFastBalance(body)
+            ?: return null
+        val cdrArray = runCatching { findCdrArray(root) }.getOrNull()
+        val entries = if (cdrArray != null) {
+            runCatching { parseCdrArray(cdrArray) }.getOrDefault(emptyList())
+        } else {
+            emptyList()
+        }
         return balance to entries
     }
 
@@ -1035,24 +1128,40 @@ object SipBillingClient {
             conn.readTimeout = READ_TIMEOUT_MS
             conn.setRequestProperty(
                 "User-Agent",
-                "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) CLrosPhone/1.1.5.5"
+                "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) CLrosPhone/1.1.5.6"
             )
             conn
         }.getOrNull()
     }
 
-    private fun readResponseBody(conn: HttpURLConnection, isError: Boolean): String {
+    private fun readResponseBody(
+        conn: HttpURLConnection,
+        isError: Boolean,
+        stopWhenBalanceFound: Boolean = false
+    ): String {
         val stream = (if (isError) conn.errorStream else conn.inputStream) ?: return ""
         return BufferedReader(InputStreamReader(stream, StandardCharsets.UTF_8)).use { reader ->
             val sb = StringBuilder()
             val buf = CharArray(4096)
             var total = 0
             val maxBytes = 2 * 1024 * 1024 // 2 MB safety cap
-            while (total < maxBytes) {
-                val read = reader.read(buf)
-                if (read <= 0) break
-                sb.append(buf, 0, read)
-                total += read
+            try {
+                while (total < maxBytes) {
+                    val read = reader.read(buf)
+                    if (read <= 0) break
+                    sb.append(buf, 0, read)
+                    total += read
+                    if (stopWhenBalanceFound && extractFastBalance(sb.toString()) != null) {
+                        break
+                    }
+                }
+            } catch (ioe: IOException) {
+                // If the server reset or timed out mid-stream while streaming a large CDR list
+                // AFTER already delivering the balance field, salvage the partial payload cleanly.
+                if (!isError && sb.isNotEmpty() && extractFastBalance(sb.toString()) != null) {
+                    return sb.toString()
+                }
+                throw ioe
             }
             sb.toString()
         }

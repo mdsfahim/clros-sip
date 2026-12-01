@@ -184,41 +184,6 @@ fun T9DialpadSuggestionsContent(
                     }
                 }
             }
-        } else {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(
-                        start = metrics.horizontalGutter,
-                        end = AppSpacing.s100,
-                        top = AppSpacing.s25,
-                        bottom = AppSpacing.s25
-                    ),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = if (matches.isNotEmpty()) {
-                        "${stringResource(R.string.t9_matching_contacts)} (${matches.size})"
-                    } else {
-                        stringResource(R.string.t9_matching_contacts)
-                    },
-                    style = t.title4,
-                    color = c.inkSecondary
-                )
-                TextButton(
-                    onClick = onClearDial,
-                    modifier = Modifier
-                        .pressScale()
-                        .testTag("t9_clear_dial_button")
-                ) {
-                    Text(
-                        text = "Clear",
-                        style = t.buttonSm,
-                        color = c.mintOnSoft
-                    )
-                }
-            }
         }
 
         LazyColumn(
@@ -226,7 +191,7 @@ fun T9DialpadSuggestionsContent(
                 .fillMaxSize()
                 .nestedScroll(collapseOnScrollConnection),
             contentPadding = PaddingValues(
-                top = AppSpacing.s25,
+                top = if (isDialpadOpen) 0.dp else AppSpacing.s25,
                 bottom = if (isDialpadOpen) dialpadBottomPaddingDp.dp else 112.dp
             )
         ) {
