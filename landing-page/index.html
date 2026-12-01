@@ -1,0 +1,575 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>CLros Phone — Clean Dual-SIM &amp; Multi-SIP Dialer for Android</title>
+  <meta name="description" content="CLros Phone is a fast, private Android dialer combining Dual-SIM calling with Multi-SIP VoIP (UDP/TCP/TLS), instant T9 search, noise cancellation, live Bangla Call &amp; Weblink balances, and 7-day call usage analytics.">
+  <meta name="theme-color" content="#25D38A">
+  <link rel="canonical" href="https://clrosphone.msf.pro.bd/">
+  <link rel="icon" type="image/svg+xml" href="favicon.svg">
+
+  <!-- Open Graph / Social Sharing -->
+  <meta property="og:type" content="website">
+  <meta property="og:url" content="https://clrosphone.msf.pro.bd/">
+  <meta property="og:title" content="CLros Phone — Dual-SIM &amp; Multi-SIP Dialer for Android">
+  <meta property="og:description" content="One clean dialer for SIM &amp; Multi-SIP. Zero-lag T9 dialing, Noise Cancellation, Audio Codec priority, live SIP balances, and 7-day usage statistics.">
+  <meta name="twitter:card" content="summary_large_image">
+
+  <!-- Prevent Light/Dark Flash Before Paint -->
+  <script>
+    (function () {
+      try {
+        var saved = localStorage.getItem("clros-theme");
+        if (saved === "dark" || saved === "light") {
+          document.documentElement.setAttribute("data-theme", saved);
+        }
+      } catch (_) {}
+    })();
+  </script>
+
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;700&family=Plus+Jakarta+Sans:wght@500;600;700;800&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <a class="skip-link" href="#main-content">Skip to content</a>
+
+  <!-- Sticky Navigation -->
+  <header class="navbar">
+    <div class="container navbar-inner">
+      <a class="brand" href="#top" aria-label="CLros Phone Home">
+        <img class="brand-icon" src="favicon.svg" alt="" width="34" height="34">
+        <span>CLros Phone</span>
+      </a>
+
+      <nav class="nav-links" aria-label="Primary navigation">
+        <a href="#features">Features</a>
+        <a href="#providers">Supported SIP</a>
+        <a href="#security">Security</a>
+        <a href="#download">Install</a>
+        <a href="#faq">FAQ</a>
+      </nav>
+
+      <div class="nav-actions">
+        <button id="theme-toggle" class="icon-btn" type="button" aria-label="Toggle color theme">
+          <svg class="icon-sun" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="display:none">
+            <circle cx="12" cy="12" r="4"></circle>
+            <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"></path>
+          </svg>
+          <svg class="icon-moon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"></path>
+          </svg>
+        </button>
+        <a class="btn btn-primary btn-sm" href="#download" data-download-apk>Download APK</a>
+      </div>
+    </div>
+  </header>
+
+  <main id="main-content">
+    <!-- Hero Section -->
+    <section id="top" class="hero">
+      <div class="container hero-grid">
+        <div class="hero-copy">
+          <div class="pill">
+            <span class="pill-dot" aria-hidden="true"></span>
+            <span class="mono" data-app-version>v1.1.5.6</span>
+            <span>&middot; Android 10+ &middot; Free &amp; Ad-Free</span>
+          </div>
+
+          <h1 class="hero-title">
+            One clean dialer for <span class="accent">SIM &amp; Multi-SIP.</span>
+          </h1>
+
+          <p class="hero-subtitle">
+            Replace cluttered phone apps and clunky VoIP clients with one fast Material 3 dialer.
+            Run Dual-SIM alongside multiple UDP, TCP, or TLS SIP lines—complete with zero-lag T9
+            search, Noise Cancellation, live Bangla Call &amp; Weblink balances, and 7-day call analytics.
+          </p>
+
+          <div class="hero-cta-row">
+            <a class="btn btn-primary" href="#download" data-download-apk>
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+                <polyline points="7 10 12 15 17 10"></polyline>
+                <line x1="12" y1="15" x2="12" y2="3"></line>
+              </svg>
+              <span>Download APK</span>
+            </a>
+            <a class="btn btn-secondary" href="https://t.me/Fahim_Dev" target="_blank" rel="noopener noreferrer">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M21 4L3 11l5 1.8L10 19l3-3 4.5 3.2L21 4z"></path>
+              </svg>
+              <span>Telegram Support</span>
+            </a>
+          </div>
+
+          <div class="hero-meta">
+            <span>
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12"></polyline></svg>
+              No ads or trackers
+            </span>
+            <span>
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12"></polyline></svg>
+              Encrypted local credentials
+            </span>
+            <span id="apk-size-label" class="mono">GitHub Releases</span>
+          </div>
+        </div>
+
+        <!-- Interactive 3-Tab CLros Phone Preview -->
+        <div class="phone-stage">
+          <div class="phone-mode-tabs" role="tablist" aria-label="Preview CLros Phone screens">
+            <button class="phone-tab-btn" type="button" role="tab" aria-selected="true" data-panel="dialer">T9 Dialer</button>
+            <button class="phone-tab-btn" type="button" role="tab" aria-selected="false" data-panel="accounts">Multi-SIP</button>
+            <button class="phone-tab-btn" type="button" role="tab" aria-selected="false" data-panel="usage">7-Day Usage</button>
+          </div>
+
+          <div class="phone-frame" aria-label="Interactive CLros Phone interface preview">
+            <div class="phone-screen">
+              <div class="phone-status">
+                <span class="mono">10:24</span>
+                <div class="phone-status-badges">
+                  <span class="status-chip">
+                    <span class="pill-dot" aria-hidden="true"></span>
+                    2 SIP Online
+                  </span>
+                </div>
+              </div>
+
+              <!-- Tab 1: Interactive T9 Dialer -->
+              <div class="phone-panel active" data-panel-content="dialer">
+                <div id="mock-match-list" class="mock-match-list"></div>
+
+                <div class="mock-dialpad">
+                  <div class="mock-number-bar">
+                    <span id="mock-dialed-text" class="mock-dialed mono">0964</span>
+                    <button id="mock-clear-btn" class="mock-clear-btn" type="button" aria-label="Backspace digit">&#9003;</button>
+                  </div>
+                  <div class="mock-keys">
+                    <button class="mock-key" type="button" data-digit="1"><strong>1</strong><small>&nbsp;</small></button>
+                    <button class="mock-key" type="button" data-digit="2"><strong>2</strong><small>ABC</small></button>
+                    <button class="mock-key" type="button" data-digit="3"><strong>3</strong><small>DEF</small></button>
+                    <button class="mock-key" type="button" data-digit="4"><strong>4</strong><small>GHI</small></button>
+                    <button class="mock-key" type="button" data-digit="5"><strong>5</strong><small>JKL</small></button>
+                    <button class="mock-key" type="button" data-digit="6"><strong>6</strong><small>MNO</small></button>
+                    <button class="mock-key" type="button" data-digit="7"><strong>7</strong><small>PQRS</small></button>
+                    <button class="mock-key" type="button" data-digit="8"><strong>8</strong><small>TUV</small></button>
+                    <button class="mock-key" type="button" data-digit="9"><strong>9</strong><small>WXYZ</small></button>
+                    <button class="mock-key" type="button" data-digit="*"><strong>*</strong><small>&nbsp;</small></button>
+                    <button class="mock-key" type="button" data-digit="0"><strong>0</strong><small>+</small></button>
+                    <button class="mock-key" type="button" data-digit="#"><strong>#</strong><small>&nbsp;</small></button>
+                  </div>
+                  <div class="mock-call-bar">
+                    <span class="mock-call-pill sim">SIM 1</span>
+                    <span class="mock-call-pill sip">SIP Call &uarr;</span>
+                  </div>
+                </div>
+              </div>
+
+              <!-- Tab 2: Multi-SIP Accounts & Balances -->
+              <div class="phone-panel" data-panel-content="accounts">
+                <div class="mock-sip-card">
+                  <div class="mock-sip-top">
+                    <div>
+                      <div class="mock-sip-name">Bangla Call</div>
+                      <div class="mock-sip-num mono">09649644260</div>
+                    </div>
+                    <span class="mock-balance-pill mono">&#2547;428.50</span>
+                  </div>
+                  <div class="mock-sip-tags">
+                    <span class="mock-mini-tag">Slot 1</span>
+                    <span class="mock-mini-tag">UDP Registered</span>
+                    <span class="mock-mini-tag">Opus / PCMU</span>
+                  </div>
+                </div>
+
+                <div class="mock-sip-card">
+                  <div class="mock-sip-top">
+                    <div>
+                      <div class="mock-sip-name">Weblink</div>
+                      <div class="mock-sip-num mono">09647112233</div>
+                    </div>
+                    <span class="mock-balance-pill warn mono">&#2547;18.40</span>
+                  </div>
+                  <div class="mock-sip-tags">
+                    <span class="mock-mini-tag">Slot 2</span>
+                    <span class="mock-mini-tag">UDP Registered</span>
+                    <span class="mock-mini-tag">Noise Cancel On</span>
+                  </div>
+                </div>
+
+                <div class="mock-sip-card">
+                  <div class="mock-sip-top">
+                    <div>
+                      <div class="mock-sip-name">Office PBX</div>
+                      <div class="mock-sip-num mono">ext104@pbx.company</div>
+                    </div>
+                    <span class="mock-mini-tag">TLS 5061</span>
+                  </div>
+                  <div class="mock-sip-tags">
+                    <span class="mock-mini-tag">Slot 3</span>
+                    <span class="mock-mini-tag">Outbound Only</span>
+                    <span class="mock-mini-tag">Custom Proxy</span>
+                  </div>
+                </div>
+              </div>
+
+              <!-- Tab 3: Interactive 7-Day Usage Statistics -->
+              <div class="phone-panel" data-panel-content="usage">
+                <div class="mock-usage-kpis">
+                  <div class="mock-kpi accent">
+                    <div class="mock-kpi-label">7-day total</div>
+                    <div id="mock-kpi-total" class="mock-kpi-val mono">2h 18m</div>
+                  </div>
+                  <div class="mock-kpi">
+                    <div class="mock-kpi-label">Daily average</div>
+                    <div id="mock-kpi-avg" class="mock-kpi-val mono">19m 42s</div>
+                  </div>
+                </div>
+
+                <div class="mock-chart-card">
+                  <div class="mock-filter-row">
+                    <button class="mock-filter-chip active" type="button" data-usage-filter="all">All</button>
+                    <button class="mock-filter-chip" type="button" data-usage-filter="sip">SIP</button>
+                    <button class="mock-filter-chip" type="button" data-usage-filter="sim">SIM</button>
+                  </div>
+
+                  <div class="mock-bars" aria-label="Interactive 7-day bar chart">
+                    <button class="mock-bar-col" type="button"><span class="mock-bar-fill"></span><span class="mock-bar-day">Tue</span></button>
+                    <button class="mock-bar-col" type="button"><span class="mock-bar-fill"></span><span class="mock-bar-day">Wed</span></button>
+                    <button class="mock-bar-col" type="button"><span class="mock-bar-fill"></span><span class="mock-bar-day">Thu</span></button>
+                    <button class="mock-bar-col" type="button"><span class="mock-bar-fill"></span><span class="mock-bar-day">Fri</span></button>
+                    <button class="mock-bar-col" type="button"><span class="mock-bar-fill"></span><span class="mock-bar-day">Sat</span></button>
+                    <button class="mock-bar-col" type="button"><span class="mock-bar-fill"></span><span class="mock-bar-day">Sun</span></button>
+                    <button class="mock-bar-col selected" type="button"><span class="mock-bar-fill"></span><span class="mock-bar-day">Mon</span></button>
+                  </div>
+
+                  <div class="mock-day-detail">
+                    <span id="mock-detail-day">Today &middot; Mon &mdash; 7 calls</span>
+                    <strong id="mock-detail-val" class="mono">22m</strong>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Feature Bento Grid -->
+    <section id="features" class="section">
+      <div class="container">
+        <div class="section-header reveal">
+          <div class="section-eyebrow">Built for Everyday Calling</div>
+          <h2 class="section-title">Everything you need in one fast dialer.</h2>
+          <p class="section-lead">
+            Designed for clarity, low battery footprint, and instant dialing—whether you use CLros Phone as your full default dialer or exclusively for SIP VoIP lines.
+          </p>
+        </div>
+
+        <div class="bento-grid">
+          <article class="card reveal">
+            <div class="card-icon" aria-hidden="true">
+              <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="2" width="14" height="20" rx="2"></rect><line x1="12" y1="18" x2="12.01" y2="18"></line></svg>
+            </div>
+            <h3>Dual Mode: Default Dialer or SIP-Only</h3>
+            <p>
+              Use CLros Phone as your system Default Phone app with Dual-SIM + SIP swipe-up calling, or keep your stock SIM dialer and run CLros Phone strictly in SIP-Only mode.
+            </p>
+            <div class="tag-row">
+              <span class="tag">Dual SIM</span>
+              <span class="tag">Swipe-Up SIP</span>
+              <span class="tag">Adaptive Height</span>
+            </div>
+          </article>
+
+          <article class="card reveal">
+            <div class="card-icon" aria-hidden="true">
+              <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"></circle><path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"></path></svg>
+            </div>
+            <h3>Multi-SIP Engine &amp; Audio Controls</h3>
+            <p>
+              Register multiple SIP accounts over UDP, TCP, or TLS with custom ports, outbound proxies, drag-to-reorder Audio Codec priority, and built-in Noise Cancellation for both SIM &amp; SIP calls.
+            </p>
+            <div class="tag-row">
+              <span class="tag">UDP / TCP / TLS</span>
+              <span class="tag">Codec Priority</span>
+              <span class="tag">Noise Cancel</span>
+            </div>
+          </article>
+
+          <article class="card reveal">
+            <div class="card-icon" aria-hidden="true">
+              <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"></circle><path d="M21 21l-4.35-4.35"></path></svg>
+            </div>
+            <h3>Zero-Lag T9 &amp; Smart Clipboard</h3>
+            <p>
+              Pre-indexed contact search keeps keypad typing instant even with thousands of contacts. Tap anywhere inside a typed number to edit, or tap-to-paste copied phone numbers automatically on launch.
+            </p>
+            <div class="tag-row">
+              <span class="tag">Instant T9</span>
+              <span class="tag">Cursor Edit</span>
+              <span class="tag">Auto Paste</span>
+            </div>
+          </article>
+
+          <article class="card reveal">
+            <div class="card-icon" aria-hidden="true">
+              <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 1v22M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6"></path></svg>
+            </div>
+            <h3>Live SIP Balances &amp; Offline Alerts</h3>
+            <p>
+              Check Taka balances right inside the dialer for Bangla Call / AmarIP and Weblink, import daily server call logs in your local timezone, and receive "Missed call (offline)" notifications when back online.
+            </p>
+            <div class="tag-row">
+              <span class="tag">Taka Balance</span>
+              <span class="tag">CDR Importer</span>
+              <span class="tag">Offline Missed</span>
+            </div>
+          </article>
+
+          <article class="card reveal">
+            <div class="card-icon" aria-hidden="true">
+              <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 20h18"></path><rect x="5" y="12" width="4" height="8" rx="1"></rect><rect x="10" y="8" width="4" height="12" rx="1"></rect><rect x="15" y="4" width="4" height="16" rx="1"></rect></svg>
+            </div>
+            <h3>7-Day Usage Statistics</h3>
+            <p>
+              Track daily calling duration across the past week directly inside Account Settings. Filter by All, SIP, or SIM calls and tap any day's bar to inspect incoming, outgoing, and missed totals.
+            </p>
+            <div class="tag-row">
+              <span class="tag">All / SIP / SIM</span>
+              <span class="tag">Tap-to-Inspect</span>
+              <span class="tag">Local Only</span>
+            </div>
+          </article>
+
+          <article class="card reveal">
+            <div class="card-icon" aria-hidden="true">
+              <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3z"></path><path d="M19 10v2a7 7 0 0 1-14 0v-2"></path><line x1="12" y1="19" x2="12" y2="22"></line></svg>
+            </div>
+            <h3>Call Recording &amp; Floating Bubble</h3>
+            <p>
+              Record SIP calls (with auto-record option) saved neatly on your device, manage active calls from a draggable Floating Call Overlay, and customize the look with Light, Dark, Material You, or 8 custom shades.
+            </p>
+            <div class="tag-row">
+              <span class="tag">Auto Record</span>
+              <span class="tag">Floating Overlay</span>
+              <span class="tag">8 Custom Themes</span>
+            </div>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <!-- Supported Providers -->
+    <section id="providers" class="section">
+      <div class="container">
+        <div class="providers-box reveal">
+          <div>
+            <div class="section-eyebrow">Smart Operator &amp; Server Recognition</div>
+            <h2 class="section-title">Works with Bangladesh IPTSP &amp; any standard SIP server.</h2>
+            <p class="section-lead">
+              Automatically identifies Bangladesh mobile &amp; <span class="mono">096XX</span> IPTSP prefixes across call logs, details, and notifications—with smart server suggestions when adding accounts.
+            </p>
+          </div>
+
+          <div class="provider-chips">
+            <span class="provider-chip featured">Bangla Call / AmarIP <small class="mono">09649 &middot; Balance + CDR</small></span>
+            <span class="provider-chip featured">Weblink <small class="mono">09647 &middot; Balance + CDR</small></span>
+            <span class="provider-chip">KS Network <small class="mono">09652</small></span>
+            <span class="provider-chip">Ranks ITT <small class="mono">09617</small></span>
+            <span class="provider-chip">MetroNet <small class="mono">09612</small></span>
+            <span class="provider-chip">BRACNet <small class="mono">09677</small></span>
+            <span class="provider-chip">FusionNet <small class="mono">09604</small></span>
+            <span class="provider-chip">Any Standard SIP / Asterisk / FreePBX <small class="mono">UDP &middot; TCP &middot; TLS</small></span>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Security & Privacy -->
+    <section id="security" class="section">
+      <div class="container">
+        <div class="section-header reveal">
+          <div class="section-eyebrow">Privacy First</div>
+          <h2 class="section-title">Your calls and credentials stay on your phone.</h2>
+          <p class="section-lead">
+            CLros Phone never uploads your contacts, call history, or SIP passwords to any developer server.
+          </p>
+        </div>
+
+        <div class="security-grid">
+          <div class="security-item reveal">
+            <div class="card-icon" aria-hidden="true">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="11" width="18" height="11" rx="2"></rect><path d="M7 11V7a5 5 0 0 1 10 0v4"></path></svg>
+            </div>
+            <div>
+              <h3>Encrypted Credential Vault</h3>
+              <p>SIP passwords, auth tokens, and local call logs are protected on-device with Android Keystore-backed encryption.</p>
+            </div>
+          </div>
+
+          <div class="security-item reveal">
+            <div class="card-icon" aria-hidden="true">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path><polyline points="9 12 11 14 15 10"></polyline></svg>
+            </div>
+            <div>
+              <h3>Strict HTTPS Allowlist</h3>
+              <p>Optional balance &amp; call-log checks communicate exclusively over HTTPS with official provider portals—only after you explicitly opt in.</p>
+            </div>
+          </div>
+
+          <div class="security-item reveal">
+            <div class="card-icon" aria-hidden="true">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94"></path><path d="M1 1l22 22"></path></svg>
+            </div>
+            <div>
+              <h3>Screen Privacy Lock</h3>
+              <p>Enable one-tap Screen Privacy Lock in Settings to block screenshots and hide app previews inside Android's Recent Apps switcher.</p>
+            </div>
+          </div>
+
+          <div class="security-item reveal">
+            <div class="card-icon" aria-hidden="true">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path><polyline points="14 2 14 8 20 8"></polyline></svg>
+            </div>
+            <div>
+              <h3>Transparent Privacy Policy</h3>
+              <p>Zero ad SDKs, zero behavioral tracking. <a href="privacy.html" style="color:var(--mint-on-soft);font-weight:700;text-decoration:underline;">Read the full Privacy Policy &rarr;</a></p>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Download & Install Guide -->
+    <section id="download" class="section">
+      <div class="container">
+        <div class="download-panel reveal">
+          <div style="display:flex;flex-direction:column;gap:16px;align-items:flex-start;">
+            <div class="pill">
+              <span class="mono" data-app-version>v1.1.5.6</span>
+              <span>&middot; Official Android APK</span>
+            </div>
+            <h2 class="section-title" style="margin:0;">Ready to upgrade your dialer?</h2>
+            <p class="section-lead">
+              Download the latest signed APK directly from GitHub Releases. Need help configuring a SIP account or reporting a bug? Message the developer directly on Telegram.
+            </p>
+            <div class="hero-cta-row">
+              <a class="btn btn-primary" href="#download" data-download-apk>
+                Download Latest APK
+              </a>
+              <a class="btn btn-soft" href="https://t.me/Fahim_Dev" target="_blank" rel="noopener noreferrer">
+                Join Telegram Support
+              </a>
+            </div>
+          </div>
+
+          <div>
+            <ol class="steps-list">
+              <li>
+                <span class="step-num">1</span>
+                <div class="step-body">
+                  <strong>Download the APK from GitHub Releases</strong>
+                  <span>Tap Download Latest APK on your Android 10+ device.</span>
+                </div>
+              </li>
+              <li>
+                <span class="step-num">2</span>
+                <div class="step-body">
+                  <strong>Allow APK install &amp; open CLros Phone</strong>
+                  <span>If Android prompts for unknown sources, allow your browser to install the signed APK.</span>
+                </div>
+              </li>
+              <li>
+                <span class="step-num">3</span>
+                <div class="step-body">
+                  <strong>Pick Default Dialer + SIP or SIP-Only</strong>
+                  <span>Add your SIP account(s), grant call/mic permissions, and start calling immediately.</span>
+                </div>
+              </li>
+            </ol>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- FAQ Accordion -->
+    <section id="faq" class="section">
+      <div class="container">
+        <div class="section-header reveal">
+          <div class="section-eyebrow">Questions &amp; Answers</div>
+          <h2 class="section-title">Frequently asked questions.</h2>
+        </div>
+
+        <div class="faq-list reveal">
+          <div class="faq-item">
+            <button class="faq-trigger" type="button" aria-expanded="false">
+              <span>Do I have to set CLros Phone as my Default Phone app?</span>
+              <svg class="faq-chevron" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"></polyline></svg>
+            </button>
+            <div class="faq-answer">
+              No. On first launch (or anytime in Settings &rarr; Calling Mode), you can choose <strong>Only SIP account</strong> to keep your phone's built-in SIM dialer untouched while using CLros Phone purely for VoIP/SIP calls.
+            </div>
+          </div>
+
+          <div class="faq-item">
+            <button class="faq-trigger" type="button" aria-expanded="false">
+              <span>How do I keep receiving incoming SIP calls in the background?</span>
+              <svg class="faq-chevron" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"></polyline></svg>
+            </button>
+            <div class="faq-answer">
+              Enable <strong>Background alive</strong> for your SIP account inside Calling Accounts and set Android battery usage for CLros Phone to <em>Unrestricted</em>. A compact persistent notification shows your live registration status and provider name.
+            </div>
+          </div>
+
+          <div class="faq-item">
+            <button class="faq-trigger" type="button" aria-expanded="false">
+              <span>Which SIP providers support automatic balance display?</span>
+              <svg class="faq-chevron" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"></polyline></svg>
+            </button>
+            <div class="faq-answer">
+              Built-in balance lookup, daily CDR call log import, and offline missed call alerts are supported for <strong>Bangla Call / AmarIP (09649)</strong> and <strong>Weblink (09647)</strong>. Voice calling works with any standard UDP, TCP, or TLS SIP provider worldwide.
+            </div>
+          </div>
+
+          <div class="faq-item">
+            <button class="faq-trigger" type="button" aria-expanded="false">
+              <span>Is my SIP password or call history shared anywhere?</span>
+              <svg class="faq-chevron" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"></polyline></svg>
+            </button>
+            <div class="faq-answer">
+              Never. All SIP credentials, call logs, and recordings stay locally encrypted on your phone. Credentials are only sent directly to the SIP server you configure (and optionally over HTTPS to your billing provider if you enable balance display).
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <!-- Footer -->
+  <footer class="footer">
+    <div class="container footer-inner">
+      <div>
+        <div class="brand" style="margin-bottom:6px;">
+          <img class="brand-icon" src="favicon.svg" alt="" width="28" height="28" style="width:28px;height:28px;border-radius:8px;">
+          <span>CLros Phone</span>
+        </div>
+        <div class="footer-meta">
+          Developed by <strong>MD SHAMSUZZAMAN FAHIM</strong> &middot; <span class="mono">clrosphone.msf.pro.bd</span>
+        </div>
+      </div>
+
+      <div class="footer-links">
+        <a href="#download" data-releases-link>GitHub Releases</a>
+        <a href="privacy.html">Privacy Policy</a>
+        <a href="https://t.me/Fahim_Dev" target="_blank" rel="noopener noreferrer">Telegram (@Fahim_Dev)</a>
+      </div>
+    </div>
+  </footer>
+
+  <script src="app.js"></script>
+</body>
+</html>
