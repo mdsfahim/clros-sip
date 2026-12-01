@@ -1,5 +1,7 @@
 <div align="center">
 
+<img src="app/src/main/res/mipmap-xxxhdpi/ic_launcher.png" alt="CLros Phone Logo" width="96" height="96">
+
 <h1>CLros Phone</h1>
 
 <p><strong>Unified Android Phone Dialer &amp; Multi-Account SIP Softphone</strong></p>
@@ -197,11 +199,14 @@ CLros Phone includes built-in support for checking account balance and importing
 | Layer | Implementation |
 | :--- | :--- |
 | **Language** | Kotlin 2.x with Coroutines & `StateFlow` |
-| **UI & Theming** | Jetpack Compose + Material 3 (Edge-to-Edge, adaptive layouts, SplashScreen API) |
+| **UI & Theming** | Jetpack Compose + Material 3 (Edge-to-Edge, adaptive layouts, SplashScreen API) — layout &amp; theme inspired by the **OPPO ColorOS Phone** dialer |
 | **SIP & Media Engine** | Linphone SDK `5.5.42` (`org.linphone.no-video`) + native `bcg729` (`libmsbcg729.so`) |
 | **Android Calling** | Android Telecom (`InCallService` + self-managed `ConnectionService`) |
 | **Local Storage & Security** | Room `2.7` (KSP) + `EncryptedSharedPreferences` (Android Keystore AES-256) |
 | **CI / Release Pipeline** | GitHub Actions — automated multi-ABI APKs, 16 KB ELF alignment checks & SHA-256 checksums |
+
+> [!NOTE]
+> **Design Inspiration:** The dialer layout and visual theme of CLros Phone are inspired by the **OPPO ColorOS Phone** experience, recreated independently from scratch in Jetpack Compose out of appreciation for its clean, minimalist design. CLros Phone is an independent open-source project and is not affiliated with, sponsored by, or endorsed by OPPO or ColorOS. All trademarks belong to their respective owners.
 
 ---
 
