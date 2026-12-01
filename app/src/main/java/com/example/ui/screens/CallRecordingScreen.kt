@@ -115,22 +115,18 @@ fun CallRecordingScreen(
     val reducedMotion = remember(context) { AppMotion.isReducedMotion(context) }
     val dateFormatter = remember { SimpleDateFormat("MMM dd, h:mm a", Locale.getDefault()) }
     var showSourcePickerSheet by remember { mutableStateOf(false) }
-    val isSipOnlyEdition = BuildConfig.SIP_ONLY_EDITION
-    val isHelperMalfunctioning = !isSipOnlyEdition &&
-        oemReadiness.accessibilityHealth == AccessibilityHelperHealth.MALFUNCTIONING &&
+    val isHelperMalfunctioning = oemReadiness.accessibilityHealth == AccessibilityHelperHealth.MALFUNCTIONING &&
         !oemReadiness.hasPrivilegedVoiceCallGrant
     var advancedExpanded by remember(initialExpandAdvanced, isHelperMalfunctioning) {
-        mutableStateOf(!isSipOnlyEdition && (initialExpandAdvanced || isHelperMalfunctioning))
+        mutableStateOf(initialExpandAdvanced || isHelperMalfunctioning)
     }
 
     val cardRadius = AppRadius.xxl
     val nestedIconRadius = AppRadius.nested(cardRadius, metrics.cardPaddingHorizontal)
-    val simStatusPositive = isSipOnlyEdition ||
-        oemReadiness.hasPrivilegedVoiceCallGrant ||
+    val simStatusPositive = oemReadiness.hasPrivilegedVoiceCallGrant ||
         oemReadiness.isAccessibilityHelperEnabled ||
         hasLinkedOemFolder
     val simStatusLabel = when {
-        isSipOnlyEdition -> "SIP Ready"
         oemReadiness.hasPrivilegedVoiceCallGrant -> "Ready"
         oemReadiness.isAccessibilityHelperEnabled -> "Ready"
         oemReadiness.accessibilityHealth == AccessibilityHelperHealth.MALFUNCTIONING -> "Fix Helper"
@@ -271,11 +267,7 @@ fun CallRecordingScreen(
                                             color = c.inkPrimary
                                         )
                                         Text(
-                                            text = if (isSipOnlyEdition) {
-                                                "Record incoming & outgoing SIP calls"
-                                            } else {
-                                                "Record incoming & outgoing SIM and SIP calls"
-                                            },
+                                            text = "Record incoming & outgoing SIM and SIP calls",
                                             style = t.caption5,
                                             color = c.inkSecondary
                                         )
@@ -441,8 +433,7 @@ fun CallRecordingScreen(
                     }
                 }
 
-                // 2. Collapsible Advanced & setup card (SIM recording setup — hidden in CLros Sip edition)
-                if (!isSipOnlyEdition) {
+                // 2. Collapsible Advanced & setup card
                 item(key = "oem_setup_card") {
                     Surface(
                         modifier = Modifier.fillMaxWidth(),
@@ -815,7 +806,6 @@ fun CallRecordingScreen(
                             }
                         }
                     }
-                }
                 }
 
                 // 3. Saved recordings list or empty state

@@ -12,38 +12,18 @@ android {
   namespace = "com.example"
   compileSdk { version = release(36) { minorApiLevel = 1 } }
 
-  val isSipOnlyEdition = providers.gradleProperty("sipOnlyEdition")
-    .map { it.equals("true", ignoreCase = true) }
-    .getOrElse(false)
-
   defaultConfig {
-    applicationId = if (isSipOnlyEdition) "mdsfahim.app.clrossip" else "mdsfahim.app.clrosphone"
+    applicationId = "mdsfahim.app.clrosphone"
     minSdk = 29
     targetSdk = 36
-    versionCode = 29
-    versionName = "1.1.5.7"
+    versionCode = 30
+    versionName = "1.1.6"
 
-    buildConfigField("boolean", "SIP_ONLY_EDITION", isSipOnlyEdition.toString())
-    buildConfigField(
-      "String",
-      "APP_BRAND_NAME",
-      if (isSipOnlyEdition) "\"CLros Sip\"" else "\"CLros Phone\""
-    )
-    buildConfigField(
-      "String",
-      "SIP_PROVIDER_NAME",
-      if (isSipOnlyEdition) "\"CLros Sip\"" else "\"CLros Phone\""
-    )
+    buildConfigField("String", "SIP_PROVIDER_NAME", "\"CLros Phone\"")
     buildConfigField("String", "SIP_DEFAULT_DOMAIN", "\"sip.example.com\"")
     buildConfigField("int", "SIP_DEFAULT_PORT", "5060")
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
-  }
-
-  if (isSipOnlyEdition) {
-    sourceSets.getByName("main") {
-      manifest.srcFile("src/sipOnly/AndroidManifest.xml")
-    }
   }
 
   androidResources {

@@ -273,7 +273,7 @@ data class SipAudioCodecItem(
             "OPUS" -> "Adaptive wideband voice"
             "G722" -> "HD wideband voice"
             "PCMU", "PCMA" -> "Universal PSTN compatibility"
-            "G729" -> "Low bandwidth"
+            "G729" -> "Low bandwidth • 8 kbps"
             "GSM" -> "Legacy mobile low bandwidth"
             "SPEEX" -> "Flexible VoIP voice"
             else -> "Standard SIP audio"

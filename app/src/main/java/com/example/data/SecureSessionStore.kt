@@ -43,24 +43,20 @@ class SecureSessionStore(context: Context) {
         get() = getOrCreateSharedPrefs(appContext)
 
     fun getCallingMode(): AppCallingMode {
-        if (BuildConfig.SIP_ONLY_EDITION) return AppCallingMode.ONLY_SIP
         val stored = prefs.getString(KEY_CALLING_MODE, null) ?: return AppCallingMode.UNSET
         return runCatching { AppCallingMode.valueOf(stored) }.getOrDefault(AppCallingMode.UNSET)
     }
 
     fun setCallingMode(mode: AppCallingMode) {
-        val effectiveMode = if (BuildConfig.SIP_ONLY_EDITION) AppCallingMode.ONLY_SIP else mode
-        prefs.edit().putString(KEY_CALLING_MODE, effectiveMode.name).apply()
+        prefs.edit().putString(KEY_CALLING_MODE, mode.name).apply()
     }
 
     fun isSipFeatureEnabled(): Boolean {
-        if (BuildConfig.SIP_ONLY_EDITION) return true
         return prefs.getBoolean(KEY_SIP_FEATURE_ENABLED, true)
     }
 
     fun setSipFeatureEnabled(enabled: Boolean) {
-        val effectiveEnabled = if (BuildConfig.SIP_ONLY_EDITION) true else enabled
-        prefs.edit().putBoolean(KEY_SIP_FEATURE_ENABLED, effectiveEnabled).apply()
+        prefs.edit().putBoolean(KEY_SIP_FEATURE_ENABLED, enabled).apply()
     }
 
     fun hasSeenSipSwipeHint(): Boolean = prefs.getBoolean(KEY_SIP_SWIPE_HINT_SHOWN, false)

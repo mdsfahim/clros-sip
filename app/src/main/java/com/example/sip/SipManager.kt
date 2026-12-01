@@ -651,6 +651,10 @@ class SipManager private constructor(context: Context) {
         return try {
             val factory = Factory.instance()
             factory.setDebugMode(false, "CLrosSip")
+            val nativeLibDir = appContext.applicationInfo?.nativeLibraryDir
+            if (!nativeLibDir.isNullOrBlank()) {
+                runCatching { factory.setMspluginsDir(nativeLibDir) }
+            }
 
             val configFile = File(appContext.filesDir, "linphonerc").absolutePath
             val config = factory.createConfigWithFactory(configFile, null)
@@ -678,6 +682,16 @@ class SipManager private constructor(context: Context) {
             config.setString("sound", "remote_ring", "")
 
             val created = factory.createCoreWithConfig(config, appContext)
+            // Ensure bundled native codec plugins (e.g., libmsbcg729.so for G.729) are loaded even
+            // if the OEM/Android linker did not auto-enumerate them during Core creation.
+            if (!nativeLibDir.isNullOrBlank()) {
+                val hasG729 = runCatching {
+                    created.audioPayloadTypes.any { it.mimeType.equals("G729", ignoreCase = true) }
+                }.getOrDefault(false)
+                if (!hasG729) {
+                    runCatching { created.reloadMsPlugins(nativeLibDir) }
+                }
+            }
             created.setUserAgent(
                 "${BuildConfig.SIP_PROVIDER_NAME} ${BuildConfig.VERSION_NAME}",
                 null
@@ -1668,24 +1682,33 @@ class SipManager private constructor(context: Context) {
                     )
                 }
             }
-            // 2. Append any newly discovered Linphone codecs at the bottom
+            // 2. Insert any newly discovered Linphone codecs (e.g., G.729 added in v1.1.6):
+            // default-enabled codecs go right after existing enabled codecs; others append at bottom.
             val seen = result.map { it.id }.toSet()
-            rawPayloads.forEach { p ->
+            val newlyDiscovered = rawPayloads.filter { payloadKey(it) !in seen }
+            newlyDiscovered.forEach { p ->
                 val key = payloadKey(p)
-                if (key !in seen) {
-                    val defaultEnabled = DEFAULT_ENABLED_CODECS.any { it.equals(p.mimeType, ignoreCase = true) }
-                    result.add(
-                        SipAudioCodecItem(
-                            mimeType = p.mimeType,
-                            clockRate = p.clockRate,
-                            channels = p.channels,
-                            enabled = savedById[key]?.enabled ?: defaultEnabled
-                        )
-                    )
+                val defaultEnabled = DEFAULT_ENABLED_CODECS.any { it.equals(p.mimeType, ignoreCase = true) }
+                val newItem = SipAudioCodecItem(
+                    mimeType = p.mimeType,
+                    clockRate = p.clockRate,
+                    channels = p.channels,
+                    enabled = savedById[key]?.enabled ?: defaultEnabled
+                )
+                if (newItem.enabled) {
+                    val insertIndex = result.indexOfFirst { !it.enabled }.let { idx ->
+                        if (idx >= 0) idx else result.size
+                    }
+                    result.add(insertIndex, newItem)
+                } else {
+                    result.add(newItem)
                 }
             }
             if (result.none { it.enabled } && result.isNotEmpty()) {
                 result[0] = result[0].copy(enabled = true)
+            }
+            if (newlyDiscovered.isNotEmpty()) {
+                SecureSessionStore(appContext).setAudioCodecPreferences(result)
             }
             result
         } else {

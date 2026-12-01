@@ -147,7 +147,7 @@ fun LoginScreen(
             ) {
                 Icon(
                     imageVector = PhosphorIcons.PhoneFilled,
-                    contentDescription = BuildConfig.APP_BRAND_NAME,
+                    contentDescription = stringResource(R.string.app_name),
                     tint = c.onAccent,
                     modifier = Modifier.size(AppSpacing.s300)
                 )
@@ -163,7 +163,7 @@ fun LoginScreen(
             )
             Spacer(modifier = Modifier.height(AppSpacing.s50))
             Text(
-                text = "${BuildConfig.APP_BRAND_NAME} · ${stringResource(R.string.provider_subtitle)}",
+                text = "${stringResource(R.string.app_name)} · ${stringResource(R.string.provider_subtitle)}",
                 style = t.caption2,
                 color = c.inkSecondary,
                 textAlign = TextAlign.Center
@@ -655,29 +655,27 @@ fun LoginScreen(
                 }
             }
 
-            if (!BuildConfig.SIP_ONLY_EDITION) {
-                Spacer(modifier = Modifier.height(AppSpacing.s100))
+            Spacer(modifier = Modifier.height(AppSpacing.s100))
 
-                TextButton(
-                    onClick = onSwitchToDefaultDialer,
-                    modifier = Modifier
-                        .heightIn(min = AppSpacing.s600)
-                        .pressScale()
-                        .testTag("login_switch_to_default_mode_button")
-                ) {
-                    Text(
-                        text = "Use as default dialer + SIP instead",
-                        style = t.buttonSm,
-                        color = c.mintOnSoft
-                    )
-                }
+            TextButton(
+                onClick = onSwitchToDefaultDialer,
+                modifier = Modifier
+                    .heightIn(min = AppSpacing.s600)
+                    .pressScale()
+                    .testTag("login_switch_to_default_mode_button")
+            ) {
+                Text(
+                    text = "Use as default dialer + SIP instead",
+                    style = t.buttonSm,
+                    color = c.mintOnSoft
+                )
             }
 
             Spacer(modifier = Modifier.weight(1f, fill = true))
             Spacer(modifier = Modifier.height(AppSpacing.s75))
 
             Text(
-                text = "${BuildConfig.APP_BRAND_NAME} • Multi-SIP over UDP, TCP & TLS",
+                text = "${stringResource(R.string.app_name)} • Multi-SIP over UDP, TCP & TLS",
                 style = t.caption5,
                 color = c.inkTertiary,
                 textAlign = TextAlign.Center

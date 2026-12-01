@@ -331,7 +331,7 @@ fun DialerMainScreen(
                         }
                     } else {
                         Text(
-                            text = BuildConfig.APP_BRAND_NAME,
+                            text = stringResource(R.string.app_name),
                             style = t.heading6,
                             color = c.inkPrimary,
                             modifier = Modifier.padding(start = AppSpacing.s50)

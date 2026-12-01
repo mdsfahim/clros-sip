@@ -279,8 +279,7 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
         DialerUiState(
             callingMode = sessionStore.getCallingMode(),
             isSipFeatureEnabled = sessionStore.isSipFeatureEnabled(),
-            isDefaultDialer = !BuildConfig.SIP_ONLY_EDITION &&
-                sessionStore.getCallingMode() == AppCallingMode.DEFAULT_DIALER_PLUS_SIP &&
+            isDefaultDialer = sessionStore.getCallingMode() == AppCallingMode.DEFAULT_DIALER_PLUS_SIP &&
                 TelecomHelper.isDefaultDialer(application),
             hasOverlayPermission = initialOverlayGranted,
             isFloatingOverlayEnabled = initialOverlayEnabled,
@@ -288,13 +287,8 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
             noiseCancellationEnabled = sessionStore.isNoiseCancellationEnabled(),
             simSpeakerAssistEnabled = sessionStore.isSimSpeakerAssistEnabled(),
             simRecordAudioSource = sessionStore.getSimRecordAudioSource(),
-            oemRecordingReadiness = if (BuildConfig.SIP_ONLY_EDITION) {
-                OemRecordingReadiness()
-            } else {
-                OemRecordingHelper.readReadiness(application)
-            },
-            hasLinkedOemRecordingsFolder = !BuildConfig.SIP_ONLY_EDITION &&
-                !sessionStore.getOemRecordingsFolderUri().isNullOrBlank(),
+            oemRecordingReadiness = OemRecordingHelper.readReadiness(application),
+            hasLinkedOemRecordingsFolder = !sessionStore.getOemRecordingsFolderUri().isNullOrBlank(),
             themeMode = sessionStore.getAppThemeMode(),
             colorSource = sessionStore.getAppColorSource(),
             customColorShade = sessionStore.getCustomColorShade(),
@@ -430,13 +424,11 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
         ThemePreferenceController.setCustomColorShade(sessionStore.getCustomColorShade())
         sipManager.setAutoRecordEnabled(autoRecord)
         sipManager.setNoiseCancellationEnabled(noiseCancel)
-        if (!BuildConfig.SIP_ONLY_EDITION) {
-            SimCallBridge.init(appContext)
-            SimCallBridge.setAutoRecordEnabled(autoRecord)
-            SimCallBridge.setNoiseCancellationEnabled(noiseCancel)
-            SimCallBridge.setSimSpeakerAssistEnabled(speakerAssist)
-            SimCallBridge.setPreferredAudioSource(audioSource)
-        }
+        SimCallBridge.init(appContext)
+        SimCallBridge.setAutoRecordEnabled(autoRecord)
+        SimCallBridge.setNoiseCancellationEnabled(noiseCancel)
+        SimCallBridge.setSimSpeakerAssistEnabled(speakerAssist)
+        SimCallBridge.setPreferredAudioSource(audioSource)
 
         sipManager.setDisplayNameResolver { number ->
             findContactByNumber(number)?.name
@@ -446,11 +438,9 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
             findContactByNumber(number)?.photoUri
         }
 
-        if (!BuildConfig.SIP_ONLY_EDITION) {
-            SimCallBridge.setContactResolver { number ->
-                val match = findContactByNumber(number)
-                Pair(match?.name, match?.photoUri)
-            }
+        SimCallBridge.setContactResolver { number ->
+            val match = findContactByNumber(number)
+            Pair(match?.name, match?.photoUri)
         }
 
         // Forward SIP & SIM engine feedback messages to UI snackbars
@@ -461,11 +451,9 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
             }
         }
 
-        if (!BuildConfig.SIP_ONLY_EDITION) {
-            viewModelScope.launch {
-                SimCallBridge.feedbackMessages.collect { msg ->
-                    _messages.emit(msg)
-                }
+        viewModelScope.launch {
+            SimCallBridge.feedbackMessages.collect { msg ->
+                _messages.emit(msg)
             }
         }
 
@@ -479,11 +467,9 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
         }
 
         // Reactively refresh SIM recording readiness whenever Android binds or drops the Accessibility Helper
-        if (!BuildConfig.SIP_ONLY_EDITION) {
-            viewModelScope.launch {
-                CallRecordingAccessibilityService.serviceConnectedFlow.collect {
-                    refreshOemRecordingReadiness()
-                }
+        viewModelScope.launch {
+            CallRecordingAccessibilityService.serviceConnectedFlow.collect {
+                refreshOemRecordingReadiness()
             }
         }
 
@@ -592,7 +578,6 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
         val storedSipEnabled = sessionStore.isSipFeatureEnabled()
 
         val resolvedMode = when {
-            BuildConfig.SIP_ONLY_EDITION -> AppCallingMode.ONLY_SIP
             storedMode != AppCallingMode.UNSET -> storedMode
             savedAccounts.isNotEmpty() -> {
                 sessionStore.setCallingMode(AppCallingMode.ONLY_SIP)
@@ -723,10 +708,6 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
     // --- Calling Mode Selection & Switching ---
 
     fun activateDefaultDialerMode(openDialpadWithHint: Boolean) {
-        if (BuildConfig.SIP_ONLY_EDITION) {
-            activateOnlySipMode()
-            return
-        }
         sessionStore.setCallingMode(AppCallingMode.DEFAULT_DIALER_PLUS_SIP)
         TelecomHelper.setInCallServiceEnabled(appContext, true)
         val sipEnabled = sessionStore.isSipFeatureEnabled()
@@ -1614,11 +1595,9 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
 
         val next = FeatureSuggestionEngine.nextSuggestion(
             FeatureSuggestionSnapshot(
-                pendingRecordingSetupOnRestriction = !BuildConfig.SIP_ONLY_EDITION &&
-                    sessionStore.hasPendingRecordingSetupSuggestion(),
-                isSimRecordingSetupReady = BuildConfig.SIP_ONLY_EDITION || isSimSetupReady,
-                hasShownRecordingSetupSuggestion = BuildConfig.SIP_ONLY_EDITION ||
-                    sessionStore.hasShownRecordingSetupSuggestion(),
+                pendingRecordingSetupOnRestriction = sessionStore.hasPendingRecordingSetupSuggestion(),
+                isSimRecordingSetupReady = isSimSetupReady,
+                hasShownRecordingSetupSuggestion = sessionStore.hasShownRecordingSetupSuggestion(),
                 successfulRecordingCount = sessionStore.getSuccessfulRecordingCount(),
                 autoRecordEnabled = current.autoRecordCalls,
                 hasShownAutoRecordSuggestion = sessionStore.hasShownAutoRecordSuggestion(),

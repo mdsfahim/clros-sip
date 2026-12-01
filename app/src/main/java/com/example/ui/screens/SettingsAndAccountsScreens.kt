@@ -289,55 +289,53 @@ fun SettingsScreen(
                     }
                 )
 
-                // 0. Calling mode (hidden in dedicated CLros Sip edition)
+                // 0. Calling mode
                 val isDefaultMode = callingMode == AppCallingMode.DEFAULT_DIALER_PLUS_SIP
                 val isSipActive = !isDefaultMode || sipFeatureEnabled
-                if (!BuildConfig.SIP_ONLY_EDITION) {
-                    SettingsRowCard(
-                        icon = if (isDefaultMode) PhosphorIcons.DeviceMobile else PhosphorIcons.Globe,
-                        iconBg = c.mintSoft,
-                        iconTint = c.mintOnSoft,
-                        title = stringResource(R.string.settings_calling_mode),
-                        subtitle = if (isDefaultMode) {
-                            when {
-                                isDefaultDialer && !sipFeatureEnabled -> "Default dialer (SIM only) • SIP calling turned off"
-                                isDefaultDialer -> "Default dialer + SIP • SIM and SIP calling active"
-                                else -> "Default dialer + SIP • Tap to switch or set default"
-                            }
-                        } else {
-                            "Only SIP account • SIM calling turned off"
-                        },
-                        onClick = { showModeSwitcherSheet = true },
-                        testTag = "settings_calling_mode_row",
-                        trailing = {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Surface(
-                                    shape = CircleShape,
-                                    color = if (isDefaultMode && !isDefaultDialer) c.warningSoft else c.mintSoft
-                                ) {
-                                    Text(
-                                        text = when {
-                                            isDefaultMode && isDefaultDialer && !sipFeatureEnabled -> "SIM only"
-                                            isDefaultMode && isDefaultDialer -> "SIM + SIP"
-                                            isDefaultMode -> "Set default"
-                                            else -> "SIP only"
-                                        },
-                                        style = t.caption3,
-                                        color = if (isDefaultMode && !isDefaultDialer) c.warning else c.mintOnSoft,
-                                        modifier = Modifier.padding(horizontal = AppSpacing.s100, vertical = AppSpacing.s50)
-                                    )
-                                }
-                                Spacer(modifier = Modifier.width(AppSpacing.s75))
-                                Icon(
-                                    imageVector = PhosphorIcons.CaretRight,
-                                    contentDescription = null,
-                                    tint = c.inkTertiary,
-                                    modifier = Modifier.size(18.dp)
+                SettingsRowCard(
+                    icon = if (isDefaultMode) PhosphorIcons.DeviceMobile else PhosphorIcons.Globe,
+                    iconBg = c.mintSoft,
+                    iconTint = c.mintOnSoft,
+                    title = stringResource(R.string.settings_calling_mode),
+                    subtitle = if (isDefaultMode) {
+                        when {
+                            isDefaultDialer && !sipFeatureEnabled -> "Default dialer (SIM only) • SIP calling turned off"
+                            isDefaultDialer -> "Default dialer + SIP • SIM and SIP calling active"
+                            else -> "Default dialer + SIP • Tap to switch or set default"
+                        }
+                    } else {
+                        "Only SIP account • SIM calling turned off"
+                    },
+                    onClick = { showModeSwitcherSheet = true },
+                    testTag = "settings_calling_mode_row",
+                    trailing = {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Surface(
+                                shape = CircleShape,
+                                color = if (isDefaultMode && !isDefaultDialer) c.warningSoft else c.mintSoft
+                            ) {
+                                Text(
+                                    text = when {
+                                        isDefaultMode && isDefaultDialer && !sipFeatureEnabled -> "SIM only"
+                                        isDefaultMode && isDefaultDialer -> "SIM + SIP"
+                                        isDefaultMode -> "Set default"
+                                        else -> "SIP only"
+                                    },
+                                    style = t.caption3,
+                                    color = if (isDefaultMode && !isDefaultDialer) c.warning else c.mintOnSoft,
+                                    modifier = Modifier.padding(horizontal = AppSpacing.s100, vertical = AppSpacing.s50)
                                 )
                             }
+                            Spacer(modifier = Modifier.width(AppSpacing.s75))
+                            Icon(
+                                imageVector = PhosphorIcons.CaretRight,
+                                contentDescription = null,
+                                tint = c.inkTertiary,
+                                modifier = Modifier.size(18.dp)
+                            )
                         }
-                    )
-                }
+                    }
+                )
 
                 // 1. Calling accounts
                 SettingsRowCard(
@@ -521,45 +519,43 @@ fun SettingsScreen(
                     }
                 )
 
-                if (!BuildConfig.SIP_ONLY_EDITION) {
-                    // 4. Blocklist (redirects to Android system blocked numbers manager)
-                    SettingsRowCard(
-                        icon = PhosphorIcons.Prohibit,
-                        iconBg = c.destructiveSoft,
-                        iconTint = c.destructive,
-                        title = stringResource(R.string.settings_blocklist),
-                        subtitle = stringResource(R.string.settings_blocklist_desc),
-                        onClick = onOpenBlocklist,
-                        testTag = "settings_blocklist_row",
-                        trailing = {
-                            Icon(
-                                imageVector = PhosphorIcons.CaretRight,
-                                contentDescription = null,
-                                tint = c.inkTertiary,
-                                modifier = Modifier.size(18.dp)
-                            )
-                        }
-                    )
+                // 4. Blocklist (redirects to Android system blocked numbers manager)
+                SettingsRowCard(
+                    icon = PhosphorIcons.Prohibit,
+                    iconBg = c.destructiveSoft,
+                    iconTint = c.destructive,
+                    title = stringResource(R.string.settings_blocklist),
+                    subtitle = stringResource(R.string.settings_blocklist_desc),
+                    onClick = onOpenBlocklist,
+                    testTag = "settings_blocklist_row",
+                    trailing = {
+                        Icon(
+                            imageVector = PhosphorIcons.CaretRight,
+                            contentDescription = null,
+                            tint = c.inkTertiary,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                )
 
-                    // 5. Additional settings (redirects to Android Calling Accounts / System Call Settings)
-                    SettingsRowCard(
-                        icon = PhosphorIcons.SlidersHorizontal,
-                        iconBg = c.mintSoft,
-                        iconTint = c.mintOnSoft,
-                        title = stringResource(R.string.settings_additional_settings),
-                        subtitle = stringResource(R.string.settings_additional_settings_desc),
-                        onClick = onOpenAdditionalSettings,
-                        testTag = "settings_additional_settings_row",
-                        trailing = {
-                            Icon(
-                                imageVector = PhosphorIcons.CaretRight,
-                                contentDescription = null,
-                                tint = c.inkTertiary,
-                                modifier = Modifier.size(18.dp)
-                            )
-                        }
-                    )
-                }
+                // 5. Additional settings (redirects to Android Calling Accounts / System Call Settings)
+                SettingsRowCard(
+                    icon = PhosphorIcons.SlidersHorizontal,
+                    iconBg = c.mintSoft,
+                    iconTint = c.mintOnSoft,
+                    title = stringResource(R.string.settings_additional_settings),
+                    subtitle = stringResource(R.string.settings_additional_settings_desc),
+                    onClick = onOpenAdditionalSettings,
+                    testTag = "settings_additional_settings_row",
+                    trailing = {
+                        Icon(
+                            imageVector = PhosphorIcons.CaretRight,
+                            contentDescription = null,
+                            tint = c.inkTertiary,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                )
 
                 Spacer(modifier = Modifier.height(AppSpacing.s75))
 
