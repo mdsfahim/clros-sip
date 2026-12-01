@@ -15,7 +15,6 @@
 -keep class com.example.telecom.CLrosInCallService { *; }
 -keep class com.example.telecom.MissedCallNotificationReceiver { *; }
 -keep class com.example.telecom.SimCallActionReceiver { *; }
--keep class com.example.telecom.SimRecordingForegroundService { *; }
 -keep class com.example.sip.SipConnectionService { *; }
 -keep class com.example.sip.SipForegroundService { *; }
 

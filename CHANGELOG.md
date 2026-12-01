@@ -3,6 +3,12 @@
 All notable changes to **CLros Phone** are documented in this file.
 The GitHub Release workflow automatically pulls the matching version section below as Release Highlights and appends the git commit changelog.
 
+## [1.1.6.2]
+
+### Highlights
+- **Removed AccessibilityService & Unreliable SIM Recording Workarounds:** Removed the Android Accessibility Call Recording Helper, microphone foreground recording service, Speaker Assist, and OEM folder import workarounds for a cleaner, policy-compliant dialer while keeping native two-way **SIP call recording** (manual & auto-record) and the saved Recordings player 100% intact.
+- **Policy-Aware SIM Record Button with Automatic Privileged Unlock:** On standard Android devices, the **Record** button appears muted/disabled during SIM calls and explains that SIM call recording is unavailable due to Android & Google policies when tapped, alongside a clear notice in **Settings → Call Recording**. On rooted or custom-ROM devices where Android grants `CAPTURE_AUDIO_OUTPUT`, SIM call recording unlocks automatically via direct `VOICE_CALL` capture.
+
 ## [1.1.6.1]
 
 ### Highlights

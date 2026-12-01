@@ -18,7 +18,6 @@ import com.example.sip.SipBalanceConsent
 import com.example.sip.SipServerSuggestion
 import com.example.sip.SipTransportProtocol
 import com.example.sip.resolveAccountDisplayName
-import com.example.telecom.SimRecordAudioSource
 import com.example.ui.theme.AppColorSource
 import com.example.ui.theme.AppCustomColorShade
 import com.example.ui.theme.AppThemeMode
@@ -358,31 +357,6 @@ class SecureSessionStore(context: Context) {
         prefs.edit().putBoolean(KEY_FLOATING_OVERLAY_ENABLED, enabled).apply()
     }
 
-    fun isSimSpeakerAssistEnabled(): Boolean = prefs.getBoolean(KEY_SIM_SPEAKER_ASSIST, false)
-
-    fun setSimSpeakerAssistEnabled(enabled: Boolean) {
-        prefs.edit().putBoolean(KEY_SIM_SPEAKER_ASSIST, enabled).apply()
-    }
-
-    fun getSimRecordAudioSource(): SimRecordAudioSource {
-        val raw = prefs.getString(KEY_SIM_RECORD_SOURCE, null) ?: return SimRecordAudioSource.AUTO
-        return runCatching { SimRecordAudioSource.valueOf(raw) }.getOrDefault(SimRecordAudioSource.AUTO)
-    }
-
-    fun setSimRecordAudioSource(source: SimRecordAudioSource) {
-        prefs.edit().putString(KEY_SIM_RECORD_SOURCE, source.name).apply()
-    }
-
-    fun getOemRecordingsFolderUri(): String? = prefs.getString(KEY_OEM_REC_FOLDER_URI, null)
-
-    fun setOemRecordingsFolderUri(uri: String?) {
-        prefs.edit().apply {
-            if (uri.isNullOrBlank()) remove(KEY_OEM_REC_FOLDER_URI)
-            else putString(KEY_OEM_REC_FOLDER_URI, uri)
-            apply()
-        }
-    }
-
     fun getAppThemeMode(): AppThemeMode {
         val raw = prefs.getString(KEY_APP_THEME_MODE, null) ?: return AppThemeMode.SYSTEM
         return runCatching { AppThemeMode.valueOf(raw) }.getOrDefault(AppThemeMode.SYSTEM)
@@ -552,24 +526,6 @@ class SecureSessionStore(context: Context) {
         val next = getCompletedCallCount() + 1
         prefs.edit().putInt(KEY_COMPLETED_CALL_COUNT, next).apply()
         return next
-    }
-
-    fun hasPendingRecordingSetupSuggestion(): Boolean =
-        prefs.getBoolean(KEY_PENDING_REC_SETUP_SUGGESTION, false)
-
-    fun setPendingRecordingSetupSuggestion(pending: Boolean) {
-        if (pending && hasShownRecordingSetupSuggestion()) return
-        prefs.edit().putBoolean(KEY_PENDING_REC_SETUP_SUGGESTION, pending).apply()
-    }
-
-    fun hasShownRecordingSetupSuggestion(): Boolean =
-        prefs.getBoolean(KEY_SHOWN_REC_SETUP_SUGGESTION, false)
-
-    fun markRecordingSetupSuggestionShown() {
-        prefs.edit()
-            .putBoolean(KEY_SHOWN_REC_SETUP_SUGGESTION, true)
-            .putBoolean(KEY_PENDING_REC_SETUP_SUGGESTION, false)
-            .apply()
     }
 
     fun hasShownAutoRecordSuggestion(): Boolean =
@@ -936,9 +892,6 @@ class SecureSessionStore(context: Context) {
         private const val KEY_OVERLAY_PROMPT_SHOWN = "pref_overlay_prompt_shown"
         private const val KEY_WAS_EVER_DEFAULT_DIALER = "pref_was_ever_default_dialer_v1"
         private const val KEY_FLOATING_OVERLAY_ENABLED = "pref_floating_overlay_enabled"
-        private const val KEY_SIM_SPEAKER_ASSIST = "pref_sim_speaker_assist"
-        private const val KEY_SIM_RECORD_SOURCE = "pref_sim_record_audio_source"
-        private const val KEY_OEM_REC_FOLDER_URI = "pref_oem_recordings_folder_uri"
         private const val KEY_APP_THEME_MODE = "pref_app_theme_mode_v1"
         private const val KEY_DYNAMIC_COLOR_ENABLED = "pref_dynamic_color_enabled_v1"
         private const val KEY_COLOR_SOURCE = "pref_app_color_source_v1"
@@ -953,8 +906,6 @@ class SecureSessionStore(context: Context) {
         private const val KEY_DIALPAD_HEIGHT_SCALE = "pref_dialpad_height_scale_v1"
         private const val KEY_SUCCESSFUL_RECORDING_COUNT = "pref_successful_recording_count_v1"
         private const val KEY_COMPLETED_CALL_COUNT = "pref_completed_call_count_v1"
-        private const val KEY_PENDING_REC_SETUP_SUGGESTION = "pref_pending_rec_setup_suggestion_v1"
-        private const val KEY_SHOWN_REC_SETUP_SUGGESTION = "pref_shown_rec_setup_suggestion_v1"
         private const val KEY_SHOWN_AUTO_RECORD_SUGGESTION = "pref_shown_auto_record_suggestion_v1"
         private const val KEY_SHOWN_FLOATING_OVERLAY_SUGGESTION = "pref_shown_floating_overlay_suggestion_v1"
         private const val KEY_SCREEN_PRIVACY_LOCK = "pref_screen_privacy_lock_v1"

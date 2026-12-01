@@ -43,16 +43,9 @@ import com.example.sip.buildDisplayNameSuggestions
 import com.example.sip.buildServerSuggestions
 import com.example.sip.isValidOutboundProxy
 import com.example.sip.parseSipPort
-import com.example.telecom.AccessibilityHelperHealth
-import com.example.telecom.AccessibilityHelperSignals
 import com.example.telecom.AmrWbAudioEncoder
-import com.example.telecom.CallRecordingAccessibilityService
 import com.example.telecom.LauncherBadgeHelper
-import com.example.telecom.OemRecordingHelper
-import com.example.telecom.OemRomFamily
 import com.example.telecom.RecordingStorageHelper
-import com.example.telecom.SimCallRecorder
-import com.example.telecom.SimRecordAudioSource
 import com.example.telecom.TelecomHelper
 import com.example.telecom.TelecomSimInfo
 import com.example.ui.FeatureSuggestion
@@ -168,31 +161,6 @@ class ExampleUnitTest {
         // Heuristic fallback when activeSims is empty
         assertEquals(2, TelecomHelper.resolveSimSlotForPhoneAccountId("sim2", emptyList()))
         assertEquals(1, TelecomHelper.resolveSimSlotForPhoneAccountId("sim1", emptyList()))
-    }
-
-    @Test
-    fun oemRecordingHelper_skipsPrivilegedSourcesInUnprivilegedAutoMode() {
-        val unprivileged = OemRecordingHelper.preferredAudioSources(
-            romFamily = OemRomFamily.COLOR_OS,
-            selectedSource = SimRecordAudioSource.AUTO,
-            hasPrivilegedVoiceCallGrant = false
-        )
-        assertFalse(unprivileged.contains(MediaRecorder.AudioSource.VOICE_CALL))
-        assertFalse(unprivileged.contains(MediaRecorder.AudioSource.VOICE_DOWNLINK))
-
-        val privileged = OemRecordingHelper.preferredAudioSources(
-            romFamily = OemRomFamily.COLOR_OS,
-            selectedSource = SimRecordAudioSource.AUTO,
-            hasPrivilegedVoiceCallGrant = true
-        )
-        assertEquals(MediaRecorder.AudioSource.VOICE_CALL, privileged.first())
-
-        val explicitVoiceCall = OemRecordingHelper.preferredAudioSources(
-            romFamily = OemRomFamily.STOCK,
-            selectedSource = SimRecordAudioSource.VOICE_CALL,
-            hasPrivilegedVoiceCallGrant = false
-        )
-        assertEquals(MediaRecorder.AudioSource.VOICE_CALL, explicitVoiceCall.first())
     }
 
     @Test
@@ -583,44 +551,6 @@ class ExampleUnitTest {
     }
 
     @Test
-    fun oemRecordingHelper_prioritizesLowAecSourcesAheadOfVoiceCommunicationAcrossAllRoms() {
-        for (rom in OemRomFamily.entries) {
-            for (helperOn in listOf(false, true)) {
-                val sources = OemRecordingHelper.preferredAudioSources(
-                    romFamily = rom,
-                    selectedSource = SimRecordAudioSource.AUTO,
-                    hasPrivilegedVoiceCallGrant = false,
-                    hasAccessibilityHelper = helperOn
-                )
-                assertEquals(
-                    "Expected VOICE_RECOGNITION first for $rom (helper=$helperOn) to avoid AEC erasing remote voice",
-                    MediaRecorder.AudioSource.VOICE_RECOGNITION,
-                    sources.first()
-                )
-                assertTrue(
-                    "Expected VOICE_COMMUNICATION after low-AEC sources for $rom",
-                    sources.indexOf(MediaRecorder.AudioSource.VOICE_COMMUNICATION) >
-                        sources.indexOf(MediaRecorder.AudioSource.MIC)
-                )
-            }
-        }
-    }
-
-    @Test
-    fun simCallRecorder_dynamicSoftLevelPcm16BoostsQuietVoiceWithoutOverflowingLoudPeaks() {
-        // Quiet remote voice sample gets cleanly amplified by 4.0x
-        assertEquals(4000, SimCallRecorder.dynamicSoftLevelPcm16(1000, 4.0f))
-        assertEquals(-4000, SimCallRecorder.dynamicSoftLevelPcm16(-1000, 4.0f))
-
-        // Loud local voice sample gets soft-knee compressed safely within 16-bit PCM bounds
-        val loudPos = SimCallRecorder.dynamicSoftLevelPcm16(20000, 4.0f)
-        val loudNeg = SimCallRecorder.dynamicSoftLevelPcm16(-20000, 4.0f)
-        assertTrue(loudPos in 25001..32767)
-        assertTrue(loudNeg in -32767..-25001)
-        assertEquals(loudPos, -loudNeg)
-    }
-
-    @Test
     fun dialerHeightConfig_clampsScaleSafelyAndPreservesUsableKeyBounds() {
         assertEquals(DialerHeightConfig.MIN_SCALE, DialerHeightConfig.clamp(0.10f), 0.0001f)
         assertEquals(DialerHeightConfig.MAX_SCALE, DialerHeightConfig.clamp(3.00f), 0.0001f)
@@ -707,11 +637,8 @@ class ExampleUnitTest {
     }
 
     @Test
-    fun featureSuggestionEngine_enforcesRestrictionSetupMilestonesPriorityAndOneTimeOnly() {
+    fun featureSuggestionEngine_enforcesMilestonesPriorityAndOneTimeOnly() {
         val fresh = FeatureSuggestionSnapshot(
-            pendingRecordingSetupOnRestriction = false,
-            isSimRecordingSetupReady = false,
-            hasShownRecordingSetupSuggestion = false,
             successfulRecordingCount = 1,
             autoRecordEnabled = false,
             hasShownAutoRecordSuggestion = false,
@@ -719,16 +646,8 @@ class ExampleUnitTest {
             floatingOverlayEnabled = false,
             hasShownFloatingOverlaySuggestion = false
         )
-        // First recording worked without restriction & below 3-call/3-recording threshold -> no banner
+        // Below 3-call/3-recording threshold -> no banner
         assertNull(FeatureSuggestionEngine.nextSuggestion(fresh))
-
-        // OS restriction occurred -> suggests setup once
-        val restricted = fresh.copy(pendingRecordingSetupOnRestriction = true)
-        assertEquals(FeatureSuggestion.CALL_RECORDING_SETUP, FeatureSuggestionEngine.nextSuggestion(restricted))
-
-        // Once shown (or once SIM setup is ready), setup suggestion never returns
-        assertNull(FeatureSuggestionEngine.nextSuggestion(restricted.copy(hasShownRecordingSetupSuggestion = true)))
-        assertNull(FeatureSuggestionEngine.nextSuggestion(restricted.copy(isSimRecordingSetupReady = true)))
 
         // 3rd successful recording -> suggests Auto Call Recording (if still off and not shown before)
         val threeRecordings = fresh.copy(successfulRecordingCount = 3)
@@ -742,30 +661,19 @@ class ExampleUnitTest {
         assertNull(FeatureSuggestionEngine.nextSuggestion(threeCalls.copy(floatingOverlayEnabled = true)))
         assertNull(FeatureSuggestionEngine.nextSuggestion(threeCalls.copy(hasShownFloatingOverlaySuggestion = true)))
 
-        // Priority order when multiple are eligible at once: Setup -> Auto-Record -> Floating Overlay
+        // Priority order when multiple are eligible at once: Auto-Record -> Floating Overlay
         val allEligible = fresh.copy(
-            pendingRecordingSetupOnRestriction = true,
             successfulRecordingCount = 3,
             completedCallCount = 3
         )
-        assertEquals(FeatureSuggestion.CALL_RECORDING_SETUP, FeatureSuggestionEngine.nextSuggestion(allEligible))
-        assertEquals(
-            FeatureSuggestion.AUTO_CALL_RECORDING,
-            FeatureSuggestionEngine.nextSuggestion(allEligible.copy(hasShownRecordingSetupSuggestion = true))
-        )
+        assertEquals(FeatureSuggestion.AUTO_CALL_RECORDING, FeatureSuggestionEngine.nextSuggestion(allEligible))
         assertEquals(
             FeatureSuggestion.FLOATING_CALL_OVERLAY,
-            FeatureSuggestionEngine.nextSuggestion(
-                allEligible.copy(
-                    hasShownRecordingSetupSuggestion = true,
-                    hasShownAutoRecordSuggestion = true
-                )
-            )
+            FeatureSuggestionEngine.nextSuggestion(allEligible.copy(hasShownAutoRecordSuggestion = true))
         )
         assertNull(
             FeatureSuggestionEngine.nextSuggestion(
                 allEligible.copy(
-                    hasShownRecordingSetupSuggestion = true,
                     hasShownAutoRecordSuggestion = true,
                     hasShownFloatingOverlaySuggestion = true
                 )
@@ -1068,74 +976,6 @@ class ExampleUnitTest {
         assertEquals(
             DialpadCallButtonMode.UNIFIED_ACCOUNT_PICKER,
             resolveDialpadCallButtonMode(AppCallingMode.DEFAULT_DIALER_PLUS_SIP, 2, 1, DualSimCallButtonStyle.UNIFIED_BUTTON)
-        )
-    }
-
-    @Test
-    fun accessibilityHelperHealth_detectsConnectedRebindingMalfunctioningAndDisabledStates() {
-        // Fully healthy: live bound service + AccessibilityManager active + Settings.Secure listed
-        assertEquals(
-            AccessibilityHelperHealth.HEALTHY_CONNECTED,
-            CallRecordingAccessibilityService.evaluateHealth(
-                AccessibilityHelperSignals(
-                    isServiceBound = true,
-                    isManagerEnabled = true,
-                    isListedInManager = true,
-                    isListedInSecureSettings = true
-                )
-            )
-        )
-
-        // Rebinding: listed as active in AccessibilityManager while waiting for onServiceConnected()
-        assertEquals(
-            AccessibilityHelperHealth.REBINDING,
-            CallRecordingAccessibilityService.evaluateHealth(
-                AccessibilityHelperSignals(
-                    isServiceBound = false,
-                    isManagerEnabled = true,
-                    isListedInManager = true,
-                    isListedInSecureSettings = true
-                )
-            )
-        )
-
-        // Classic Android malfunctioning/zombie state: toggle ON in Settings.Secure, but unbound & missing from AccessibilityManager
-        assertEquals(
-            AccessibilityHelperHealth.MALFUNCTIONING,
-            CallRecordingAccessibilityService.evaluateHealth(
-                AccessibilityHelperSignals(
-                    isServiceBound = false,
-                    isManagerEnabled = true,
-                    isListedInManager = false,
-                    isListedInSecureSettings = true
-                )
-            )
-        )
-
-        // Malfunctioning when AccessibilityManager globally disabled while Settings.Secure still has stale toggle
-        assertEquals(
-            AccessibilityHelperHealth.MALFUNCTIONING,
-            CallRecordingAccessibilityService.evaluateHealth(
-                AccessibilityHelperSignals(
-                    isServiceBound = false,
-                    isManagerEnabled = false,
-                    isListedInManager = false,
-                    isListedInSecureSettings = true
-                )
-            )
-        )
-
-        // Cleanly disabled when not bound, not in AccessibilityManager, and not in Settings.Secure
-        assertEquals(
-            AccessibilityHelperHealth.DISABLED,
-            CallRecordingAccessibilityService.evaluateHealth(
-                AccessibilityHelperSignals(
-                    isServiceBound = false,
-                    isManagerEnabled = false,
-                    isListedInManager = false,
-                    isListedInSecureSettings = false
-                )
-            )
         )
     }
 

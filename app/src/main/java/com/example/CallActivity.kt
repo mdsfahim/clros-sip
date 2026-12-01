@@ -38,6 +38,7 @@ import com.example.sip.CallOverlayController
 import com.example.sip.CallPhase
 import com.example.sip.CallUiState
 import com.example.sip.SipManager
+import com.example.telecom.OemRecordingHelper
 import com.example.telecom.SimCallBridge
 import com.example.ui.components.AppBottomSnackbarHost
 import com.example.ui.components.collectDeduplicatedBottomMessages
@@ -297,7 +298,11 @@ private fun StandaloneCallScreenHost(
                     if (callState.isSimCall) SimCallBridge.toggleKeypad() else sipManager.toggleInCallKeypad()
                 },
                 onToggleRecording = {
-                    runWithMicPermission(PendingCallScreenMicAction.TOGGLE_RECORDING)
+                    if (callState.isSimCall && !OemRecordingHelper.hasPrivilegedVoiceCallGrant(context)) {
+                        SimCallBridge.toggleRecording()
+                    } else {
+                        runWithMicPermission(PendingCallScreenMicAction.TOGGLE_RECORDING)
+                    }
                 },
                 onToggleNoiseCancellation = {
                     val nextEnabled = !callState.isNoiseCancellationEnabled

@@ -77,12 +77,12 @@ Download both the `.apk` and its matching `SHA256-*.sha256` file from the releas
 
 ```bash
 # Linux / macOS / Termux (Android)
-sha256sum -c SHA256-CLros-Phone-v1.1.6.1-arm64-v8a-release.apk.sha256
+sha256sum -c SHA256-CLros-Phone-v1.1.6.2-arm64-v8a-release.apk.sha256
 ```
 
 ```powershell
 # Windows (PowerShell)
-Get-FileHash .\CLros-Phone-v1.1.6.1-arm64-v8a-release.apk -Algorithm SHA256
+Get-FileHash .\CLros-Phone-v1.1.6.2-arm64-v8a-release.apk -Algorithm SHA256
 ```
 
 Compare the output hash against the checksum published in the GitHub Release notes.
@@ -124,7 +124,7 @@ Compare the output hash against the checksum published in the GitHub Release not
     <td width="50%" valign="top">
       <h3>🛡️ Recording, Privacy &amp; Customization</h3>
       <ul>
-        <li><strong>SIM + SIP Call Recording</strong> with an in-app recording manager and Android 13–17 accessibility helper guidance.</li>
+        <li><strong>Native SIP Call Recording</strong> with an in-app audio player and automatic SIM call recording unlock on rooted/custom-ROM devices granting system voice-line access.</li>
         <li><strong>Floating dark call overlay</strong>, detailed usage statistics, and date-grouped call history with quick filters.</li>
         <li>Custom <strong>Material 3 themes</strong> (Light, Dark, AMOLED, dynamic accents) and optional <strong>privacy screen lock</strong>.</li>
       </ul>

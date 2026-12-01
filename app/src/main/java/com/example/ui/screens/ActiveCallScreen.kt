@@ -92,6 +92,7 @@ import com.example.sip.CallPhase
 import com.example.sip.CallUiState
 import com.example.sip.NetworkQualityTier
 import com.example.sip.SIP_DEFAULT_PORT
+import com.example.telecom.OemRecordingHelper
 import com.example.ui.components.CallerAvatarResolver
 import com.example.ui.components.CallerWaveAvatar
 import com.example.ui.theme.AppMotion
@@ -700,6 +701,9 @@ fun ActiveCallScreen(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween
                         ) {
+                            val isRecordAvailable = remember(state.isSimCall) {
+                                !state.isSimCall || OemRecordingHelper.hasPrivilegedVoiceCallGrant(context)
+                            }
                             val recordLabel = when {
                                 state.isRecording -> state.formattedRecordingDuration()
                                 state.recordingStandby -> "Standby"
@@ -709,6 +713,7 @@ fun ActiveCallScreen(
                                 icon = PhosphorIcons.Record,
                                 label = recordLabel,
                                 active = state.isRecording || state.recordingStandby,
+                                enabledVisual = isRecordAvailable,
                                 activeBg = c.destructiveSoft,
                                 activeTint = c.destructive,
                                 isMonoLabel = state.isRecording,

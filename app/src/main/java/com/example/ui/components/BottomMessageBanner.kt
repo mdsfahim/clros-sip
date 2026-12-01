@@ -247,21 +247,11 @@ fun FloatingFeatureSuggestionBanner(
     val t = LocalAppTextStyles.current
 
     val icon: ImageVector
-    val iconTint = when (suggestion) {
-        FeatureSuggestion.CALL_RECORDING_SETUP -> c.warning
-        FeatureSuggestion.AUTO_CALL_RECORDING -> c.mint
-        FeatureSuggestion.FLOATING_CALL_OVERLAY -> c.mint
-    }
+    val iconTint = c.mint
     val title: String
     val body: String
     val actionLabel: String
     when (suggestion) {
-        FeatureSuggestion.CALL_RECORDING_SETUP -> {
-            icon = PhosphorIcons.Record
-            title = stringResource(R.string.suggestion_rec_setup_title)
-            body = stringResource(R.string.suggestion_rec_setup_body)
-            actionLabel = stringResource(R.string.suggestion_rec_setup_action)
-        }
         FeatureSuggestion.AUTO_CALL_RECORDING -> {
             icon = PhosphorIcons.Record
             title = stringResource(R.string.suggestion_auto_record_title)

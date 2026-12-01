@@ -69,9 +69,7 @@ import com.example.security.ScreenPrivacyController
 import com.example.sip.AppCallingMode
 import com.example.sip.SipForegroundService
 import com.example.sip.SipManager
-import com.example.telecom.CallRecordingAccessibilityService
 import com.example.telecom.MissedCallNotifier
-import com.example.telecom.OemRecordingHelper
 import com.example.telecom.TelecomHelper
 import com.example.telecom.TelecomSimInfo
 import com.example.ui.DialerTab
@@ -699,7 +697,7 @@ private fun CLrosSipApp(
             if (event == Lifecycle.Event.ON_RESUME) {
                 scheduleOverlayPermissionSync(finalizePendingAfterWindow = true)
                 viewModel.refreshTelecomEnvironment()
-                viewModel.refreshOemRecordingReadiness()
+                viewModel.refreshSimRecordingCapability()
                 viewModel.refreshDeviceContacts()
                 viewModel.refreshNoiseCancellationPreference()
                 viewModel.clearMissedCallBadgesIfViewingRecents()
@@ -721,7 +719,7 @@ private fun CLrosSipApp(
         pendingCallAction = null
 
         viewModel.refreshTelecomEnvironment()
-        viewModel.refreshOemRecordingReadiness()
+        viewModel.refreshSimRecordingCapability()
         viewModel.refreshDeviceContacts()
 
         val micGranted = results[Manifest.permission.RECORD_AUDIO] == true ||
@@ -833,25 +831,10 @@ private fun CLrosSipApp(
         isRequestingDefaultRole = false
         isRequestingRuntimePermissions = true
         viewModel.activateDefaultDialerMode(openDialpadWithHint = openDialpadAfterRolePrompt)
-        viewModel.refreshOemRecordingReadiness()
+        viewModel.refreshSimRecordingCapability()
         coroutineScope.launch {
             delay(250L)
             requestTelecomAndVoipPermissions(includeTelecom = true)
-        }
-    }
-
-    // Zero-broad-permission SAF folder picker for importing built-in OEM recordings
-    val oemRecordingsFolderLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.OpenDocumentTree()
-    ) { treeUri ->
-        if (treeUri != null) {
-            runCatching {
-                context.contentResolver.takePersistableUriPermission(
-                    treeUri,
-                    Intent.FLAG_GRANT_READ_URI_PERMISSION
-                )
-            }
-            viewModel.importOemRecordingsFromFolder(treeUri)
         }
     }
 
@@ -1187,10 +1170,6 @@ private fun CLrosSipApp(
                         viewModel.addNumbersToBlocklist(listOf(number), label)
                     },
                     onToggleSpam = viewModel::toggleNumberSpam,
-                    onFixAccessibilityHelper = {
-                        viewModel.openCallRecordingScreen(expandAdvanced = true)
-                    },
-                    onDismissAccessibilityWarning = viewModel::dismissAccessibilityMalfunctionBanner,
                     onDeleteCallLogGroup = { ids ->
                         deleteCallLogsWithPermission(ids, exitEditMode = false)
                     },
@@ -1500,51 +1479,15 @@ private fun CLrosSipApp(
                 ) {
                     CallRecordingScreen(
                         autoRecordEnabled = uiState.autoRecordCalls,
-                        simSpeakerAssistEnabled = uiState.simSpeakerAssistEnabled,
-                        simRecordAudioSource = uiState.simRecordAudioSource,
-                        oemReadiness = uiState.oemRecordingReadiness,
-                        hasLinkedOemFolder = uiState.hasLinkedOemRecordingsFolder,
+                        hasPrivilegedSimRecording = uiState.hasPrivilegedSimRecording,
                         recordings = recordings,
                         playbackState = playbackState,
                         onBack = viewModel::closeCallRecordingScreen,
                         onToggleAutoRecord = viewModel::setAutoRecordCalls,
-                        onToggleSimSpeakerAssist = viewModel::setSimSpeakerAssistEnabled,
-                        onSelectSimAudioSource = viewModel::setSimRecordAudioSource,
-                        onRequestDefaultDialer = {
-                            launchDefaultDialerSetup(openDialpadWithHint = false)
-                        },
-                        onRequestMicPermission = {
-                            runtimePermissionLauncher.launch(arrayOf(Manifest.permission.RECORD_AUDIO))
-                        },
-                        onOpenOemBackgroundPermissions = {
-                            OemRecordingHelper.openOemBackgroundPermissions(context)
-                        },
-                        onOpenAccessibilityHelper = {
-                            val opened = CallRecordingAccessibilityService.openAccessibilitySettings(context)
-                            if (!opened) {
-                                viewModel.notifyMessage("Unable to open Accessibility settings on this device")
-                            }
-                        },
-                        onRecheckAccessibilityHelper = viewModel::recheckAccessibilityHelperWithFeedback,
-                        onOpenAppInfoForRestrictedSettings = {
-                            val opened = CallRecordingAccessibilityService.openAppInfoSettings(context)
-                            if (!opened) {
-                                viewModel.notifyMessage("Unable to open App Info settings on this device")
-                            }
-                        },
-                        onPickOemRecordingsFolder = {
-                            runCatching {
-                                oemRecordingsFolderLauncher.launch(null)
-                            }.onFailure {
-                                viewModel.notifyMessage("Unable to open folder picker on this device")
-                            }
-                        },
-                        onResyncOemRecordingsFolder = viewModel::resyncLinkedOemRecordingsFolder,
                         onTogglePlay = viewModel::togglePlayRecording,
                         onSeek = viewModel::seekRecording,
                         onDismissReceiverTip = viewModel::dismissReceiverModeTip,
-                        onDeleteRecording = viewModel::deleteRecording,
-                        initialExpandAdvanced = uiState.expandCallRecordingAdvancedOnOpen
+                        onDeleteRecording = viewModel::deleteRecording
                     )
                 }
             }

@@ -49,14 +49,9 @@ import com.example.sip.isValidSipServer
 import com.example.sip.isValidSipUsername
 import com.example.sip.parseSipPort
 import com.example.sip.resolveAccountDisplayName
-import android.net.Uri
-import com.example.telecom.AccessibilityHelperHealth
-import com.example.telecom.CallRecordingAccessibilityService
 import com.example.telecom.MissedCallNotifier
 import com.example.telecom.OemRecordingHelper
-import com.example.telecom.OemRecordingReadiness
 import com.example.telecom.SimCallBridge
-import com.example.telecom.SimRecordAudioSource
 import com.example.telecom.TelecomHelper
 import com.example.telecom.TelecomSimInfo
 import com.example.ui.components.DialerHeightConfig
@@ -168,10 +163,7 @@ data class DialerUiState(
     val hasContactsPermission: Boolean = false,
     val autoRecordCalls: Boolean = false,
     val noiseCancellationEnabled: Boolean = true,
-    val simSpeakerAssistEnabled: Boolean = false,
-    val simRecordAudioSource: SimRecordAudioSource = SimRecordAudioSource.AUTO,
-    val oemRecordingReadiness: OemRecordingReadiness = OemRecordingReadiness(),
-    val hasLinkedOemRecordingsFolder: Boolean = false,
+    val hasPrivilegedSimRecording: Boolean = false,
     val themeMode: AppThemeMode = AppThemeMode.SYSTEM,
     val colorSource: AppColorSource = AppColorSource.DEFAULT,
     val customColorShade: AppCustomColorShade = AppCustomColorShade.OCEAN,
@@ -182,8 +174,6 @@ data class DialerUiState(
     val serverSuggestionHistory: List<SipServerSuggestion> = emptyList(),
     val pendingAccountPickerTarget: AccountPickerTarget? = null,
     val activeFeatureSuggestion: FeatureSuggestion? = null,
-    val expandCallRecordingAdvancedOnOpen: Boolean = false,
-    val accessibilityMalfunctionBannerDismissed: Boolean = false,
     val screenPrivacyLockEnabled: Boolean = false,
     val showProviderNameOnNotification: Boolean = true,
     val recentlyImportedCdrUuids: Set<String> = emptySet(),
@@ -285,10 +275,7 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
             isFloatingOverlayEnabled = initialOverlayEnabled,
             autoRecordCalls = sessionStore.isAutoRecordEnabled(),
             noiseCancellationEnabled = sessionStore.isNoiseCancellationEnabled(),
-            simSpeakerAssistEnabled = sessionStore.isSimSpeakerAssistEnabled(),
-            simRecordAudioSource = sessionStore.getSimRecordAudioSource(),
-            oemRecordingReadiness = OemRecordingHelper.readReadiness(application),
-            hasLinkedOemRecordingsFolder = !sessionStore.getOemRecordingsFolderUri().isNullOrBlank(),
+            hasPrivilegedSimRecording = OemRecordingHelper.hasPrivilegedVoiceCallGrant(application),
             themeMode = sessionStore.getAppThemeMode(),
             colorSource = sessionStore.getAppColorSource(),
             customColorShade = sessionStore.getCustomColorShade(),
@@ -417,8 +404,6 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
     init {
         val autoRecord = sessionStore.isAutoRecordEnabled()
         val noiseCancel = sessionStore.isNoiseCancellationEnabled()
-        val speakerAssist = sessionStore.isSimSpeakerAssistEnabled()
-        val audioSource = sessionStore.getSimRecordAudioSource()
         ThemePreferenceController.setThemeMode(sessionStore.getAppThemeMode())
         ThemePreferenceController.setColorSource(sessionStore.getAppColorSource())
         ThemePreferenceController.setCustomColorShade(sessionStore.getCustomColorShade())
@@ -427,8 +412,6 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
         SimCallBridge.init(appContext)
         SimCallBridge.setAutoRecordEnabled(autoRecord)
         SimCallBridge.setNoiseCancellationEnabled(noiseCancel)
-        SimCallBridge.setSimSpeakerAssistEnabled(speakerAssist)
-        SimCallBridge.setPreferredAudioSource(audioSource)
 
         sipManager.setDisplayNameResolver { number ->
             findContactByNumber(number)?.name
@@ -466,14 +449,7 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
             }
         }
 
-        // Reactively refresh SIM recording readiness whenever Android binds or drops the Accessibility Helper
-        viewModelScope.launch {
-            CallRecordingAccessibilityService.serviceConnectedFlow.collect {
-                refreshOemRecordingReadiness()
-            }
-        }
-
-        // Re-evaluate one-time feature suggestions when recordings save, restrict, or calls finish
+        // Re-evaluate one-time feature suggestions when recordings save or calls finish
         viewModelScope.launch {
             sipManager.completedRecordings.collect {
                 delay(150L)
@@ -482,12 +458,6 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
         }
         viewModelScope.launch {
             SimCallBridge.completedRecordings.collect {
-                delay(150L)
-                refreshFeatureSuggestion()
-            }
-        }
-        viewModelScope.launch {
-            SimCallBridge.simRecordingRestrictedEvents.collect {
                 delay(150L)
                 refreshFeatureSuggestion()
             }
@@ -1546,11 +1516,7 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun openCallRecordingScreen() {
-        openCallRecordingScreen(expandAdvanced = false)
-    }
-
-    fun openCallRecordingScreen(expandAdvanced: Boolean) {
-        refreshOemRecordingReadiness()
+        refreshSimRecordingCapability()
         _uiState.update {
             it.copy(
                 showSettingsScreen = true,
@@ -1558,8 +1524,7 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
                 showThemeSettingsScreen = false,
                 showFloatingOverlayScreen = false,
                 showCallingAccountsScreen = false,
-                showAppInfoScreen = false,
-                expandCallRecordingAdvancedOnOpen = expandAdvanced
+                showAppInfoScreen = false
             )
         }
     }
@@ -1568,19 +1533,13 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
         recordingPlayer.stop()
         _uiState.update {
             it.copy(
-                showCallRecordingScreen = false,
-                expandCallRecordingAdvancedOnOpen = false
+                showCallRecordingScreen = false
             )
         }
     }
 
     fun refreshFeatureSuggestion() {
         val current = _uiState.value
-        val readiness = current.oemRecordingReadiness
-        val hasLinkedFolder = !sessionStore.getOemRecordingsFolderUri().isNullOrBlank()
-        val isSimSetupReady = readiness.hasPrivilegedVoiceCallGrant ||
-            readiness.isAccessibilityHelperEnabled ||
-            hasLinkedFolder
 
         // Pre-emptively mark suggestions as satisfied if user already enabled the feature
         if (current.autoRecordCalls && !sessionStore.hasShownAutoRecordSuggestion()) {
@@ -1589,15 +1548,9 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
         if (current.isFloatingOverlayEnabled && !sessionStore.hasShownFloatingOverlaySuggestion()) {
             sessionStore.markFloatingOverlaySuggestionShown()
         }
-        if (isSimSetupReady && sessionStore.hasPendingRecordingSetupSuggestion()) {
-            sessionStore.markRecordingSetupSuggestionShown()
-        }
 
         val next = FeatureSuggestionEngine.nextSuggestion(
             FeatureSuggestionSnapshot(
-                pendingRecordingSetupOnRestriction = sessionStore.hasPendingRecordingSetupSuggestion(),
-                isSimRecordingSetupReady = isSimSetupReady,
-                hasShownRecordingSetupSuggestion = sessionStore.hasShownRecordingSetupSuggestion(),
                 successfulRecordingCount = sessionStore.getSuccessfulRecordingCount(),
                 autoRecordEnabled = current.autoRecordCalls,
                 hasShownAutoRecordSuggestion = sessionStore.hasShownAutoRecordSuggestion(),
@@ -1614,8 +1567,7 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
         markFeatureSuggestionShown(active)
         _uiState.update { it.copy(activeFeatureSuggestion = null) }
         when (active) {
-            FeatureSuggestion.CALL_RECORDING_SETUP -> openCallRecordingScreen(expandAdvanced = true)
-            FeatureSuggestion.AUTO_CALL_RECORDING -> openCallRecordingScreen(expandAdvanced = false)
+            FeatureSuggestion.AUTO_CALL_RECORDING -> openCallRecordingScreen()
             FeatureSuggestion.FLOATING_CALL_OVERLAY -> openFloatingOverlayScreen()
         }
     }
@@ -1628,7 +1580,6 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
 
     private fun markFeatureSuggestionShown(suggestion: FeatureSuggestion) {
         when (suggestion) {
-            FeatureSuggestion.CALL_RECORDING_SETUP -> sessionStore.markRecordingSetupSuggestionShown()
             FeatureSuggestion.AUTO_CALL_RECORDING -> sessionStore.markAutoRecordSuggestionShown()
             FeatureSuggestion.FLOATING_CALL_OVERLAY -> sessionStore.markFloatingOverlaySuggestionShown()
         }
@@ -1885,111 +1836,21 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
         _uiState.update { it.copy(autoRecordCalls = enabled) }
         refreshFeatureSuggestion()
         viewModelScope.launch {
+            val hasPrivilegedSim = OemRecordingHelper.hasPrivilegedVoiceCallGrant(appContext)
             _messages.emit(
-                if (enabled) "Auto-Record enabled for SIM & SIP calls"
-                else "Auto-Record turned off"
-            )
-        }
-    }
-
-    fun setSimSpeakerAssistEnabled(enabled: Boolean) {
-        sessionStore.setSimSpeakerAssistEnabled(enabled)
-        SimCallBridge.setSimSpeakerAssistEnabled(enabled)
-        _uiState.update { it.copy(simSpeakerAssistEnabled = enabled) }
-        viewModelScope.launch {
-            _messages.emit(
-                if (enabled) "SIM Speaker Assist enabled for clearer two-way capture"
-                else "SIM Speaker Assist turned off"
-            )
-        }
-    }
-
-    fun setSimRecordAudioSource(source: SimRecordAudioSource) {
-        sessionStore.setSimRecordAudioSource(source)
-        SimCallBridge.setPreferredAudioSource(source)
-        _uiState.update { it.copy(simRecordAudioSource = source) }
-        viewModelScope.launch {
-            _messages.emit("SIM audio source set to ${source.label}")
-        }
-    }
-
-    fun refreshOemRecordingReadiness() {
-        val readiness = OemRecordingHelper.readReadiness(appContext)
-        _uiState.update {
-            it.copy(
-                oemRecordingReadiness = readiness,
-                hasLinkedOemRecordingsFolder = !sessionStore.getOemRecordingsFolderUri().isNullOrBlank(),
-                accessibilityMalfunctionBannerDismissed = if (
-                    readiness.accessibilityHealth != AccessibilityHelperHealth.MALFUNCTIONING
-                ) {
-                    false
-                } else {
-                    it.accessibilityMalfunctionBannerDismissed
+                when {
+                    enabled && hasPrivilegedSim -> "Auto-Record enabled for SIM & SIP calls"
+                    enabled -> "Auto-Record enabled for SIP calls"
+                    else -> "Auto-Record turned off"
                 }
             )
         }
+    }
+
+    fun refreshSimRecordingCapability() {
+        val privileged = OemRecordingHelper.hasPrivilegedVoiceCallGrant(appContext)
+        _uiState.update { it.copy(hasPrivilegedSimRecording = privileged) }
         refreshFeatureSuggestion()
-    }
-
-    fun recheckAccessibilityHelperWithFeedback() {
-        refreshOemRecordingReadiness()
-        val health = _uiState.value.oemRecordingReadiness.accessibilityHealth
-        val message = when (health) {
-            AccessibilityHelperHealth.HEALTHY_CONNECTED ->
-                "Call Recording Helper is connected and working properly"
-            AccessibilityHelperHealth.REBINDING ->
-                "Call Recording Helper is starting — wait a second and tap Recheck"
-            AccessibilityHelperHealth.MALFUNCTIONING ->
-                "Helper malfunctioned in Android settings — toggle it Off, then back On"
-            AccessibilityHelperHealth.DISABLED ->
-                "Call Recording Helper is off in Android Accessibility settings"
-        }
-        viewModelScope.launch {
-            _messages.emit(message)
-        }
-    }
-
-    fun dismissAccessibilityMalfunctionBanner() {
-        _uiState.update { it.copy(accessibilityMalfunctionBannerDismissed = true) }
-    }
-
-    fun importOemRecordingsFromFolder(treeUri: Uri) {
-        sessionStore.setOemRecordingsFolderUri(treeUri.toString())
-        _uiState.update { it.copy(hasLinkedOemRecordingsFolder = true) }
-        syncLinkedOemRecordingsFolder(treeUri)
-    }
-
-    fun resyncLinkedOemRecordingsFolder() {
-        val raw = sessionStore.getOemRecordingsFolderUri() ?: return
-        syncLinkedOemRecordingsFolder(Uri.parse(raw))
-    }
-
-    private fun syncLinkedOemRecordingsFolder(treeUri: Uri) {
-        viewModelScope.launch {
-            val existingPaths = recordings.value.map { it.filePath }.toSet()
-            val imported = withContext(Dispatchers.IO) {
-                OemRecordingHelper.importRecordingsFromFolder(appContext, treeUri, existingPaths)
-            }
-            if (imported.isEmpty()) {
-                _messages.emit("No new OEM call recordings found in selected folder")
-                return@launch
-            }
-            imported.forEach { rec ->
-                val resolvedName = findContactByNumber(rec.callerNumber)?.name ?: rec.callerName
-                repository.saveRecording(
-                    filePath = rec.filePath,
-                    callerNumber = rec.callerNumber,
-                    callerName = resolvedName,
-                    accountSlot = 1,
-                    accountLabel = rec.sourceLabel,
-                    direction = CallDirection.INCOMING,
-                    durationSeconds = rec.durationSeconds,
-                    fileSizeBytes = rec.fileSizeBytes,
-                    createdAtMillis = rec.createdAtMillis
-                )
-            }
-            _messages.emit("Imported ${imported.size} OEM call recording(s)")
-        }
     }
 
     fun togglePlayRecording(recording: CallRecordingEntity) {

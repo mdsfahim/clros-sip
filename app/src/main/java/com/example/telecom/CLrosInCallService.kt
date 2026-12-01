@@ -11,6 +11,7 @@ import android.telecom.CallAudioState
 import android.telecom.InCallService
 import android.telecom.VideoProfile
 import com.example.CallActivity
+import com.example.R
 import com.example.data.SecureSessionStore
 import com.example.sip.CallNetworkQuality
 import com.example.sip.CallNotificationBuilder
@@ -67,8 +68,6 @@ class CLrosInCallService : InCallService() {
         val sessionStore = SecureSessionStore(applicationContext)
         SimCallBridge.setAutoRecordEnabled(sessionStore.isAutoRecordEnabled())
         SimCallBridge.setNoiseCancellationEnabled(sessionStore.isNoiseCancellationEnabled())
-        SimCallBridge.setSimSpeakerAssistEnabled(sessionStore.isSimSpeakerAssistEnabled())
-        SimCallBridge.setPreferredAudioSource(sessionStore.getSimRecordAudioSource())
         CallOverlayController.setRuntimeOptIn(sessionStore.isFloatingOverlayEnabled())
 
         overlayController = CallOverlayController(
@@ -299,10 +298,6 @@ object SimCallBridge {
     private var contactResolver: ((String) -> Pair<String?, String?>)? = null
     private var autoRecordEnabled: Boolean = false
     private var noiseCancellationEnabled: Boolean = true
-    private var simSpeakerAssistEnabled: Boolean = false
-    private var preferredAudioSource: SimRecordAudioSource = SimRecordAudioSource.AUTO
-    private var speakerActivatedByAssist: Boolean = false
-    private var savedVoiceCallVolumeBeforeRec: Int? = null
     private var autoRecordTriggeredForCall: Boolean = false
     private var incomingRingStartMillis: Long = 0L
     private var simCallWasConnected: Boolean = false
@@ -320,9 +315,6 @@ object SimCallBridge {
 
     private val _feedbackMessages = MutableSharedFlow<String>(extraBufferCapacity = 8)
     val feedbackMessages: SharedFlow<String> = _feedbackMessages.asSharedFlow()
-
-    private val _simRecordingRestrictedEvents = MutableSharedFlow<Unit>(extraBufferCapacity = 4)
-    val simRecordingRestrictedEvents: SharedFlow<Unit> = _simRecordingRestrictedEvents.asSharedFlow()
 
     private val callCallback = object : Call.Callback() {
         override fun onStateChanged(call: Call, state: Int) {
@@ -369,12 +361,9 @@ object SimCallBridge {
         )
     }
 
-    fun setSimSpeakerAssistEnabled(enabled: Boolean) {
-        simSpeakerAssistEnabled = enabled
-    }
-
-    fun setPreferredAudioSource(source: SimRecordAudioSource) {
-        preferredAudioSource = source
+    fun isPrivilegedSimRecordingAvailable(): Boolean {
+        val ctx = appContext ?: return false
+        return OemRecordingHelper.hasPrivilegedVoiceCallGrant(ctx)
     }
 
     fun setContactResolver(resolver: (String) -> Pair<String?, String?>) {
@@ -510,7 +499,15 @@ object SimCallBridge {
         val current = _callState.value
         if (!current.isActive || !current.isSimCall) return
 
-        // Before SIM call connects, allow arming/disarming recording standby
+        val ctx = appContext
+        if (ctx == null || !OemRecordingHelper.hasPrivilegedVoiceCallGrant(ctx)) {
+            val message = ctx?.getString(R.string.sim_recording_policy_unavailable_toast)
+                ?: "SIM call recording is unavailable due to Android & Google policies"
+            _feedbackMessages.tryEmit(message)
+            return
+        }
+
+        // Before SIM call connects (on privileged/rooted devices), allow arming/disarming standby
         if (current.phase == CallPhase.OUTGOING_CALLING || current.phase == CallPhase.INCOMING_RINGING) {
             val nextStandby = !current.recordingStandby
             _callState.update { it.copy(recordingStandby = nextStandby) }
@@ -546,7 +543,6 @@ object SimCallBridge {
             launchSimRecordingSession(
                 recorder = recorder,
                 remoteNumber = current.remoteNumber,
-                callerTitle = current.title,
                 isAutoStart = false
             )
         } else {
@@ -617,57 +613,19 @@ object SimCallBridge {
         return simRecorder
     }
 
-    @Suppress("DEPRECATION")
     private fun launchSimRecordingSession(
         recorder: SimCallRecorder,
         remoteNumber: String,
-        callerTitle: String,
         isAutoStart: Boolean
     ) {
         val ctx = appContext ?: return
+        if (!OemRecordingHelper.hasPrivilegedVoiceCallGrant(ctx)) return
+
         recordingStartJob?.cancel()
         recordingStartJob = scope.launch {
-            val fgsContext = SimRecordingForegroundService.startAndAwaitForeground(ctx, callerTitle)
-            if (!isActive || !_callState.value.isActive || !_callState.value.isRecording) {
-                SimRecordingForegroundService.stop(ctx)
-                return@launch
-            }
-
-            val helperContext = CallRecordingAccessibilityService.activeServiceContext()
-            val helperCheck = CallRecordingAccessibilityService.checkHealth(ctx)
-            val helperActive = helperContext != null && helperCheck.isOperational
-            if (helperCheck.health == AccessibilityHelperHealth.MALFUNCTIONING &&
-                !OemRecordingHelper.hasPrivilegedVoiceCallGrant(ctx)
-            ) {
-                _feedbackMessages.tryEmit(
-                    "Call Recording Helper malfunctioned in Android settings — toggle it Off & On to avoid silent recordings"
-                )
-            }
             val result = withContext(Dispatchers.IO) {
                 recorder.start(
-                    captureContext = helperContext ?: fgsContext,
-                    secondaryCaptureContext = if (helperContext != null) fgsContext else null,
-                    hasAccessibilityHelper = helperActive,
                     remoteNumber = remoteNumber,
-                    preferredSource = preferredAudioSource,
-                    onFallbackFromDirectLine = { sourceLabel ->
-                        scope.launch {
-                            if (!_callState.value.isActive || !_callState.value.isRecording) return@launch
-                            if (simSpeakerAssistEnabled && !_callState.value.isSpeakerOn) {
-                                speakerActivatedByAssist = true
-                                runCatching { serviceRef?.setAudioRoute(CallAudioState.ROUTE_SPEAKER) }
-                                _callState.update { if (it.isActive) it.copy(isSpeakerOn = true) else it }
-                                _feedbackMessages.tryEmit("Direct line restricted by OS — switched to $sourceLabel + Speaker Assist")
-                            } else {
-                                if (!_callState.value.isSpeakerOn) {
-                                    boostEarpieceCallVolumeForRecording(ctx)
-                                }
-                                if (preferredAudioSource == SimRecordAudioSource.VOICE_CALL) {
-                                    _feedbackMessages.tryEmit("OS restricted VOICE_CALL — switched to $sourceLabel")
-                                }
-                            }
-                        }
-                    },
                     onCaptureTelemetry = { level, compactSource, isSilenced ->
                         _callState.update { state ->
                             if (!state.isActive || !state.isRecording) {
@@ -688,7 +646,6 @@ object SimCallBridge {
                 if (result.started) {
                     withContext(Dispatchers.IO) { recorder.stop() }
                 }
-                SimRecordingForegroundService.stop(ctx)
                 return@launch
             }
 
@@ -701,7 +658,6 @@ object SimCallBridge {
                     _feedbackMessages.tryEmit("SIM recording started (${result.activeSourceLabel})")
                 }
             } else {
-                SimRecordingForegroundService.stop(ctx)
                 _callState.update { state ->
                     if (!state.isActive) state else state.copy(
                         isRecording = false,
@@ -712,37 +668,24 @@ object SimCallBridge {
                         isRecordingSilencedByOs = false
                     )
                 }
-                _simRecordingRestrictedEvents.tryEmit(Unit)
-                _feedbackMessages.tryEmit("Unable to start SIM call recording on this device")
+                _feedbackMessages.tryEmit("Unable to capture SIM voice line on this device")
             }
         }
     }
 
-    @Suppress("DEPRECATION")
     private fun finalizeSimRecordingIfNeeded(snapshot: CallUiState, emitToast: Boolean) {
         recordingStartJob?.cancel()
         recordingStartJob = null
 
         val recorder = simRecorder
         val wasRecording = recorder?.isRecording == true
-
-        if (speakerActivatedByAssist) {
-            speakerActivatedByAssist = false
-            runCatching { serviceRef?.setAudioRoute(CallAudioState.ROUTE_EARPIECE) }
-            _callState.update { if (it.isActive) it.copy(isSpeakerOn = false) else it }
-        }
-        restoreEarpieceCallVolumeAfterRecording()
-
         if (!wasRecording || recorder == null) {
-            appContext?.let { SimRecordingForegroundService.stop(it) }
             return
         }
 
         val ctx = appContext
         scope.launch(Dispatchers.IO) {
             val stopResult = recorder.stop()
-            ctx?.let { SimRecordingForegroundService.stop(it) }
-
             val savedFile = stopResult.file
             if (savedFile != null && stopResult.hadAudibleAudio) {
                 val fileDuration = OemRecordingHelper.extractAudioDurationSecondsOrZero(savedFile)
@@ -788,20 +731,8 @@ object SimCallBridge {
                         }
                     )
                 }
-            } else if (stopResult.wasSilencedByOs || !stopResult.hadAudibleAudio) {
-                _simRecordingRestrictedEvents.tryEmit(Unit)
-                val helperHealth = ctx?.let { CallRecordingAccessibilityService.checkHealth(it).health }
-                val silenceHint = when (helperHealth) {
-                    AccessibilityHelperHealth.MALFUNCTIONING ->
-                        "Call Recording Helper malfunctioned in Android settings — open Accessibility settings and toggle it Off, then back On"
-                    AccessibilityHelperHealth.HEALTHY_CONNECTED ->
-                        "Device silenced direct SIM capture — try enabling Speaker Assist or linking your Built-in Recorder folder in Call Recording settings"
-                    else ->
-                        "Android silenced SIM capture — enable Call Recording Helper in Call Recording settings to unblock Android 10–17 SIM recording"
-                }
-                _feedbackMessages.tryEmit(silenceHint)
             } else if (emitToast) {
-                _feedbackMessages.tryEmit("Recording too short — discarded")
+                _feedbackMessages.tryEmit("Unable to capture SIM voice line on this device")
             }
         }
     }
@@ -866,8 +797,9 @@ object SimCallBridge {
         }
 
         val isFreshCall = !current.isActive
+        val privilegedSimRec = isPrivilegedSimRecordingAvailable()
         var recordingNow = current.isRecording
-        var recordingStandby = if (isFreshCall) autoRecordEnabled else current.recordingStandby
+        var recordingStandby = if (isFreshCall) (autoRecordEnabled && privilegedSimRec) else current.recordingStandby
         var recordingSecs = current.recordingSeconds
         var recordingSrcLabel = current.recordingSourceLabel
         var autoRecordRecorder: SimCallRecorder? = null
@@ -876,7 +808,7 @@ object SimCallBridge {
             simCallWasConnected = true
             incomingRingStartMillis = 0L
             startTimer()
-            if (!recordingNow && !autoRecordTriggeredForCall && (autoRecordEnabled || recordingStandby)) {
+            if (privilegedSimRec && !recordingNow && !autoRecordTriggeredForCall && (autoRecordEnabled || recordingStandby)) {
                 autoRecordTriggeredForCall = true
                 val recorder = ensureRecorder()
                 if (recorder != null && recorder.hasAudioPermission()) {
@@ -974,7 +906,6 @@ object SimCallBridge {
             launchSimRecordingSession(
                 recorder = recorder,
                 remoteNumber = number,
-                callerTitle = displayName.ifBlank { number },
                 isAutoStart = true
             )
         }
@@ -1014,32 +945,6 @@ object SimCallBridge {
                 callStartOrEndMillis = incomingRingStartMillis,
                 ringSeconds = elapsedSec
             )
-        }
-    }
-
-    private fun boostEarpieceCallVolumeForRecording(context: Context) {
-        runCatching {
-            val am = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return
-            val maxVol = am.getStreamMaxVolume(AudioManager.STREAM_VOICE_CALL)
-            if (maxVol <= 0) return
-            val currentVol = am.getStreamVolume(AudioManager.STREAM_VOICE_CALL)
-            val targetVol = ((maxVol * 9) / 10).coerceAtLeast(1).coerceAtMost(maxVol)
-            if (currentVol < targetVol) {
-                if (savedVoiceCallVolumeBeforeRec == null) {
-                    savedVoiceCallVolumeBeforeRec = currentVol
-                }
-                am.setStreamVolume(AudioManager.STREAM_VOICE_CALL, targetVol, 0)
-            }
-        }
-    }
-
-    private fun restoreEarpieceCallVolumeAfterRecording() {
-        val original = savedVoiceCallVolumeBeforeRec ?: return
-        savedVoiceCallVolumeBeforeRec = null
-        val ctx = appContext ?: return
-        runCatching {
-            val am = ctx.getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return
-            am.setStreamVolume(AudioManager.STREAM_VOICE_CALL, original, 0)
         }
     }
 

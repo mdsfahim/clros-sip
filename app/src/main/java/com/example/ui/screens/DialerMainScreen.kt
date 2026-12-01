@@ -124,7 +124,6 @@ import com.example.sip.SipAccountRuntimeState
 import com.example.sip.SipAccountStatus
 import com.example.sip.SipBalanceConsent
 import com.example.sip.SipConnectionState
-import com.example.telecom.AccessibilityHelperHealth
 import com.example.telecom.TelecomSimInfo
 import com.example.ui.CallHistoryFilter
 import com.example.ui.DialerTab
@@ -209,8 +208,6 @@ fun DialerMainScreen(
     onToggleContactFavorite: (ContactItem) -> Unit,
     onAddToBlocklist: (String, String?) -> Unit,
     onToggleSpam: (String, String?) -> Unit = { _, _ -> },
-    onFixAccessibilityHelper: () -> Unit = {},
-    onDismissAccessibilityWarning: () -> Unit = {},
     onRetryAccountBalance: (String) -> Unit = {},
     onRespondToBalanceOptIn: (String, Boolean) -> Unit = { _, _ -> },
     onOpenBalanceOptInPrompt: (String) -> Unit = {},
@@ -809,109 +806,6 @@ fun DialerMainScreen(
                             onRetry = { onRetryAccountBalance(errState.accountId) },
                             onDismiss = { onDismissBalanceErrorBanner(errState.accountId) }
                         )
-                    }
-                }
-
-                // Proactive warning when Auto-Record is ON yet Android paused/broke the Accessibility Helper
-                val showAccessibilityMalfunctionBanner = uiState.callingMode == AppCallingMode.DEFAULT_DIALER_PLUS_SIP &&
-                    uiState.autoRecordCalls &&
-                    !uiState.oemRecordingReadiness.hasPrivilegedVoiceCallGrant &&
-                    !uiState.hasLinkedOemRecordingsFolder &&
-                    uiState.oemRecordingReadiness.accessibilityHealth == AccessibilityHelperHealth.MALFUNCTIONING &&
-                    !uiState.accessibilityMalfunctionBannerDismissed
-
-                AnimatedVisibility(
-                    visible = showAccessibilityMalfunctionBanner,
-                    enter = AppMotion.gentleExpandEnter(reducedMotion),
-                    exit = AppMotion.gentleExpandExit(reducedMotion)
-                ) {
-                    Surface(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(
-                                start = AppSpacing.s200,
-                                end = AppSpacing.s200,
-                                top = AppSpacing.s75
-                            )
-                            .testTag("accessibility_malfunction_banner"),
-                        shape = RoundedCornerShape(AppRadius.lg),
-                        color = c.destructiveSoft,
-                        border = BorderStroke(1.dp, c.destructive.copy(alpha = 0.45f))
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(
-                                    start = AppSpacing.s100,
-                                    end = AppSpacing.s50,
-                                    top = AppSpacing.s50,
-                                    bottom = AppSpacing.s50
-                                ),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(AppSpacing.s75)
-                        ) {
-                            Icon(
-                                imageVector = PhosphorIcons.Prohibit,
-                                contentDescription = null,
-                                tint = c.destructive,
-                                modifier = Modifier.size(18.dp)
-                            )
-                            Column(
-                                modifier = Modifier.weight(1f),
-                                verticalArrangement = Arrangement.spacedBy(1.dp)
-                            ) {
-                                Text(
-                                    text = stringResource(R.string.accessibility_malfunction_banner_title),
-                                    style = t.body5,
-                                    color = c.destructive,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                Text(
-                                    text = stringResource(R.string.accessibility_malfunction_banner_body),
-                                    style = t.caption5,
-                                    color = c.inkPrimary,
-                                    maxLines = 2,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                            Box(
-                                modifier = Modifier
-                                    .heightIn(min = 48.dp)
-                                    .pressScale()
-                                    .clickable(onClick = onFixAccessibilityHelper)
-                                    .testTag("accessibility_malfunction_banner_fix"),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Surface(
-                                    shape = CircleShape,
-                                    color = c.destructive
-                                ) {
-                                    Text(
-                                        text = stringResource(R.string.accessibility_malfunction_fix_action),
-                                        style = t.buttonSm,
-                                        color = c.onAccent,
-                                        modifier = Modifier.padding(
-                                            horizontal = AppSpacing.s100,
-                                            vertical = 6.dp
-                                        )
-                                    )
-                                }
-                            }
-                            IconButton(
-                                onClick = onDismissAccessibilityWarning,
-                                modifier = Modifier
-                                    .size(48.dp)
-                                    .testTag("accessibility_malfunction_banner_dismiss")
-                            ) {
-                                Icon(
-                                    imageVector = PhosphorIcons.X,
-                                    contentDescription = stringResource(R.string.suggestion_dismiss_cd),
-                                    tint = c.inkSecondary,
-                                    modifier = Modifier.size(16.dp)
-                                )
-                            }
-                        }
                     }
                 }
 
