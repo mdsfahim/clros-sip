@@ -76,7 +76,7 @@ internal object CallOverlayStyleViews {
         onToggleSpeaker: () -> Unit
     ): CallOverlayViewBinding = when (style) {
         FloatingOverlayStyle.CLASSIC_PILL ->
-            buildClassicPill(context, isDark, onAnswer, onDeclineOrHangup, onToggleSpeaker)
+            buildClassicPill(context, onAnswer, onDeclineOrHangup, onToggleSpeaker)
         FloatingOverlayStyle.DARK_AVATAR_PILL ->
             buildAvatarPill(context, isDark, onAnswer, onDeclineOrHangup, onToggleSpeaker)
         FloatingOverlayStyle.CLEAN_LIGHT_CARD ->
@@ -94,35 +94,40 @@ internal object CallOverlayStyleViews {
     }
 
     // -------------------------------------------------------------------------
-    // 1. Classic Pill (v1.1.5 full-capsule design, adapting cleanly to Light & Dark)
+    // 1. Classic Pill (ALWAYS DARK — v1.1.5 matte obsidian capsule)
     // -------------------------------------------------------------------------
     private fun buildClassicPill(
         context: Context,
-        isDark: Boolean,
         onAnswer: () -> Unit,
         onDeclineOrHangup: () -> Unit,
         onToggleSpeaker: () -> Unit
     ): CallOverlayViewBinding {
         val dp = context.dpHelper()
-        val bg = if (isDark) "#272727" else "#FFFFFF"
-        val border = if (isDark) "#313131" else "#E0E4EA"
-        val titleColor = if (isDark) "#ECEEEB" else "#141820"
-        val numberColor = if (isDark) "#C2C8C5" else "#475467"
-        val subColor = if (isDark) "#A5ABA8" else "#667085"
-        val slotStroke = if (isDark) "#7B817E" else "#B8C0CC"
-        val spkInactiveBg = if (isDark) "#313131" else "#ECEFF4"
-        val spkInactiveIcon = if (isDark) Color.WHITE else Color.parseColor("#1F2937")
+        val bg = "#1B1B1D"
+        val border = "#2C2C2E"
+        val titleColor = "#DCDEDF"
+        val numberColor = "#A7ACAA"
+        val subColor = "#959A98"
+        val slotTextColor = "#D5D8D6"
+        val slotStroke = "#6F7372"
+        val declineBg = "#C63628"
+        val answerBg = "#21C17A"
+        val answerIconColor = Color.parseColor("#111413")
+        val spkInactiveBg = "#2E2F31"
+        val spkInactiveIcon = Color.WHITE
 
         val outer = createOuterContainer(context, dp)
         val card = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             background = roundedDrawable(Color.parseColor(bg), dp(999).toFloat(), dp(1), Color.parseColor(border))
-            elevation = dp(6).toFloat()
-            setPadding(dp(12), dp(8), dp(12), dp(8))
+            elevation = dp(8).toFloat()
+            setPadding(dp(12), dp(10), dp(12), dp(10))
         }
 
-        val endBtn = circleIconButton(context, dp, 48, "#E54835", R.drawable.ic_overlay_call_end, Color.WHITE, R.string.action_end_call, onDeclineOrHangup)
+        val endBtn = circleIconButton(context, dp, 52, declineBg, R.drawable.ic_overlay_call_end, Color.WHITE, R.string.action_end_call, onDeclineOrHangup).apply {
+            val pad = dp(14); setPadding(pad, pad, pad, pad)
+        }
         val centerCol = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER
@@ -130,42 +135,38 @@ internal object CallOverlayStyleViews {
                 marginStart = dp(10); marginEnd = dp(10)
             }
         }
-        val titleTv = singleLineText(context, titleColor, 15.5f, bold = true, gravity = Gravity.CENTER)
-        val numberTv = singleLineText(context, numberColor, 11f, bold = false, gravity = Gravity.CENTER).apply {
-            fontFeatureSettings = "tnum"
-            visibility = View.GONE
+        val titleTv = singleLineText(context, titleColor, 17.5f, bold = true, gravity = Gravity.CENTER).apply {
+            includeFontPadding = false
         }
-        val metaRow = LinearLayout(context).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER
+        val numberTv = singleLineText(context, numberColor, 13f, bold = false, gravity = Gravity.CENTER).apply {
+            fontFeatureSettings = "tnum"
+            includeFontPadding = false
             layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
                 topMargin = dp(2)
             }
-        }
-        val slotTv = TextView(context).apply {
-            background = roundedDrawable(Color.TRANSPARENT, dp(4).toFloat(), dp(1), Color.parseColor(slotStroke))
-            setTextColor(Color.parseColor(titleColor))
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 9.5f)
-            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
-            gravity = Gravity.CENTER
-            setPadding(dp(4), dp(1), dp(4), dp(1))
-        }
-        val recDot = View(context).apply {
-            layoutParams = LinearLayout.LayoutParams(dp(7), dp(7)).apply { marginStart = dp(5) }
-            background = circleDrawable(Color.parseColor("#E54835"))
             visibility = View.GONE
         }
-        val subTv = singleLineText(context, subColor, 11.5f, bold = false, gravity = Gravity.CENTER).apply {
-            fontFeatureSettings = "tnum"
-            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
-                marginStart = dp(5)
-            }
-        }
-        metaRow.addView(slotTv); metaRow.addView(recDot); metaRow.addView(subTv)
-        centerCol.addView(titleTv); centerCol.addView(numberTv); centerCol.addView(metaRow)
+        val slotMeta = createSlotMetaRow(
+            context = context,
+            dp = dp,
+            gravity = Gravity.CENTER,
+            slotTextColorHex = slotTextColor,
+            slotStrokeColorHex = slotStroke,
+            subTextColorHex = subColor,
+            slotTextSp = 11.5f,
+            subTextSp = 12.5f,
+            badgeCornerDp = 6,
+            badgePadHDp = 6,
+            badgePadVDp = 2,
+            topMarginDp = 4
+        )
+        centerCol.addView(titleTv); centerCol.addView(numberTv); centerCol.addView(slotMeta.row)
 
-        val ansBtn = circleIconButton(context, dp, 48, "#2CE094", R.drawable.ic_overlay_call, Color.WHITE, R.string.action_answer, onAnswer)
-        val spkBtn = circleIconButton(context, dp, 48, spkInactiveBg, R.drawable.ic_overlay_speaker, spkInactiveIcon, R.string.action_speaker, onToggleSpeaker).apply {
+        val ansBtn = circleIconButton(context, dp, 52, answerBg, R.drawable.ic_overlay_call, answerIconColor, R.string.action_answer, onAnswer).apply {
+            val pad = dp(14); setPadding(pad, pad, pad, pad)
+        }
+        val spkBtn = circleIconButton(context, dp, 52, spkInactiveBg, R.drawable.ic_overlay_speaker, spkInactiveIcon, R.string.action_speaker, onToggleSpeaker).apply {
+            val pad = dp(14); setPadding(pad, pad, pad, pad)
             visibility = View.GONE
         }
 
@@ -184,9 +185,7 @@ internal object CallOverlayStyleViews {
                 val mini = CallOverlayController.formatMiniNumber(call)
                 numberTv.text = mini.orEmpty()
                 numberTv.visibility = if (mini != null) View.VISIBLE else View.GONE
-                slotTv.text = CallOverlayController.formatSlotBadge(call)
-                recDot.visibility = if (call.isRecording) View.VISIBLE else View.GONE
-                subTv.text = CallOverlayController.formatMetaSubtitle(call)
+                slotMeta.bind(call)
 
                 val nextControlState = OverlayButtonRenderState(incoming, call.isSpeakerOn)
                 if (lastControlState != nextControlState) {
@@ -198,8 +197,8 @@ internal object CallOverlayStyleViews {
                     } else {
                         pulse = stopPulse(ansBtn, pulse)
                         ansBtn.visibility = View.GONE; spkBtn.visibility = View.VISIBLE
-                        spkBtn.background = circleDrawable(Color.parseColor(if (call.isSpeakerOn) "#2CE094" else spkInactiveBg))
-                        spkBtn.setColorFilter(if (call.isSpeakerOn) Color.WHITE else spkInactiveIcon)
+                        spkBtn.background = circleDrawable(Color.parseColor(if (call.isSpeakerOn) answerBg else spkInactiveBg))
+                        spkBtn.setColorFilter(if (call.isSpeakerOn) answerIconColor else spkInactiveIcon)
                     }
                 }
             }
@@ -255,11 +254,39 @@ internal object CallOverlayStyleViews {
             includeFontPadding = false
             visibility = View.GONE
         }
+        val slotPillBg = if (isDark) "#323642" else "#EEF1F6"
+        val slotPillStroke = if (isDark) "#464C5C" else "#D0D7E2"
+        val bottomRow = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply {
+                topMargin = dp(2)
+            }
+        }
+        val slotPillTv = TextView(context).apply {
+            background = roundedDrawable(Color.parseColor(slotPillBg), dp(999).toFloat(), dp(1), Color.parseColor(slotPillStroke))
+            setTextColor(Color.parseColor(titleColor))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 9.5f)
+            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+            includeFontPadding = false
+            gravity = Gravity.CENTER
+            setPadding(dp(6), dp(1), dp(6), dp(1))
+        }
         val bottomLineTv = singleLineText(context, mutedColor, 11f, bold = false, gravity = Gravity.START).apply {
             fontFeatureSettings = "tnum"
             includeFontPadding = false
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply {
+                marginStart = dp(5)
+            }
         }
-        infoCol.addView(topLabelTv); infoCol.addView(nameTv); infoCol.addView(midNumberTv); infoCol.addView(bottomLineTv)
+        bottomRow.addView(slotPillTv); bottomRow.addView(bottomLineTv)
+        infoCol.addView(topLabelTv); infoCol.addView(nameTv); infoCol.addView(midNumberTv); infoCol.addView(bottomRow)
 
         val endBtn = circleIconButton(context, dp, 40, "#F02E14", R.drawable.ic_overlay_call_end, Color.WHITE, R.string.action_decline, onDeclineOrHangup).apply {
             val pad = dp(10); setPadding(pad, pad, pad, pad)
@@ -285,23 +312,26 @@ internal object CallOverlayStyleViews {
             override val tapExpandView: View = infoCol
             override fun bind(call: CallUiState) {
                 val incoming = call.phase == CallPhase.INCOMING_RINGING
-                val slotTag = "(${CallOverlayController.formatSlotBadge(call)})"
+                val slotLabel = CallOverlayController.formatSlotBadge(call)
                 val mini = CallOverlayController.formatMiniNumber(call)
                 avatarTv.text = callerInitial(call.title)
+                slotPillTv.text = slotLabel
                 if (incoming) {
                     topLabelTv.visibility = View.VISIBLE
                     topLabelTv.text = "Incoming call"
                     nameTv.text = call.title
                     midNumberTv.visibility = View.GONE
                     val incomingMeta = mini ?: CallOverlayController.formatMetaSubtitle(call)
-                    bottomLineTv.text = if (incomingMeta.isNotBlank()) "$slotTag $incomingMeta" else slotTag
+                    bottomLineTv.text = incomingMeta
+                    bottomLineTv.visibility = if (incomingMeta.isNotBlank()) View.VISIBLE else View.GONE
                 } else {
                     topLabelTv.visibility = View.GONE
                     nameTv.text = call.title
                     midNumberTv.text = mini.orEmpty()
                     midNumberTv.visibility = if (mini != null) View.VISIBLE else View.GONE
                     val rec = if (call.isRecording) " • REC" else ""
-                    bottomLineTv.text = "$slotTag ${call.formattedDuration()}$rec"
+                    bottomLineTv.text = "${call.formattedDuration()}$rec"
+                    bottomLineTv.visibility = View.VISIBLE
                 }
 
                 val nextControlState = OverlayButtonRenderState(incoming, call.isSpeakerOn)
@@ -370,11 +400,22 @@ internal object CallOverlayStyleViews {
             includeFontPadding = false
             visibility = View.GONE
         }
-        val subTv = singleLineText(context, subColor, 12f, bold = false, gravity = Gravity.START).apply {
-            fontFeatureSettings = "tnum"
-            includeFontPadding = false
-        }
-        textCol.addView(titleTv); textCol.addView(numberTv); textCol.addView(subTv)
+        val slotStroke = if (isDark) "#5A6478" else "#B8C2D1"
+        val slotMeta = createSlotMetaRow(
+            context = context,
+            dp = dp,
+            gravity = Gravity.START or Gravity.CENTER_VERTICAL,
+            slotTextColorHex = titleColor,
+            slotStrokeColorHex = slotStroke,
+            subTextColorHex = subColor,
+            slotTextSp = 10f,
+            subTextSp = 11.5f,
+            badgeCornerDp = 5,
+            badgePadHDp = 5,
+            badgePadVDp = 1,
+            topMarginDp = 3
+        )
+        textCol.addView(titleTv); textCol.addView(numberTv); textCol.addView(slotMeta.row)
         headerRow.addView(avatarTv); headerRow.addView(textCol)
 
         var currentlyIncoming = true
@@ -404,18 +445,12 @@ internal object CallOverlayStyleViews {
             override val tapExpandView: View = headerRow
             override fun bind(call: CallUiState) {
                 val incoming = call.phase == CallPhase.INCOMING_RINGING
-                val slot = CallOverlayController.formatSlotBadge(call)
                 val mini = CallOverlayController.formatMiniNumber(call)
                 avatarTv.text = callerInitial(call.title)
                 titleTv.text = call.title
                 numberTv.text = mini.orEmpty()
                 numberTv.visibility = if (mini != null) View.VISIBLE else View.GONE
-                if (incoming) {
-                    subTv.text = "Incoming call · $slot"
-                } else {
-                    val rec = if (call.isRecording) " · REC" else ""
-                    subTv.text = "${call.formattedDuration()} · $slot$rec"
-                }
+                slotMeta.bind(call)
 
                 val nextControlState = OverlayButtonRenderState(incoming, call.isSpeakerOn)
                 if (lastControlState != nextControlState) {
@@ -498,11 +533,22 @@ internal object CallOverlayStyleViews {
             includeFontPadding = false
             visibility = View.GONE
         }
-        val subTv = singleLineText(context, subColor, 11.5f, bold = false, gravity = Gravity.START).apply {
-            fontFeatureSettings = "tnum"
-            includeFontPadding = false
-        }
-        infoCol.addView(titleTv); infoCol.addView(numberTv); infoCol.addView(subTv)
+        val slotStroke = if (isDark) "#5A6478" else "#B8C2D1"
+        val slotMeta = createSlotMetaRow(
+            context = context,
+            dp = dp,
+            gravity = Gravity.START or Gravity.CENTER_VERTICAL,
+            slotTextColorHex = titleColor,
+            slotStrokeColorHex = slotStroke,
+            subTextColorHex = subColor,
+            slotTextSp = 9.5f,
+            subTextSp = 11f,
+            badgeCornerDp = 5,
+            badgePadHDp = 4,
+            badgePadVDp = 1,
+            topMarginDp = 3
+        )
+        infoCol.addView(titleTv); infoCol.addView(numberTv); infoCol.addView(slotMeta.row)
         leftBody.addView(avatarTv); leftBody.addView(infoCol)
 
         var currentlyIncoming = true
@@ -533,13 +579,12 @@ internal object CallOverlayStyleViews {
             override val tapExpandView: View = leftBody
             override fun bind(call: CallUiState) {
                 val incoming = call.phase == CallPhase.INCOMING_RINGING
-                val slot = CallOverlayController.formatSlotBadge(call)
                 val mini = CallOverlayController.formatMiniNumber(call)
                 avatarTv.text = callerInitial(call.title)
                 titleTv.text = call.title
                 numberTv.text = mini.orEmpty()
                 numberTv.visibility = if (mini != null) View.VISIBLE else View.GONE
-                subTv.text = if (incoming) "Incoming · $slot" else "${call.formattedDuration()} · $slot"
+                slotMeta.bind(call)
 
                 val nextControlState = OverlayButtonRenderState(incoming, call.isSpeakerOn)
                 if (lastControlState != nextControlState) {
@@ -617,12 +662,22 @@ internal object CallOverlayStyleViews {
             includeFontPadding = false
             visibility = View.GONE
         }
-        val subTv = singleLineText(context, subColor, 10f, bold = true, gravity = Gravity.START).apply {
-            letterSpacing = 0.08f
-            fontFeatureSettings = "tnum"
-            includeFontPadding = false
-        }
-        headerTile.addView(titleTv); headerTile.addView(numberTv); headerTile.addView(subTv)
+        val slotStroke = if (isDark) "#535C73" else "#B8C2D1"
+        val slotMeta = createSlotMetaRow(
+            context = context,
+            dp = dp,
+            gravity = Gravity.START or Gravity.CENTER_VERTICAL,
+            slotTextColorHex = titleColor,
+            slotStrokeColorHex = slotStroke,
+            subTextColorHex = subColor,
+            slotTextSp = 9.5f,
+            subTextSp = 11f,
+            badgeCornerDp = 5,
+            badgePadHDp = 4,
+            badgePadVDp = 1,
+            topMarginDp = 3
+        )
+        headerTile.addView(titleTv); headerTile.addView(numberTv); headerTile.addView(slotMeta.row)
         topRow.addView(avatarTv); topRow.addView(headerTile)
 
         var currentlyIncoming = true
@@ -653,13 +708,12 @@ internal object CallOverlayStyleViews {
             override val tapExpandView: View = topRow
             override fun bind(call: CallUiState) {
                 val incoming = call.phase == CallPhase.INCOMING_RINGING
-                val slot = CallOverlayController.formatSlotBadge(call)
                 val mini = CallOverlayController.formatMiniNumber(call)
                 avatarTv.text = callerInitial(call.title)
                 titleTv.text = call.title
                 numberTv.text = mini.orEmpty()
                 numberTv.visibility = if (mini != null) View.VISIBLE else View.GONE
-                subTv.text = if (incoming) "INCOMING CALL · $slot" else "CONNECTED · ${call.formattedDuration()} · $slot"
+                slotMeta.bind(call)
 
                 val nextControlState = OverlayButtonRenderState(incoming, call.isSpeakerOn)
                 if (lastControlState != nextControlState) {
@@ -861,11 +915,22 @@ internal object CallOverlayStyleViews {
             includeFontPadding = false
             visibility = View.GONE
         }
-        val subTv = singleLineText(context, subColor, 12f, bold = false, gravity = Gravity.START).apply {
-            fontFeatureSettings = "tnum"
-            includeFontPadding = false
-        }
-        infoCol.addView(titleTv); infoCol.addView(numberTv); infoCol.addView(subTv)
+        val slotStroke = if (isDark) "#535C73" else "#B8C2D1"
+        val slotMeta = createSlotMetaRow(
+            context = context,
+            dp = dp,
+            gravity = Gravity.START or Gravity.CENTER_VERTICAL,
+            slotTextColorHex = titleColor,
+            slotStrokeColorHex = slotStroke,
+            subTextColorHex = subColor,
+            slotTextSp = 10f,
+            subTextSp = 11.5f,
+            badgeCornerDp = 5,
+            badgePadHDp = 5,
+            badgePadVDp = 1,
+            topMarginDp = 3
+        )
+        infoCol.addView(titleTv); infoCol.addView(numberTv); infoCol.addView(slotMeta.row)
         headerRow.addView(avatarTv); headerRow.addView(infoCol)
 
         var currentlyIncoming = true
@@ -905,13 +970,12 @@ internal object CallOverlayStyleViews {
             override val tapExpandView: View = headerRow
             override fun bind(call: CallUiState) {
                 val incoming = call.phase == CallPhase.INCOMING_RINGING
-                val slot = CallOverlayController.formatSlotBadge(call)
                 val mini = CallOverlayController.formatMiniNumber(call)
                 avatarTv.text = callerInitial(call.title)
                 titleTv.text = call.title
                 numberTv.text = mini.orEmpty()
                 numberTv.visibility = if (mini != null) View.VISIBLE else View.GONE
-                subTv.text = if (incoming) "Incoming call · $slot" else "${call.formattedDuration()} · $slot"
+                slotMeta.bind(call)
 
                 val nextControlState = OverlayButtonRenderState(incoming, call.isSpeakerOn)
                 if (lastControlState != nextControlState) {
@@ -1073,14 +1137,9 @@ internal object CallOverlayStyleViews {
             override fun bind(call: CallUiState) {
                 val incoming = call.phase == CallPhase.INCOMING_RINGING
                 val slot = CallOverlayController.formatSlotBadge(call)
-                val mini = CallOverlayController.formatMiniNumber(call)
                 val safeCaller = call.title.replace("\"", "'")
-                if (mini != null) {
-                    numberLineTv.text = if (incoming) "# $mini · $slot" else "# $mini"
-                    numberLineTv.visibility = View.VISIBLE
-                } else {
-                    numberLineTv.visibility = View.GONE
-                }
+                numberLineTv.text = CallOverlayController.formatTerminalMetaLine(call)
+                numberLineTv.visibility = View.VISIBLE
                 if (incoming) {
                     scriptTv.text = "incoming_call.sh"
                     promptTv.text = buildCliSpan("$ ", "call --from ", "\"$safeCaller\"")
@@ -1147,6 +1206,80 @@ internal object CallOverlayStyleViews {
             clipToPadding = false
             setPadding(dp(12), dp(6), dp(12), dp(10))
         }
+
+    private data class OverlaySlotMetaViews(
+        val row: LinearLayout,
+        val slotTv: TextView,
+        val recDot: View,
+        val subTv: TextView
+    ) {
+        fun bind(call: CallUiState) {
+            slotTv.text = CallOverlayController.formatSlotBadge(call)
+            recDot.visibility = if (call.isRecording) View.VISIBLE else View.GONE
+            val meta = CallOverlayController.formatMetaSubtitle(call)
+            subTv.text = meta
+            subTv.visibility = if (meta.isNotEmpty()) View.VISIBLE else View.GONE
+        }
+    }
+
+    private fun createSlotMetaRow(
+        context: Context,
+        dp: (Int) -> Int,
+        gravity: Int,
+        slotTextColorHex: String,
+        slotStrokeColorHex: String,
+        subTextColorHex: String,
+        slotTextSp: Float,
+        subTextSp: Float,
+        badgeCornerDp: Int,
+        badgePadHDp: Int,
+        badgePadVDp: Int,
+        topMarginDp: Int
+    ): OverlaySlotMetaViews {
+        val metaRow = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            this.gravity = gravity
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply {
+                topMargin = dp(topMarginDp)
+            }
+        }
+        val slotTv = TextView(context).apply {
+            background = roundedDrawable(
+                Color.TRANSPARENT,
+                dp(badgeCornerDp).toFloat(),
+                dp(1),
+                Color.parseColor(slotStrokeColorHex)
+            )
+            setTextColor(Color.parseColor(slotTextColorHex))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, slotTextSp)
+            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+            includeFontPadding = false
+            this.gravity = Gravity.CENTER
+            setPadding(dp(badgePadHDp), dp(badgePadVDp), dp(badgePadHDp), dp(badgePadVDp))
+        }
+        val recDot = View(context).apply {
+            layoutParams = LinearLayout.LayoutParams(dp(6), dp(6)).apply { marginStart = dp(5) }
+            background = circleDrawable(Color.parseColor("#E54835"))
+            visibility = View.GONE
+        }
+        val subTv = singleLineText(context, subTextColorHex, subTextSp, bold = false, gravity = Gravity.START).apply {
+            fontFeatureSettings = "tnum"
+            includeFontPadding = false
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply {
+                marginStart = dp(6)
+            }
+        }
+        metaRow.addView(slotTv)
+        metaRow.addView(recDot)
+        metaRow.addView(subTv)
+        return OverlaySlotMetaViews(metaRow, slotTv, recDot, subTv)
+    }
 
     private fun matchWrapParams(): FrameLayout.LayoutParams =
         FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT)

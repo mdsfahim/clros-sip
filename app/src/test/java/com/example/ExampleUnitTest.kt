@@ -2363,9 +2363,10 @@ class ExampleUnitTest {
         assertEquals(FloatingOverlayThemeMode.LIGHT, FloatingOverlayThemeMode.fromNameOrDefault("light"))
         assertEquals(FloatingOverlayThemeMode.DARK, FloatingOverlayThemeMode.fromNameOrDefault("DARK"))
 
-        // All 7 non-terminal styles respect LIGHT, DARK, and SYSTEM modes
-        val themeableStyles = FloatingOverlayStyle.entries.filter { it != FloatingOverlayStyle.TERMINAL_CLI }
-        assertEquals(7, themeableStyles.size)
+        // The 6 themeable styles respect LIGHT, DARK, and SYSTEM modes
+        val darkOnlyStyles = setOf(FloatingOverlayStyle.CLASSIC_PILL, FloatingOverlayStyle.TERMINAL_CLI)
+        val themeableStyles = FloatingOverlayStyle.entries.filter { it !in darkOnlyStyles }
+        assertEquals(6, themeableStyles.size)
         themeableStyles.forEach { style ->
             assertTrue(style.supportsLightDarkMode)
             assertFalse(style.resolveEffectiveDarkMode(FloatingOverlayThemeMode.LIGHT, systemIsDark = true))
@@ -2374,12 +2375,14 @@ class ExampleUnitTest {
             assertTrue(style.resolveEffectiveDarkMode(FloatingOverlayThemeMode.SYSTEM, systemIsDark = true))
         }
 
-        // Terminal CLI stays strictly Dark-only regardless of overlay theme mode or system theme
-        assertFalse(FloatingOverlayStyle.TERMINAL_CLI.supportsLightDarkMode)
-        assertTrue(FloatingOverlayStyle.TERMINAL_CLI.resolveEffectiveDarkMode(FloatingOverlayThemeMode.LIGHT, systemIsDark = false))
-        assertTrue(FloatingOverlayStyle.TERMINAL_CLI.resolveEffectiveDarkMode(FloatingOverlayThemeMode.DARK, systemIsDark = false))
-        assertTrue(FloatingOverlayStyle.TERMINAL_CLI.resolveEffectiveDarkMode(FloatingOverlayThemeMode.SYSTEM, systemIsDark = false))
-        assertTrue(FloatingOverlayStyle.TERMINAL_CLI.resolveEffectiveDarkMode(FloatingOverlayThemeMode.SYSTEM, systemIsDark = true))
+        // Classic Pill and Terminal CLI stay strictly Dark-only regardless of overlay theme mode or system theme
+        darkOnlyStyles.forEach { style ->
+            assertFalse(style.supportsLightDarkMode)
+            assertTrue(style.resolveEffectiveDarkMode(FloatingOverlayThemeMode.LIGHT, systemIsDark = false))
+            assertTrue(style.resolveEffectiveDarkMode(FloatingOverlayThemeMode.DARK, systemIsDark = false))
+            assertTrue(style.resolveEffectiveDarkMode(FloatingOverlayThemeMode.SYSTEM, systemIsDark = false))
+            assertTrue(style.resolveEffectiveDarkMode(FloatingOverlayThemeMode.SYSTEM, systemIsDark = true))
+        }
 
         // Style gallery screen is not treated as the Recent Calls root screen
         val recentsRoot = DialerUiState(activeTab = DialerTab.PHONE)
@@ -2392,15 +2395,19 @@ class ExampleUnitTest {
         // Saved contact: both native live overlay helper and Compose preview helper return the phone number
         val savedCall = CallUiState(
             phase = CallPhase.INCOMING_RINGING,
-            displayName = "Ava Mitchell",
-            remoteNumber = "+880 1711-000123",
+            displayName = "Sarah Rahman",
+            remoteNumber = "01846-567655",
             isSimCall = true,
             accountSlot = 1
         )
-        assertEquals("+880 1711-000123", CallOverlayController.formatMiniNumber(savedCall))
+        assertEquals("01846-567655", CallOverlayController.formatMiniNumber(savedCall))
         assertEquals(
-            "+880 1711-000123",
-            com.example.ui.components.resolveSavedContactNumber("Ava Mitchell", "+880 1711-000123")
+            "01846-567655",
+            com.example.ui.components.resolveSavedContactNumber("Sarah Rahman", "01846-567655")
+        )
+        assertEquals(
+            "# 01846-567655 • [SIM1] • Robi • BD",
+            CallOverlayController.formatTerminalMetaLine(savedCall)
         )
 
         // Unsaved caller (blank displayName): returns null so number is shown once as title
@@ -2409,24 +2416,33 @@ class ExampleUnitTest {
             displayName = "",
             remoteNumber = "01711000123",
             isSimCall = true,
-            accountSlot = 1
+            accountSlot = 2,
+            isRecording = true
         )
         assertNull(CallOverlayController.formatMiniNumber(unsavedCall))
         assertNull(com.example.ui.components.resolveSavedContactNumber("", "01711000123"))
+        assertEquals(
+            "# [SIM2] • REC • Grameenphone • BD",
+            CallOverlayController.formatTerminalMetaLine(unsavedCall)
+        )
 
-        // Unsaved caller where displayName equals remoteNumber: returns null (no duplicate line)
+        // Unsaved international caller where displayName equals remoteNumber: returns null & shows country name
         val sameNameAndNumber = CallUiState(
             phase = CallPhase.CONNECTED,
-            displayName = "+880 1711-000123",
-            remoteNumber = "+880 1711-000123",
+            displayName = "+44 20 7946 0958",
+            remoteNumber = "+44 20 7946 0958",
             isSimCall = false,
             accountSlot = 2
         )
         assertNull(CallOverlayController.formatMiniNumber(sameNameAndNumber))
         assertNull(
-            com.example.ui.components.resolveSavedContactNumber("+880 1711-000123", "+880 1711-000123")
+            com.example.ui.components.resolveSavedContactNumber("+44 20 7946 0958", "+44 20 7946 0958")
         )
         assertEquals("SIP2", CallOverlayController.formatSlotBadge(sameNameAndNumber))
+        assertEquals(
+            "# [SIP2] • United Kingdom",
+            CallOverlayController.formatTerminalMetaLine(sameNameAndNumber)
+        )
     }
 
     @Test

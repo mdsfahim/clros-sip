@@ -442,5 +442,31 @@ class CallOverlayController(
                 prefix
             }
         }
+
+        fun formatTerminalMetaLine(call: CallUiState): String {
+            return formatTerminalMetaLine(
+                savedNumber = formatMiniNumber(call),
+                slotLabel = formatSlotBadge(call),
+                carrierOrCountry = BangladeshNumberUtils.detectFullOperatorBadge(call.remoteNumber),
+                isRecording = call.isRecording
+            )
+        }
+
+        fun formatTerminalMetaLine(
+            savedNumber: String?,
+            slotLabel: String,
+            carrierOrCountry: String?,
+            isRecording: Boolean = false
+        ): String {
+            val parts = mutableListOf<String>()
+            val num = savedNumber?.trim().orEmpty()
+            if (num.isNotEmpty()) parts.add(num)
+            val slot = slotLabel.trim()
+            if (slot.isNotEmpty()) parts.add("[$slot]")
+            if (isRecording) parts.add("REC")
+            val badge = carrierOrCountry?.trim().orEmpty()
+            if (badge.isNotEmpty()) parts.add(badge)
+            return "# " + parts.joinToString(" • ")
+        }
     }
 }

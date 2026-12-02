@@ -60,16 +60,17 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
 import com.example.data.BangladeshNumberUtils
+import com.example.sip.CallOverlayController
 import com.example.sip.FloatingOverlayStyle
 import com.example.ui.theme.AppRadius
 import com.example.ui.theme.AppSpacing
-import com.example.ui.theme.LocalAppTextStyles
 import com.example.ui.theme.PhosphorIcons
 import com.example.ui.theme.pressScale
 
 /**
  * Shared Jetpack Compose renderer for all 8 [FloatingOverlayStyle] designs in both Incoming and
- * Received/Active states, with full Light & Dark palettes (and Dark-only [FloatingOverlayStyle.TERMINAL_CLI]).
+ * Received/Active states, with Light & Dark palettes (and Dark-only [FloatingOverlayStyle.CLASSIC_PILL]
+ * and [FloatingOverlayStyle.TERMINAL_CLI]).
  *
  * Used by both the interactive **Test Live** phone mockup in Floating Call Overlay settings
  * (`interactive = true`) and the visual cards in the dedicated **Overlay Style** gallery
@@ -96,6 +97,12 @@ fun FloatingOverlayStyledCard(
     val effectiveDark = if (style.supportsLightDarkMode) isDark else true
     val initial = callerName.trim().firstOrNull { it.isLetterOrDigit() }?.uppercaseChar()?.toString() ?: "A"
     val savedNumber = resolveSavedContactNumber(callerName, callerNumber)
+    val operatorBadge = BangladeshNumberUtils.detectFullOperatorBadge(callerNumber)
+    val metaLine = if (isIncoming) {
+        operatorBadge.orEmpty()
+    } else {
+        listOfNotNull(timerText.takeIf { it.isNotBlank() }, operatorBadge).joinToString(" • ")
+    }
 
     val pulseTransition = rememberInfiniteTransition(label = "overlay_preview_pulse")
     val pulseScale by pulseTransition.animateFloat(
@@ -113,14 +120,12 @@ fun FloatingOverlayStyledCard(
 
     when (style) {
         FloatingOverlayStyle.CLASSIC_PILL -> ClassicPillPreview(
-            isDark = effectiveDark,
             isIncoming = isIncoming,
             speakerOn = speakerOn,
-            timerText = timerText,
             callerName = callerName,
-            callerNumber = callerNumber,
             savedNumber = savedNumber,
             slotLabel = slotLabel,
+            metaLine = metaLine,
             pulseScale = pulseScale,
             interactive = interactive,
             onAnswer = onAnswer,
@@ -152,10 +157,10 @@ fun FloatingOverlayStyledCard(
             isDark = effectiveDark,
             isIncoming = isIncoming,
             speakerOn = speakerOn,
-            timerText = timerText,
             callerName = callerName,
             savedNumber = savedNumber,
             slotLabel = slotLabel,
+            metaLine = metaLine,
             initial = initial,
             interactive = interactive,
             onAnswer = onAnswer,
@@ -169,10 +174,10 @@ fun FloatingOverlayStyledCard(
             isDark = effectiveDark,
             isIncoming = isIncoming,
             speakerOn = speakerOn,
-            timerText = timerText,
             callerName = callerName,
             savedNumber = savedNumber,
             slotLabel = slotLabel,
+            metaLine = metaLine,
             initial = initial,
             interactive = interactive,
             onAnswer = onAnswer,
@@ -186,10 +191,10 @@ fun FloatingOverlayStyledCard(
             isDark = effectiveDark,
             isIncoming = isIncoming,
             speakerOn = speakerOn,
-            timerText = timerText,
             callerName = callerName,
             savedNumber = savedNumber,
             slotLabel = slotLabel,
+            metaLine = metaLine,
             initial = initial,
             interactive = interactive,
             onAnswer = onAnswer,
@@ -220,10 +225,10 @@ fun FloatingOverlayStyledCard(
             isDark = effectiveDark,
             isIncoming = isIncoming,
             speakerOn = speakerOn,
-            timerText = timerText,
             callerName = callerName,
             savedNumber = savedNumber,
             slotLabel = slotLabel,
+            metaLine = metaLine,
             initial = initial,
             interactive = interactive,
             onAnswer = onAnswer,
@@ -240,6 +245,7 @@ fun FloatingOverlayStyledCard(
             callerName = callerName,
             savedNumber = savedNumber,
             slotLabel = slotLabel,
+            operatorBadge = operatorBadge,
             cursorAlpha = cursorAlpha,
             interactive = interactive,
             onAnswer = onAnswer,
@@ -263,15 +269,64 @@ private fun Modifier.optionalClick(enabled: Boolean, onClick: () -> Unit): Modif
     if (enabled) this.clickable(onClick = onClick) else this
 
 @Composable
+private fun OverlaySlotMetaRow(
+    slotLabel: String,
+    metaLine: String,
+    slotBorderColor: Color,
+    slotTextColor: Color,
+    metaTextColor: Color,
+    centered: Boolean = false,
+    badgeCornerRadius: Dp = 6.dp,
+    badgeFontSize: Float = 10.5f,
+    metaFontSize: Float = 11.5f
+) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = if (centered) {
+            Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally)
+        } else {
+            Arrangement.spacedBy(6.dp)
+        }
+    ) {
+        Box(
+            modifier = Modifier
+                .border(1.dp, slotBorderColor, RoundedCornerShape(badgeCornerRadius))
+                .padding(horizontal = 5.dp, vertical = 1.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            Text(
+                text = slotLabel,
+                color = slotTextColor,
+                style = TextStyle(fontFeatureSettings = "tnum"),
+                fontSize = badgeFontSize.sp,
+                lineHeight = (badgeFontSize + 2f).sp,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1
+            )
+        }
+        if (metaLine.isNotBlank()) {
+            Text(
+                text = metaLine,
+                color = metaTextColor,
+                style = TextStyle(fontFeatureSettings = "tnum"),
+                fontSize = metaFontSize.sp,
+                lineHeight = (metaFontSize + 2.5f).sp,
+                fontWeight = FontWeight.Medium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
+}
+
+@Composable
 private fun ClassicPillPreview(
-    isDark: Boolean,
     isIncoming: Boolean,
     speakerOn: Boolean,
-    timerText: String,
     callerName: String,
-    callerNumber: String,
     savedNumber: String?,
     slotLabel: String,
+    metaLine: String,
     pulseScale: Float,
     interactive: Boolean,
     onAnswer: () -> Unit,
@@ -280,17 +335,17 @@ private fun ClassicPillPreview(
     onExpandFullScreen: () -> Unit,
     modifier: Modifier
 ) {
-    val t = LocalAppTextStyles.current
-    val bg = if (isDark) Color(0xFF272727) else Color(0xFFFFFFFF)
-    val border = if (isDark) Color(0xFF313131) else Color(0xFFE0E4EA)
-    val titleColor = if (isDark) Color(0xFFECEEEB) else Color(0xFF141820)
-    val numberColor = if (isDark) Color(0xFFC2C8C5) else Color(0xFF475467)
-    val subColor = if (isDark) Color(0xFFA5ABA8) else Color(0xFF667085)
-    val slotBorderColor = if (isDark) Color(0xFF7B817E) else Color(0xFFB8C0CC)
-    val spkInactive = if (isDark) Color(0xFF313131) else Color(0xFFECEFF4)
-    val spkInactiveIcon = if (isDark) Color.White else Color(0xFF1F2937)
-    val operatorBadge = BangladeshNumberUtils.detectFullOperatorBadge(callerNumber) ?: "Robi • BD"
-    val metaLine = if (isIncoming) operatorBadge else "$timerText • $operatorBadge"
+    val bg = Color(0xFF1B1B1D)
+    val border = Color(0xFF2C2C2E)
+    val titleColor = Color(0xFFDCDEDF)
+    val numberColor = Color(0xFFA7ACAA)
+    val subColor = Color(0xFF959A98)
+    val slotBorderColor = Color(0xFF6F7372)
+    val slotTextColor = Color(0xFFD5D8D6)
+    val declineBg = Color(0xFFC63628)
+    val answerBg = Color(0xFF21C17A)
+    val answerIconTint = Color(0xFF111413)
+    val spkInactive = Color(0xFF2E2F31)
 
     Surface(
         modifier = modifier
@@ -299,127 +354,116 @@ private fun ClassicPillPreview(
         shape = CircleShape,
         color = bg,
         border = BorderStroke(1.dp, border),
-        shadowElevation = 4.dp
+        shadowElevation = 6.dp
     ) {
-        Column(
+        Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = AppSpacing.s100, vertical = AppSpacing.s75),
-            horizontalAlignment = Alignment.CenterHorizontally
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically
+            // Left: Crimson Decline / Hangup circle with white handset
+            Box(
+                modifier = Modifier
+                    .size(48.dp)
+                    .clip(CircleShape)
+                    .background(declineBg)
+                    .then(if (interactive) Modifier.pressScale() else Modifier)
+                    .optionalClick(interactive, onDeclineOrHangup)
+                    .testTag("mockup_overlay_decline_button"),
+                contentAlignment = Alignment.Center
             ) {
-                // Left: Red Decline / Hangup button
-                Box(
-                    modifier = Modifier
-                        .size(44.dp)
-                        .clip(CircleShape)
-                        .background(Color(0xFFE54835))
-                        .then(if (interactive) Modifier.pressScale() else Modifier)
-                        .optionalClick(interactive, onDeclineOrHangup)
-                        .testTag("mockup_overlay_decline_button"),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = PhosphorIcons.PhoneDisconnect,
-                        contentDescription = stringResource(if (isIncoming) R.string.action_decline else R.string.action_end_call),
-                        tint = Color.White,
-                        modifier = Modifier.size(20.dp)
-                    )
-                }
+                Icon(
+                    imageVector = PhosphorIcons.PhoneDisconnect,
+                    contentDescription = stringResource(if (isIncoming) R.string.action_decline else R.string.action_end_call),
+                    tint = Color.White,
+                    modifier = Modifier.size(21.dp)
+                )
+            }
 
-                // Center: Caller info + Slot badge + Carrier / Live Timer
-                Column(
-                    modifier = Modifier
-                        .weight(1f)
-                        .clip(RoundedCornerShape(AppRadius.md))
-                        .optionalClick(interactive, onExpandFullScreen)
-                        .padding(horizontal = AppSpacing.s75, vertical = 2.dp)
-                        .testTag("mockup_overlay_caller_area"),
-                    horizontalAlignment = Alignment.CenterHorizontally
-                ) {
+            // Center: Bold caller name, saved number, outlined [SIM1]/[SIP1] badge + carrier/country
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .clip(RoundedCornerShape(AppRadius.md))
+                    .optionalClick(interactive, onExpandFullScreen)
+                    .padding(horizontal = AppSpacing.s75, vertical = 1.dp)
+                    .testTag("mockup_overlay_caller_area"),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                Text(
+                    text = callerName,
+                    color = titleColor,
+                    fontSize = 17.sp,
+                    lineHeight = 20.sp,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                if (savedNumber != null) {
+                    Spacer(modifier = Modifier.height(1.dp))
                     Text(
-                        text = callerName,
-                        style = t.body2,
-                        color = titleColor,
+                        text = savedNumber,
+                        color = numberColor,
+                        style = TextStyle(fontFeatureSettings = "tnum"),
+                        fontSize = 12.5.sp,
+                        lineHeight = 15.sp,
+                        fontWeight = FontWeight.Medium,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
-                    if (savedNumber != null) {
-                        Text(
-                            text = savedNumber,
-                            style = t.monoCaption,
-                            color = numberColor,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                    Spacer(modifier = Modifier.height(2.dp))
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(AppSpacing.s50)
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .border(1.dp, slotBorderColor, RoundedCornerShape(4.dp))
-                                .padding(horizontal = 4.dp, vertical = 1.dp)
-                        ) {
-                            Text(
-                                text = slotLabel,
-                                style = t.monoCaption,
-                                color = titleColor
-                            )
-                        }
-                        Text(
-                            text = metaLine,
-                            style = t.monoCaption,
-                            color = subColor,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
                 }
+                Spacer(modifier = Modifier.height(4.dp))
+                OverlaySlotMetaRow(
+                    slotLabel = slotLabel,
+                    metaLine = metaLine,
+                    slotBorderColor = slotBorderColor,
+                    slotTextColor = slotTextColor,
+                    metaTextColor = subColor,
+                    centered = true,
+                    badgeCornerRadius = 6.dp,
+                    badgeFontSize = 11f,
+                    metaFontSize = 12f
+                )
+            }
 
-                // Right: Answer (green pulsing) when incoming, Speaker toggle when active
-                if (isIncoming) {
-                    Box(
-                        modifier = Modifier
-                            .size(44.dp)
-                            .graphicsLayer { scaleX = pulseScale; scaleY = pulseScale }
-                            .clip(CircleShape)
-                            .background(Color(0xFF2CE094))
-                            .then(if (interactive) Modifier.pressScale() else Modifier)
-                            .optionalClick(interactive, onAnswer)
-                            .testTag("mockup_overlay_answer_button"),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = PhosphorIcons.PhoneFilled,
-                            contentDescription = stringResource(R.string.action_answer),
-                            tint = Color.White,
-                            modifier = Modifier.size(19.dp)
-                        )
-                    }
-                } else {
-                    Box(
-                        modifier = Modifier
-                            .size(44.dp)
-                            .clip(CircleShape)
-                            .background(if (speakerOn) Color(0xFF2CE094) else spkInactive)
-                            .then(if (interactive) Modifier.pressScale() else Modifier)
-                            .optionalClick(interactive, onToggleSpeaker)
-                            .testTag("mockup_overlay_speaker_button"),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = PhosphorIcons.SpeakerHigh,
-                            contentDescription = stringResource(R.string.action_speaker),
-                            tint = if (speakerOn) Color.White else spkInactiveIcon,
-                            modifier = Modifier.size(20.dp)
-                        )
-                    }
+            // Right: Emerald Answer circle with dark handset when incoming, Speaker toggle when active
+            if (isIncoming) {
+                Box(
+                    modifier = Modifier
+                        .size(48.dp)
+                        .graphicsLayer { scaleX = pulseScale; scaleY = pulseScale }
+                        .clip(CircleShape)
+                        .background(answerBg)
+                        .then(if (interactive) Modifier.pressScale() else Modifier)
+                        .optionalClick(interactive, onAnswer)
+                        .testTag("mockup_overlay_answer_button"),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = PhosphorIcons.PhoneFilled,
+                        contentDescription = stringResource(R.string.action_answer),
+                        tint = answerIconTint,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+            } else {
+                Box(
+                    modifier = Modifier
+                        .size(48.dp)
+                        .clip(CircleShape)
+                        .background(if (speakerOn) answerBg else spkInactive)
+                        .then(if (interactive) Modifier.pressScale() else Modifier)
+                        .optionalClick(interactive, onToggleSpeaker)
+                        .testTag("mockup_overlay_speaker_button"),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = PhosphorIcons.SpeakerHigh,
+                        contentDescription = stringResource(R.string.action_speaker),
+                        tint = if (speakerOn) answerIconTint else Color.White,
+                        modifier = Modifier.size(20.dp)
+                    )
                 }
             }
         }
@@ -473,13 +517,16 @@ private fun AvatarPillPreview(
                 colors = listOf(Color(0xFF2563EB), Color(0xFF0EA5E9))
             )
 
+            val slotPillBg = if (isDark) Color(0xFF323642) else Color(0xFFEEF1F6)
+            val slotPillBorder = if (isDark) Color(0xFF464C5C) else Color(0xFFD0D7E2)
+
             Column(
                 modifier = Modifier
                     .weight(1f)
                     .padding(horizontal = 8.dp)
                     .optionalClick(interactive, onExpandFullScreen)
                     .testTag("floating_overlay_mockup_caller_area"),
-                verticalArrangement = Arrangement.spacedBy(0.dp)
+                verticalArrangement = Arrangement.spacedBy(1.dp)
             ) {
                 if (isIncoming) {
                     Text(
@@ -498,15 +545,40 @@ private fun AvatarPillPreview(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
-                    Text(
-                        text = if (savedNumber != null) "($slotLabel) $savedNumber" else "($slotLabel)",
-                        color = subColor,
-                        style = TextStyle(fontFeatureSettings = "tnum"),
-                        fontSize = 10.5.sp,
-                        lineHeight = 12.sp,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .background(slotPillBg)
+                                .border(1.dp, slotPillBorder, CircleShape)
+                                .padding(horizontal = 6.dp, vertical = 1.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = slotLabel,
+                                color = titleColor,
+                                style = TextStyle(fontFeatureSettings = "tnum"),
+                                fontSize = 9.5.sp,
+                                lineHeight = 11.sp,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1
+                            )
+                        }
+                        if (savedNumber != null) {
+                            Text(
+                                text = savedNumber,
+                                color = subColor,
+                                style = TextStyle(fontFeatureSettings = "tnum"),
+                                fontSize = 10.5.sp,
+                                lineHeight = 12.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
                 } else {
                     Text(
                         text = callerName,
@@ -528,15 +600,38 @@ private fun AvatarPillPreview(
                             overflow = TextOverflow.Ellipsis
                         )
                     }
-                    Text(
-                        text = "($slotLabel) $timerText",
-                        color = subColor,
-                        style = TextStyle(fontFeatureSettings = "tnum"),
-                        fontSize = 10.5.sp,
-                        lineHeight = 12.sp,
-                        fontWeight = FontWeight.Medium,
-                        maxLines = 1
-                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .background(slotPillBg)
+                                .border(1.dp, slotPillBorder, CircleShape)
+                                .padding(horizontal = 6.dp, vertical = 1.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = slotLabel,
+                                color = titleColor,
+                                style = TextStyle(fontFeatureSettings = "tnum"),
+                                fontSize = 9.5.sp,
+                                lineHeight = 11.sp,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1
+                            )
+                        }
+                        Text(
+                            text = timerText,
+                            color = subColor,
+                            style = TextStyle(fontFeatureSettings = "tnum"),
+                            fontSize = 10.5.sp,
+                            lineHeight = 12.sp,
+                            fontWeight = FontWeight.Medium,
+                            maxLines = 1
+                        )
+                    }
                 }
             }
 
@@ -606,10 +701,10 @@ private fun CleanCardPreview(
     isDark: Boolean,
     isIncoming: Boolean,
     speakerOn: Boolean,
-    timerText: String,
     callerName: String,
     savedNumber: String?,
     slotLabel: String,
+    metaLine: String,
     initial: String,
     interactive: Boolean,
     onAnswer: () -> Unit,
@@ -623,6 +718,7 @@ private fun CleanCardPreview(
     val titleColor = if (isDark) Color(0xFFF4F6FA) else Color(0xFF141820)
     val numberColor = if (isDark) Color(0xFFB8C0D0) else Color(0xFF4B5563)
     val subColor = if (isDark) Color(0xFF97A0B3) else Color(0xFF6B7280)
+    val slotBorderColor = if (isDark) Color(0xFF636E84) else Color(0xFFB8C1D1)
     val neutralBg = if (isDark) Color(0xFF2A303E) else Color(0xFFF1F3F6)
     val neutralFg = if (isDark) Color(0xFFE2E8F0) else Color(0xFF475569)
     val endBg = if (isDark) Color(0xFF3E1E22) else Color(0xFFFEE2E2)
@@ -678,13 +774,16 @@ private fun CleanCardPreview(
                             overflow = TextOverflow.Ellipsis
                         )
                     }
-                    Text(
-                        text = if (isIncoming) "Incoming call · $slotLabel" else "$timerText · $slotLabel",
-                        color = subColor,
-                        style = TextStyle(fontFeatureSettings = "tnum"),
-                        fontSize = 11.5.sp,
-                        lineHeight = 14.sp,
-                        maxLines = 1
+                    Spacer(modifier = Modifier.height(3.dp))
+                    OverlaySlotMetaRow(
+                        slotLabel = slotLabel,
+                        metaLine = metaLine,
+                        slotBorderColor = slotBorderColor,
+                        slotTextColor = titleColor,
+                        metaTextColor = subColor,
+                        badgeCornerRadius = 5.dp,
+                        badgeFontSize = 10f,
+                        metaFontSize = 11.5f
                     )
                 }
             }
@@ -756,10 +855,10 @@ private fun TicketStubPreview(
     isDark: Boolean,
     isIncoming: Boolean,
     speakerOn: Boolean,
-    timerText: String,
     callerName: String,
     savedNumber: String?,
     slotLabel: String,
+    metaLine: String,
     initial: String,
     interactive: Boolean,
     onAnswer: () -> Unit,
@@ -773,6 +872,7 @@ private fun TicketStubPreview(
     val titleColor = if (isDark) Color(0xFFF4F6FA) else Color(0xFF141820)
     val numberColor = if (isDark) Color(0xFFB8C0D0) else Color(0xFF4B5563)
     val subColor = if (isDark) Color(0xFF97A0B3) else Color(0xFF6B7280)
+    val slotBorderColor = if (isDark) Color(0xFF636E84) else Color(0xFFB8C1D1)
     val neutralBg = if (isDark) Color(0xFF2A303E) else Color(0xFFF1F3F6)
     val neutralFg = if (isDark) Color(0xFFE2E8F0) else Color(0xFF475569)
     val endBg = if (isDark) Color(0xFF3E1E22) else Color(0xFFFEE2E2)
@@ -846,13 +946,16 @@ private fun TicketStubPreview(
                             overflow = TextOverflow.Ellipsis
                         )
                     }
-                    Text(
-                        text = if (isIncoming) "Incoming · $slotLabel" else "$timerText · $slotLabel",
-                        color = subColor,
-                        style = TextStyle(fontFeatureSettings = "tnum"),
-                        fontSize = 11.sp,
-                        lineHeight = 13.5.sp,
-                        maxLines = 1
+                    Spacer(modifier = Modifier.height(3.dp))
+                    OverlaySlotMetaRow(
+                        slotLabel = slotLabel,
+                        metaLine = metaLine,
+                        slotBorderColor = slotBorderColor,
+                        slotTextColor = titleColor,
+                        metaTextColor = subColor,
+                        badgeCornerRadius = 5.dp,
+                        badgeFontSize = 9.5f,
+                        metaFontSize = 10.5f
                     )
                 }
             }
@@ -909,10 +1012,10 @@ private fun BentoGridPreview(
     isDark: Boolean,
     isIncoming: Boolean,
     speakerOn: Boolean,
-    timerText: String,
     callerName: String,
     savedNumber: String?,
     slotLabel: String,
+    metaLine: String,
     initial: String,
     interactive: Boolean,
     onAnswer: () -> Unit,
@@ -927,6 +1030,7 @@ private fun BentoGridPreview(
     val titleColor = if (isDark) Color.White else Color(0xFF121620)
     val numberColor = if (isDark) Color(0xFFB8C0D0) else Color(0xFF475569)
     val subColor = if (isDark) Color(0xFF8E97AB) else Color(0xFF647084)
+    val slotBorderColor = if (isDark) Color(0xFF5D687E) else Color(0xFFB8C1D1)
     val declineBg = if (isDark) Color(0xFF2E1D23) else Color(0xFFFDE8E8)
     val declineFg = if (isDark) Color(0xFFF87171) else Color(0xFFDC2626)
     val spkInactiveBg = if (isDark) Color(0xFF1E222D) else Color(0xFFFFFFFF)
@@ -990,15 +1094,16 @@ private fun BentoGridPreview(
                             overflow = TextOverflow.Ellipsis
                         )
                     }
-                    Text(
-                        text = if (isIncoming) "INCOMING CALL · $slotLabel" else "CONNECTED · $timerText",
-                        color = subColor,
-                        style = TextStyle(fontFeatureSettings = "tnum"),
-                        fontSize = 9.5.sp,
-                        lineHeight = 12.sp,
-                        fontWeight = FontWeight.Bold,
-                        letterSpacing = 0.8.sp,
-                        maxLines = 1
+                    Spacer(modifier = Modifier.height(3.dp))
+                    OverlaySlotMetaRow(
+                        slotLabel = slotLabel,
+                        metaLine = metaLine,
+                        slotBorderColor = slotBorderColor,
+                        slotTextColor = titleColor,
+                        metaTextColor = subColor,
+                        badgeCornerRadius = 5.dp,
+                        badgeFontSize = 9.5f,
+                        metaFontSize = 10.5f
                     )
                 }
             }
@@ -1252,10 +1357,10 @@ private fun SplitBarPreview(
     isDark: Boolean,
     isIncoming: Boolean,
     speakerOn: Boolean,
-    timerText: String,
     callerName: String,
     savedNumber: String?,
     slotLabel: String,
+    metaLine: String,
     initial: String,
     interactive: Boolean,
     onAnswer: () -> Unit,
@@ -1269,6 +1374,7 @@ private fun SplitBarPreview(
     val titleColor = if (isDark) Color.White else Color(0xFF141820)
     val numberColor = if (isDark) Color(0xFFB8C0D0) else Color(0xFF4B5563)
     val subColor = if (isDark) Color(0xFF929BB0) else Color(0xFF667085)
+    val slotBorderColor = if (isDark) Color(0xFF636E84) else Color(0xFFB8C1D1)
     val spkInactiveBg = if (isDark) Color(0xFF252B38) else Color(0xFFEEF1F6)
     val spkInactiveFg = if (isDark) Color(0xFFF3F4F6) else Color(0xFF1E2430)
 
@@ -1318,13 +1424,16 @@ private fun SplitBarPreview(
                             overflow = TextOverflow.Ellipsis
                         )
                     }
-                    Text(
-                        text = if (isIncoming) "Incoming call · $slotLabel" else "$timerText · $slotLabel",
-                        color = subColor,
-                        style = TextStyle(fontFeatureSettings = "tnum"),
-                        fontSize = 11.5.sp,
-                        lineHeight = 14.sp,
-                        maxLines = 1
+                    Spacer(modifier = Modifier.height(3.dp))
+                    OverlaySlotMetaRow(
+                        slotLabel = slotLabel,
+                        metaLine = metaLine,
+                        slotBorderColor = slotBorderColor,
+                        slotTextColor = titleColor,
+                        metaTextColor = subColor,
+                        badgeCornerRadius = 5.dp,
+                        badgeFontSize = 10f,
+                        metaFontSize = 11.5f
                     )
                 }
             }
@@ -1382,6 +1491,7 @@ private fun TerminalCliPreview(
     callerName: String,
     savedNumber: String?,
     slotLabel: String,
+    operatorBadge: String?,
     cursorAlpha: Float,
     interactive: Boolean,
     onAnswer: () -> Unit,
@@ -1390,6 +1500,12 @@ private fun TerminalCliPreview(
     onExpandFullScreen: () -> Unit,
     modifier: Modifier
 ) {
+    val terminalMetaLine = CallOverlayController.formatTerminalMetaLine(
+        savedNumber = savedNumber,
+        slotLabel = slotLabel,
+        carrierOrCountry = operatorBadge
+    )
+
     Surface(
         modifier = modifier
             .fillMaxWidth()
@@ -1433,7 +1549,7 @@ private fun TerminalCliPreview(
                     .background(Color(0xFF262C36))
             )
 
-            // Monospace prompt + blinking block cursor + optional saved contact number comment
+            // Monospace prompt + blinking block cursor + unified number/slot/carrier comment line
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -1467,20 +1583,18 @@ private fun TerminalCliPreview(
                             .background(Color(0xFF4ADE80))
                     )
                 }
-                if (savedNumber != null) {
-                    Spacer(modifier = Modifier.height(3.dp))
-                    Text(
-                        text = if (isIncoming) "# $savedNumber · $slotLabel" else "# $savedNumber",
-                        color = Color(0xFF8B949E),
-                        style = TextStyle(
-                            fontFamily = FontFamily.Monospace,
-                            fontSize = 11.sp,
-                            fontFeatureSettings = "tnum"
-                        ),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
+                Spacer(modifier = Modifier.height(3.dp))
+                Text(
+                    text = terminalMetaLine,
+                    color = Color(0xFF8B949E),
+                    style = TextStyle(
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = 11.sp,
+                        fontFeatureSettings = "tnum"
+                    ),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
             }
 
             // Outlined terminal command buttons
