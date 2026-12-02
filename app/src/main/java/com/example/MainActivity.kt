@@ -24,18 +24,26 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -66,16 +74,19 @@ import com.example.data.ContactItem
 import com.example.data.ContactPhoneType
 import com.example.data.DialerRepository
 import com.example.security.ScreenPrivacyController
+import com.example.security.SecureLogger
 import com.example.sip.AppCallingMode
 import com.example.sip.SipForegroundService
 import com.example.sip.SipManager
 import com.example.telecom.MissedCallNotifier
+import com.example.telecom.SimCallBridge
 import com.example.telecom.TelecomHelper
 import com.example.telecom.TelecomSimInfo
 import com.example.ui.DialerTab
 import com.example.ui.DialerViewModel
 import com.example.ui.components.AppBottomSnackbarHost
 import com.example.ui.components.FloatingFeatureSuggestionBanner
+import com.example.ui.components.InAppActiveCallBar
 import com.example.ui.components.TranslucentBottomBannerSurface
 import com.example.ui.components.collectDeduplicatedBottomMessages
 import com.example.ui.screens.AccountPickerBottomSheet
@@ -91,6 +102,7 @@ import com.example.ui.screens.DeleteContactConfirmDialog
 import com.example.ui.screens.DialerMainScreen
 import com.example.ui.screens.EditContactDialog
 import com.example.ui.screens.FloatingOverlaySettingsScreen
+import com.example.ui.screens.FloatingOverlayStyleScreen
 import com.example.ui.screens.LaunchSplashScreen
 import com.example.ui.screens.LoginScreen
 import com.example.ui.screens.NewContactBottomSheet
@@ -236,7 +248,12 @@ class MainActivity : ComponentActivity() {
     private fun handleLaunchIntent(intent: Intent?) {
         if (intent == null) return
         if (intent.getBooleanExtra(SipForegroundService.EXTRA_OPEN_CALL_UI, false)) {
-            CallActivity.launch(this)
+            intent.removeExtra(SipForegroundService.EXTRA_OPEN_CALL_UI)
+            val hasActiveCall = SipManager.getInstance(applicationContext).callState.value.isActive ||
+                SimCallBridge.callState.value.isActive
+            if (hasActiveCall) {
+                CallActivity.launch(this)
+            }
             return
         }
 
@@ -244,6 +261,7 @@ class MainActivity : ComponentActivity() {
         val missedNumber = intent.getStringExtra(MissedCallNotifier.EXTRA_MISSED_NUMBER)?.trim().orEmpty()
         val missedName = intent.getStringExtra(MissedCallNotifier.EXTRA_MISSED_NAME)?.trim()?.takeIf { it.isNotBlank() }
         val missedSipSlot = intent.getIntExtra(MissedCallNotifier.EXTRA_MISSED_SIP_SLOT, 1)
+        val missedAuthTag = intent.getStringExtra(MissedCallNotifier.EXTRA_INTERNAL_AUTH_TAG)
         val openMissedCalls = intent.getBooleanExtra(MissedCallNotifier.EXTRA_OPEN_MISSED_CALLS, false)
 
         if (!missedActionType.isNullOrBlank() || openMissedCalls) {
@@ -251,7 +269,25 @@ class MainActivity : ComponentActivity() {
             intent.removeExtra(MissedCallNotifier.EXTRA_MISSED_NUMBER)
             intent.removeExtra(MissedCallNotifier.EXTRA_MISSED_NAME)
             intent.removeExtra(MissedCallNotifier.EXTRA_MISSED_SIP_SLOT)
+            intent.removeExtra(MissedCallNotifier.EXTRA_INTERNAL_AUTH_TAG)
             intent.removeExtra(MissedCallNotifier.EXTRA_OPEN_MISSED_CALLS)
+
+            if (!missedActionType.isNullOrBlank()) {
+                val isAuthorized = MissedCallNotifier.verifyInternalAction(
+                    context = applicationContext,
+                    action = missedActionType,
+                    number = missedNumber,
+                    sipSlot = missedSipSlot,
+                    providedTag = missedAuthTag
+                )
+                if (!isAuthorized) {
+                    SecureLogger.w(
+                        "MainActivity",
+                        "Rejected unauthenticated missed-call action intent ($missedActionType)"
+                    )
+                    return
+                }
+            }
 
             _pendingMissedAction.value = when (missedActionType) {
                 MissedCallNotifier.ACTION_CALLBACK_SIM -> if (missedNumber.isNotBlank()) {
@@ -875,6 +911,10 @@ private fun CLrosSipApp(
     }
 
     fun runWithSipMicPermission(action: PendingCallAction) {
+        if (viewModel.hasActiveCall()) {
+            viewModel.notifyMessage(context.getString(R.string.error_call_not_sent_active_call))
+            return
+        }
         val hasMic = ContextCompat.checkSelfPermission(
             context,
             Manifest.permission.RECORD_AUDIO
@@ -894,6 +934,10 @@ private fun CLrosSipApp(
     }
 
     fun runWithSimCallPermission(action: PendingCallAction) {
+        if (viewModel.hasActiveCall()) {
+            viewModel.notifyMessage(context.getString(R.string.error_call_not_sent_active_call))
+            return
+        }
         if (uiState.callingMode != AppCallingMode.DEFAULT_DIALER_PLUS_SIP) {
             viewModel.notifyMessage("SIM calling is turned off in Only SIP mode")
             return
@@ -1007,6 +1051,7 @@ private fun CLrosSipApp(
     val isOnMainDialerRoot = !uiState.showSettingsScreen &&
         !uiState.showThemeSettingsScreen &&
         !uiState.showFloatingOverlayScreen &&
+        !uiState.showFloatingOverlayStyleScreen &&
         !uiState.showCallingAccountsScreen &&
         !uiState.showAudioCodecsScreen &&
         !uiState.showUsageStatisticsScreen &&
@@ -1061,7 +1106,37 @@ private fun CLrosSipApp(
         }
     }
 
-    Box(modifier = Modifier.fillMaxSize()) {
+    Scaffold(
+        modifier = Modifier.fillMaxSize(),
+        containerColor = LocalAppColors.current.background,
+        contentWindowInsets = WindowInsets(0, 0, 0, 0),
+        topBar = {
+            AnimatedVisibility(
+                visible = callState.isActive,
+                enter = expandVertically(AppMotion.stateSpec()) + fadeIn(AppMotion.stateSpec()),
+                exit = shrinkVertically(AppMotion.stateSpec()) + fadeOut(AppMotion.stateSpec())
+            ) {
+                InAppActiveCallBar(
+                    callState = callState,
+                    onReturnToCall = { CallActivity.launch(context) },
+                    onAnswer = viewModel::answerActiveCall,
+                    onHangup = viewModel::hangupActiveCall
+                )
+            }
+        }
+    ) { innerPadding ->
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(innerPadding)
+                .then(
+                    if (callState.isActive) {
+                        Modifier.consumeWindowInsets(WindowInsets.statusBars)
+                    } else {
+                        Modifier
+                    }
+                )
+        ) {
         when {
             uiState.callingMode == AppCallingMode.UNSET -> {
                 CallingModeScreen(
@@ -1342,7 +1417,7 @@ private fun CLrosSipApp(
                     )
                 }
 
-                // Dedicated Floating Call Overlay Section (Enable + Permission Checker + In-Page Live Preview)
+                // Dedicated Floating Call Overlay Section (Enable + Permission Checker + Style + In-Page Live Preview)
                 AnimatedVisibility(
                     visible = uiState.showFloatingOverlayScreen,
                     enter = AppMotion.screenEnter(reducedMotion),
@@ -1351,6 +1426,8 @@ private fun CLrosSipApp(
                     FloatingOverlaySettingsScreen(
                         hasOverlayPermission = uiState.hasOverlayPermission,
                         isFloatingOverlayEnabled = uiState.isFloatingOverlayEnabled,
+                        selectedStyle = uiState.floatingOverlayStyle,
+                        selectedThemeMode = uiState.floatingOverlayThemeMode,
                         onBack = viewModel::closeFloatingOverlayScreen,
                         onToggleFloatingOverlay = viewModel::toggleFloatingOverlay,
                         onRequestOverlayPermission = {
@@ -1359,7 +1436,23 @@ private fun CLrosSipApp(
                             }
                             launchOverlayPermissionSettings()
                         },
-                        onRecheckPermission = viewModel::recheckOverlayPermissionWithFeedback
+                        onRecheckPermission = viewModel::recheckOverlayPermissionWithFeedback,
+                        onOpenOverlayStyle = viewModel::openFloatingOverlayStyleScreen
+                    )
+                }
+
+                // Dedicated Floating Call Overlay Style Gallery (8 styles + Light/Dark/System mode + Incoming/Received previews)
+                AnimatedVisibility(
+                    visible = uiState.showFloatingOverlayStyleScreen,
+                    enter = AppMotion.screenEnter(reducedMotion),
+                    exit = AppMotion.screenExit(reducedMotion)
+                ) {
+                    FloatingOverlayStyleScreen(
+                        selectedStyle = uiState.floatingOverlayStyle,
+                        selectedThemeMode = uiState.floatingOverlayThemeMode,
+                        onBack = viewModel::closeFloatingOverlayStyleScreen,
+                        onSelectStyle = viewModel::setFloatingOverlayStyle,
+                        onSelectThemeMode = viewModel::setFloatingOverlayThemeMode
                     )
                 }
 
@@ -1650,6 +1743,7 @@ private fun CLrosSipApp(
             !uiState.showSettingsScreen &&
             !uiState.showThemeSettingsScreen &&
             !uiState.showFloatingOverlayScreen &&
+            !uiState.showFloatingOverlayStyleScreen &&
             !uiState.showCallingAccountsScreen &&
             !uiState.showAudioCodecsScreen &&
             !uiState.showUsageStatisticsScreen &&
@@ -1688,5 +1782,6 @@ private fun CLrosSipApp(
                 .navigationBarsPadding()
                 .padding(bottom = if (uiState.undoDeleteContact != null) 76.dp else 12.dp)
         )
+        }
     }
 }

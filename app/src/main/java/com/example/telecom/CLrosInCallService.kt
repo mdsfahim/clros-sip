@@ -1,27 +1,35 @@
 package com.example.telecom
 
+import android.app.Notification
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import android.content.pm.ServiceInfo
 import android.media.AudioManager
 import android.os.Build
 import android.telecom.Call
 import android.telecom.CallAudioState
 import android.telecom.InCallService
 import android.telecom.VideoProfile
+import android.util.Log
+import androidx.core.app.ServiceCompat
 import com.example.CallActivity
 import com.example.R
 import com.example.data.SecureSessionStore
 import com.example.sip.CallNetworkQuality
 import com.example.sip.CallNotificationBuilder
 import com.example.sip.CallOverlayController
+import com.example.sip.CallOverlayPresentationPolicy
 import com.example.sip.CallPhase
 import com.example.sip.CallUiState
 import com.example.sip.CompletedRecordingEvent
 import com.example.sip.DtmfTonePlayer
+import com.example.sip.FloatingOverlayStyle
+import com.example.sip.FloatingOverlayThemeMode
 import com.example.sip.NetworkQualityTier
 import com.example.sip.OverlayPermissionChecker
+import com.example.sip.SipManager
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -56,6 +64,7 @@ class CLrosInCallService : InCallService() {
     private lateinit var overlayController: CallOverlayController
     private var lastNotificationKey: String? = null
     private var incomingPopupShownForCall: Boolean = false
+    private var isInForeground: Boolean = false
 
     override fun onCreate() {
         super.onCreate()
@@ -69,11 +78,13 @@ class CLrosInCallService : InCallService() {
         SimCallBridge.setAutoRecordEnabled(sessionStore.isAutoRecordEnabled())
         SimCallBridge.setNoiseCancellationEnabled(sessionStore.isNoiseCancellationEnabled())
         CallOverlayController.setRuntimeOptIn(sessionStore.isFloatingOverlayEnabled())
+        CallOverlayController.setRuntimeStyle(sessionStore.getFloatingOverlayStyle())
+        CallOverlayController.setRuntimeThemeMode(sessionStore.getFloatingOverlayThemeMode())
 
         overlayController = CallOverlayController(
             context = this,
             onAnswer = {
-                // Keep minimized when answered from the floating popup so the user stays in their app
+                // Answering from the floating popup keeps the overlay on top
                 SimCallBridge.answer()
             },
             onDeclineOrHangup = {
@@ -83,13 +94,18 @@ class CLrosInCallService : InCallService() {
                 SimCallBridge.toggleSpeaker()
             },
             onExpandFullScreen = {
+                val flags = CallOverlayPresentationPolicy.onExpandFullScreen()
                 CallOverlayController.resetPopupDismissed()
-                SimCallBridge.setMinimized(false)
+                SimCallBridge.setMinimized(
+                    minimized = flags.isMinimized,
+                    showFloatingOverlay = flags.showFloatingOverlay
+                )
                 overlayController.dismiss()
                 CallActivity.launch(this)
             },
             onSwipeUpDismiss = {
-                // Popup hidden; ongoing/incoming system notification remains active in the shade
+                // Popup hidden; persistent notification + in-app Return bar remain active
+                SimCallBridge.onOverlaySwipedUp()
             }
         )
 
@@ -110,16 +126,29 @@ class CLrosInCallService : InCallService() {
 
         val initialState = readInitialCallState(call)
         val isIncoming = initialState == Call.STATE_RINGING
+
+        // Multi-call prevention: if a call is already active, block a second outgoing call
+        if (!isIncoming && SimCallBridge.hasActiveDifferentCall(call)) {
+            runCatching { call.disconnect() }
+            SimCallBridge.emitCallNotSentFeedback(applicationContext)
+            return
+        }
+
         val lockedOrOff = CallNotificationBuilder.isDeviceLockedOrScreenOff(applicationContext)
+        val flags = if (isIncoming) {
+            CallOverlayPresentationPolicy.onIncomingCallArrived(lockedOrOff)
+        } else {
+            CallOverlayPresentationPolicy.onOutgoingCallStarted()
+        }
 
-        // Unlocked incoming calls stay minimized so either the fixed black popup (overlay ON)
-        // or Android's heads-up notification banner (overlay OFF) handles them without hijacking screen.
-        // Screen-off/locked incoming calls and outgoing calls open full screen immediately.
-        val startMinimized = isIncoming && !lockedOrOff
         CallOverlayController.resetPopupDismissed()
-        SimCallBridge.onCallAdded(call, startMinimized = startMinimized)
+        SimCallBridge.onCallAdded(
+            call = call,
+            startMinimized = flags.isMinimized,
+            startWithFloatingOverlay = flags.showFloatingOverlay
+        )
 
-        if (!startMinimized) {
+        if (!flags.isMinimized) {
             CallActivity.launch(this)
         }
     }
@@ -145,19 +174,43 @@ class CLrosInCallService : InCallService() {
             combine(
                 SimCallBridge.callState,
                 CallOverlayController.runtimeOptIn,
-                CallOverlayController.popupDismissed
-            ) { call, overlayOptIn, popupDismissed ->
-                Triple(call, overlayOptIn, popupDismissed)
-            }.collect { (call, overlayOptIn, popupDismissed) ->
-                updateOverlayAndNotification(call, overlayOptIn, popupDismissed)
+                CallOverlayController.popupDismissed,
+                CallOverlayController.runtimeStyle,
+                CallOverlayController.runtimeThemeMode
+            ) { call, overlayOptIn, popupDismissed, overlayStyle, overlayThemeMode ->
+                SimOverlayPresentation(
+                    call = call,
+                    overlayOptIn = overlayOptIn,
+                    popupDismissed = popupDismissed,
+                    overlayStyle = overlayStyle,
+                    overlayThemeMode = overlayThemeMode
+                )
+            }.collect { snap ->
+                updateOverlayAndNotification(
+                    call = snap.call,
+                    overlayOptIn = snap.overlayOptIn,
+                    popupDismissed = snap.popupDismissed,
+                    overlayStyle = snap.overlayStyle,
+                    overlayThemeMode = snap.overlayThemeMode
+                )
             }
         }
     }
 
+    private data class SimOverlayPresentation(
+        val call: CallUiState,
+        val overlayOptIn: Boolean,
+        val popupDismissed: Boolean,
+        val overlayStyle: FloatingOverlayStyle,
+        val overlayThemeMode: FloatingOverlayThemeMode
+    )
+
     private fun updateOverlayAndNotification(
         call: CallUiState,
         overlayOptIn: Boolean,
-        popupDismissed: Boolean
+        popupDismissed: Boolean,
+        overlayStyle: FloatingOverlayStyle,
+        overlayThemeMode: FloatingOverlayThemeMode
     ) {
         if (!call.isActive || !call.isSimCall) {
             incomingPopupShownForCall = false
@@ -175,9 +228,20 @@ class CLrosInCallService : InCallService() {
 
         val lockedOrOff = CallNotificationBuilder.isDeviceLockedOrScreenOff(this)
         val systemOverlayGranted = OverlayPermissionChecker.hasVerifiedOverlayPermission(this)
-        val showOverlay = systemOverlayGranted && overlayOptIn && !popupDismissed && call.isMinimized && !lockedOrOff
+        val showOverlay = CallOverlayPresentationPolicy.shouldDisplayFloatingOverlay(
+            call = call,
+            systemOverlayGranted = systemOverlayGranted,
+            userOptedIn = overlayOptIn,
+            popupDismissed = popupDismissed,
+            isDeviceLockedOrScreenOff = lockedOrOff
+        )
         val overlayActive = if (showOverlay) {
-            overlayController.showOrUpdate(call, userOptedIn = true)
+            overlayController.showOrUpdate(
+                call = call,
+                userOptedIn = true,
+                style = overlayStyle,
+                themeMode = overlayThemeMode
+            )
         } else {
             overlayController.dismiss()
             false
@@ -189,29 +253,39 @@ class CLrosInCallService : InCallService() {
         when (call.phase) {
             CallPhase.INCOMING_RINGING -> {
                 val useFullScreen = lockedOrOff && !call.isMinimized
-                // When the black popup is showing (or was swiped up into the shade), stay on the
+                // When the floating popup is showing (or was swiped up into the shade), stay on the
                 // quiet shade channel so Android does NOT drop a duplicate heads-up banner.
                 val suppressedBannerAfterSwipe = popupDismissed && incomingPopupShownForCall
                 val useBannerChannel = lockedOrOff || (!overlayActive && !suppressedBannerAfterSwipe)
                 val key = "SIM_IN|${call.remoteNumber}|${call.title}|$useBannerChannel|$useFullScreen"
                 if (key != lastNotificationKey) {
                     lastNotificationKey = key
+                    val answerPending = createSimActionPendingIntent(
+                        REQ_SIM_ANSWER,
+                        SimCallActionReceiver.ACTION_SIM_ANSWER
+                    )
+                    val declinePending = createSimActionPendingIntent(
+                        REQ_SIM_DECLINE,
+                        SimCallActionReceiver.ACTION_SIM_DECLINE
+                    )
                     val notification = CallNotificationBuilder.buildIncomingCallNotification(
                         context = this,
                         call = call,
                         useBannerChannel = useBannerChannel,
                         useFullScreenIntent = useFullScreen,
                         openCallRequestCode = REQ_OPEN_SIM_INCOMING,
-                        answerIntent = createSimActionPendingIntent(
-                            REQ_SIM_ANSWER,
-                            SimCallActionReceiver.ACTION_SIM_ANSWER
-                        ),
-                        declineIntent = createSimActionPendingIntent(
-                            REQ_SIM_DECLINE,
-                            SimCallActionReceiver.ACTION_SIM_DECLINE
-                        )
+                        answerIntent = answerPending,
+                        declineIntent = declinePending
                     )
-                    runCatching { notificationManager.notify(SIM_CALL_NOTIFICATION_ID, notification) }
+                    val fallbackNotification = CallNotificationBuilder.buildFallbackIncomingCallNotification(
+                        context = this,
+                        call = call,
+                        useBannerChannel = useBannerChannel,
+                        openCallRequestCode = REQ_OPEN_SIM_INCOMING,
+                        answerIntent = answerPending,
+                        declineIntent = declinePending
+                    )
+                    postSimCallNotification(notification, fallbackNotification)
                 }
             }
 
@@ -219,16 +293,23 @@ class CLrosInCallService : InCallService() {
                 val key = "SIM_ON|${call.phase}|${call.remoteNumber}|${call.title}|${call.isMuted}|${call.isRecording}"
                 if (key != lastNotificationKey) {
                     lastNotificationKey = key
+                    val hangupPending = createSimActionPendingIntent(
+                        REQ_SIM_HANGUP,
+                        SimCallActionReceiver.ACTION_SIM_HANGUP
+                    )
                     val notification = CallNotificationBuilder.buildOngoingCallNotification(
                         context = this,
                         call = call,
                         openCallRequestCode = REQ_OPEN_SIM_ONGOING,
-                        hangupIntent = createSimActionPendingIntent(
-                            REQ_SIM_HANGUP,
-                            SimCallActionReceiver.ACTION_SIM_HANGUP
-                        )
+                        hangupIntent = hangupPending
                     )
-                    runCatching { notificationManager.notify(SIM_CALL_NOTIFICATION_ID, notification) }
+                    val fallbackNotification = CallNotificationBuilder.buildFallbackOngoingCallNotification(
+                        context = this,
+                        call = call,
+                        openCallRequestCode = REQ_OPEN_SIM_ONGOING,
+                        hangupIntent = hangupPending
+                    )
+                    postSimCallNotification(notification, fallbackNotification)
                 }
             }
 
@@ -238,6 +319,37 @@ class CLrosInCallService : InCallService() {
                     lastNotificationKey = null
                     cancelSimCallNotification()
                 }
+            }
+        }
+    }
+
+    private fun postSimCallNotification(
+        callStyleNotification: Notification,
+        fallbackNotification: Notification
+    ) {
+        val serviceType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            ServiceInfo.FOREGROUND_SERVICE_TYPE_PHONE_CALL
+        } else {
+            0
+        }
+        val promoted = runCatching {
+            ServiceCompat.startForeground(
+                this,
+                SIM_CALL_NOTIFICATION_ID,
+                callStyleNotification,
+                serviceType
+            )
+            isInForeground = true
+            true
+        }.onFailure { err ->
+            Log.w(TAG, "Unable to promote CLrosInCallService to foreground; posting fallback notification", err)
+        }.getOrDefault(false)
+
+        if (!promoted) {
+            runCatching {
+                notificationManager.notify(SIM_CALL_NOTIFICATION_ID, fallbackNotification)
+            }.onFailure { err ->
+                Log.e(TAG, "Unable to post fallback SIM call notification", err)
             }
         }
     }
@@ -255,6 +367,12 @@ class CLrosInCallService : InCallService() {
     }
 
     private fun cancelSimCallNotification() {
+        if (isInForeground) {
+            isInForeground = false
+            runCatching {
+                ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
+            }
+        }
         runCatching { notificationManager.cancel(SIM_CALL_NOTIFICATION_ID) }
     }
 
@@ -268,6 +386,7 @@ class CLrosInCallService : InCallService() {
     }
 
     companion object {
+        private const val TAG = "CLrosInCallService"
         private const val SIM_CALL_NOTIFICATION_ID = 4910
         private const val REQ_OPEN_SIM_INCOMING = 301
         private const val REQ_OPEN_SIM_ONGOING = 302
@@ -381,7 +500,19 @@ object SimCallBridge {
         }
     }
 
-    fun onCallAdded(call: Call, startMinimized: Boolean = false) {
+    fun hasActiveDifferentCall(candidate: Call): Boolean {
+        return currentCall != null && currentCall !== candidate && _callState.value.isActive
+    }
+
+    fun emitCallNotSentFeedback(context: Context) {
+        _feedbackMessages.tryEmit(context.getString(R.string.error_call_not_sent_active_call))
+    }
+
+    fun onCallAdded(
+        call: Call,
+        startMinimized: Boolean = false,
+        startWithFloatingOverlay: Boolean = false
+    ) {
         currentCall?.unregisterCallback(callCallback)
         currentCall = call
         autoRecordTriggeredForCall = false
@@ -394,7 +525,12 @@ object SimCallBridge {
             noiseCancellationEnabled = SecureSessionStore(ctx).isNoiseCancellationEnabled()
             com.example.sip.CallAudioRouter.applySystemNoiseSuppressionHint(ctx, noiseCancellationEnabled)
         }
-        syncFromCall(call, readCallState(call), initialMinimizedOverride = startMinimized)
+        syncFromCall(
+            call = call,
+            telecomState = readCallState(call),
+            initialMinimizedOverride = startMinimized,
+            initialShowOverlayOverride = startWithFloatingOverlay
+        )
         _callState.update { if (it.isActive) it.copy(isNoiseCancellationEnabled = noiseCancellationEnabled) else it }
     }
 
@@ -578,30 +714,59 @@ object SimCallBridge {
         _callState.update { if (it.isActive) it.copy(isKeypadVisible = !it.isKeypadVisible) else it }
     }
 
-    fun setMinimized(minimized: Boolean) {
-        if (minimized) {
+    fun setMinimized(minimized: Boolean, showFloatingOverlay: Boolean = false) {
+        val showOverlay = minimized && showFloatingOverlay
+        if (showOverlay || !minimized) {
             CallOverlayController.resetPopupDismissed()
         }
-        _callState.update { if (it.isActive) it.copy(isMinimized = minimized) else it }
+        _callState.update {
+            if (!it.isActive) {
+                it
+            } else {
+                it.copy(
+                    isMinimized = minimized,
+                    showFloatingOverlay = showOverlay
+                )
+            }
+        }
+    }
+
+    fun onOverlaySwipedUp() {
+        val flags = CallOverlayPresentationPolicy.onOverlaySwipedUp()
+        _callState.update {
+            if (!it.isActive) {
+                it
+            } else {
+                it.copy(
+                    isMinimized = flags.isMinimized,
+                    showFloatingOverlay = flags.showFloatingOverlay
+                )
+            }
+        }
     }
 
     /**
-     * Places an additional cellular call via Telecom while holding the active SIM call if needed.
+     * Multi-call prevention: blocks dialing another SIM call while any SIM or SIP call is active.
      */
     fun placeAddCall(context: Context, number: String): Boolean {
+        val hasActiveSip = runCatching {
+            SipManager.getInstance(context.applicationContext).callState.value.isActive
+        }.getOrDefault(false)
+        if (!CallOverlayPresentationPolicy.canPlaceOutgoingCall(
+                hasActiveSimCall = _callState.value.isActive,
+                hasActiveSipCall = hasActiveSip
+            )
+        ) {
+            emitCallNotSentFeedback(context)
+            return false
+        }
         val cleaned = number.trim()
         if (cleaned.isEmpty()) return false
-        runCatching {
-            val call = currentCall
-            if (call != null && _callState.value.phase == CallPhase.CONNECTED) {
-                call.hold()
-            }
-        }
         val activeSlot = _callState.value.accountSlot
         val matchedSim = TelecomHelper.getActiveSims(context).firstOrNull { it.slotIndex == activeSlot }
         val placed = TelecomHelper.placeSimCall(context, cleaned, matchedSim)
         if (!placed) {
-            _feedbackMessages.tryEmit("Unable to place additional SIM call")
+            _feedbackMessages.tryEmit("Unable to place SIM call")
         }
         return placed
     }
@@ -762,7 +927,8 @@ object SimCallBridge {
     private fun syncFromCall(
         call: Call,
         telecomState: Int,
-        initialMinimizedOverride: Boolean? = null
+        initialMinimizedOverride: Boolean? = null,
+        initialShowOverlayOverride: Boolean? = null
     ) {
         val number = call.details?.handle?.schemeSpecificPart?.trim().orEmpty()
         val resolved = contactResolver?.invoke(number)
@@ -869,6 +1035,11 @@ object SimCallBridge {
             isFreshCall && phase == CallPhase.INCOMING_RINGING -> false
             else -> current.isMinimized
         }
+        val showOverlay = when {
+            initialShowOverlayOverride != null -> initialShowOverlayOverride && minimized
+            isFreshCall -> false
+            else -> current.showFloatingOverlay && minimized
+        }
 
         _callState.value = current.copy(
             phase = phase,
@@ -886,6 +1057,7 @@ object SimCallBridge {
             recordingSeconds = recordingSecs,
             recordingSourceLabel = recordingSrcLabel,
             isMinimized = minimized,
+            showFloatingOverlay = showOverlay,
             statusDetail = when (phase) {
                 CallPhase.INCOMING_RINGING -> "Incoming SIM call"
                 CallPhase.OUTGOING_CALLING -> "Calling via $accountHandleLabel…"

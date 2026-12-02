@@ -210,6 +210,15 @@
     <string name="floating_overlay_preview_minimize">Minimize to pill</string>
     <string name="floating_overlay_preview_ended_hint">Call ended • Tap Test Live to try again</string>
     <string name="floating_overlay_preview_gestures">Tap Answer or Speaker • Tap caller to expand • Swipe pill up to hide</string>
+    <string name="floating_overlay_style_card_title">Overlay style</string>
+    <string name="floating_overlay_change_style_button">Change style</string>
+    <string name="floating_overlay_style_section_title">Overlay style</string>
+    <string name="floating_overlay_style_appearance_label">Overlay mode</string>
+    <string name="floating_overlay_style_preview_state_label">Preview state</string>
+    <string name="floating_overlay_style_state_incoming">Incoming</string>
+    <string name="floating_overlay_style_state_received">Received</string>
+    <string name="floating_overlay_style_dark_only_badge">Dark only</string>
+    <string name="floating_overlay_style_selected_badge">Selected</string>
     <string name="settings_developer_credit_label">Developed by</string>
     <string name="settings_developer_credit_name">MD SHAMSUZZAMAN FAHIM</string>
     <string name="sim_recording_policy_unavailable_toast">SIM call recording is unavailable due to Android &amp; Google policies</string>
@@ -377,4 +386,13 @@
     <string name="usage_stats_longest_call_label">Longest call</string>
     <string name="usage_stats_line_split_label">SIP vs SIM</string>
     <string name="usage_stats_no_calls_on_day">No calls recorded on this day.</string>
+    <string name="action_minimize">Minimize</string>
+    <string name="action_minimize_call_cd">Minimize call to floating overlay</string>
+    <string name="error_call_not_sent_active_call">Call not sent — a call is already in progress</string>
+    <string name="return_to_call_bar_tap_hint">Tap to return to call</string>
+    <string name="return_to_call_bar_incoming_hint">Incoming call • Tap to open</string>
+    <string name="return_to_call_bar_calling_hint">Calling… • Tap to return</string>
+    <string name="return_to_call_bar_hold_hint">On hold • Tap to return</string>
+    <string name="notification_action_return_to_call">Return</string>
+    <string name="notification_action_hang_up">Hang up</string>
 </resources>

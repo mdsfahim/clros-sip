@@ -247,6 +247,38 @@ fun resolveDialpadCallButtonMode(
     }
 }
 
+data class SplitCallPillInsets(
+    val outerStartDp: Float,
+    val outerEndDp: Float,
+    val leftStartDp: Float,
+    val leftEndDp: Float,
+    val rightStartDp: Float,
+    val rightEndDp: Float
+)
+
+object SplitCallPillLayout {
+    const val EDGE_DOT_RAIL_WIDTH_DP: Float = 14f
+
+    /**
+     * Resolves padding for 2-item split call pills (2 SIMs or 2 SIP accounts).
+     *
+     * Outer horizontal padding is strictly 0dp on both edges so two `weight(1f)` halves around
+     * the 1dp vertical divider always divide the full pill width strictly 50/50. When swipe edge
+     * dots are overlaid on the right edge, only the right half's trailing text inset expands
+     * slightly to clear the dots without shifting the center divider.
+     */
+    fun resolveInsets(hasEdgeDots: Boolean): SplitCallPillInsets {
+        return SplitCallPillInsets(
+            outerStartDp = 0f,
+            outerEndDp = 0f,
+            leftStartDp = 10f,
+            leftEndDp = 8f,
+            rightStartDp = 8f,
+            rightEndDp = if (hasEdgeDots) EDGE_DOT_RAIL_WIDTH_DP else 10f
+        )
+    }
+}
+
 /**
  * Adaptive Light/Dark Dialpad Sheet with Geist Mono keypad digits, Phosphor icons,
  * flat non-pure surfaces, full-perimeter border, and weighted decelerating motion.
@@ -1050,12 +1082,12 @@ private fun SwipeableSimSipCallPill(
             )
         }
 
-        // Slim Tappable Vertical 2-Dot Page Indicator tucked cleanly on right edge
+        // Slim Tappable Vertical 2-Dot Page Indicator overlaid cleanly on right edge
         Box(
             modifier = Modifier
                 .align(Alignment.CenterEnd)
                 .fillMaxHeight()
-                .width(16.dp)
+                .width(SplitCallPillLayout.EDGE_DOT_RAIL_WIDTH_DP.dp)
                 .padding(end = 3.dp)
                 .clickable { animateToPage(if (currentPage == 0) 1 else 0) }
                 .testTag("swipeable_call_pill_toggle"),
@@ -1095,15 +1127,19 @@ private fun SimCallPillPage(
     }
     val visibleSims = sims.take(2)
     val isSplit = visibleSims.size == 2
+    val splitInsets = remember(hasEdgeDots) { SplitCallPillLayout.resolveInsets(hasEdgeDots) }
 
     Row(
         modifier = Modifier
             .fillMaxSize()
             .then(
-                when {
-                    !isSplit -> Modifier.padding(horizontal = 16.dp)
-                    hasEdgeDots -> Modifier.padding(end = 12.dp)
-                    else -> Modifier
+                if (!isSplit) {
+                    Modifier.padding(horizontal = 16.dp)
+                } else {
+                    Modifier.padding(
+                        start = splitInsets.outerStartDp.dp,
+                        end = splitInsets.outerEndDp.dp
+                    )
                 }
             ),
         verticalAlignment = Alignment.CenterVertically
@@ -1114,18 +1150,26 @@ private fun SimCallPillPage(
                     modifier = Modifier
                         .width(1.dp)
                         .height(AppSpacing.s300)
-                        .background(c.onAccent.copy(alpha = 0.28f))
+                        .background(c.onAccent.copy(alpha = 0.30f))
                 )
             }
             Row(
                 modifier = Modifier
-                    .weight(1f)
+                    .weight(1f, fill = true)
                     .fillMaxHeight()
                     .pressScale()
                     .clickable { onCallWithSim(sim) }
                     .padding(
-                        start = if (isSplit && idx == 0) 12.dp else AppSpacing.s75,
-                        end = if (isSplit && idx == 1) 14.dp else AppSpacing.s75
+                        start = when {
+                            !isSplit -> AppSpacing.s75
+                            idx == 0 -> splitInsets.leftStartDp.dp
+                            else -> splitInsets.rightStartDp.dp
+                        },
+                        end = when {
+                            !isSplit -> AppSpacing.s75
+                            idx == 0 -> splitInsets.leftEndDp.dp
+                            else -> splitInsets.rightEndDp.dp
+                        }
                     )
                     .testTag("dialpad_sim_call_${sim.slotIndex}"),
                 horizontalArrangement = Arrangement.Center,
@@ -1240,8 +1284,14 @@ private fun SipCallPillPage(
         }
 
         accounts.size == 2 -> {
+            val splitInsets = remember(hasEdgeDots) { SplitCallPillLayout.resolveInsets(hasEdgeDots) }
             Row(
-                modifier = Modifier.fillMaxSize(),
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(
+                        start = splitInsets.outerStartDp.dp,
+                        end = splitInsets.outerEndDp.dp
+                    ),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 accounts.forEachIndexed { idx, acc ->
@@ -1250,18 +1300,18 @@ private fun SipCallPillPage(
                             modifier = Modifier
                                 .width(1.dp)
                                 .height(AppSpacing.s300)
-                                .background(c.onAccent.copy(alpha = 0.34f))
+                                .background(c.onAccent.copy(alpha = 0.30f))
                         )
                     }
                     Row(
                         modifier = Modifier
-                            .weight(1f)
+                            .weight(1f, fill = true)
                             .fillMaxHeight()
                             .pressScale()
                             .clickable { onCallWithAccount(idx) }
                             .padding(
-                                start = if (idx == 0) 12.dp else AppSpacing.s75,
-                                end = if (idx == 1 && hasEdgeDots) 14.dp else if (idx == 1) 12.dp else AppSpacing.s75
+                                start = if (idx == 0) splitInsets.leftStartDp.dp else splitInsets.rightStartDp.dp,
+                                end = if (idx == 0) splitInsets.leftEndDp.dp else splitInsets.rightEndDp.dp
                             )
                             .testTag("dialpad_call_account_${idx + 1}"),
                         horizontalArrangement = Arrangement.Center,

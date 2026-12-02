@@ -1031,4 +1031,35 @@ object PhosphorIcons {
             verticalLineTo(19.5f)
         }
     }
+
+    val MinimizeWindow: ImageVector by lazy {
+        stroked("PhMinimizeWindow") {
+            // Outer screen frame
+            moveTo(5.5f, 4.5f)
+            lineTo(18.5f, 4.5f)
+            curveTo(19.6f, 4.5f, 20.5f, 5.4f, 20.5f, 6.5f)
+            verticalLineTo(17.5f)
+            curveTo(20.5f, 18.6f, 19.6f, 19.5f, 18.5f, 19.5f)
+            lineTo(5.5f, 19.5f)
+            curveTo(4.4f, 19.5f, 3.5f, 18.6f, 3.5f, 17.5f)
+            verticalLineTo(6.5f)
+            curveTo(3.5f, 5.4f, 4.4f, 4.5f, 5.5f, 4.5f)
+            close()
+            // Top compact floating pill window inside screen
+            moveTo(7.5f, 7.5f)
+            lineTo(16.5f, 7.5f)
+            curveTo(17.1f, 7.5f, 17.5f, 7.9f, 17.5f, 8.5f)
+            verticalLineTo(10.5f)
+            curveTo(17.5f, 11.1f, 17.1f, 11.5f, 16.5f, 11.5f)
+            lineTo(7.5f, 11.5f)
+            curveTo(6.9f, 11.5f, 6.5f, 11.1f, 6.5f, 10.5f)
+            verticalLineTo(8.5f)
+            curveTo(6.5f, 7.9f, 6.9f, 7.5f, 7.5f, 7.5f)
+            close()
+            // Upward-compact minimize indicator chevron below pill
+            moveTo(10f, 16f)
+            lineTo(12f, 14f)
+            lineTo(14f, 16f)
+        }
+    }
 }

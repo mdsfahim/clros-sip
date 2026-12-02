@@ -20,14 +20,19 @@ import com.example.sip.AppCallingMode
 import com.example.sip.CallAudioRouter
 import com.example.sip.CallNotificationBuilder
 import com.example.sip.CallOverlayController
+import com.example.sip.CallOverlayPresentationPolicy
 import com.example.sip.CallPhase
 import com.example.sip.CallUiState
+import com.example.sip.FloatingOverlayStyle
+import com.example.sip.FloatingOverlayThemeMode
 import com.example.sip.MAX_SIP_ACCOUNTS
 import com.example.sip.NetworkQualityTier
 import com.example.sip.OverlayAppOpsStatus
+import com.example.sip.OverlayButtonRenderState
 import com.example.sip.OverlayPermissionChecker
 import com.example.sip.OverlayPermissionSignals
 import com.example.sip.OverlayProbeResult
+import com.example.sip.OverlaySwipeGestureEvaluator
 import com.example.security.AppCryptoVault
 import com.example.security.ScreenPrivacyController
 import com.example.security.SecureLogger
@@ -2342,6 +2347,380 @@ class ExampleUnitTest {
         assertEquals(
             "Connection reset by server" to false,
             SipBillingClient.classifyNetworkException(java.io.EOFException("unexpected end of stream"))
+        )
+    }
+
+    @Test
+    fun floatingOverlayStyle_supportsAllEightStylesAndKeepsTerminalCliDarkOnly() {
+        assertEquals(8, FloatingOverlayStyle.entries.size)
+        assertEquals(FloatingOverlayStyle.CLASSIC_PILL, FloatingOverlayStyle.fromNameOrDefault(null))
+        assertEquals(FloatingOverlayStyle.CLASSIC_PILL, FloatingOverlayStyle.fromNameOrDefault("UNKNOWN_STYLE"))
+        assertEquals(FloatingOverlayStyle.TICKET_STUB, FloatingOverlayStyle.fromNameOrDefault("ticket_stub"))
+        assertEquals(FloatingOverlayStyle.TERMINAL_CLI, FloatingOverlayStyle.fromNameOrDefault("TERMINAL_CLI"))
+
+        assertEquals(FloatingOverlayThemeMode.SYSTEM, FloatingOverlayThemeMode.fromNameOrDefault(null))
+        assertEquals(FloatingOverlayThemeMode.SYSTEM, FloatingOverlayThemeMode.fromNameOrDefault("INVALID"))
+        assertEquals(FloatingOverlayThemeMode.LIGHT, FloatingOverlayThemeMode.fromNameOrDefault("light"))
+        assertEquals(FloatingOverlayThemeMode.DARK, FloatingOverlayThemeMode.fromNameOrDefault("DARK"))
+
+        // All 7 non-terminal styles respect LIGHT, DARK, and SYSTEM modes
+        val themeableStyles = FloatingOverlayStyle.entries.filter { it != FloatingOverlayStyle.TERMINAL_CLI }
+        assertEquals(7, themeableStyles.size)
+        themeableStyles.forEach { style ->
+            assertTrue(style.supportsLightDarkMode)
+            assertFalse(style.resolveEffectiveDarkMode(FloatingOverlayThemeMode.LIGHT, systemIsDark = true))
+            assertTrue(style.resolveEffectiveDarkMode(FloatingOverlayThemeMode.DARK, systemIsDark = false))
+            assertFalse(style.resolveEffectiveDarkMode(FloatingOverlayThemeMode.SYSTEM, systemIsDark = false))
+            assertTrue(style.resolveEffectiveDarkMode(FloatingOverlayThemeMode.SYSTEM, systemIsDark = true))
+        }
+
+        // Terminal CLI stays strictly Dark-only regardless of overlay theme mode or system theme
+        assertFalse(FloatingOverlayStyle.TERMINAL_CLI.supportsLightDarkMode)
+        assertTrue(FloatingOverlayStyle.TERMINAL_CLI.resolveEffectiveDarkMode(FloatingOverlayThemeMode.LIGHT, systemIsDark = false))
+        assertTrue(FloatingOverlayStyle.TERMINAL_CLI.resolveEffectiveDarkMode(FloatingOverlayThemeMode.DARK, systemIsDark = false))
+        assertTrue(FloatingOverlayStyle.TERMINAL_CLI.resolveEffectiveDarkMode(FloatingOverlayThemeMode.SYSTEM, systemIsDark = false))
+        assertTrue(FloatingOverlayStyle.TERMINAL_CLI.resolveEffectiveDarkMode(FloatingOverlayThemeMode.SYSTEM, systemIsDark = true))
+
+        // Style gallery screen is not treated as the Recent Calls root screen
+        val recentsRoot = DialerUiState(activeTab = DialerTab.PHONE)
+        assertTrue(DialerViewModel.isViewingRecentCallsScreen(recentsRoot))
+        assertFalse(DialerViewModel.isViewingRecentCallsScreen(recentsRoot.copy(showFloatingOverlayStyleScreen = true)))
+    }
+
+    @Test
+    fun floatingOverlay_showsSavedContactNumberWithoutDuplicatingUnsavedCallers() {
+        // Saved contact: both native live overlay helper and Compose preview helper return the phone number
+        val savedCall = CallUiState(
+            phase = CallPhase.INCOMING_RINGING,
+            displayName = "Ava Mitchell",
+            remoteNumber = "+880 1711-000123",
+            isSimCall = true,
+            accountSlot = 1
+        )
+        assertEquals("+880 1711-000123", CallOverlayController.formatMiniNumber(savedCall))
+        assertEquals(
+            "+880 1711-000123",
+            com.example.ui.components.resolveSavedContactNumber("Ava Mitchell", "+880 1711-000123")
+        )
+
+        // Unsaved caller (blank displayName): returns null so number is shown once as title
+        val unsavedCall = CallUiState(
+            phase = CallPhase.CONNECTED,
+            displayName = "",
+            remoteNumber = "01711000123",
+            isSimCall = true,
+            accountSlot = 1
+        )
+        assertNull(CallOverlayController.formatMiniNumber(unsavedCall))
+        assertNull(com.example.ui.components.resolveSavedContactNumber("", "01711000123"))
+
+        // Unsaved caller where displayName equals remoteNumber: returns null (no duplicate line)
+        val sameNameAndNumber = CallUiState(
+            phase = CallPhase.CONNECTED,
+            displayName = "+880 1711-000123",
+            remoteNumber = "+880 1711-000123",
+            isSimCall = false,
+            accountSlot = 2
+        )
+        assertNull(CallOverlayController.formatMiniNumber(sameNameAndNumber))
+        assertNull(
+            com.example.ui.components.resolveSavedContactNumber("+880 1711-000123", "+880 1711-000123")
+        )
+        assertEquals("SIP2", CallOverlayController.formatSlotBadge(sameNameAndNumber))
+    }
+
+    @Test
+    fun floatingOverlayControls_separateTapsFromUpwardSwipesAndDiffButtonRenderState() {
+        val touchSlopPx = 30f
+        val dismissThresholdPx = 108f
+
+        // Normal taps and slight finger jitter must NOT be intercepted so buttons & tap-expand work
+        assertFalse(OverlaySwipeGestureEvaluator.shouldInterceptUpwardSwipe(dx = 0f, dy = 0f, touchSlopPx = touchSlopPx))
+        assertFalse(OverlaySwipeGestureEvaluator.shouldInterceptUpwardSwipe(dx = 5f, dy = -12f, touchSlopPx = touchSlopPx))
+        assertFalse(OverlaySwipeGestureEvaluator.shouldInterceptUpwardSwipe(dx = 0f, dy = -touchSlopPx, touchSlopPx = touchSlopPx))
+
+        // Downward or mostly horizontal drags must NOT trigger upward swipe dismissal
+        assertFalse(OverlaySwipeGestureEvaluator.shouldInterceptUpwardSwipe(dx = 0f, dy = 60f, touchSlopPx = touchSlopPx))
+        assertFalse(OverlaySwipeGestureEvaluator.shouldInterceptUpwardSwipe(dx = 80f, dy = -45f, touchSlopPx = touchSlopPx))
+        assertFalse(OverlaySwipeGestureEvaluator.shouldInterceptUpwardSwipe(dx = -50f, dy = -40f, touchSlopPx = touchSlopPx))
+
+        // Deliberate upward drag past touchSlopPx with vertical dominance IS intercepted
+        assertTrue(OverlaySwipeGestureEvaluator.shouldInterceptUpwardSwipe(dx = 10f, dy = -42f, touchSlopPx = touchSlopPx))
+        assertTrue(OverlaySwipeGestureEvaluator.shouldInterceptUpwardSwipe(dx = -15f, dy = -35f, touchSlopPx = touchSlopPx))
+
+        // Release dismisses only when actively swiping up and past the dismiss threshold
+        assertFalse(OverlaySwipeGestureEvaluator.shouldDismissOnRelease(swipingUp = false, dy = -150f, dismissThresholdPx = dismissThresholdPx))
+        assertFalse(OverlaySwipeGestureEvaluator.shouldDismissOnRelease(swipingUp = true, dy = -60f, dismissThresholdPx = dismissThresholdPx))
+        assertTrue(OverlaySwipeGestureEvaluator.shouldDismissOnRelease(swipingUp = true, dy = -dismissThresholdPx, dismissThresholdPx = dismissThresholdPx))
+        assertTrue(OverlaySwipeGestureEvaluator.shouldDismissOnRelease(swipingUp = true, dy = -160f, dismissThresholdPx = dismissThresholdPx))
+
+        // OverlayButtonRenderState stays equal across 1-second timer ticks, changing only on phase/speaker flips
+        val incomingState = OverlayButtonRenderState(incoming = true, speakerOn = false)
+        val activeEarpieceTick1 = OverlayButtonRenderState(incoming = false, speakerOn = false)
+        val activeEarpieceTick2 = OverlayButtonRenderState(incoming = false, speakerOn = false)
+        val activeSpeakerOn = OverlayButtonRenderState(incoming = false, speakerOn = true)
+
+        assertEquals(activeEarpieceTick1, activeEarpieceTick2)
+        assertFalse(incomingState == activeEarpieceTick1)
+        assertFalse(activeEarpieceTick1 == activeSpeakerOn)
+    }
+
+    @Test
+    fun callOverlayPresentationPolicy_enforcesExactIncomingOutgoingBackMinimizeAndMultiCallRules() {
+        // 1. Incoming call with screen ON & unlocked -> starts minimized WITH floating overlay
+        val incomingUnlocked = CallOverlayPresentationPolicy.onIncomingCallArrived(isDeviceLockedOrScreenOff = false)
+        assertTrue(incomingUnlocked.isMinimized)
+        assertTrue(incomingUnlocked.showFloatingOverlay)
+
+        var call = CallUiState(
+            phase = CallPhase.INCOMING_RINGING,
+            remoteNumber = "01711000123",
+            isIncoming = true,
+            isSimCall = true,
+            isMinimized = incomingUnlocked.isMinimized,
+            showFloatingOverlay = incomingUnlocked.showFloatingOverlay
+        )
+        assertTrue(
+            CallOverlayPresentationPolicy.shouldDisplayFloatingOverlay(
+                call = call,
+                systemOverlayGranted = true,
+                userOptedIn = true,
+                popupDismissed = false,
+                isDeviceLockedOrScreenOff = false
+            )
+        )
+
+        // 2. Answering from floating overlay -> stays on top in floating overlay
+        val answeredFlags = CallOverlayPresentationPolicy.onIncomingCallAnswered(call)
+        call = call.copy(
+            phase = CallPhase.CONNECTED,
+            isMinimized = answeredFlags.isMinimized,
+            showFloatingOverlay = answeredFlags.showFloatingOverlay
+        )
+        assertTrue(
+            CallOverlayPresentationPolicy.shouldDisplayFloatingOverlay(
+                call = call,
+                systemOverlayGranted = true,
+                userOptedIn = true,
+                popupDismissed = false,
+                isDeviceLockedOrScreenOff = false
+            )
+        )
+
+        // 3. Tapping overlay opens full screen -> hides floating overlay
+        val expanded = CallOverlayPresentationPolicy.onExpandFullScreen()
+        call = call.copy(isMinimized = expanded.isMinimized, showFloatingOverlay = expanded.showFloatingOverlay)
+        assertFalse(call.isMinimized)
+        assertFalse(call.showFloatingOverlay)
+        assertFalse(
+            CallOverlayPresentationPolicy.shouldDisplayFloatingOverlay(
+                call = call,
+                systemOverlayGranted = true,
+                userOptedIn = true,
+                popupDismissed = false,
+                isDeviceLockedOrScreenOff = false
+            )
+        )
+
+        // 4. Pressing Back from full screen -> returns to previous screen with NO floating overlay
+        val backPressed = CallOverlayPresentationPolicy.onNavigateBackFromCallScreen()
+        call = call.copy(isMinimized = backPressed.isMinimized, showFloatingOverlay = backPressed.showFloatingOverlay)
+        assertTrue(call.isMinimized)
+        assertFalse(call.showFloatingOverlay)
+        assertFalse(
+            CallOverlayPresentationPolicy.shouldDisplayFloatingOverlay(
+                call = call,
+                systemOverlayGranted = true,
+                userOptedIn = true,
+                popupDismissed = false,
+                isDeviceLockedOrScreenOff = false
+            )
+        )
+
+        // 5. Clicking top-left Minimize pill on Active Call screen -> explicitly opens floating overlay
+        val minimizedViaPill = CallOverlayPresentationPolicy.onMinimizeButtonClicked()
+        call = call.copy(isMinimized = minimizedViaPill.isMinimized, showFloatingOverlay = minimizedViaPill.showFloatingOverlay)
+        assertTrue(call.isMinimized)
+        assertTrue(call.showFloatingOverlay)
+        assertTrue(
+            CallOverlayPresentationPolicy.shouldDisplayFloatingOverlay(
+                call = call,
+                systemOverlayGranted = true,
+                userOptedIn = true,
+                popupDismissed = false,
+                isDeviceLockedOrScreenOff = false
+            )
+        )
+
+        // 6. Swiping up floating overlay -> hides overlay while call remains active
+        val swipedUp = CallOverlayPresentationPolicy.onOverlaySwipedUp()
+        call = call.copy(isMinimized = swipedUp.isMinimized, showFloatingOverlay = swipedUp.showFloatingOverlay)
+        assertTrue(call.isActive)
+        assertFalse(call.showFloatingOverlay)
+        assertFalse(
+            CallOverlayPresentationPolicy.shouldDisplayFloatingOverlay(
+                call = call,
+                systemOverlayGranted = true,
+                userOptedIn = true,
+                popupDismissed = false,
+                isDeviceLockedOrScreenOff = false
+            )
+        )
+
+        // 7. Incoming call with screen OFF / locked -> opens full screen, NO floating overlay
+        val incomingLocked = CallOverlayPresentationPolicy.onIncomingCallArrived(isDeviceLockedOrScreenOff = true)
+        assertFalse(incomingLocked.isMinimized)
+        assertFalse(incomingLocked.showFloatingOverlay)
+
+        // 8. Dialed (outgoing) call -> opens full screen, NO floating overlay; Back -> NO floating overlay; Minimize pill -> overlay
+        val outgoing = CallOverlayPresentationPolicy.onOutgoingCallStarted()
+        assertFalse(outgoing.isMinimized)
+        assertFalse(outgoing.showFloatingOverlay)
+        var outgoingCall = CallUiState(
+            phase = CallPhase.OUTGOING_CALLING,
+            remoteNumber = "01812345678",
+            isIncoming = false,
+            isSimCall = true,
+            isMinimized = outgoing.isMinimized,
+            showFloatingOverlay = outgoing.showFloatingOverlay
+        )
+        assertFalse(
+            CallOverlayPresentationPolicy.shouldDisplayFloatingOverlay(
+                call = outgoingCall,
+                systemOverlayGranted = true,
+                userOptedIn = true,
+                popupDismissed = false,
+                isDeviceLockedOrScreenOff = false
+            )
+        )
+        val outgoingBack = CallOverlayPresentationPolicy.onNavigateBackFromCallScreen()
+        outgoingCall = outgoingCall.copy(isMinimized = outgoingBack.isMinimized, showFloatingOverlay = outgoingBack.showFloatingOverlay)
+        assertFalse(
+            CallOverlayPresentationPolicy.shouldDisplayFloatingOverlay(
+                call = outgoingCall,
+                systemOverlayGranted = true,
+                userOptedIn = true,
+                popupDismissed = false,
+                isDeviceLockedOrScreenOff = false
+            )
+        )
+        val outgoingMinimizePill = CallOverlayPresentationPolicy.onMinimizeButtonClicked()
+        outgoingCall = outgoingCall.copy(isMinimized = outgoingMinimizePill.isMinimized, showFloatingOverlay = outgoingMinimizePill.showFloatingOverlay)
+        assertTrue(
+            CallOverlayPresentationPolicy.shouldDisplayFloatingOverlay(
+                call = outgoingCall,
+                systemOverlayGranted = true,
+                userOptedIn = true,
+                popupDismissed = false,
+                isDeviceLockedOrScreenOff = false
+            )
+        )
+
+        // 9. Multi-call prevention: blocks dialing whenever either a SIM or SIP call is running
+        assertTrue(CallOverlayPresentationPolicy.canPlaceOutgoingCall(hasActiveSimCall = false, hasActiveSipCall = false))
+        assertFalse(CallOverlayPresentationPolicy.canPlaceOutgoingCall(hasActiveSimCall = true, hasActiveSipCall = false))
+        assertFalse(CallOverlayPresentationPolicy.canPlaceOutgoingCall(hasActiveSimCall = false, hasActiveSipCall = true))
+        assertFalse(CallOverlayPresentationPolicy.canPlaceOutgoingCall(hasActiveSimCall = true, hasActiveSipCall = true))
+
+        // 10. Ongoing call channel upgraded to v3 for IMPORTANCE_DEFAULT status-bar call chip support
+        assertEquals("clros_call_ongoing_v3", com.example.sip.CallNotificationBuilder.CHANNEL_ONGOING_CALL_ID)
+    }
+
+    @Test
+    fun missedCallNotifier_authenticatesInternalCallbackActionsAndRejectsSpoofedIntents() {
+        val secretKey = ByteArray(32) { idx -> (idx * 7 + 13).toByte() }
+        val action = com.example.telecom.MissedCallNotifier.ACTION_CALLBACK_SIM
+        val legitNumber = "+8801712345678"
+        val legitTag = com.example.telecom.MissedCallNotifier.computeActionAuthTag(
+            secretKey = secretKey,
+            action = action,
+            number = legitNumber,
+            sipSlot = 1
+        )
+
+        // Legitimate notification PendingIntent tag verifies cleanly
+        assertTrue(
+            com.example.telecom.MissedCallNotifier.verifyActionAuthTag(
+                secretKey = secretKey,
+                action = action,
+                number = legitNumber,
+                sipSlot = 1,
+                providedTag = legitTag
+            )
+        )
+
+        // External app sending EXTRA_MISSED_ACTION without a valid tag is rejected
+        assertFalse(
+            com.example.telecom.MissedCallNotifier.verifyActionAuthTag(
+                secretKey = secretKey,
+                action = action,
+                number = legitNumber,
+                sipSlot = 1,
+                providedTag = null
+            )
+        )
+        assertFalse(
+            com.example.telecom.MissedCallNotifier.verifyActionAuthTag(
+                secretKey = secretKey,
+                action = action,
+                number = legitNumber,
+                sipSlot = 1,
+                providedTag = "0".repeat(64)
+            )
+        )
+
+        // Tampering with the phone number, action, or SIP slot invalidates the tag
+        assertFalse(
+            com.example.telecom.MissedCallNotifier.verifyActionAuthTag(
+                secretKey = secretKey,
+                action = action,
+                number = "+19005551234",
+                sipSlot = 1,
+                providedTag = legitTag
+            )
+        )
+        assertFalse(
+            com.example.telecom.MissedCallNotifier.verifyActionAuthTag(
+                secretKey = secretKey,
+                action = com.example.telecom.MissedCallNotifier.ACTION_CALLBACK_SIP,
+                number = legitNumber,
+                sipSlot = 1,
+                providedTag = legitTag
+            )
+        )
+        assertFalse(
+            com.example.telecom.MissedCallNotifier.verifyActionAuthTag(
+                secretKey = secretKey,
+                action = action,
+                number = legitNumber,
+                sipSlot = 2,
+                providedTag = legitTag
+            )
+        )
+    }
+
+    @Test
+    fun splitCallPillLayout_keepsCenterDividerAtExactHalfwayWithAndWithoutEdgeDots() {
+        val withDots = com.example.ui.components.SplitCallPillLayout.resolveInsets(hasEdgeDots = true)
+        val withoutDots = com.example.ui.components.SplitCallPillLayout.resolveInsets(hasEdgeDots = false)
+
+        // Outer horizontal padding must always be 0dp on both edges so two weight(1f) halves
+        // divide the full pill width strictly 50/50 around the center divider.
+        assertEquals(0f, withDots.outerStartDp, 0.001f)
+        assertEquals(0f, withDots.outerEndDp, 0.001f)
+        assertEquals(0f, withoutDots.outerStartDp, 0.001f)
+        assertEquals(0f, withoutDots.outerEndDp, 0.001f)
+
+        // Without edge dots, left and right halves are strictly mirror-symmetric
+        assertEquals(withoutDots.leftStartDp, withoutDots.rightEndDp, 0.001f)
+        assertEquals(withoutDots.leftEndDp, withoutDots.rightStartDp, 0.001f)
+
+        // With overlaid edge dots, inner divider-side padding stays symmetric while right text clears the dot rail
+        assertEquals(withDots.leftEndDp, withDots.rightStartDp, 0.001f)
+        assertEquals(
+            com.example.ui.components.SplitCallPillLayout.EDGE_DOT_RAIL_WIDTH_DP,
+            withDots.rightEndDp,
+            0.001f
         )
     }
 }

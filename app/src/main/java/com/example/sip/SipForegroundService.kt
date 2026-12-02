@@ -112,9 +112,10 @@ class SipForegroundService : Service() {
         audioManager = getSystemService(Context.AUDIO_SERVICE) as AudioManager
         CallNotificationBuilder.ensureChannels(this, notificationManager)
 
-        CallOverlayController.setRuntimeOptIn(
-            SecureSessionStore(applicationContext).isFloatingOverlayEnabled()
-        )
+        val sessionStore = SecureSessionStore(applicationContext)
+        CallOverlayController.setRuntimeOptIn(sessionStore.isFloatingOverlayEnabled())
+        CallOverlayController.setRuntimeStyle(sessionStore.getFloatingOverlayStyle())
+        CallOverlayController.setRuntimeThemeMode(sessionStore.getFloatingOverlayThemeMode())
         overlayController = CallOverlayController(
             context = this,
             onAnswer = {
@@ -127,13 +128,18 @@ class SipForegroundService : Service() {
                 sipManager.toggleSpeaker()
             },
             onExpandFullScreen = {
+                val flags = CallOverlayPresentationPolicy.onExpandFullScreen()
                 CallOverlayController.resetPopupDismissed()
-                sipManager.setMinimized(false)
+                sipManager.setMinimized(
+                    minimized = flags.isMinimized,
+                    showFloatingOverlay = flags.showFloatingOverlay
+                )
                 overlayController.dismiss()
                 CallActivity.launch(this)
             },
             onSwipeUpDismiss = {
-                // Popup hidden visually; ringtone keeps playing and call remains in notification shade
+                // Popup hidden visually; ringtone keeps playing and notification + in-app bar remain active
+                sipManager.onOverlaySwipedUp()
             }
         )
         sipManager.setBeforeCallAudioTransitionListener {
@@ -233,20 +239,42 @@ class SipForegroundService : Service() {
 
     private fun observeSipState() {
         serviceScope.launch {
+            val overlayVisualFlow = combine(
+                CallOverlayController.runtimeStyle,
+                CallOverlayController.runtimeThemeMode
+            ) { style, themeMode -> style to themeMode }
+
+            val overlayGateFlow = combine(
+                CallOverlayController.runtimeOptIn,
+                CallOverlayController.popupDismissed,
+                overlayVisualFlow
+            ) { optIn, dismissed, visual ->
+                Triple(optIn, dismissed, visual)
+            }
+
             combine(
                 sipManager.accountStatus,
                 sipManager.callState,
-                CallOverlayController.runtimeOptIn,
-                CallOverlayController.popupDismissed,
+                overlayGateFlow,
                 SipTelecomBridge.incomingUiReadyToken
-            ) { account, call, overlayOptIn, popupDismissed, telecomReadyToken ->
-                SipPresentationSnapshot(account, call, overlayOptIn, popupDismissed, telecomReadyToken != null)
+            ) { account, call, gate, telecomReadyToken ->
+                SipPresentationSnapshot(
+                    account = account,
+                    call = call,
+                    overlayOptIn = gate.first,
+                    popupDismissed = gate.second,
+                    overlayStyle = gate.third.first,
+                    overlayThemeMode = gate.third.second,
+                    telecomIncomingUiReady = telecomReadyToken != null
+                )
             }.collect { snap ->
                 updateOverlayAndNotifications(
                     account = snap.account,
                     call = snap.call,
                     overlayOptIn = snap.overlayOptIn,
                     popupDismissed = snap.popupDismissed,
+                    overlayStyle = snap.overlayStyle,
+                    overlayThemeMode = snap.overlayThemeMode,
                     telecomIncomingUiReady = snap.telecomIncomingUiReady
                 )
             }
@@ -270,6 +298,8 @@ class SipForegroundService : Service() {
         call: CallUiState,
         overlayOptIn: Boolean,
         popupDismissed: Boolean,
+        overlayStyle: FloatingOverlayStyle,
+        overlayThemeMode: FloatingOverlayThemeMode,
         telecomIncomingUiReady: Boolean
     ) {
         val lockedOrOff = CallNotificationBuilder.isDeviceLockedOrScreenOff(this)
@@ -278,11 +308,22 @@ class SipForegroundService : Service() {
             incomingPopupShownForCall = false
         }
 
-        // 1. Fixed top floating call popup ONLY when system permission granted, user opted in, not swiped up, and call is active & minimized
+        // 1. Fixed top floating call popup ONLY when CallOverlayPresentationPolicy permits it
         val systemOverlayGranted = OverlayPermissionChecker.hasVerifiedOverlayPermission(this)
-        val showOverlay = systemOverlayGranted && overlayOptIn && !popupDismissed && call.isActive && call.isMinimized && !lockedOrOff
+        val showOverlay = CallOverlayPresentationPolicy.shouldDisplayFloatingOverlay(
+            call = call,
+            systemOverlayGranted = systemOverlayGranted,
+            userOptedIn = overlayOptIn,
+            popupDismissed = popupDismissed,
+            isDeviceLockedOrScreenOff = lockedOrOff
+        )
         val overlayActive = if (showOverlay) {
-            overlayController.showOrUpdate(call, userOptedIn = true)
+            overlayController.showOrUpdate(
+                call = call,
+                userOptedIn = true,
+                style = overlayStyle,
+                themeMode = overlayThemeMode
+            )
         } else {
             overlayController.dismiss()
             false
@@ -307,6 +348,8 @@ class SipForegroundService : Service() {
                     lastCallKey = callKey
                     lastServiceKey = null
                     acquireWakeLock(timeoutMs = 90_000L)
+                    val answerPending = createServiceActionPendingIntent(REQ_ACTION_ANSWER, ACTION_ANSWER)
+                    val declinePending = createServiceActionPendingIntent(REQ_ACTION_DECLINE, ACTION_DECLINE)
                     // Promote the silent CallStyle notification FIRST so NotificationManager
                     // finishes channel evaluation before ringtone playback begins.
                     promoteToForeground(
@@ -317,8 +360,16 @@ class SipForegroundService : Service() {
                             useBannerChannel = useBannerChannel,
                             useFullScreenIntent = useFullScreen,
                             openCallRequestCode = REQ_OPEN_INCOMING_CALL,
-                            answerIntent = createServiceActionPendingIntent(REQ_ACTION_ANSWER, ACTION_ANSWER),
-                            declineIntent = createServiceActionPendingIntent(REQ_ACTION_DECLINE, ACTION_DECLINE)
+                            answerIntent = answerPending,
+                            declineIntent = declinePending
+                        ),
+                        fallbackNotification = CallNotificationBuilder.buildFallbackIncomingCallNotification(
+                            context = this,
+                            call = call,
+                            useBannerChannel = useBannerChannel,
+                            openCallRequestCode = REQ_OPEN_INCOMING_CALL,
+                            answerIntent = answerPending,
+                            declineIntent = declinePending
                         )
                     )
                     runCatching { notificationManager.cancel(SERVICE_NOTIFICATION_ID) }
@@ -340,13 +391,20 @@ class SipForegroundService : Service() {
                     lastCallKey = callKey
                     lastServiceKey = null
                     acquireWakeLock(timeoutMs = 3_600_000L)
+                    val hangupPending = createServiceActionPendingIntent(REQ_ACTION_HANGUP, ACTION_HANGUP)
                     promoteToForeground(
                         notificationId = CALL_NOTIFICATION_ID,
                         notification = CallNotificationBuilder.buildOngoingCallNotification(
                             context = this,
                             call = call,
                             openCallRequestCode = REQ_OPEN_ACTIVE_CALL,
-                            hangupIntent = createServiceActionPendingIntent(REQ_ACTION_HANGUP, ACTION_HANGUP)
+                            hangupIntent = hangupPending
+                        ),
+                        fallbackNotification = CallNotificationBuilder.buildFallbackOngoingCallNotification(
+                            context = this,
+                            call = call,
+                            openCallRequestCode = REQ_OPEN_ACTIVE_CALL,
+                            hangupIntent = hangupPending
                         )
                     )
                     runCatching { notificationManager.cancel(SERVICE_NOTIFICATION_ID) }
@@ -608,7 +666,11 @@ class SipForegroundService : Service() {
         runCatching { unregisterReceiver(hardwareSilenceReceiver) }
     }
 
-    private fun promoteToForeground(notificationId: Int, notification: Notification) {
+    private fun promoteToForeground(
+        notificationId: Int,
+        notification: Notification,
+        fallbackNotification: Notification? = null
+    ) {
         val serviceType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
             ServiceInfo.FOREGROUND_SERVICE_TYPE_PHONE_CALL
         } else {
@@ -617,10 +679,18 @@ class SipForegroundService : Service() {
         try {
             ServiceCompat.startForeground(this, notificationId, notification, serviceType)
         } catch (se: SecurityException) {
-            Log.w(TAG, "Foreground phoneCall permission not yet active; stopping safely", se)
-            stopSelf()
+            if (fallbackNotification != null) {
+                Log.w(TAG, "Foreground phoneCall promotion blocked during call; posting fallback notification", se)
+                runCatching { notificationManager.notify(notificationId, fallbackNotification) }
+            } else {
+                Log.w(TAG, "Foreground phoneCall permission not yet active; stopping safely", se)
+                stopSelf()
+            }
         } catch (t: Throwable) {
             Log.e(TAG, "Failed to enter foreground state", t)
+            if (fallbackNotification != null) {
+                runCatching { notificationManager.notify(notificationId, fallbackNotification) }
+            }
         }
     }
 
@@ -956,6 +1026,8 @@ class SipForegroundService : Service() {
         val call: CallUiState,
         val overlayOptIn: Boolean,
         val popupDismissed: Boolean,
+        val overlayStyle: FloatingOverlayStyle,
+        val overlayThemeMode: FloatingOverlayThemeMode,
         val telecomIncomingUiReady: Boolean
     )
 

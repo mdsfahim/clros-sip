@@ -22,6 +22,11 @@ import com.example.MainActivity
 import com.example.R
 import com.example.data.BangladeshNumberUtils
 import com.example.sip.CallNotificationBuilder
+import java.nio.charset.StandardCharsets
+import java.security.MessageDigest
+import java.security.SecureRandom
+import javax.crypto.Mac
+import javax.crypto.spec.SecretKeySpec
 
 /**
  * Manages CLros Sip's own missed call notifications for both:
@@ -47,6 +52,7 @@ object MissedCallNotifier {
     const val EXTRA_MISSED_NUMBER = "com.example.EXTRA_MISSED_NUMBER"
     const val EXTRA_MISSED_NAME = "com.example.EXTRA_MISSED_NAME"
     const val EXTRA_MISSED_SIP_SLOT = "com.example.EXTRA_MISSED_SIP_SLOT"
+    const val EXTRA_INTERNAL_AUTH_TAG = "com.example.EXTRA_MISSED_ACTION_AUTH_TAG"
 
     const val ACTION_CALLBACK_SIM = "callback_sim"
     const val ACTION_CALLBACK_SIP = "callback_sip"
@@ -68,8 +74,12 @@ object MissedCallNotifier {
     private const val KEY_UNREAD_SIM_COUNT = "unread_sim_missed_count"
     private const val KEY_UNREAD_SIP_COUNT = "unread_sip_missed_count"
     private const val KEY_UNREAD_OFFLINE_COUNT = "unread_offline_missed_count"
+    private const val KEY_INTERNAL_ACTION_HMAC_KEY_HEX = "internal_action_hmac_key_hex_v1"
 
     private val countLock = Any()
+    private val hmacKeyLock = Any()
+    @Volatile
+    private var cachedHmacKeyBytes: ByteArray? = null
     @Volatile
     private var encryptedPrefsCache: SharedPreferences? = null
     private var countsHydrated: Boolean = false
@@ -111,6 +121,96 @@ object MissedCallNotifier {
         encryptedPrefsCache = created
         return created
     }
+
+    private fun getOrCreateActionHmacKey(context: Context): ByteArray {
+        cachedHmacKeyBytes?.let { return it }
+        return synchronized(hmacKeyLock) {
+            cachedHmacKeyBytes?.let { return@synchronized it }
+            val prefs = getSecurePrefs(context.applicationContext)
+            val existingHex = prefs.getString(KEY_INTERNAL_ACTION_HMAC_KEY_HEX, null)?.trim()
+            val decoded = existingHex?.let(::hexToBytesOrNull)?.takeIf { it.size == 32 }
+            val keyBytes = decoded ?: ByteArray(32).also { fresh ->
+                SecureRandom().nextBytes(fresh)
+                prefs.edit().putString(KEY_INTERNAL_ACTION_HMAC_KEY_HEX, bytesToHex(fresh)).apply()
+            }
+            cachedHmacKeyBytes = keyBytes
+            keyBytes
+        }
+    }
+
+    internal fun buildActionAuthPayload(action: String, number: String, sipSlot: Int): String {
+        return "${action.trim()}|${number.trim()}|$sipSlot"
+    }
+
+    internal fun computeActionAuthTag(secretKey: ByteArray, action: String, number: String, sipSlot: Int): String {
+        val mac = Mac.getInstance("HmacSHA256")
+        mac.init(SecretKeySpec(secretKey, "HmacSHA256"))
+        val digest = mac.doFinal(buildActionAuthPayload(action, number, sipSlot).toByteArray(StandardCharsets.UTF_8))
+        return bytesToHex(digest)
+    }
+
+    internal fun verifyActionAuthTag(
+        secretKey: ByteArray,
+        action: String,
+        number: String,
+        sipSlot: Int,
+        providedTag: String?
+    ): Boolean {
+        val candidate = providedTag?.trim().orEmpty()
+        if (candidate.length != 64) return false
+        val providedBytes = hexToBytesOrNull(candidate) ?: return false
+        val expectedBytes = hexToBytesOrNull(computeActionAuthTag(secretKey, action, number, sipSlot))
+            ?: return false
+        return MessageDigest.isEqual(expectedBytes, providedBytes)
+    }
+
+    fun signInternalAction(
+        context: Context,
+        action: String,
+        number: String,
+        sipSlot: Int
+    ): String {
+        val key = getOrCreateActionHmacKey(context)
+        return computeActionAuthTag(key, action, number, sipSlot)
+    }
+
+    fun verifyInternalAction(
+        context: Context,
+        action: String,
+        number: String,
+        sipSlot: Int,
+        providedTag: String?
+    ): Boolean {
+        if (providedTag.isNullOrBlank()) return false
+        return runCatching {
+            val key = getOrCreateActionHmacKey(context)
+            verifyActionAuthTag(key, action, number, sipSlot, providedTag)
+        }.getOrDefault(false)
+    }
+
+    private fun bytesToHex(bytes: ByteArray): String {
+        val out = StringBuilder(bytes.size * 2)
+        for (b in bytes) {
+            val v = b.toInt() and 0xFF
+            out.append(HEX_CHARS[v ushr 4])
+            out.append(HEX_CHARS[v and 0x0F])
+        }
+        return out.toString()
+    }
+
+    private fun hexToBytesOrNull(hex: String): ByteArray? {
+        if (hex.length % 2 != 0) return null
+        val out = ByteArray(hex.length / 2)
+        for (i in out.indices) {
+            val hi = Character.digit(hex[i * 2], 16)
+            val lo = Character.digit(hex[i * 2 + 1], 16)
+            if (hi < 0 || lo < 0) return null
+            out[i] = ((hi shl 4) or lo).toByte()
+        }
+        return out
+    }
+
+    private const val HEX_CHARS = "0123456789abcdef"
 
     private fun hydrateCountsLocked(appCtx: Context) {
         if (countsHydrated) return
@@ -699,16 +799,19 @@ object MissedCallNotifier {
         displayName: String? = null,
         sipSlot: Int = 1
     ): PendingIntent {
+        val cleanNumber = number.trim()
+        val authTag = signInternalAction(context, action, cleanNumber, sipSlot)
         val intent = Intent(context, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or
                 Intent.FLAG_ACTIVITY_SINGLE_TOP or
                 Intent.FLAG_ACTIVITY_CLEAR_TOP
             putExtra(EXTRA_MISSED_ACTION, action)
-            putExtra(EXTRA_MISSED_NUMBER, number)
+            putExtra(EXTRA_MISSED_NUMBER, cleanNumber)
             if (!displayName.isNullOrBlank()) {
                 putExtra(EXTRA_MISSED_NAME, displayName)
             }
             putExtra(EXTRA_MISSED_SIP_SLOT, sipSlot)
+            putExtra(EXTRA_INTERNAL_AUTH_TAG, authTag)
         }
         return PendingIntent.getActivity(
             context,

@@ -1,11 +1,15 @@
 package com.example
 
 import android.Manifest
+import android.app.Activity
+import android.app.ActivityOptions
+import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.media.AudioManager
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
@@ -35,6 +39,7 @@ import androidx.core.content.ContextCompat
 import com.example.data.SecureSessionStore
 import com.example.security.ScreenPrivacyController
 import com.example.sip.CallOverlayController
+import com.example.sip.CallOverlayPresentationPolicy
 import com.example.sip.CallPhase
 import com.example.sip.CallUiState
 import com.example.sip.SipManager
@@ -109,11 +114,33 @@ class CallActivity : ComponentActivity() {
                             navigationBarStyle = barStyle
                         )
                     },
-                    onMinimizeAndFinish = { isSimCall ->
+                    onBackWithoutOverlayAndFinish = { isSimCall ->
+                        val flags = CallOverlayPresentationPolicy.onNavigateBackFromCallScreen()
                         if (isSimCall) {
-                            SimCallBridge.setMinimized(true)
+                            SimCallBridge.setMinimized(
+                                minimized = flags.isMinimized,
+                                showFloatingOverlay = flags.showFloatingOverlay
+                            )
                         } else {
-                            sipManager.setMinimized(true)
+                            sipManager.setMinimized(
+                                minimized = flags.isMinimized,
+                                showFloatingOverlay = flags.showFloatingOverlay
+                            )
+                        }
+                        finish()
+                    },
+                    onMinimizeToOverlayAndFinish = { isSimCall ->
+                        val flags = CallOverlayPresentationPolicy.onMinimizeButtonClicked()
+                        if (isSimCall) {
+                            SimCallBridge.setMinimized(
+                                minimized = flags.isMinimized,
+                                showFloatingOverlay = flags.showFloatingOverlay
+                            )
+                        } else {
+                            sipManager.setMinimized(
+                                minimized = flags.isMinimized,
+                                showFloatingOverlay = flags.showFloatingOverlay
+                            )
                         }
                         finish()
                     },
@@ -138,10 +165,39 @@ class CallActivity : ComponentActivity() {
         expandActiveCallState()
     }
 
+    override fun onStop() {
+        super.onStop()
+        // If user leaves CallActivity via Home/Recents (without tapping Minimize pill), keep call
+        // running in the background with NO floating overlay; notification + in-app bar remain active.
+        if (!isChangingConfigurations && !isFinishing) {
+            val flags = CallOverlayPresentationPolicy.onNavigateBackFromCallScreen()
+            if (SimCallBridge.callState.value.isActive) {
+                SimCallBridge.setMinimized(
+                    minimized = flags.isMinimized,
+                    showFloatingOverlay = flags.showFloatingOverlay
+                )
+            }
+            val sipManager = SipManager.getInstance(applicationContext)
+            if (sipManager.callState.value.isActive) {
+                sipManager.setMinimized(
+                    minimized = flags.isMinimized,
+                    showFloatingOverlay = flags.showFloatingOverlay
+                )
+            }
+        }
+    }
+
     private fun expandActiveCallState() {
+        val flags = CallOverlayPresentationPolicy.onExpandFullScreen()
         CallOverlayController.resetPopupDismissed()
-        SipManager.getInstance(applicationContext).setMinimized(false)
-        SimCallBridge.setMinimized(false)
+        SipManager.getInstance(applicationContext).setMinimized(
+            minimized = flags.isMinimized,
+            showFloatingOverlay = flags.showFloatingOverlay
+        )
+        SimCallBridge.setMinimized(
+            minimized = flags.isMinimized,
+            showFloatingOverlay = flags.showFloatingOverlay
+        )
     }
 
     companion object {
@@ -152,7 +208,28 @@ class CallActivity : ComponentActivity() {
         }
 
         fun launch(context: Context) {
-            runCatching { context.startActivity(createIntent(context)) }
+            val intent = createIntent(context)
+            // On Android 14–16 (API 34+), launching an Activity from a background Service (e.g.,
+            // tapping the floating call overlay) can be silently dropped by Background Activity
+            // Launch (BAL) restrictions unless PendingIntent opts in explicitly.
+            if (context !is Activity && Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                val launchedViaPendingIntent = runCatching {
+                    val pendingIntent = PendingIntent.getActivity(
+                        context,
+                        0,
+                        intent,
+                        PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+                    )
+                    val options = ActivityOptions.makeBasic()
+                        .setPendingIntentBackgroundActivityStartMode(
+                            ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOWED
+                        )
+                    pendingIntent.send(context, 0, null, null, null, null, options.toBundle())
+                    true
+                }.getOrDefault(false)
+                if (launchedViaPendingIntent) return
+            }
+            runCatching { context.startActivity(intent) }
         }
     }
 }
@@ -162,7 +239,8 @@ private fun StandaloneCallScreenHost(
     sipManager: SipManager,
     isAppDark: Boolean,
     onUpdateSystemBars: (useDarkBars: Boolean) -> Unit,
-    onMinimizeAndFinish: (isSimCall: Boolean) -> Unit,
+    onBackWithoutOverlayAndFinish: (isSimCall: Boolean) -> Unit,
+    onMinimizeToOverlayAndFinish: (isSimCall: Boolean) -> Unit,
     onCallEnded: () -> Unit,
     onUpdateAudioStream: (CallPhase) -> Unit
 ) {
@@ -235,9 +313,9 @@ private fun StandaloneCallScreenHost(
         }
     }
 
-    // Pressing Back ALWAYS minimizes the call and returns straight to the previous app / Home screen
+    // Pressing Back returns to the previous screen with NO floating overlay (notification + in-app bar stay active)
     BackHandler(enabled = callState.isActive) {
-        onMinimizeAndFinish(callState.isSimCall)
+        onBackWithoutOverlayAndFinish(callState.isSimCall)
     }
 
     if (!callState.isActive) return
@@ -325,7 +403,7 @@ private fun StandaloneCallScreenHost(
                 onSendDtmf = { digit ->
                     if (callState.isSimCall) SimCallBridge.sendDtmf(digit) else sipManager.sendDtmf(digit)
                 },
-                onMinimize = { onMinimizeAndFinish(callState.isSimCall) },
+                onMinimize = { onMinimizeToOverlayAndFinish(callState.isSimCall) },
                 onHangup = {
                     if (callState.isSimCall) SimCallBridge.hangup() else sipManager.hangup()
                 }

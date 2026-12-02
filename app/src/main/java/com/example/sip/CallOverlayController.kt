@@ -2,27 +2,21 @@ package com.example.sip
 
 import android.animation.Animator
 import android.animation.AnimatorListenerAdapter
-import android.animation.ObjectAnimator
-import android.animation.PropertyValuesHolder
-import android.animation.ValueAnimator
 import android.content.Context
-import android.graphics.Color
+import android.content.res.Configuration
 import android.graphics.PixelFormat
-import android.graphics.Typeface
-import android.graphics.drawable.GradientDrawable
-import android.text.TextUtils
+import android.hardware.display.DisplayManager
+import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.util.Log
-import android.util.TypedValue
+import android.view.Display
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
+import android.view.WindowInsets
 import android.view.WindowManager
 import android.widget.FrameLayout
-import android.widget.ImageButton
-import android.widget.ImageView
-import android.widget.LinearLayout
-import android.widget.TextView
-import com.example.R
 import com.example.data.BangladeshNumberUtils
 import com.example.data.SecureSessionStore
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -31,15 +25,134 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlin.math.abs
 
 /**
- * Draws the fixed charcoal floating call popup (`#383838`) at the top of the screen via Android's
- * `TYPE_APPLICATION_OVERLAY` window.
+ * Pure gesture evaluation helpers for [SwipeDismissOverlayContainer] so normal taps on buttons and
+ * caller info are never stolen while deliberate upward drags dismiss the floating call popup.
+ */
+internal object OverlaySwipeGestureEvaluator {
+    fun shouldInterceptUpwardSwipe(dx: Float, dy: Float, touchSlopPx: Float): Boolean {
+        return dy < -touchSlopPx && abs(dy) > abs(dx)
+    }
+
+    fun shouldDismissOnRelease(swipingUp: Boolean, dy: Float, dismissThresholdPx: Float): Boolean {
+        return swipingUp && dy <= -dismissThresholdPx
+    }
+}
+
+/**
+ * Root `FrameLayout` for the floating call overlay that cleanly separates normal clicks from
+ * upward swipe-to-dismiss gestures via [onInterceptTouchEvent]:
+ * - `ACTION_DOWN` always returns `false` so every child button (Answer, Decline, Speaker) and the
+ *   caller-info expand area receive touches immediately.
+ * - `ACTION_MOVE` intercepts ONLY when the user drags clearly upward past [touchSlopPx], allowing
+ *   swipe-up dismissal from anywhere on the overlay (header or action bar).
+ */
+private class SwipeDismissOverlayContainer(
+    context: Context,
+    private val cardProvider: () -> View,
+    private val touchSlopPx: Float,
+    private val dismissThresholdPx: Float,
+    private val maxTranslatePx: Float,
+    private val isAnimatingOutProvider: () -> Boolean,
+    private val onRequestDismissAnimation: (card: View, maxTranslatePx: Float) -> Unit
+) : FrameLayout(context) {
+
+    private var initialRawX = 0f
+    private var initialRawY = 0f
+    private var swipingUp = false
+
+    override fun onInterceptTouchEvent(ev: MotionEvent): Boolean {
+        if (isAnimatingOutProvider()) return true
+        when (ev.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                initialRawX = ev.rawX
+                initialRawY = ev.rawY
+                swipingUp = false
+                return false
+            }
+
+            MotionEvent.ACTION_MOVE -> {
+                val dx = ev.rawX - initialRawX
+                val dy = ev.rawY - initialRawY
+                if (OverlaySwipeGestureEvaluator.shouldInterceptUpwardSwipe(dx, dy, touchSlopPx)) {
+                    swipingUp = true
+                    applyDragVisual(dy)
+                    return true
+                }
+                return false
+            }
+
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                swipingUp = false
+                return false
+            }
+        }
+        return false
+    }
+
+    override fun onTouchEvent(ev: MotionEvent): Boolean {
+        if (isAnimatingOutProvider()) return true
+        val card = cardProvider()
+        when (ev.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                initialRawX = ev.rawX
+                initialRawY = ev.rawY
+                swipingUp = false
+                return true
+            }
+
+            MotionEvent.ACTION_MOVE -> {
+                val dx = ev.rawX - initialRawX
+                val dy = ev.rawY - initialRawY
+                if (!swipingUp && OverlaySwipeGestureEvaluator.shouldInterceptUpwardSwipe(dx, dy, touchSlopPx)) {
+                    swipingUp = true
+                }
+                if (swipingUp) {
+                    applyDragVisual(dy)
+                }
+                return true
+            }
+
+            MotionEvent.ACTION_UP -> {
+                val dy = ev.rawY - initialRawY
+                if (OverlaySwipeGestureEvaluator.shouldDismissOnRelease(swipingUp, dy, dismissThresholdPx)) {
+                    swipingUp = false
+                    onRequestDismissAnimation(card, maxTranslatePx)
+                } else if (swipingUp) {
+                    swipingUp = false
+                    card.animate().translationY(0f).alpha(1f).setDuration(140L).start()
+                }
+                return true
+            }
+
+            MotionEvent.ACTION_CANCEL -> {
+                if (swipingUp) {
+                    swipingUp = false
+                    card.animate().translationY(0f).alpha(1f).setDuration(140L).start()
+                }
+                return true
+            }
+        }
+        return super.onTouchEvent(ev)
+    }
+
+    private fun applyDragVisual(dy: Float) {
+        val card = cardProvider()
+        val clamped = dy.coerceIn(-maxTranslatePx, 0f)
+        card.translationY = clamped
+        card.alpha = (1f + clamped / maxTranslatePx).coerceIn(0.25f, 1f)
+    }
+}
+
+/**
+ * Draws the fixed top floating call popup via Android's `TYPE_APPLICATION_OVERLAY` window using
+ * the user's selected [FloatingOverlayStyle] and [FloatingOverlayThemeMode].
  *
- * Security & UX guarantees:
- * - Strictly anchored at the top below the status bar (NO `FLAG_LAYOUT_IN_SCREEN`, NO vertical drag).
- * - Rejects obscured/spoofed touches (`filterTouchesWhenObscured = true`) on all interactive views.
- * - Swiping UP smoothly animates the popup off-screen and hides it while keeping the call active
- *   in the system notification shade.
- * - Tapping the center caller info opens the full-screen call screen.
+ * UX & compatibility guarantees:
+ * - Uses a display-bound `TYPE_APPLICATION_OVERLAY` `WindowContext` on Android 11–16 so input
+ *   dispatch, display metrics, and status-bar/cutout insets work reliably across OEMs.
+ * - Strictly anchored below the status bar and camera cutout (`fitInsetsTypes` on API 30+).
+ * - Uses [SwipeDismissOverlayContainer] (`onInterceptTouchEvent`) so normal taps always reach
+ *   buttons and caller info while upward drags smoothly dismiss the popup.
  */
 class CallOverlayController(
     private val context: Context,
@@ -49,244 +162,146 @@ class CallOverlayController(
     private val onExpandFullScreen: () -> Unit,
     private val onSwipeUpDismiss: () -> Unit = {}
 ) {
-    private val windowManager = context.getSystemService(Context.WINDOW_SERVICE) as WindowManager
-    private var rootView: View? = null
-    private var pillContainer: View? = null
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private val overlayContext: Context = resolveOverlayWindowContext(context)
+    private val windowManager: WindowManager =
+        (overlayContext.getSystemService(Context.WINDOW_SERVICE) as? WindowManager)
+            ?: (context.getSystemService(Context.WINDOW_SERVICE) as WindowManager)
+
+    private var activeBinding: CallOverlayViewBinding? = null
+    private var attachedRootView: View? = null
+    private var attachedStyle: FloatingOverlayStyle? = null
+    private var attachedEffectiveDark: Boolean? = null
     private var isAnimatingOut: Boolean = false
 
-    private var titleText: TextView? = null
-    private var numberText: TextView? = null
-    private var slotBadgeText: TextView? = null
-    private var subtitleText: TextView? = null
-    private var recDotView: View? = null
-    private var answerButton: ImageButton? = null
-    private var speakerButton: ImageButton? = null
-    private var endButton: ImageButton? = null
-    private var answerPulseAnimator: ObjectAnimator? = null
-
     val isShowing: Boolean
-        get() = rootView != null
+        get() = activeBinding != null && attachedRootView != null
 
     fun canDrawOverlays(): Boolean = OverlayPermissionChecker.hasVerifiedOverlayPermission(context)
 
-    fun showOrUpdate(call: CallUiState, userOptedIn: Boolean = runtimeOptIn.value): Boolean {
-        if (!userOptedIn || !call.isActive || !call.isMinimized || !canDrawOverlays() || popupDismissed.value) {
+    fun showOrUpdate(
+        call: CallUiState,
+        userOptedIn: Boolean = runtimeOptIn.value,
+        style: FloatingOverlayStyle = runtimeStyle.value,
+        themeMode: FloatingOverlayThemeMode = runtimeThemeMode.value
+    ): Boolean {
+        if (Looper.myLooper() != Looper.getMainLooper()) {
+            mainHandler.post { showOrUpdate(call, userOptedIn, style, themeMode) }
+            return isShowing
+        }
+
+        if (!CallOverlayPresentationPolicy.shouldDisplayFloatingOverlay(
+                call = call,
+                systemOverlayGranted = canDrawOverlays(),
+                userOptedIn = userOptedIn,
+                popupDismissed = popupDismissed.value,
+                isDeviceLockedOrScreenOff = CallNotificationBuilder.isDeviceLockedOrScreenOff(context)
+            )
+        ) {
             dismiss()
             return false
         }
 
-        if (rootView == null) {
-            attachOverlayView()
+        val systemIsDark = (context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
+            Configuration.UI_MODE_NIGHT_YES
+        val effectiveDark = style.resolveEffectiveDarkMode(themeMode, systemIsDark)
+
+        if (activeBinding == null || attachedRootView == null || attachedStyle != style || attachedEffectiveDark != effectiveDark) {
+            dismiss()
+            attachOverlayView(style, effectiveDark)
         }
-        bindState(call)
-        return rootView != null
+        activeBinding?.bind(call)
+        return activeBinding != null && attachedRootView != null
     }
 
     fun dismiss() {
-        isAnimatingOut = false
-        stopAnswerPulse()
-        rootView?.let { view ->
-            runCatching { windowManager.removeView(view) }
+        if (Looper.myLooper() != Looper.getMainLooper()) {
+            mainHandler.post { dismiss() }
+            return
         }
-        rootView = null
-        pillContainer = null
-        titleText = null
-        numberText = null
-        slotBadgeText = null
-        subtitleText = null
-        recDotView = null
-        answerButton = null
-        speakerButton = null
-        endButton = null
+        isAnimatingOut = false
+        val binding = activeBinding
+        val root = attachedRootView
+        activeBinding = null
+        attachedRootView = null
+        attachedStyle = null
+        attachedEffectiveDark = null
+        binding?.release()
+        if (root != null) {
+            runCatching { windowManager.removeViewImmediate(root) }
+                .onFailure { runCatching { windowManager.removeView(root) } }
+        }
     }
 
-    private fun attachOverlayView() {
-        val density = context.resources.displayMetrics.density
+    private fun attachOverlayView(style: FloatingOverlayStyle, isDark: Boolean) {
+        val density = overlayContext.resources.displayMetrics.density
         fun dp(value: Int): Int = (value * density).toInt()
 
-        val outerContainer = FrameLayout(context).apply {
-            filterTouchesWhenObscured = true
-            clipChildren = false
-            clipToPadding = false
-            setPadding(dp(12), dp(6), dp(12), dp(8))
-        }
-
-        val pillBackground = GradientDrawable().apply {
-            shape = GradientDrawable.RECTANGLE
-            cornerRadius = dp(24).toFloat()
-            setColor(Color.parseColor("#272727"))
-            setStroke(dp(1), Color.parseColor("#313131"))
-        }
-
-        val pillCard = LinearLayout(context).apply {
-            filterTouchesWhenObscured = true
-            orientation = LinearLayout.VERTICAL
-            gravity = Gravity.CENTER_HORIZONTAL
-            background = pillBackground
-            elevation = dp(4).toFloat()
-            setPadding(dp(12), dp(10), dp(12), dp(10))
-        }
-
-        val pillRow = LinearLayout(context).apply {
-            filterTouchesWhenObscured = true
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
-            )
-        }
-
-        // Left: Red Decline / Hangup Circular Button
-        val endBtn = ImageButton(context).apply {
-            filterTouchesWhenObscured = true
-            layoutParams = LinearLayout.LayoutParams(dp(48), dp(48))
-            background = circleDrawable(Color.parseColor("#E54835"))
-            setImageResource(R.drawable.ic_overlay_call_end)
-            scaleType = ImageView.ScaleType.CENTER_INSIDE
-            setPadding(dp(12), dp(12), dp(12), dp(12))
-            contentDescription = context.getString(R.string.action_end_call)
-            setOnClickListener { onDeclineOrHangup() }
-        }
-
-        // Center: Tappable Caller Info + Line Badge + Live Timer (swipe up to hide popup)
-        val centerCol = LinearLayout(context).apply {
-            filterTouchesWhenObscured = true
-            orientation = LinearLayout.VERTICAL
-            gravity = Gravity.CENTER
-            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
-                marginStart = dp(10)
-                marginEnd = dp(10)
+        val safeAnswer: () -> Unit = {
+            if (!isAnimatingOut) {
+                Log.d(TAG, "Overlay control: Answer tapped (style=$style)")
+                onAnswer()
             }
-            setPadding(dp(6), dp(2), dp(6), dp(2))
         }
-
-        val callerTv = TextView(context).apply {
-            setTextColor(Color.parseColor("#ECEEEB"))
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 15.5f)
-            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
-            maxLines = 1
-            ellipsize = TextUtils.TruncateAt.END
-            gravity = Gravity.CENTER
+        val safeDeclineOrHangup: () -> Unit = {
+            if (!isAnimatingOut) {
+                Log.d(TAG, "Overlay control: Decline/Hangup tapped (style=$style)")
+                onDeclineOrHangup()
+            }
         }
-
-        val numberTv = TextView(context).apply {
-            setTextColor(Color.parseColor("#C2C8C5"))
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
-            typeface = Typeface.DEFAULT
-            fontFeatureSettings = "tnum"
-            maxLines = 1
-            ellipsize = TextUtils.TruncateAt.END
-            gravity = Gravity.CENTER
-            visibility = View.GONE
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply {
-                topMargin = dp(1)
+        val safeToggleSpeaker: () -> Unit = {
+            if (!isAnimatingOut) {
+                Log.d(TAG, "Overlay control: Speaker tapped (style=$style)")
+                onToggleSpeaker()
             }
         }
 
-        val metaRow = LinearLayout(context).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply {
-                topMargin = dp(3)
-            }
-        }
-
-        val slotBadgeBg = GradientDrawable().apply {
-            shape = GradientDrawable.RECTANGLE
-            cornerRadius = dp(4).toFloat()
-            setStroke(dp(1), Color.parseColor("#7B817E"))
-            setColor(Color.TRANSPARENT)
-        }
-
-        val slotTv = TextView(context).apply {
-            background = slotBadgeBg
-            setTextColor(Color.parseColor("#ECEEEB"))
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 9.5f)
-            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
-            fontFeatureSettings = "tnum"
-            gravity = Gravity.CENTER
-            minWidth = dp(20)
-            setPadding(dp(4), dp(1), dp(4), dp(1))
-        }
-
-        val recDot = View(context).apply {
-            layoutParams = LinearLayout.LayoutParams(dp(7), dp(7)).apply {
-                marginStart = dp(5)
-            }
-            background = circleDrawable(Color.parseColor("#E54835"))
-            visibility = View.GONE
-        }
-
-        val subTv = TextView(context).apply {
-            setTextColor(Color.parseColor("#A5ABA8"))
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
-            typeface = Typeface.DEFAULT
-            fontFeatureSettings = "tnum"
-            maxLines = 1
-            ellipsize = TextUtils.TruncateAt.END
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply {
-                marginStart = dp(5)
-            }
-        }
-
-        metaRow.addView(slotTv)
-        metaRow.addView(recDot)
-        metaRow.addView(subTv)
-        centerCol.addView(callerTv)
-        centerCol.addView(numberTv)
-        centerCol.addView(metaRow)
-
-        // Right: Pulsing Mint Answer Button (shown when ringing)
-        val ansBtn = ImageButton(context).apply {
-            filterTouchesWhenObscured = true
-            layoutParams = LinearLayout.LayoutParams(dp(48), dp(48))
-            background = circleDrawable(Color.parseColor("#2CE094"))
-            setImageResource(R.drawable.ic_overlay_call)
-            scaleType = ImageView.ScaleType.CENTER_INSIDE
-            setPadding(dp(13), dp(13), dp(13), dp(13))
-            contentDescription = context.getString(R.string.action_answer)
-            setOnClickListener { onAnswer() }
-        }
-
-        // Right: Speaker Toggle Button (shown after answering / active call)
-        val spkBtn = ImageButton(context).apply {
-            filterTouchesWhenObscured = true
-            layoutParams = LinearLayout.LayoutParams(dp(48), dp(48))
-            background = circleDrawable(Color.parseColor("#313131"))
-            setImageResource(R.drawable.ic_overlay_speaker)
-            scaleType = ImageView.ScaleType.CENTER_INSIDE
-            setPadding(dp(12), dp(12), dp(12), dp(12))
-            contentDescription = context.getString(R.string.action_speaker)
-            visibility = View.GONE
-            setOnClickListener { onToggleSpeaker() }
-        }
-
-        pillRow.addView(endBtn)
-        pillRow.addView(centerCol)
-        pillRow.addView(ansBtn)
-        pillRow.addView(spkBtn)
-
-        pillCard.addView(pillRow)
-
-        outerContainer.addView(
-            pillCard,
-            FrameLayout.LayoutParams(
-                FrameLayout.LayoutParams.MATCH_PARENT,
-                FrameLayout.LayoutParams.WRAP_CONTENT
-            )
+        val binding = CallOverlayStyleViews.create(
+            context = overlayContext,
+            style = style,
+            isDark = isDark,
+            onAnswer = safeAnswer,
+            onDeclineOrHangup = safeDeclineOrHangup,
+            onToggleSpeaker = safeToggleSpeaker
         )
 
-        // Fixed at the top below system status bar (no FLAG_LAYOUT_IN_SCREEN, never drags around)
+        // Clean standard click listener on caller-info area (no competing OnTouchListener)
+        binding.tapExpandView.apply {
+            isClickable = true
+            isFocusable = false
+            setOnClickListener {
+                if (!isAnimatingOut) {
+                    Log.d(TAG, "Overlay control: Expand full screen tapped (style=$style)")
+                    onExpandFullScreen()
+                }
+            }
+        }
+
+        val touchSlopPx = dp(10).toFloat()
+        val dismissThresholdPx = dp(36).toFloat()
+        val maxTranslatePx = dp(110).toFloat()
+
+        val gestureRoot = SwipeDismissOverlayContainer(
+            context = overlayContext,
+            cardProvider = { binding.swipeTargetCard },
+            touchSlopPx = touchSlopPx,
+            dismissThresholdPx = dismissThresholdPx,
+            maxTranslatePx = maxTranslatePx,
+            isAnimatingOutProvider = { isAnimatingOut },
+            onRequestDismissAnimation = { card, maxDist -> animateUpAndDismiss(card, maxDist) }
+        ).apply {
+            clipChildren = false
+            clipToPadding = false
+            addView(
+                binding.outerView,
+                FrameLayout.LayoutParams(
+                    FrameLayout.LayoutParams.MATCH_PARENT,
+                    FrameLayout.LayoutParams.WRAP_CONTENT
+                )
+            )
+        }
+
+        // Fixed at the top below system status bar & display cutout (no FLAG_LAYOUT_IN_SCREEN)
         val params = WindowManager.LayoutParams(
             WindowManager.LayoutParams.MATCH_PARENT,
             WindowManager.LayoutParams.WRAP_CONTENT,
@@ -297,91 +312,29 @@ class CallOverlayController(
         ).apply {
             gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
             y = dp(10)
-        }
-
-        // Fixed top popup: tap center to expand full screen; swipe UP to dismiss into notification shade
-        val touchSlop = dp(8)
-        val dismissThresholdPx = dp(36).toFloat()
-        val maxTranslatePx = dp(110).toFloat()
-
-        fun attachSwipeUpListener(target: View, triggerExpandOnTap: Boolean) {
-            var initialTouchY = 0f
-            var swipingUp = false
-            var moved = false
-
-            target.setOnTouchListener { _, event ->
-                if (isAnimatingOut) return@setOnTouchListener true
-                when (event.actionMasked) {
-                    MotionEvent.ACTION_DOWN -> {
-                        initialTouchY = event.rawY
-                        swipingUp = false
-                        moved = false
-                        true
-                    }
-                    MotionEvent.ACTION_MOVE -> {
-                        val dy = event.rawY - initialTouchY
-                        if (abs(dy) > touchSlop) moved = true
-                        if (dy < -touchSlop) {
-                            swipingUp = true
-                            val clamped = dy.coerceAtLeast(-maxTranslatePx)
-                            pillCard.translationY = clamped
-                            pillCard.alpha = (1f + clamped / maxTranslatePx).coerceIn(0.25f, 1f)
-                        } else if (swipingUp) {
-                            // Never allow dragging downward below top anchor
-                            pillCard.translationY = 0f
-                            pillCard.alpha = 1f
-                        }
-                        true
-                    }
-                    MotionEvent.ACTION_UP -> {
-                        val dy = event.rawY - initialTouchY
-                        if (swipingUp && dy <= -dismissThresholdPx) {
-                            animateUpAndDismiss(pillCard, maxTranslatePx)
-                        } else if (swipingUp) {
-                            pillCard.animate()
-                                .translationY(0f)
-                                .alpha(1f)
-                                .setDuration(140L)
-                                .start()
-                        } else if (!moved && triggerExpandOnTap) {
-                            onExpandFullScreen()
-                        }
-                        true
-                    }
-                    MotionEvent.ACTION_CANCEL -> {
-                        if (swipingUp) {
-                            pillCard.animate()
-                                .translationY(0f)
-                                .alpha(1f)
-                                .setDuration(140L)
-                                .start()
-                        }
-                        true
-                    }
-                    else -> false
-                }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                layoutInDisplayCutoutMode =
+                    WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                fitInsetsTypes = WindowInsets.Type.statusBars() or WindowInsets.Type.displayCutout()
+                isFitInsetsIgnoringVisibility = false
             }
         }
 
-        attachSwipeUpListener(centerCol, triggerExpandOnTap = true)
-        attachSwipeUpListener(pillCard, triggerExpandOnTap = false)
-
         runCatching {
-            windowManager.addView(outerContainer, params)
-            rootView = outerContainer
-            pillContainer = pillCard
-            titleText = callerTv
-            numberText = numberTv
-            slotBadgeText = slotTv
-            subtitleText = subTv
-            recDotView = recDot
-            answerButton = ansBtn
-            speakerButton = spkBtn
-            endButton = endBtn
+            windowManager.addView(gestureRoot, params)
+            activeBinding = binding
+            attachedRootView = gestureRoot
+            attachedStyle = style
+            attachedEffectiveDark = isDark
         }.onFailure { err ->
             Log.e(TAG, "Unable to attach floating call overlay window", err)
-            rootView = null
-            pillContainer = null
+            binding.release()
+            activeBinding = null
+            attachedRootView = null
+            attachedStyle = null
+            attachedEffectiveDark = null
             if (err is WindowManager.BadTokenException || err is SecurityException) {
                 OverlayPermissionChecker.recordRuntimeAttachmentDenied()
                 runCatching {
@@ -394,6 +347,7 @@ class CallOverlayController(
 
     private fun animateUpAndDismiss(card: View, distancePx: Float) {
         isAnimatingOut = true
+        Log.d(TAG, "Overlay control: Swipe-up dismiss triggered")
         card.animate()
             .translationY(-distancePx)
             .alpha(0f)
@@ -409,82 +363,46 @@ class CallOverlayController(
             .start()
     }
 
-    private fun bindState(call: CallUiState) {
-        val isIncoming = call.phase == CallPhase.INCOMING_RINGING
-        titleText?.text = call.title
-        val miniNumber = formatMiniNumber(call)
-        numberText?.apply {
-            if (miniNumber != null) {
-                text = miniNumber
-                visibility = View.VISIBLE
-            } else {
-                text = ""
-                visibility = View.GONE
-            }
-        }
-        slotBadgeText?.text = formatSlotBadge(call)
-        recDotView?.visibility = if (call.isRecording) View.VISIBLE else View.GONE
-        subtitleText?.text = formatMetaSubtitle(call)
-
-        endButton?.contentDescription = context.getString(
-            if (isIncoming) R.string.action_decline else R.string.action_end_call
-        )
-
-        if (isIncoming) {
-            answerButton?.visibility = View.VISIBLE
-            speakerButton?.visibility = View.GONE
-            startAnswerPulse()
-        } else {
-            stopAnswerPulse()
-            answerButton?.visibility = View.GONE
-            speakerButton?.visibility = View.VISIBLE
-            speakerButton?.background = circleDrawable(
-                Color.parseColor(if (call.isSpeakerOn) "#2CE094" else "#313131")
-            )
-        }
-    }
-
-    private fun startAnswerPulse() {
-        val btn = answerButton ?: return
-        if (answerPulseAnimator?.isRunning == true) return
-        answerPulseAnimator = ObjectAnimator.ofPropertyValuesHolder(
-            btn,
-            PropertyValuesHolder.ofFloat(View.SCALE_X, 1f, 1.1f),
-            PropertyValuesHolder.ofFloat(View.SCALE_Y, 1f, 1.1f)
-        ).apply {
-            duration = 750L
-            repeatCount = ValueAnimator.INFINITE
-            repeatMode = ValueAnimator.REVERSE
-            start()
-        }
-    }
-
-    private fun stopAnswerPulse() {
-        answerPulseAnimator?.cancel()
-        answerPulseAnimator = null
-        answerButton?.apply {
-            scaleX = 1f
-            scaleY = 1f
-        }
-    }
-
-    private fun circleDrawable(color: Int): GradientDrawable {
-        return GradientDrawable().apply {
-            shape = GradientDrawable.OVAL
-            setColor(color)
-        }
-    }
-
     companion object {
         private const val TAG = "CallOverlayController"
         private val _runtimeOptIn = MutableStateFlow(false)
         val runtimeOptIn: StateFlow<Boolean> = _runtimeOptIn.asStateFlow()
 
+        private val _runtimeStyle = MutableStateFlow(FloatingOverlayStyle.CLASSIC_PILL)
+        val runtimeStyle: StateFlow<FloatingOverlayStyle> = _runtimeStyle.asStateFlow()
+
+        private val _runtimeThemeMode = MutableStateFlow(FloatingOverlayThemeMode.SYSTEM)
+        val runtimeThemeMode: StateFlow<FloatingOverlayThemeMode> = _runtimeThemeMode.asStateFlow()
+
         private val _popupDismissed = MutableStateFlow(false)
         val popupDismissed: StateFlow<Boolean> = _popupDismissed.asStateFlow()
 
+        private fun resolveOverlayWindowContext(baseContext: Context): Context {
+            val appCtx = baseContext.applicationContext ?: baseContext
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                val displayManager = appCtx.getSystemService(Context.DISPLAY_SERVICE) as? DisplayManager
+                val defaultDisplay = displayManager?.getDisplay(Display.DEFAULT_DISPLAY)
+                if (defaultDisplay != null) {
+                    return runCatching {
+                        appCtx
+                            .createDisplayContext(defaultDisplay)
+                            .createWindowContext(WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY, null)
+                    }.getOrDefault(baseContext)
+                }
+            }
+            return baseContext
+        }
+
         fun setRuntimeOptIn(enabled: Boolean) {
             _runtimeOptIn.value = enabled
+        }
+
+        fun setRuntimeStyle(style: FloatingOverlayStyle) {
+            _runtimeStyle.value = style
+        }
+
+        fun setRuntimeThemeMode(mode: FloatingOverlayThemeMode) {
+            _runtimeThemeMode.value = mode
         }
 
         fun markPopupDismissed() {

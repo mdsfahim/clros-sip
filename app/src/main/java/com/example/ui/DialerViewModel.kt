@@ -1,6 +1,13 @@
 package com.example.ui
 
+import android.Manifest
 import android.app.Application
+import android.content.pm.PackageManager
+import android.database.ContentObserver
+import android.os.Handler
+import android.os.Looper
+import android.provider.CallLog
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.BuildConfig
@@ -26,7 +33,10 @@ import com.example.data.local.CallRecordingEntity
 import com.example.security.ScreenPrivacyController
 import com.example.sip.AppCallingMode
 import com.example.sip.CallOverlayController
+import com.example.sip.CallOverlayPresentationPolicy
 import com.example.sip.CallUiState
+import com.example.sip.FloatingOverlayStyle
+import com.example.sip.FloatingOverlayThemeMode
 import com.example.sip.MAX_SIP_ACCOUNTS
 import com.example.sip.OverlayPermissionChecker
 import com.example.sip.SIP_DEFAULT_DOMAIN
@@ -145,6 +155,7 @@ data class DialerUiState(
     val showSettingsScreen: Boolean = false,
     val showThemeSettingsScreen: Boolean = false,
     val showFloatingOverlayScreen: Boolean = false,
+    val showFloatingOverlayStyleScreen: Boolean = false,
     val showCallingAccountsScreen: Boolean = false,
     val showAudioCodecsScreen: Boolean = false,
     val showUsageStatisticsScreen: Boolean = false,
@@ -155,6 +166,8 @@ data class DialerUiState(
     val showOverlayPermissionDialog: Boolean = false,
     val hasOverlayPermission: Boolean = false,
     val isFloatingOverlayEnabled: Boolean = false,
+    val floatingOverlayStyle: FloatingOverlayStyle = FloatingOverlayStyle.CLASSIC_PILL,
+    val floatingOverlayThemeMode: FloatingOverlayThemeMode = FloatingOverlayThemeMode.SYSTEM,
     val showAddContactDialog: Boolean = false,
     val addContactPrefillPhone: String = "",
     val editingContact: ContactItem? = null,
@@ -239,6 +252,9 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
     private val softDeletedContactIds = MutableStateFlow<Set<String>>(emptySet())
     private var undoDeleteJob: Job? = null
     private var pendingUndoContact: ContactItem? = null
+    private var callLogContentObserver: ContentObserver? = null
+    private var callLogObserverRefreshJob: Job? = null
+    private var postSimCallRefreshJob: Job? = null
 
     val contacts: StateFlow<List<ContactItem>> = combine(
         repository.contacts,
@@ -264,6 +280,12 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
     private val initialOverlayGranted =
         OverlayPermissionChecker.hasVerifiedOverlayPermission(application, forceLiveProbe = true)
     private val initialOverlayEnabled = initialOverlayGranted && sessionStore.isFloatingOverlayEnabled()
+    private val initialOverlayStyle = sessionStore.getFloatingOverlayStyle().also {
+        CallOverlayController.setRuntimeStyle(it)
+    }
+    private val initialOverlayThemeMode = sessionStore.getFloatingOverlayThemeMode().also {
+        CallOverlayController.setRuntimeThemeMode(it)
+    }
 
     private val _uiState = MutableStateFlow(
         DialerUiState(
@@ -273,6 +295,8 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
                 TelecomHelper.isDefaultDialer(application),
             hasOverlayPermission = initialOverlayGranted,
             isFloatingOverlayEnabled = initialOverlayEnabled,
+            floatingOverlayStyle = initialOverlayStyle,
+            floatingOverlayThemeMode = initialOverlayThemeMode,
             autoRecordCalls = sessionStore.isAutoRecordEnabled(),
             noiseCancellationEnabled = sessionStore.isNoiseCancellationEnabled(),
             hasPrivilegedSimRecording = OemRecordingHelper.hasPrivilegedVoiceCallGrant(application),
@@ -464,8 +488,18 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
         }
         viewModelScope.launch {
             SimCallBridge.simCallEndedEvents.collect {
+                schedulePostSimCallLogSync()
                 delay(150L)
                 refreshFeatureSuggestion()
+            }
+        }
+        viewModelScope.launch {
+            var wasSimActive = SimCallBridge.callState.value.isActive
+            SimCallBridge.callState.collect { state ->
+                if (wasSimActive && !state.isActive) {
+                    schedulePostSimCallLogSync()
+                }
+                wasSimActive = state.isActive
             }
         }
         viewModelScope.launch {
@@ -527,6 +561,9 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
                 performPermanentContactDelete(pending)
             }
         }
+        callLogObserverRefreshJob?.cancel()
+        postSimCallRefreshJob?.cancel()
+        unregisterSystemCallLogObserver()
         recordingPlayer.release()
         super.onCleared()
     }
@@ -647,6 +684,7 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
         val currentMode = _uiState.value.callingMode
         val isSimMode = currentMode == AppCallingMode.DEFAULT_DIALER_PLUS_SIP
         if (!isSimMode) {
+            unregisterSystemCallLogObserver()
             _activeSims.value = emptyList()
             _uiState.update {
                 it.copy(
@@ -660,6 +698,7 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
             return
         }
 
+        ensureSystemCallLogObserverRegistered()
         val isDefault = TelecomHelper.isDefaultDialer(appContext)
         val showRestoreBanner = computeDefaultDialerBannerVisible(currentMode, isDefault)
         val sims = TelecomHelper.getActiveSims(appContext)
@@ -672,6 +711,73 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
         }
         viewModelScope.launch {
             repository.refreshDeviceCallLogs(includeSystemSimLogs = true)
+        }
+    }
+
+    private fun ensureSystemCallLogObserverRegistered() {
+        if (_uiState.value.callingMode != AppCallingMode.DEFAULT_DIALER_PLUS_SIP) {
+            unregisterSystemCallLogObserver()
+            return
+        }
+        val hasReadCallLog = ContextCompat.checkSelfPermission(
+            appContext,
+            Manifest.permission.READ_CALL_LOG
+        ) == PackageManager.PERMISSION_GRANTED
+        if (!hasReadCallLog || callLogContentObserver != null) return
+
+        val observer = object : ContentObserver(Handler(Looper.getMainLooper())) {
+            override fun onChange(selfChange: Boolean) {
+                super.onChange(selfChange)
+                scheduleDebouncedDeviceCallLogRefresh(delayMs = 250L)
+            }
+        }
+        val registered = runCatching {
+            appContext.contentResolver.registerContentObserver(
+                CallLog.Calls.CONTENT_URI,
+                true,
+                observer
+            )
+            true
+        }.getOrDefault(false)
+        if (registered) {
+            callLogContentObserver = observer
+        }
+    }
+
+    private fun unregisterSystemCallLogObserver() {
+        val observer = callLogContentObserver ?: return
+        callLogContentObserver = null
+        runCatching {
+            appContext.contentResolver.unregisterContentObserver(observer)
+        }
+    }
+
+    private fun scheduleDebouncedDeviceCallLogRefresh(delayMs: Long) {
+        if (_uiState.value.callingMode != AppCallingMode.DEFAULT_DIALER_PLUS_SIP) return
+        callLogObserverRefreshJob?.cancel()
+        callLogObserverRefreshJob = viewModelScope.launch {
+            delay(delayMs)
+            if (_uiState.value.callingMode == AppCallingMode.DEFAULT_DIALER_PLUS_SIP) {
+                repository.refreshDeviceCallLogs(includeSystemSimLogs = true)
+            }
+        }
+    }
+
+    private fun schedulePostSimCallLogSync() {
+        if (_uiState.value.callingMode != AppCallingMode.DEFAULT_DIALER_PLUS_SIP) return
+        ensureSystemCallLogObserverRegistered()
+        postSimCallRefreshJob?.cancel()
+        postSimCallRefreshJob = viewModelScope.launch {
+            // Android Telecom writes SIM call entries asynchronously shortly after disconnect;
+            // re-read quickly and once more as a safety net so the new row appears immediately.
+            delay(450L)
+            if (_uiState.value.callingMode == AppCallingMode.DEFAULT_DIALER_PLUS_SIP) {
+                repository.refreshDeviceCallLogs(includeSystemSimLogs = true)
+            }
+            delay(1_200L)
+            if (_uiState.value.callingMode == AppCallingMode.DEFAULT_DIALER_PLUS_SIP) {
+                repository.refreshDeviceCallLogs(includeSystemSimLogs = true)
+            }
         }
     }
 
@@ -1247,6 +1353,7 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
                 showSettingsScreen = true,
                 showThemeSettingsScreen = false,
                 showFloatingOverlayScreen = false,
+                showFloatingOverlayStyleScreen = false,
                 showCallingAccountsScreen = false,
                 showAudioCodecsScreen = false,
                 showCallRecordingScreen = false,
@@ -1262,6 +1369,7 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
                 showSettingsScreen = false,
                 showThemeSettingsScreen = false,
                 showFloatingOverlayScreen = false,
+                showFloatingOverlayStyleScreen = false,
                 showCallingAccountsScreen = false,
                 showAudioCodecsScreen = false,
                 showUsageStatisticsScreen = false,
@@ -1280,6 +1388,7 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
                 showAppInfoScreen = true,
                 showThemeSettingsScreen = false,
                 showFloatingOverlayScreen = false,
+                showFloatingOverlayStyleScreen = false,
                 showCallingAccountsScreen = false,
                 showAudioCodecsScreen = false,
                 showCallLogImporterScreen = false,
@@ -1300,6 +1409,7 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
                 showSettingsScreen = true,
                 showThemeSettingsScreen = true,
                 showFloatingOverlayScreen = false,
+                showFloatingOverlayStyleScreen = false,
                 showCallingAccountsScreen = false,
                 showAudioCodecsScreen = false,
                 showCallRecordingScreen = false,
@@ -1320,6 +1430,7 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
             it.copy(
                 showSettingsScreen = true,
                 showFloatingOverlayScreen = true,
+                showFloatingOverlayStyleScreen = false,
                 showThemeSettingsScreen = false,
                 showCallingAccountsScreen = false,
                 showAudioCodecsScreen = false,
@@ -1331,8 +1442,41 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun closeFloatingOverlayScreen() {
-        _uiState.update { it.copy(showFloatingOverlayScreen = false) }
+        _uiState.update {
+            it.copy(
+                showFloatingOverlayScreen = false,
+                showFloatingOverlayStyleScreen = false
+            )
+        }
         clearMissedCallBadgesIfViewingRecents()
+    }
+
+    fun openFloatingOverlayStyleScreen() {
+        _uiState.update {
+            it.copy(
+                showSettingsScreen = true,
+                showFloatingOverlayScreen = true,
+                showFloatingOverlayStyleScreen = true,
+                isDialpadOpen = false
+            )
+        }
+    }
+
+    fun closeFloatingOverlayStyleScreen() {
+        _uiState.update { it.copy(showFloatingOverlayStyleScreen = false) }
+        clearMissedCallBadgesIfViewingRecents()
+    }
+
+    fun setFloatingOverlayStyle(style: FloatingOverlayStyle) {
+        sessionStore.setFloatingOverlayStyle(style)
+        CallOverlayController.setRuntimeStyle(style)
+        _uiState.update { it.copy(floatingOverlayStyle = style) }
+    }
+
+    fun setFloatingOverlayThemeMode(mode: FloatingOverlayThemeMode) {
+        sessionStore.setFloatingOverlayThemeMode(mode)
+        CallOverlayController.setRuntimeThemeMode(mode)
+        _uiState.update { it.copy(floatingOverlayThemeMode = mode) }
     }
 
     fun setThemeMode(mode: AppThemeMode) {
@@ -1408,6 +1552,7 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
                 showCallLogImporterScreen = false,
                 showThemeSettingsScreen = false,
                 showFloatingOverlayScreen = false,
+                showFloatingOverlayStyleScreen = false,
                 showCallRecordingScreen = false,
                 showAppInfoScreen = false,
                 isDialpadOpen = false
@@ -1533,6 +1678,7 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
                 showCallRecordingScreen = true,
                 showThemeSettingsScreen = false,
                 showFloatingOverlayScreen = false,
+                showFloatingOverlayStyleScreen = false,
                 showCallingAccountsScreen = false,
                 showAppInfoScreen = false
             )
@@ -1939,6 +2085,7 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
                 showSettingsScreen = false,
                 showThemeSettingsScreen = false,
                 showFloatingOverlayScreen = false,
+                showFloatingOverlayStyleScreen = false,
                 showCallingAccountsScreen = false,
                 showAudioCodecsScreen = false,
                 showUsageStatisticsScreen = false,
@@ -2133,6 +2280,7 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
                 !state.showSettingsScreen &&
                 !state.showThemeSettingsScreen &&
                 !state.showFloatingOverlayScreen &&
+                !state.showFloatingOverlayStyleScreen &&
                 !state.showCallingAccountsScreen &&
                 !state.showAudioCodecsScreen &&
                 !state.showUsageStatisticsScreen &&
@@ -2244,10 +2392,27 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
+    fun hasActiveCall(): Boolean =
+        !CallOverlayPresentationPolicy.canPlaceOutgoingCall(
+            hasActiveSimCall = SimCallBridge.callState.value.isActive,
+            hasActiveSipCall = sipManager.callState.value.isActive
+        )
+
+    private fun blockDialIfCallRunning(): Boolean {
+        if (hasActiveCall()) {
+            viewModelScope.launch {
+                _messages.emit(appContext.getString(R.string.error_call_not_sent_active_call))
+            }
+            return true
+        }
+        return false
+    }
+
     /**
      * Places a native cellular SIM call from the Dialpad SIM button (Page 0 in Default Dialer mode).
      */
     fun placeSimCallFromDialpad(simInfo: TelecomSimInfo?) {
+        if (blockDialIfCallRunning()) return
         if (_uiState.value.callingMode != AppCallingMode.DEFAULT_DIALER_PLUS_SIP) {
             viewModelScope.launch { _messages.emit("SIM calling is turned off in Only SIP mode") }
             return
@@ -2274,6 +2439,7 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
      * - 3 accounts: [accountIndex] = -1 -> opens centered 3-account Dial Popup with Cancel button
      */
     fun placeCallFromDialpad(accountIndex: Int = 0) {
+        if (blockDialIfCallRunning()) return
         if (_configuredAccounts.value.isEmpty()) {
             dismissSipSwipeHint()
             openCallingAccountsScreen(fromSettings = true)
@@ -2324,6 +2490,7 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
      * (used when 1 SIM + 2+ SIP accounts are active, or when Dual-SIM users select Unified Button).
      */
     fun openUnifiedDialpadAccountPicker() {
+        if (blockDialIfCallRunning()) return
         val currentNumber = _uiState.value.dialedNumber.trim()
         val effectiveNumber = if (currentNumber.isNotEmpty()) {
             currentNumber
@@ -2357,6 +2524,7 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
      * - In Only SIP mode: dials slot 1 directly when 1 account is configured, or opens SIP account picker for 2-3 accounts.
      */
     fun initiateSmartCall(number: String, displayName: String? = null) {
+        if (blockDialIfCallRunning()) return
         val isDefaultMode = _uiState.value.callingMode == AppCallingMode.DEFAULT_DIALER_PLUS_SIP
         val sipEnabled = _uiState.value.effectiveSipEnabled
         val sipCount = if (sipEnabled) _configuredAccounts.value.size else 0
@@ -2426,6 +2594,7 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun placeSimCall(number: String, simInfo: TelecomSimInfo? = null) {
+        if (blockDialIfCallRunning()) return
         if (_uiState.value.callingMode != AppCallingMode.DEFAULT_DIALER_PLUS_SIP) {
             viewModelScope.launch { _messages.emit("SIM calling is turned off in Only SIP mode") }
             return
@@ -2437,6 +2606,7 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun placeCall(number: String, displayName: String? = null, accountIndex: Int = 0) {
+        if (blockDialIfCallRunning()) return
         sipManager.makeCall(number, displayName, accountIndex)
     }
 
@@ -2478,8 +2648,12 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
         if (callState.value.isSimCall) SimCallBridge.sendDtmf(digit) else sipManager.sendDtmf(digit)
     }
 
-    fun setActiveCallMinimized(minimized: Boolean) {
-        if (callState.value.isSimCall) SimCallBridge.setMinimized(minimized) else sipManager.setMinimized(minimized)
+    fun setActiveCallMinimized(minimized: Boolean, showFloatingOverlay: Boolean = false) {
+        if (callState.value.isSimCall) {
+            SimCallBridge.setMinimized(minimized, showFloatingOverlay)
+        } else {
+            sipManager.setMinimized(minimized, showFloatingOverlay)
+        }
     }
 
     // --- Contacts & Details ---
@@ -3599,6 +3773,7 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
                 !state.showSettingsScreen &&
                 !state.showThemeSettingsScreen &&
                 !state.showFloatingOverlayScreen &&
+                !state.showFloatingOverlayStyleScreen &&
                 !state.showCallingAccountsScreen &&
                 !state.showAudioCodecsScreen &&
                 !state.showUsageStatisticsScreen &&

@@ -35,9 +35,11 @@ object CallNotificationBuilder {
     const val CHANNEL_INCOMING_BANNER_ID = "clros_call_incoming_banner_v2"
     const val CHANNEL_SIM_INCOMING_BANNER_ID = "clros_sim_incoming_banner"
     const val CHANNEL_INCOMING_SHADE_ID = "clros_call_incoming_shade_v2"
-    const val CHANNEL_ONGOING_CALL_ID = "clros_call_ongoing_v2"
+    const val CHANNEL_ONGOING_CALL_ID = "clros_call_ongoing_v3"
+    private const val LEGACY_CHANNEL_ONGOING_CALL_ID = "clros_call_ongoing_v2"
     const val CHANNEL_MISSED_CALL_ID = "clros_call_missed_v2"
     private const val LEGACY_CHANNEL_MISSED_CALL_ID = "clros_call_missed"
+    private const val ONGOING_CALL_ACCENT_COLOR = 0xFF0E9F6E.toInt()
 
     fun ensureChannels(context: Context, notificationManager: NotificationManager) {
         val serviceChannel = NotificationChannel(
@@ -88,10 +90,12 @@ object CallNotificationBuilder {
             setSound(null, null)
         }
 
+        // Per Android CallStyle guidance, ongoing call channels MUST use IMPORTANCE_DEFAULT (silent)
+        // so Android 12–16 displays the live status-bar call timer chip and persistent shade card.
         val ongoingCallChannel = NotificationChannel(
             CHANNEL_ONGOING_CALL_ID,
             context.getString(R.string.notification_channel_ongoing_name),
-            NotificationManager.IMPORTANCE_LOW
+            NotificationManager.IMPORTANCE_DEFAULT
         ).apply {
             description = context.getString(R.string.notification_channel_ongoing_desc)
             lockscreenVisibility = Notification.VISIBILITY_PUBLIC
@@ -117,6 +121,7 @@ object CallNotificationBuilder {
         notificationManager.createNotificationChannel(incomingShadeChannel)
         notificationManager.createNotificationChannel(ongoingCallChannel)
         notificationManager.createNotificationChannel(missedCallChannel)
+        runCatching { notificationManager.deleteNotificationChannel(LEGACY_CHANNEL_ONGOING_CALL_ID) }
         runCatching { notificationManager.deleteNotificationChannel(LEGACY_CHANNEL_MISSED_CALL_ID) }
     }
 
@@ -262,12 +267,16 @@ object CallNotificationBuilder {
             .setContentTitle(call.title)
             .setContentText(subtitle)
             .setOngoing(true)
+            .setAutoCancel(false)
             .setSilent(true)
             .setOnlyAlertOnce(true)
+            .setColorized(true)
+            .setColor(ONGOING_CALL_ACCENT_COLOR)
             .setCategory(NotificationCompat.CATEGORY_CALL)
-            .setPriority(NotificationCompat.PRIORITY_LOW)
+            .setPriority(NotificationCompat.PRIORITY_DEFAULT)
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
             .setContentIntent(openCallIntent)
+            .addPerson(callerPerson)
             .setStyle(
                 NotificationCompat.CallStyle.forOngoingCall(
                     callerPerson,
@@ -277,10 +286,107 @@ object CallNotificationBuilder {
 
         if (call.phase == CallPhase.CONNECTED) {
             builder
+                .setShowWhen(true)
                 .setUsesChronometer(true)
                 .setWhen(System.currentTimeMillis() - (call.durationSeconds * 1000L))
         }
 
+        return builder.build()
+    }
+
+    /**
+     * Standard non-CallStyle incoming notification used as a defense-in-depth fallback if OEM
+     * restrictions block foreground-service promotion for `CallStyle`.
+     */
+    fun buildFallbackIncomingCallNotification(
+        context: Context,
+        call: CallUiState,
+        useBannerChannel: Boolean,
+        openCallRequestCode: Int,
+        answerIntent: PendingIntent,
+        declineIntent: PendingIntent
+    ): Notification {
+        val channelId = when {
+            !useBannerChannel -> CHANNEL_INCOMING_SHADE_ID
+            call.isSimCall -> CHANNEL_SIM_INCOMING_BANNER_ID
+            else -> CHANNEL_INCOMING_BANNER_ID
+        }
+        val openCallIntent = createOpenCallActivityPendingIntent(
+            context = context,
+            requestCode = openCallRequestCode
+        )
+        val subtitle = if (call.isSimCall) {
+            "Incoming cellular call • ${call.accountLabel.ifBlank { "SIM" }}"
+        } else {
+            "Incoming Line ${call.accountSlot} • ${call.accountLabel.ifBlank { "UDP 5060" }}"
+        }
+        return NotificationCompat.Builder(context, channelId)
+            .setSmallIcon(R.drawable.ic_stat_clros_sip)
+            .setContentTitle(call.title)
+            .setContentText(subtitle)
+            .setOngoing(true)
+            .setAutoCancel(false)
+            .setSilent(true)
+            .setOnlyAlertOnce(true)
+            .setCategory(NotificationCompat.CATEGORY_CALL)
+            .setPriority(
+                if (useBannerChannel) NotificationCompat.PRIORITY_HIGH
+                else NotificationCompat.PRIORITY_DEFAULT
+            )
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            .setContentIntent(openCallIntent)
+            .addAction(0, context.getString(R.string.action_decline), declineIntent)
+            .addAction(0, context.getString(R.string.action_answer), answerIntent)
+            .build()
+    }
+
+    /**
+     * Standard non-CallStyle ongoing notification used as a defense-in-depth fallback if OEM
+     * restrictions ever prevent `ServiceCompat.startForeground` with `CallStyle`.
+     */
+    fun buildFallbackOngoingCallNotification(
+        context: Context,
+        call: CallUiState,
+        openCallRequestCode: Int,
+        hangupIntent: PendingIntent
+    ): Notification {
+        val openCallIntent = createOpenCallActivityPendingIntent(
+            context = context,
+            requestCode = openCallRequestCode
+        )
+        val lineLabel = if (call.isSimCall) {
+            call.accountLabel.ifBlank { "SIM" }
+        } else {
+            "Line ${call.accountSlot}"
+        }
+        val subtitle = when (call.phase) {
+            CallPhase.OUTGOING_CALLING -> "Calling via $lineLabel • Tap to return"
+            CallPhase.ON_HOLD -> "On Hold • $lineLabel • Tap to return"
+            CallPhase.CONNECTED -> "Ongoing • $lineLabel • Tap to return"
+            else -> context.getString(R.string.return_to_call_bar_tap_hint)
+        }
+        val builder = NotificationCompat.Builder(context, CHANNEL_ONGOING_CALL_ID)
+            .setSmallIcon(R.drawable.ic_stat_clros_sip)
+            .setContentTitle(call.title)
+            .setContentText(subtitle)
+            .setOngoing(true)
+            .setAutoCancel(false)
+            .setSilent(true)
+            .setOnlyAlertOnce(true)
+            .setColor(ONGOING_CALL_ACCENT_COLOR)
+            .setCategory(NotificationCompat.CATEGORY_CALL)
+            .setPriority(NotificationCompat.PRIORITY_DEFAULT)
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            .setContentIntent(openCallIntent)
+            .addAction(0, context.getString(R.string.notification_action_return_to_call), openCallIntent)
+            .addAction(0, context.getString(R.string.notification_action_hang_up), hangupIntent)
+
+        if (call.phase == CallPhase.CONNECTED) {
+            builder
+                .setShowWhen(true)
+                .setUsesChronometer(true)
+                .setWhen(System.currentTimeMillis() - (call.durationSeconds * 1000L))
+        }
         return builder.build()
     }
 }

@@ -57,6 +57,8 @@ class CLrosSipApplication : Application() {
         val overlayEnabled = sessionStore.isFloatingOverlayEnabled() &&
             OverlayPermissionChecker.hasVerifiedOverlayPermission(applicationContext, forceLiveProbe = true)
         CallOverlayController.setRuntimeOptIn(overlayEnabled)
+        CallOverlayController.setRuntimeStyle(sessionStore.getFloatingOverlayStyle())
+        CallOverlayController.setRuntimeThemeMode(sessionStore.getFloatingOverlayThemeMode())
 
         // Persist completed SIP calls even if MainActivity / DialerViewModel was never opened
         appScope.launch {

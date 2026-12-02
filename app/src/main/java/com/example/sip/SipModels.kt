@@ -178,6 +178,7 @@ data class CallUiState(
     val recordingSourceLabel: String = "",
     val isRecordingSilencedByOs: Boolean = false,
     val isMinimized: Boolean = false,
+    val showFloatingOverlay: Boolean = false,
     val isKeypadVisible: Boolean = false,
     val isRingerMuted: Boolean = false,
     val dtmfEntered: String = "",
@@ -215,6 +216,83 @@ data class CallUiState(
         val secs = recordingSeconds % 60
         return "%02d:%02d".format(mins, secs)
     }
+}
+
+/**
+ * Pure presentation & multi-call policy governing full-screen CallActivity vs. floating overlay
+ * visibility and preventing simultaneous outgoing calls while any call is already running.
+ */
+object CallOverlayPresentationPolicy {
+
+    data class CallDisplayFlags(
+        val isMinimized: Boolean,
+        val showFloatingOverlay: Boolean
+    )
+
+    /** Incoming call: screen ON & unlocked -> floating overlay; screen OFF or locked -> full screen. */
+    fun onIncomingCallArrived(isDeviceLockedOrScreenOff: Boolean): CallDisplayFlags {
+        return if (isDeviceLockedOrScreenOff) {
+            CallDisplayFlags(isMinimized = false, showFloatingOverlay = false)
+        } else {
+            CallDisplayFlags(isMinimized = true, showFloatingOverlay = true)
+        }
+    }
+
+    /** Dialed (outgoing) call always opens full-screen Active Call with NO floating overlay. */
+    fun onOutgoingCallStarted(): CallDisplayFlags {
+        return CallDisplayFlags(isMinimized = false, showFloatingOverlay = false)
+    }
+
+    /** Answering preserves current mode (answering from floating overlay keeps it on top). */
+    fun onIncomingCallAnswered(current: CallUiState): CallDisplayFlags {
+        return CallDisplayFlags(
+            isMinimized = current.isMinimized,
+            showFloatingOverlay = current.showFloatingOverlay
+        )
+    }
+
+    /** Tapping overlay, persistent notification, or in-app bar opens full screen and hides overlay. */
+    fun onExpandFullScreen(): CallDisplayFlags {
+        return CallDisplayFlags(isMinimized = false, showFloatingOverlay = false)
+    }
+
+    /** Pressing Back / Home from CallActivity returns to previous screen with NO floating overlay. */
+    fun onNavigateBackFromCallScreen(): CallDisplayFlags {
+        return CallDisplayFlags(isMinimized = true, showFloatingOverlay = false)
+    }
+
+    /** Tapping the Active Call top-left Minimize pill button explicitly opens the floating overlay. */
+    fun onMinimizeButtonClicked(): CallDisplayFlags {
+        return CallDisplayFlags(isMinimized = true, showFloatingOverlay = true)
+    }
+
+    /** Swiping up the floating overlay hides ONLY the overlay; call remains active in background. */
+    fun onOverlaySwipedUp(): CallDisplayFlags {
+        return CallDisplayFlags(isMinimized = true, showFloatingOverlay = false)
+    }
+
+    /** Unified gate deciding whether the floating overlay window should be attached right now. */
+    fun shouldDisplayFloatingOverlay(
+        call: CallUiState,
+        systemOverlayGranted: Boolean,
+        userOptedIn: Boolean,
+        popupDismissed: Boolean,
+        isDeviceLockedOrScreenOff: Boolean
+    ): Boolean {
+        return systemOverlayGranted &&
+            userOptedIn &&
+            !popupDismissed &&
+            call.isActive &&
+            call.isMinimized &&
+            call.showFloatingOverlay &&
+            !isDeviceLockedOrScreenOff
+    }
+
+    /** Multi-call prevention: blocks dialing another call whenever any SIM or SIP call is running. */
+    fun canPlaceOutgoingCall(
+        hasActiveSimCall: Boolean,
+        hasActiveSipCall: Boolean
+    ): Boolean = !hasActiveSimCall && !hasActiveSipCall
 }
 
 data class CompletedCallEvent(

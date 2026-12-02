@@ -358,6 +358,9 @@ class SipManager private constructor(context: Context) {
 
                     val (slot, accLabel) = resolveIncomingAccountInfo(call)
                     val openFullScreenImmediately = isDeviceLockedOrScreenOff()
+                    val incomingFlags = CallOverlayPresentationPolicy.onIncomingCallArrived(
+                        isDeviceLockedOrScreenOff = openFullScreenImmediately
+                    )
                     val photoUri = resolvedPhotoUriLookup?.invoke(remoteNum)
                     if (!isSameIncoming) {
                         CallOverlayController.resetPopupDismissed()
@@ -376,7 +379,8 @@ class SipManager private constructor(context: Context) {
                         accountLabel = accLabel,
                         isIncoming = true,
                         isNoiseCancellationEnabled = noiseCancellationEnabled,
-                        isMinimized = if (isSameIncoming) existing.isMinimized else !openFullScreenImmediately,
+                        isMinimized = if (isSameIncoming) existing.isMinimized else incomingFlags.isMinimized,
+                        showFloatingOverlay = if (isSameIncoming) existing.showFloatingOverlay else incomingFlags.showFloatingOverlay,
                         isRingerMuted = if (isSameIncoming) existing.isRingerMuted else false,
                         recordingStandby = if (isSameIncoming) existing.recordingStandby else autoRecordEnabled,
                         statusDetail = "Incoming SIP call",
@@ -1287,8 +1291,12 @@ class SipManager private constructor(context: Context) {
                 return@runOnMain
             }
 
-            if (_callState.value.isActive) {
-                _feedbackMessages.tryEmit("A call is already in progress")
+            if (!CallOverlayPresentationPolicy.canPlaceOutgoingCall(
+                    hasActiveSimCall = com.example.telecom.SimCallBridge.callState.value.isActive,
+                    hasActiveSipCall = _callState.value.isActive
+                )
+            ) {
+                _feedbackMessages.tryEmit(appContext.getString(com.example.R.string.error_call_not_sent_active_call))
                 return@runOnMain
             }
 
@@ -1363,6 +1371,7 @@ class SipManager private constructor(context: Context) {
                 speakerOn = false,
                 micMuted = false
             )
+            val outgoingFlags = CallOverlayPresentationPolicy.onOutgoingCallStarted()
             _callState.value = CallUiState(
                 phase = CallPhase.OUTGOING_CALLING,
                 remoteNumber = cleaned,
@@ -1371,7 +1380,8 @@ class SipManager private constructor(context: Context) {
                 accountSlot = safeIndex + 1,
                 accountLabel = lineLabel,
                 isIncoming = false,
-                isMinimized = false,
+                isMinimized = outgoingFlags.isMinimized,
+                showFloatingOverlay = outgoingFlags.showFloatingOverlay,
                 recordingStandby = autoRecordEnabled,
                 statusDetail = "Calling…",
                 networkQuality = initialNetworkQuality()
@@ -1387,10 +1397,18 @@ class SipManager private constructor(context: Context) {
     }
 
     /**
-     * Holds the active SIP call (if connected) and dials a second SIP destination on the current line.
+     * Multi-call prevention: blocks dialing another call while any SIM or SIP call is running.
      */
     fun placeAdditionalCall(number: String, displayName: String? = null) {
         runOnMain {
+            if (!CallOverlayPresentationPolicy.canPlaceOutgoingCall(
+                    hasActiveSimCall = com.example.telecom.SimCallBridge.callState.value.isActive,
+                    hasActiveSipCall = _callState.value.isActive
+                )
+            ) {
+                _feedbackMessages.tryEmit(appContext.getString(com.example.R.string.error_call_not_sent_active_call))
+                return@runOnMain
+            }
             val cleaned = number.trim().replace(" ", "")
             if (cleaned.isEmpty()) {
                 _feedbackMessages.tryEmit("Enter a number to call")
@@ -2178,12 +2196,34 @@ class SipManager private constructor(context: Context) {
         _callState.update { it.copy(isKeypadVisible = !it.isKeypadVisible) }
     }
 
-    fun setMinimized(minimized: Boolean) {
-        if (minimized) {
+    fun setMinimized(minimized: Boolean, showFloatingOverlay: Boolean = false) {
+        val showOverlay = minimized && showFloatingOverlay
+        if (showOverlay || !minimized) {
             CallOverlayController.resetPopupDismissed()
         }
         _callState.update {
-            if (!it.isActive) it else it.copy(isMinimized = minimized)
+            if (!it.isActive) {
+                it
+            } else {
+                it.copy(
+                    isMinimized = minimized,
+                    showFloatingOverlay = showOverlay
+                )
+            }
+        }
+    }
+
+    fun onOverlaySwipedUp() {
+        val flags = CallOverlayPresentationPolicy.onOverlaySwipedUp()
+        _callState.update {
+            if (!it.isActive) {
+                it
+            } else {
+                it.copy(
+                    isMinimized = flags.isMinimized,
+                    showFloatingOverlay = flags.showFloatingOverlay
+                )
+            }
         }
     }
 

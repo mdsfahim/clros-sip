@@ -4,12 +4,7 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
@@ -73,6 +68,9 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
+import com.example.sip.FloatingOverlayStyle
+import com.example.sip.FloatingOverlayThemeMode
+import com.example.ui.components.FloatingOverlayStyledCard
 import com.example.ui.theme.AppMotion
 import com.example.ui.theme.AppRadius
 import com.example.ui.theme.AppSpacing
@@ -183,10 +181,13 @@ data class OverlayPreviewState(
 fun FloatingOverlaySettingsScreen(
     hasOverlayPermission: Boolean,
     isFloatingOverlayEnabled: Boolean,
+    selectedStyle: FloatingOverlayStyle,
+    selectedThemeMode: FloatingOverlayThemeMode,
     onBack: () -> Unit,
     onToggleFloatingOverlay: (Boolean) -> Unit,
     onRequestOverlayPermission: () -> Unit,
     onRecheckPermission: () -> Unit,
+    onOpenOverlayStyle: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     BackHandler(onBack = onBack)
@@ -529,7 +530,79 @@ fun FloatingOverlaySettingsScreen(
                     }
                 }
 
-                // 3. Interactive Preview & Test Live Mockup (contained strictly inside this Settings page)
+                // 3. Overlay style card with "Change style" button opening the dedicated style gallery
+                val currentStyleModeLabel = if (selectedStyle.supportsLightDarkMode) {
+                    "${selectedStyle.displayName} • ${selectedThemeMode.displayName}"
+                } else {
+                    "${selectedStyle.displayName} • ${stringResource(R.string.floating_overlay_style_dark_only_badge)}"
+                }
+                Surface(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("floating_overlay_style_card"),
+                    shape = RoundedCornerShape(cardRadius),
+                    color = c.surface,
+                    border = BorderStroke(1.dp, c.outline)
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 76.dp)
+                            .padding(horizontal = AppSpacing.s200, vertical = AppSpacing.s100),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(40.dp)
+                                .clip(RoundedCornerShape(nestedIconRadius))
+                                .background(c.mintSoft),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = PhosphorIcons.Palette,
+                                contentDescription = null,
+                                tint = c.mintOnSoft,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                        Spacer(modifier = Modifier.width(AppSpacing.s100))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = stringResource(R.string.floating_overlay_style_card_title),
+                                style = t.body1,
+                                color = c.inkPrimary
+                            )
+                            Spacer(modifier = Modifier.height(2.dp))
+                            Text(
+                                text = currentStyleModeLabel,
+                                style = t.caption5,
+                                color = c.inkSecondary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        Spacer(modifier = Modifier.width(AppSpacing.s75))
+                        OutlinedButton(
+                            onClick = onOpenOverlayStyle,
+                            shape = CircleShape,
+                            border = BorderStroke(1.dp, c.mint.copy(alpha = 0.55f)),
+                            contentPadding = PaddingValues(horizontal = AppSpacing.s100, vertical = AppSpacing.s50),
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .pressScale()
+                                .testTag("floating_overlay_change_style_button")
+                        ) {
+                            Text(
+                                text = stringResource(R.string.floating_overlay_change_style_button),
+                                style = t.buttonSm,
+                                color = c.mintOnSoft,
+                                maxLines = 1
+                            )
+                        }
+                    }
+                }
+
+                // 4. Interactive Preview & Test Live Mockup (contained strictly inside this Settings page)
                 Surface(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -595,6 +668,8 @@ fun FloatingOverlaySettingsScreen(
                         // Stylized phone screen viewport mockup showing the live floating call pill inside the page
                         FloatingOverlayPhoneMockup(
                             state = previewState,
+                            selectedStyle = selectedStyle,
+                            selectedThemeMode = selectedThemeMode,
                             reducedMotion = reducedMotion,
                             onAnswer = { previewState = previewState.answer() },
                             onDeclineOrHangup = { previewState = previewState.declineOrHangup() },
@@ -625,6 +700,8 @@ fun FloatingOverlaySettingsScreen(
 @Composable
 private fun FloatingOverlayPhoneMockup(
     state: OverlayPreviewState,
+    selectedStyle: FloatingOverlayStyle,
+    selectedThemeMode: FloatingOverlayThemeMode,
     reducedMotion: Boolean,
     onAnswer: () -> Unit,
     onDeclineOrHangup: () -> Unit,
@@ -638,11 +715,12 @@ private fun FloatingOverlayPhoneMockup(
     val c = LocalAppColors.current
     val t = LocalAppTextStyles.current
     val mockupRadius = AppRadius.xl
+    val effectiveDark = selectedStyle.resolveEffectiveDarkMode(selectedThemeMode, c.isDark)
 
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .height(276.dp)
+            .height(316.dp)
             .clip(RoundedCornerShape(mockupRadius))
             .background(c.background)
             .border(1.5.dp, c.outline, RoundedCornerShape(mockupRadius))
@@ -774,9 +852,29 @@ private fun FloatingOverlayPhoneMockup(
                 .align(Alignment.TopCenter)
                 .padding(top = 28.dp, start = AppSpacing.s100, end = AppSpacing.s100)
         ) {
-            MockupFloatingCallPill(
-                state = state,
-                reducedMotion = reducedMotion,
+            FloatingOverlayStyledCard(
+                style = selectedStyle,
+                isDark = effectiveDark,
+                isIncoming = state.phase != OverlayPreviewPhase.ACTIVE,
+                speakerOn = state.speakerOn,
+                timerText = state.formattedTimer(),
+                callerName = "Sarah Rahman",
+                callerNumber = "01846-567655",
+                slotLabel = "SIM1",
+                reducedMotion = reducedMotion || state.phase == OverlayPreviewPhase.READY,
+                interactive = true,
+                onAnswer = onAnswer,
+                onDeclineOrHangup = {
+                    if (state.phase != OverlayPreviewPhase.READY) onDeclineOrHangup()
+                },
+                onToggleSpeaker = onToggleSpeaker,
+                onExpandFullScreen = {
+                    if (state.phase == OverlayPreviewPhase.READY) {
+                        onStartTestLive()
+                    } else {
+                        onExpandFullScreen()
+                    }
+                },
                 modifier = Modifier
                     .graphicsLayer { translationY = animatedDragY }
                     .pointerInput(state.phase) {
@@ -797,17 +895,7 @@ private fun FloatingOverlayPhoneMockup(
                                 }
                             )
                         }
-                    },
-                onAnswer = onAnswer,
-                onDeclineOrHangup = onDeclineOrHangup,
-                onToggleSpeaker = onToggleSpeaker,
-                onExpandFullScreen = {
-                    if (state.phase == OverlayPreviewPhase.READY) {
-                        onStartTestLive()
-                    } else {
-                        onExpandFullScreen()
                     }
-                }
             )
         }
 
@@ -979,177 +1067,6 @@ private fun FloatingOverlayPhoneMockup(
                 }
                 OverlayPreviewPhase.EXPANDED -> {
                     Spacer(modifier = Modifier.height(0.dp))
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun MockupFloatingCallPill(
-    state: OverlayPreviewState,
-    reducedMotion: Boolean,
-    onAnswer: () -> Unit,
-    onDeclineOrHangup: () -> Unit,
-    onToggleSpeaker: () -> Unit,
-    onExpandFullScreen: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    val c = LocalAppColors.current
-    val t = LocalAppTextStyles.current
-    val isIncoming = state.phase == OverlayPreviewPhase.INCOMING || state.phase == OverlayPreviewPhase.READY
-
-    val pulseTransition = rememberInfiniteTransition(label = "mockup_answer_pulse")
-    val answerScale by pulseTransition.animateFloat(
-        initialValue = 1f,
-        targetValue = if (!reducedMotion && state.phase == OverlayPreviewPhase.INCOMING) 1.07f else 1f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 720, easing = AppMotion.GentleDecelerate),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "mockup_answer_scale"
-    )
-
-    Surface(
-        modifier = modifier
-            .fillMaxWidth()
-            .testTag("floating_overlay_mockup_pill"),
-        shape = RoundedCornerShape(AppRadius.xxl),
-        color = Color(0xFF272727),
-        border = BorderStroke(1.dp, Color(0xFF3A3A3A)),
-        shadowElevation = 4.dp
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = AppSpacing.s100, vertical = AppSpacing.s75),
-            horizontalAlignment = Alignment.CenterHorizontally
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                // Left: Red Decline / Hangup button
-                Box(
-                    modifier = Modifier
-                        .size(44.dp)
-                        .clip(CircleShape)
-                        .background(Color(0xFFE54835))
-                        .pressScale()
-                        .clickable {
-                            if (state.phase != OverlayPreviewPhase.READY) onDeclineOrHangup()
-                        }
-                        .testTag("mockup_overlay_decline_button"),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = PhosphorIcons.PhoneDisconnect,
-                        contentDescription = stringResource(R.string.action_end_call),
-                        tint = Color.White,
-                        modifier = Modifier.size(20.dp)
-                    )
-                }
-
-                // Center: Caller info + Slot badge + Live Timer
-                Column(
-                    modifier = Modifier
-                        .weight(1f)
-                        .clip(RoundedCornerShape(AppRadius.md))
-                        .clickable(onClick = onExpandFullScreen)
-                        .padding(horizontal = AppSpacing.s75, vertical = 2.dp)
-                        .testTag("mockup_overlay_caller_area"),
-                    horizontalAlignment = Alignment.CenterHorizontally
-                ) {
-                    Text(
-                        text = "Sarah Rahman",
-                        style = t.body2,
-                        color = Color(0xFFECEEEB),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    Text(
-                        text = "01846-567655",
-                        style = t.monoCaption,
-                        color = Color(0xFFC2C8C5),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    Spacer(modifier = Modifier.height(2.dp))
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(AppSpacing.s50)
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .border(1.dp, Color(0xFF7B817E), RoundedCornerShape(4.dp))
-                                .padding(horizontal = 4.dp, vertical = 1.dp)
-                        ) {
-                            Text(
-                                text = "SIM1",
-                                style = t.monoCaption,
-                                color = Color(0xFFECEEEB)
-                            )
-                        }
-                        Text(
-                            text = when (state.phase) {
-                                OverlayPreviewPhase.ACTIVE -> "${state.formattedTimer()} • Robi • BD"
-                                OverlayPreviewPhase.INCOMING -> "Robi • BD"
-                                else -> "Robi • BD"
-                            },
-                            style = t.monoCaption,
-                            color = Color(0xFFA5ABA8),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                }
-
-                // Right: Answer (green pulsing) when incoming, Speaker toggle when active
-                if (isIncoming) {
-                    Box(
-                        modifier = Modifier
-                            .size(44.dp)
-                            .graphicsLayer {
-                                scaleX = answerScale
-                                scaleY = answerScale
-                            }
-                            .clip(CircleShape)
-                            .background(Color(0xFF2CE094))
-                            .pressScale()
-                            .clickable(onClick = onAnswer)
-                            .testTag("mockup_overlay_answer_button"),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = PhosphorIcons.PhoneFilled,
-                            contentDescription = stringResource(R.string.action_answer),
-                            tint = Color(0xFF10241A),
-                            modifier = Modifier.size(19.dp)
-                        )
-                    }
-                } else {
-                    val speakerBg by animateColorAsState(
-                        targetValue = if (state.speakerOn) c.mint else Color(0xFF3A3A3A),
-                        animationSpec = AppMotion.stateSpec(),
-                        label = "mockup_speaker_bg"
-                    )
-                    Box(
-                        modifier = Modifier
-                            .size(44.dp)
-                            .clip(CircleShape)
-                            .background(speakerBg)
-                            .pressScale()
-                            .clickable(onClick = onToggleSpeaker)
-                            .testTag("mockup_overlay_speaker_button"),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = PhosphorIcons.SpeakerHigh,
-                            contentDescription = stringResource(R.string.action_speaker),
-                            tint = if (state.speakerOn) c.onAccent else Color(0xFFECEEEB),
-                            modifier = Modifier.size(20.dp)
-                        )
-                    }
                 }
             }
         }

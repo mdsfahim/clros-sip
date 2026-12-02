@@ -9,6 +9,8 @@ import com.example.data.local.CallDirection
 import com.example.sip.AppCallingMode
 import com.example.sip.CachedBillingSnapshot
 import com.example.sip.CdrCallLogDraft
+import com.example.sip.FloatingOverlayStyle
+import com.example.sip.FloatingOverlayThemeMode
 import com.example.sip.MAX_SIP_ACCOUNTS
 import com.example.sip.OverlayPermissionChecker
 import com.example.sip.SIP_DEFAULT_DOMAIN
@@ -355,6 +357,20 @@ class SecureSessionStore(context: Context) {
 
     fun setFloatingOverlayEnabled(enabled: Boolean) {
         prefs.edit().putBoolean(KEY_FLOATING_OVERLAY_ENABLED, enabled).apply()
+    }
+
+    fun getFloatingOverlayStyle(): FloatingOverlayStyle =
+        FloatingOverlayStyle.fromNameOrDefault(prefs.getString(KEY_FLOATING_OVERLAY_STYLE, null))
+
+    fun setFloatingOverlayStyle(style: FloatingOverlayStyle) {
+        prefs.edit().putString(KEY_FLOATING_OVERLAY_STYLE, style.name).apply()
+    }
+
+    fun getFloatingOverlayThemeMode(): FloatingOverlayThemeMode =
+        FloatingOverlayThemeMode.fromNameOrDefault(prefs.getString(KEY_FLOATING_OVERLAY_THEME_MODE, null))
+
+    fun setFloatingOverlayThemeMode(mode: FloatingOverlayThemeMode) {
+        prefs.edit().putString(KEY_FLOATING_OVERLAY_THEME_MODE, mode.name).apply()
     }
 
     fun getAppThemeMode(): AppThemeMode {
@@ -926,6 +942,8 @@ class SecureSessionStore(context: Context) {
         private const val KEY_CACHED_CDR_DRAFTS_PREFIX = "pref_sip_cached_cdr_drafts_"
         private const val KEY_BALANCE_CONSENT_PREFIX = "pref_sip_balance_consent_"
         private const val KEY_LAST_DETECTED_CLIPBOARD_NUMBER = "pref_last_detected_clipboard_number_v1"
+        private const val KEY_FLOATING_OVERLAY_STYLE = "pref_floating_overlay_style_v1"
+        private const val KEY_FLOATING_OVERLAY_THEME_MODE = "pref_floating_overlay_theme_mode_v1"
 
         private const val LEGACY_KEY_USERNAME = "sip_username"
         private const val LEGACY_KEY_PASSWORD = "sip_password"

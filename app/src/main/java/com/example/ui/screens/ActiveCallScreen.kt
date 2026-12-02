@@ -291,19 +291,37 @@ fun ActiveCallScreen(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    IconButton(
-                        onClick = onMinimize,
+                    Surface(
+                        onClick = {
+                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            onMinimize()
+                        },
+                        shape = CircleShape,
+                        color = c.surfaceMuted,
+                        border = BorderStroke(1.dp, c.outline),
                         modifier = Modifier
-                            .size(48.dp)
+                            .minimumInteractiveComponentSize()
                             .pressScale()
                             .testTag("active_call_minimize_button")
                     ) {
-                        Icon(
-                            imageVector = PhosphorIcons.CaretDown,
-                            contentDescription = "Minimize call",
-                            tint = c.inkPrimary,
-                            modifier = Modifier.size(24.dp)
-                        )
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Icon(
+                                imageVector = PhosphorIcons.MinimizeWindow,
+                                contentDescription = stringResource(R.string.action_minimize_call_cd),
+                                tint = c.inkPrimary,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Text(
+                                text = stringResource(R.string.action_minimize),
+                                style = t.buttonXsm,
+                                color = c.inkPrimary,
+                                maxLines = 1
+                            )
+                        }
                     }
 
                     // Center live badges when muted or on hold
