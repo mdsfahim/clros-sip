@@ -79,12 +79,12 @@ Download both the `.apk` and its matching `SHA256-*.sha256` file from the releas
 
 ```bash
 # Linux / macOS / Termux (Android)
-sha256sum -c SHA256-CLros-Phone-v1.1.6.2-arm64-v8a-release.apk.sha256
+sha256sum -c SHA256-CLros-Phone-v1.1.6.3-arm64-v8a-release.apk.sha256
 ```
 
 ```powershell
 # Windows (PowerShell)
-Get-FileHash .\CLros-Phone-v1.1.6.2-arm64-v8a-release.apk -Algorithm SHA256
+Get-FileHash .\CLros-Phone-v1.1.6.3-arm64-v8a-release.apk -Algorithm SHA256
 ```
 
 Compare the output hash against the checksum published in the GitHub Release notes.

@@ -17,11 +17,13 @@ object LauncherBadgeHelper {
     const val MAX_BADGE_COUNT: Int = 999
 
     /**
-     * Combines unread SIM and SIP missed call counts into a normalized non-negative launcher badge
-     * count capped at [MAX_BADGE_COUNT].
+     * Combines unread SIM, live SIP, and offline SIP missed call counts into a normalized
+     * non-negative launcher badge count capped at [MAX_BADGE_COUNT].
      */
-    fun normalizeBadgeCount(simCount: Int, sipCount: Int): Int {
-        val total = simCount.coerceAtLeast(0) + sipCount.coerceAtLeast(0)
+    fun normalizeBadgeCount(simCount: Int, sipCount: Int, offlineCount: Int = 0): Int {
+        val total = simCount.coerceAtLeast(0) +
+            sipCount.coerceAtLeast(0) +
+            offlineCount.coerceAtLeast(0)
         return total.coerceIn(0, MAX_BADGE_COUNT)
     }
 
@@ -65,17 +67,25 @@ object LauncherBadgeHelper {
         }
 
         // 2. Huawei / Honor EMUI / MagicOS badge ContentProvider
+        val huaweiHonorExtras = Bundle().apply {
+            putString("package", packageName)
+            putString("class", launcherClassName)
+            putInt("badgenumber", safeCount)
+        }
         runCatching {
-            val extras = Bundle().apply {
-                putString("package", packageName)
-                putString("class", launcherClassName)
-                putInt("badgenumber", safeCount)
-            }
             appCtx.contentResolver.call(
                 Uri.parse("content://com.huawei.android.launcher.settings/badge/"),
                 "change_badge",
                 null,
-                extras
+                huaweiHonorExtras
+            )
+        }
+        runCatching {
+            appCtx.contentResolver.call(
+                Uri.parse("content://com.hihonor.android.launcher.settings/badge/"),
+                "change_badge",
+                null,
+                huaweiHonorExtras
             )
         }
 
@@ -83,6 +93,7 @@ object LauncherBadgeHelper {
         runCatching {
             val extras = Bundle().apply {
                 putInt("app_badge_count", safeCount)
+                putString("app_badge_packageName", packageName)
             }
             appCtx.contentResolver.call(
                 Uri.parse("content://com.android.badge/badge"),

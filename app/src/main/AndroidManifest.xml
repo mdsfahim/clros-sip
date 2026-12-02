@@ -68,6 +68,13 @@
         android:name="android.hardware.camera"
         android:required="false" />
 
+    <!-- Scoped Android 11+ package visibility for OEM launcher badge providers (Play-compliant) -->
+    <queries>
+        <provider android:authorities="com.android.badge" />
+        <provider android:authorities="com.huawei.android.launcher.settings" />
+        <provider android:authorities="com.hihonor.android.launcher.settings" />
+    </queries>
+
     <application
         android:name=".CLrosSipApplication"
         android:allowBackup="false"

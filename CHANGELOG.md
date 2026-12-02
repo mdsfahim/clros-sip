@@ -3,6 +3,12 @@
 All notable changes to **CLros Phone** are documented in this file.
 The GitHub Release workflow automatically pulls the matching version section below as Release Highlights and appends the git commit changelog.
 
+## [1.1.6.3]
+
+### Highlights
+- **Missed Call Status Bar Icon & Launcher Badge Fix:** Upgraded the missed-call notification channel to high visibility with badges enabled, rebuilt the missed-call status bar icon on a crisp standard `24×24` monochrome silhouette grid, and added Android 11+ `<queries>` visibility for ColorOS/OPPO and Huawei/Honor launcher badge providers.
+- **Unified Unread Tracking & Recent Calls Auto-Clear:** Included offline SIP missed calls in the combined launcher badge count alongside SIM and live SIP calls, and synchronized clearing so both the launcher badge number and missed-call shade notification clear together only when viewing Recent Calls or the Missed tab.
+
 ## [1.1.6.2]
 
 ### Highlights

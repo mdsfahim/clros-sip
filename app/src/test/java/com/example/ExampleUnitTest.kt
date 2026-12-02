@@ -18,6 +18,7 @@ import com.example.data.local.CallDirection
 import com.example.data.local.CallLogEntity
 import com.example.sip.AppCallingMode
 import com.example.sip.CallAudioRouter
+import com.example.sip.CallNotificationBuilder
 import com.example.sip.CallOverlayController
 import com.example.sip.CallPhase
 import com.example.sip.CallUiState
@@ -48,6 +49,9 @@ import com.example.telecom.LauncherBadgeHelper
 import com.example.telecom.RecordingStorageHelper
 import com.example.telecom.TelecomHelper
 import com.example.telecom.TelecomSimInfo
+import com.example.ui.DialerTab
+import com.example.ui.DialerUiState
+import com.example.ui.DialerViewModel
 import com.example.ui.FeatureSuggestion
 import com.example.ui.FeatureSuggestionEngine
 import com.example.ui.FeatureSuggestionSnapshot
@@ -509,15 +513,32 @@ class ExampleUnitTest {
     }
 
     @Test
-    fun launcherBadgeHelper_combinesSimAndSipMissedCountsSafely() {
+    fun launcherBadgeHelper_combinesSimSipAndOfflineMissedCountsAndRecentsClearGuard() {
         assertEquals(0, LauncherBadgeHelper.normalizeBadgeCount(0, 0))
-        assertEquals(0, LauncherBadgeHelper.normalizeBadgeCount(-2, -1))
+        assertEquals(0, LauncherBadgeHelper.normalizeBadgeCount(-2, -1, -3))
         assertEquals(3, LauncherBadgeHelper.normalizeBadgeCount(2, 1))
+        assertEquals(6, LauncherBadgeHelper.normalizeBadgeCount(2, 1, 3))
         assertEquals(5, LauncherBadgeHelper.normalizeBadgeCount(0, 5))
+        assertEquals(4, LauncherBadgeHelper.normalizeBadgeCount(0, 0, 4))
         assertEquals(
             LauncherBadgeHelper.MAX_BADGE_COUNT,
-            LauncherBadgeHelper.normalizeBadgeCount(700, 500)
+            LauncherBadgeHelper.normalizeBadgeCount(700, 500, 200)
         )
+
+        // Fresh versioned channel ID ensures Android/ColorOS applies IMPORTANCE_HIGH + showBadge
+        assertEquals("clros_call_missed_v2", CallNotificationBuilder.CHANNEL_MISSED_CALL_ID)
+
+        // Clearing guard allows clearing ONLY when actively viewing Recent Calls (Phone tab, no overlays)
+        val recentsRoot = DialerUiState(activeTab = DialerTab.PHONE)
+        assertTrue(DialerViewModel.isViewingRecentCallsScreen(recentsRoot))
+        assertFalse(DialerViewModel.isViewingRecentCallsScreen(recentsRoot.copy(activeTab = DialerTab.CONTACTS)))
+        assertFalse(DialerViewModel.isViewingRecentCallsScreen(recentsRoot.copy(showSettingsScreen = true)))
+        assertFalse(DialerViewModel.isViewingRecentCallsScreen(recentsRoot.copy(showAudioCodecsScreen = true)))
+        assertFalse(DialerViewModel.isViewingRecentCallsScreen(recentsRoot.copy(showUsageStatisticsScreen = true)))
+        assertFalse(DialerViewModel.isViewingRecentCallsScreen(recentsRoot.copy(showCallLogImporterScreen = true)))
+        assertFalse(DialerViewModel.isViewingRecentCallsScreen(recentsRoot.copy(showAppInfoScreen = true)))
+        assertFalse(DialerViewModel.isViewingRecentCallsScreen(recentsRoot.copy(callDetailNumber = "01712345678")))
+        assertFalse(DialerViewModel.isViewingRecentCallsScreen(recentsRoot.copy(contactDetailId = "contact-1")))
     }
 
     @Test

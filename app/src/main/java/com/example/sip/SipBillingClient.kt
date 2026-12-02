@@ -1128,7 +1128,7 @@ object SipBillingClient {
             conn.readTimeout = READ_TIMEOUT_MS
             conn.setRequestProperty(
                 "User-Agent",
-                "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) CLrosPhone/1.1.6.2"
+                "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) CLrosPhone/1.1.6.3"
             )
             conn
         }.getOrNull()

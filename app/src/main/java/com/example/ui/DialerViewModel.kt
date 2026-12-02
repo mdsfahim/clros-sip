@@ -1264,10 +1264,13 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
                 showFloatingOverlayScreen = false,
                 showCallingAccountsScreen = false,
                 showAudioCodecsScreen = false,
+                showUsageStatisticsScreen = false,
+                showCallLogImporterScreen = false,
                 showCallRecordingScreen = false,
                 showAppInfoScreen = false
             )
         }
+        clearMissedCallBadgesIfViewingRecents()
     }
 
     fun openAppInfoScreen() {
@@ -1288,6 +1291,7 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
 
     fun closeAppInfoScreen() {
         _uiState.update { it.copy(showAppInfoScreen = false) }
+        clearMissedCallBadgesIfViewingRecents()
     }
 
     fun openThemeSettingsScreen() {
@@ -1307,6 +1311,7 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
 
     fun closeThemeSettingsScreen() {
         _uiState.update { it.copy(showThemeSettingsScreen = false) }
+        clearMissedCallBadgesIfViewingRecents()
     }
 
     fun openFloatingOverlayScreen() {
@@ -1327,6 +1332,7 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
 
     fun closeFloatingOverlayScreen() {
         _uiState.update { it.copy(showFloatingOverlayScreen = false) }
+        clearMissedCallBadgesIfViewingRecents()
     }
 
     fun setThemeMode(mode: AppThemeMode) {
@@ -1419,6 +1425,7 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
                 callLogImporterAuthAccountId = null
             )
         }
+        clearMissedCallBadgesIfViewingRecents()
     }
 
     fun openUsageStatisticsScreen() {
@@ -1433,6 +1440,7 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
 
     fun closeUsageStatisticsScreen() {
         _uiState.update { it.copy(showUsageStatisticsScreen = false) }
+        clearMissedCallBadgesIfViewingRecents()
     }
 
     fun setUsageStatsFilter(filter: CallUsageFilter) {
@@ -1452,6 +1460,7 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
 
     fun closeAudioCodecsScreen() {
         _uiState.update { it.copy(showAudioCodecsScreen = false) }
+        clearMissedCallBadgesIfViewingRecents()
     }
 
     fun toggleAudioCodec(codecId: String, enabled: Boolean) {
@@ -1504,6 +1513,7 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
                 callLogImporterAuthAccountId = null
             )
         }
+        clearMissedCallBadgesIfViewingRecents()
     }
 
     fun openCallLogImporterPasswordPrompt(accountId: String) {
@@ -1536,6 +1546,7 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
                 showCallRecordingScreen = false
             )
         }
+        clearMissedCallBadgesIfViewingRecents()
     }
 
     fun refreshFeatureSuggestion() {
@@ -1890,22 +1901,15 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
                 selectedLogIds = if (tab == DialerTab.CONTACTS) emptySet() else it.selectedLogIds
             )
         }
-        if (tab == DialerTab.PHONE && MissedCallNotifier.getUnreadMissedCount(appContext) > 0) {
-            MissedCallNotifier.clearAllMissedNotifications(appContext)
+        if (tab == DialerTab.PHONE) {
+            clearMissedCallBadgesIfViewingRecents()
         }
     }
 
     fun clearMissedCallBadgesIfViewingRecents() {
-        val state = _uiState.value
-        val viewingRecents = state.activeTab == DialerTab.PHONE &&
-            !state.showSettingsScreen &&
-            !state.showThemeSettingsScreen &&
-            !state.showFloatingOverlayScreen &&
-            !state.showCallingAccountsScreen &&
-            !state.showCallRecordingScreen &&
-            state.callDetailNumber == null &&
-            state.contactDetailId == null
-        if (viewingRecents && MissedCallNotifier.getUnreadMissedCount(appContext) > 0) {
+        if (isViewingRecentCallsScreen(_uiState.value) &&
+            MissedCallNotifier.hasPendingMissedBadgeOrNotifications(appContext)
+        ) {
             MissedCallNotifier.clearAllMissedNotifications(appContext)
         }
     }
@@ -1933,8 +1937,14 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
                 callDetailNumber = null,
                 contactDetailId = null,
                 showSettingsScreen = false,
+                showThemeSettingsScreen = false,
+                showFloatingOverlayScreen = false,
                 showCallingAccountsScreen = false,
+                showAudioCodecsScreen = false,
+                showUsageStatisticsScreen = false,
+                showCallLogImporterScreen = false,
                 showCallRecordingScreen = false,
+                showAppInfoScreen = false,
                 pendingAccountPickerTarget = null
             )
         }
@@ -2502,6 +2512,7 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
     fun closeCallDetails() {
         recordingPlayer.stop()
         _uiState.update { it.copy(callDetailNumber = null) }
+        clearMissedCallBadgesIfViewingRecents()
     }
 
     fun openContactDetails(contactId: String) {
@@ -2511,6 +2522,7 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
     fun closeContactDetails() {
         recordingPlayer.stop()
         _uiState.update { it.copy(contactDetailId = null) }
+        clearMissedCallBadgesIfViewingRecents()
     }
 
     fun openAddContactDialog(prefillPhone: String = "") {
@@ -3579,5 +3591,21 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
 
     fun notifyMessage(text: String) {
         viewModelScope.launch { _messages.emit(text) }
+    }
+
+    companion object {
+        fun isViewingRecentCallsScreen(state: DialerUiState): Boolean =
+            state.activeTab == DialerTab.PHONE &&
+                !state.showSettingsScreen &&
+                !state.showThemeSettingsScreen &&
+                !state.showFloatingOverlayScreen &&
+                !state.showCallingAccountsScreen &&
+                !state.showAudioCodecsScreen &&
+                !state.showUsageStatisticsScreen &&
+                !state.showCallLogImporterScreen &&
+                !state.showCallRecordingScreen &&
+                !state.showAppInfoScreen &&
+                state.callDetailNumber == null &&
+                state.contactDetailId == null
     }
 }

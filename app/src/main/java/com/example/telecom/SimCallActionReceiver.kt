@@ -18,6 +18,8 @@ class SimCallActionReceiver : BroadcastReceiver() {
                 MissedCallNotifier.clearSimMissedNotification(context, cancelTelecomCounter = true)
             ACTION_DISMISS_SIP_MISSED ->
                 MissedCallNotifier.clearSipMissedNotification(context)
+            ACTION_DISMISS_OFFLINE_MISSED ->
+                MissedCallNotifier.clearOfflineMissedNotification(context)
         }
     }
 
@@ -27,5 +29,6 @@ class SimCallActionReceiver : BroadcastReceiver() {
         const val ACTION_SIM_HANGUP = "com.example.telecom.ACTION_SIM_HANGUP"
         const val ACTION_DISMISS_SIM_MISSED = "com.example.telecom.ACTION_DISMISS_SIM_MISSED"
         const val ACTION_DISMISS_SIP_MISSED = "com.example.telecom.ACTION_DISMISS_SIP_MISSED"
+        const val ACTION_DISMISS_OFFLINE_MISSED = "com.example.telecom.ACTION_DISMISS_OFFLINE_MISSED"
     }
 }
