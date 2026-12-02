@@ -4,9 +4,8 @@ package com.example.sip
  * Available visual layouts for CLros Phone's top floating call overlay (`TYPE_APPLICATION_OVERLAY`).
  *
  * Every style implements matched Incoming (Decline / Answer) and Received / Active (End / Speaker +
- * live timer) states. All styles except [CLASSIC_PILL] and [TERMINAL_CLI] adapt smoothly between
- * Light and Dark palettes via [FloatingOverlayThemeMode]; [CLASSIC_PILL] and [TERMINAL_CLI]
- * intentionally stay Dark-only.
+ * live timer) states. All styles except [TERMINAL_CLI] adapt smoothly between Light and Dark
+ * palettes via [FloatingOverlayThemeMode]; [TERMINAL_CLI] intentionally stays Dark-only.
  */
 enum class FloatingOverlayStyle(
     val displayName: String,
@@ -15,8 +14,7 @@ enum class FloatingOverlayStyle(
 ) {
     CLASSIC_PILL(
         displayName = "Classic Pill",
-        shortSubtitle = "Centered caller info with side action circles",
-        supportsLightDarkMode = false
+        shortSubtitle = "Compact rounded-rectangle banner with side action circles"
     ),
     DARK_AVATAR_PILL(
         displayName = "Avatar Pill",

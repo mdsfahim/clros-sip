@@ -16,6 +16,7 @@ import android.graphics.RectF
 import android.graphics.Typeface
 import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
+import android.os.SystemClock
 import android.text.SpannableStringBuilder
 import android.text.Spanned
 import android.text.TextUtils
@@ -76,7 +77,7 @@ internal object CallOverlayStyleViews {
         onToggleSpeaker: () -> Unit
     ): CallOverlayViewBinding = when (style) {
         FloatingOverlayStyle.CLASSIC_PILL ->
-            buildClassicPill(context, onAnswer, onDeclineOrHangup, onToggleSpeaker)
+            buildClassicPill(context, isDark, onAnswer, onDeclineOrHangup, onToggleSpeaker)
         FloatingOverlayStyle.DARK_AVATAR_PILL ->
             buildAvatarPill(context, isDark, onAnswer, onDeclineOrHangup, onToggleSpeaker)
         FloatingOverlayStyle.CLEAN_LIGHT_CARD ->
@@ -94,55 +95,56 @@ internal object CallOverlayStyleViews {
     }
 
     // -------------------------------------------------------------------------
-    // 1. Classic Pill (ALWAYS DARK — v1.1.5 matte obsidian capsule)
+    // 1. Classic Pill (Compact 24dp rounded rectangle — Light & Dark modes)
     // -------------------------------------------------------------------------
     private fun buildClassicPill(
         context: Context,
+        isDark: Boolean,
         onAnswer: () -> Unit,
         onDeclineOrHangup: () -> Unit,
         onToggleSpeaker: () -> Unit
     ): CallOverlayViewBinding {
         val dp = context.dpHelper()
-        val bg = "#1B1B1D"
-        val border = "#2C2C2E"
-        val titleColor = "#DCDEDF"
-        val numberColor = "#A7ACAA"
-        val subColor = "#959A98"
-        val slotTextColor = "#D5D8D6"
-        val slotStroke = "#6F7372"
-        val declineBg = "#C63628"
-        val answerBg = "#21C17A"
-        val answerIconColor = Color.parseColor("#111413")
-        val spkInactiveBg = "#2E2F31"
-        val spkInactiveIcon = Color.WHITE
+        val bg = if (isDark) "#1B1B1D" else "#FFFFFF"
+        val border = if (isDark) "#2C2C2E" else "#DFE4EC"
+        val titleColor = if (isDark) "#DCDEDF" else "#141820"
+        val numberColor = if (isDark) "#A7ACAA" else "#475467"
+        val subColor = if (isDark) "#959A98" else "#667085"
+        val slotTextColor = if (isDark) "#D5D8D6" else "#1F2937"
+        val slotStroke = if (isDark) "#6F7372" else "#B8C1D1"
+        val declineBg = if (isDark) "#C63628" else "#D93829"
+        val answerBg = if (isDark) "#21C17A" else "#1FB872"
+        val answerIconColor = if (isDark) Color.parseColor("#111413") else Color.WHITE
+        val spkInactiveBg = if (isDark) "#2E2F31" else "#ECEFF4"
+        val spkInactiveIcon = if (isDark) Color.WHITE else Color.parseColor("#1F2937")
 
         val outer = createOuterContainer(context, dp)
         val card = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            background = roundedDrawable(Color.parseColor(bg), dp(999).toFloat(), dp(1), Color.parseColor(border))
+            background = roundedDrawable(Color.parseColor(bg), dp(24).toFloat(), dp(1), Color.parseColor(border))
             elevation = dp(8).toFloat()
-            setPadding(dp(12), dp(10), dp(12), dp(10))
+            setPadding(dp(10), dp(7), dp(10), dp(7))
         }
 
-        val endBtn = circleIconButton(context, dp, 52, declineBg, R.drawable.ic_overlay_call_end, Color.WHITE, R.string.action_end_call, onDeclineOrHangup).apply {
-            val pad = dp(14); setPadding(pad, pad, pad, pad)
+        val endBtn = circleIconButton(context, dp, 44, declineBg, R.drawable.ic_overlay_call_end, Color.WHITE, R.string.action_end_call, onDeclineOrHangup).apply {
+            val pad = dp(12); setPadding(pad, pad, pad, pad)
         }
         val centerCol = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER
             layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
-                marginStart = dp(10); marginEnd = dp(10)
+                marginStart = dp(8); marginEnd = dp(8)
             }
         }
-        val titleTv = singleLineText(context, titleColor, 17.5f, bold = true, gravity = Gravity.CENTER).apply {
+        val titleTv = singleLineText(context, titleColor, 16f, bold = true, gravity = Gravity.CENTER).apply {
             includeFontPadding = false
         }
-        val numberTv = singleLineText(context, numberColor, 13f, bold = false, gravity = Gravity.CENTER).apply {
+        val numberTv = singleLineText(context, numberColor, 12f, bold = false, gravity = Gravity.CENTER).apply {
             fontFeatureSettings = "tnum"
             includeFontPadding = false
             layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
-                topMargin = dp(2)
+                topMargin = dp(1)
             }
             visibility = View.GONE
         }
@@ -153,20 +155,20 @@ internal object CallOverlayStyleViews {
             slotTextColorHex = slotTextColor,
             slotStrokeColorHex = slotStroke,
             subTextColorHex = subColor,
-            slotTextSp = 11.5f,
-            subTextSp = 12.5f,
-            badgeCornerDp = 6,
-            badgePadHDp = 6,
-            badgePadVDp = 2,
-            topMarginDp = 4
+            slotTextSp = 10.5f,
+            subTextSp = 11.5f,
+            badgeCornerDp = 5,
+            badgePadHDp = 5,
+            badgePadVDp = 1,
+            topMarginDp = 3
         )
         centerCol.addView(titleTv); centerCol.addView(numberTv); centerCol.addView(slotMeta.row)
 
-        val ansBtn = circleIconButton(context, dp, 52, answerBg, R.drawable.ic_overlay_call, answerIconColor, R.string.action_answer, onAnswer).apply {
-            val pad = dp(14); setPadding(pad, pad, pad, pad)
+        val ansBtn = circleIconButton(context, dp, 44, answerBg, R.drawable.ic_overlay_call, answerIconColor, R.string.action_answer, onAnswer).apply {
+            val pad = dp(12); setPadding(pad, pad, pad, pad)
         }
-        val spkBtn = circleIconButton(context, dp, 52, spkInactiveBg, R.drawable.ic_overlay_speaker, spkInactiveIcon, R.string.action_speaker, onToggleSpeaker).apply {
-            val pad = dp(14); setPadding(pad, pad, pad, pad)
+        val spkBtn = circleIconButton(context, dp, 44, spkInactiveBg, R.drawable.ic_overlay_speaker, spkInactiveIcon, R.string.action_speaker, onToggleSpeaker).apply {
+            val pad = dp(12); setPadding(pad, pad, pad, pad)
             visibility = View.GONE
         }
 
@@ -181,10 +183,10 @@ internal object CallOverlayStyleViews {
             override val tapExpandView: View = centerCol
             override fun bind(call: CallUiState) {
                 val incoming = call.phase == CallPhase.INCOMING_RINGING
-                titleTv.text = call.title
+                titleTv.setTextIfChanged(call.title)
                 val mini = CallOverlayController.formatMiniNumber(call)
-                numberTv.text = mini.orEmpty()
-                numberTv.visibility = if (mini != null) View.VISIBLE else View.GONE
+                numberTv.setTextIfChanged(mini.orEmpty())
+                numberTv.setVisibilityIfChanged(if (mini != null) View.VISIBLE else View.GONE)
                 slotMeta.bind(call)
 
                 val nextControlState = OverlayButtonRenderState(incoming, call.isSpeakerOn)
@@ -1187,16 +1189,87 @@ internal object CallOverlayStyleViews {
         isClickable = true
         isFocusable = false
         isHapticFeedbackEnabled = true
-        setOnTouchListener { view, event ->
-            when (event.actionMasked) {
-                MotionEvent.ACTION_DOWN -> view.alpha = 0.78f
-                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> view.alpha = 1f
-            }
-            false
-        }
-        setOnClickListener {
+        val hitSlopPx = 20f * resources.displayMetrics.density
+        var lastFiredAtMs = 0L
+        var cancelled = false
+
+        fun fireControl() {
+            val now = SystemClock.elapsedRealtime()
+            if (!OverlayControlTapEvaluator.shouldTriggerDebouncedAction(now, lastFiredAtMs)) return
+            lastFiredAtMs = now
             performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
             onClick()
+        }
+
+        // Direct ACTION_DOWN -> ACTION_UP tap handling with generous slop + parent swipe isolation
+        // so overlay action buttons never drop taps on OEM WindowManagers (ColorOS/OxygenOS/API 34–36)
+        // or during 1-second timer updates / Answer pulse animations.
+        setOnTouchListener { view, event ->
+            when (event.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    cancelled = false
+                    view.parent?.requestDisallowInterceptTouchEvent(true)
+                    view.isPressed = true
+                    view.alpha = 0.78f
+                    true
+                }
+
+                MotionEvent.ACTION_MOVE -> {
+                    val inside = OverlayControlTapEvaluator.isWithinExpandedHitBounds(
+                        x = event.x,
+                        y = event.y,
+                        width = view.width,
+                        height = view.height,
+                        slopPx = hitSlopPx
+                    )
+                    view.isPressed = inside
+                    view.alpha = if (inside) 0.78f else 1f
+                    true
+                }
+
+                MotionEvent.ACTION_UP -> {
+                    val inside = !cancelled && OverlayControlTapEvaluator.isWithinExpandedHitBounds(
+                        x = event.x,
+                        y = event.y,
+                        width = view.width,
+                        height = view.height,
+                        slopPx = hitSlopPx
+                    )
+                    view.isPressed = false
+                    view.alpha = 1f
+                    view.parent?.requestDisallowInterceptTouchEvent(false)
+                    if (inside) {
+                        fireControl()
+                    }
+                    true
+                }
+
+                MotionEvent.ACTION_CANCEL -> {
+                    cancelled = true
+                    view.isPressed = false
+                    view.alpha = 1f
+                    view.parent?.requestDisallowInterceptTouchEvent(false)
+                    true
+                }
+
+                else -> false
+            }
+        }
+        // Keep standard OnClickListener for TalkBack / accessibility services / performClick()
+        setOnClickListener {
+            fireControl()
+        }
+    }
+
+    private fun TextView.setTextIfChanged(value: CharSequence) {
+        if (text?.toString() != value.toString()) {
+            text = value
+        }
+    }
+
+    private fun View.setVisibilityIfChanged(newVisibility: Int) {
+        if (visibility != newVisibility) {
+            visibility = newVisibility
         }
     }
 
@@ -1214,11 +1287,22 @@ internal object CallOverlayStyleViews {
         val subTv: TextView
     ) {
         fun bind(call: CallUiState) {
-            slotTv.text = CallOverlayController.formatSlotBadge(call)
-            recDot.visibility = if (call.isRecording) View.VISIBLE else View.GONE
+            val slotText = CallOverlayController.formatSlotBadge(call)
+            if (slotTv.text?.toString() != slotText) {
+                slotTv.text = slotText
+            }
+            val recVisibility = if (call.isRecording) View.VISIBLE else View.GONE
+            if (recDot.visibility != recVisibility) {
+                recDot.visibility = recVisibility
+            }
             val meta = CallOverlayController.formatMetaSubtitle(call)
-            subTv.text = meta
-            subTv.visibility = if (meta.isNotEmpty()) View.VISIBLE else View.GONE
+            if (subTv.text?.toString() != meta) {
+                subTv.text = meta
+            }
+            val subVisibility = if (meta.isNotEmpty()) View.VISIBLE else View.GONE
+            if (subTv.visibility != subVisibility) {
+                subTv.visibility = subVisibility
+            }
         }
     }
 

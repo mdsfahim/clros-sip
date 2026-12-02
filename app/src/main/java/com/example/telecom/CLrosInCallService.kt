@@ -96,12 +96,14 @@ class CLrosInCallService : InCallService() {
             onExpandFullScreen = {
                 val flags = CallOverlayPresentationPolicy.onExpandFullScreen()
                 CallOverlayController.resetPopupDismissed()
+                // Launch CallActivity BEFORE dismissing the visible overlay window so Android
+                // 14–16 preserves the visible-window Background Activity Launch (BAL) exemption.
+                CallActivity.launch(this)
                 SimCallBridge.setMinimized(
                     minimized = flags.isMinimized,
                     showFloatingOverlay = flags.showFloatingOverlay
                 )
                 overlayController.dismiss()
-                CallActivity.launch(this)
             },
             onSwipeUpDismiss = {
                 // Popup hidden; persistent notification + in-app Return bar remain active
@@ -227,7 +229,7 @@ class CLrosInCallService : InCallService() {
         }
 
         val lockedOrOff = CallNotificationBuilder.isDeviceLockedOrScreenOff(this)
-        val systemOverlayGranted = OverlayPermissionChecker.hasVerifiedOverlayPermission(this)
+        val systemOverlayGranted = overlayController.canDrawOverlays()
         val showOverlay = CallOverlayPresentationPolicy.shouldDisplayFloatingOverlay(
             call = call,
             systemOverlayGranted = systemOverlayGranted,

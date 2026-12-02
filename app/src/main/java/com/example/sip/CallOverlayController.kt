@@ -9,11 +9,14 @@ import android.hardware.display.DisplayManager
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
+import android.provider.Settings
 import android.util.Log
 import android.view.Display
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
+import android.view.ViewConfiguration
 import android.view.WindowInsets
 import android.view.WindowManager
 import android.widget.FrameLayout
@@ -23,6 +26,33 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlin.math.abs
+
+/**
+ * Pure hit-test and debounce helpers for floating overlay buttons and the caller-info expand area.
+ */
+internal object OverlayControlTapEvaluator {
+    const val DEFAULT_DEBOUNCE_MS: Long = 280L
+
+    fun isWithinExpandedHitBounds(
+        x: Float,
+        y: Float,
+        width: Int,
+        height: Int,
+        slopPx: Float
+    ): Boolean {
+        if (width <= 0 || height <= 0) return true
+        return x >= -slopPx && x <= width + slopPx && y >= -slopPx && y <= height + slopPx
+    }
+
+    fun shouldTriggerDebouncedAction(
+        nowMs: Long,
+        lastTriggerMs: Long,
+        minIntervalMs: Long = DEFAULT_DEBOUNCE_MS
+    ): Boolean {
+        if (lastTriggerMs <= 0L) return true
+        return (nowMs - lastTriggerMs) >= minIntervalMs
+    }
+}
 
 /**
  * Pure gesture evaluation helpers for [SwipeDismissOverlayContainer] so normal taps on buttons and
@@ -177,7 +207,15 @@ class CallOverlayController(
     val isShowing: Boolean
         get() = activeBinding != null && attachedRootView != null
 
-    fun canDrawOverlays(): Boolean = OverlayPermissionChecker.hasVerifiedOverlayPermission(context)
+    fun canDrawOverlays(): Boolean {
+        // When our real overlay window is already attached, avoid running the 10s invisible 0x0
+        // WindowManager attach/detach probe mid-call (which can disrupt OEM input focus).
+        if (isShowing) {
+            val appCtx = context.applicationContext ?: context
+            return runCatching { Settings.canDrawOverlays(appCtx) }.getOrDefault(false)
+        }
+        return OverlayPermissionChecker.hasVerifiedOverlayPermission(context)
+    }
 
     fun showOrUpdate(
         call: CallUiState,
@@ -265,19 +303,76 @@ class CallOverlayController(
             onToggleSpeaker = safeToggleSpeaker
         )
 
-        // Clean standard click listener on caller-info area (no competing OnTouchListener)
+        // Direct ACTION_DOWN -> ACTION_UP tap-to-expand on the caller-info area (while still
+        // allowing SwipeDismissOverlayContainer to intercept deliberate upward swipes).
         binding.tapExpandView.apply {
             isClickable = true
             isFocusable = false
-            setOnClickListener {
-                if (!isAnimatingOut) {
-                    Log.d(TAG, "Overlay control: Expand full screen tapped (style=$style)")
-                    onExpandFullScreen()
+            val expandSlopPx = dp(16).toFloat()
+            var lastExpandAtMs = 0L
+            var expandCancelled = false
+
+            fun fireExpand() {
+                if (isAnimatingOut) return
+                val now = SystemClock.elapsedRealtime()
+                if (!OverlayControlTapEvaluator.shouldTriggerDebouncedAction(now, lastExpandAtMs)) return
+                lastExpandAtMs = now
+                Log.d(TAG, "Overlay control: Expand full screen tapped (style=$style)")
+                onExpandFullScreen()
+            }
+
+            setOnTouchListener { view, event ->
+                when (event.actionMasked) {
+                    MotionEvent.ACTION_DOWN -> {
+                        expandCancelled = false
+                        view.isPressed = true
+                        true
+                    }
+
+                    MotionEvent.ACTION_MOVE -> {
+                        val inside = OverlayControlTapEvaluator.isWithinExpandedHitBounds(
+                            x = event.x,
+                            y = event.y,
+                            width = view.width,
+                            height = view.height,
+                            slopPx = expandSlopPx
+                        )
+                        view.isPressed = inside
+                        true
+                    }
+
+                    MotionEvent.ACTION_UP -> {
+                        val inside = !expandCancelled && OverlayControlTapEvaluator.isWithinExpandedHitBounds(
+                            x = event.x,
+                            y = event.y,
+                            width = view.width,
+                            height = view.height,
+                            slopPx = expandSlopPx
+                        )
+                        view.isPressed = false
+                        if (inside) {
+                            fireExpand()
+                        }
+                        true
+                    }
+
+                    MotionEvent.ACTION_CANCEL -> {
+                        expandCancelled = true
+                        view.isPressed = false
+                        true
+                    }
+
+                    else -> false
                 }
+            }
+            setOnClickListener {
+                fireExpand()
             }
         }
 
-        val touchSlopPx = dp(10).toFloat()
+        val systemTouchSlop = runCatching { ViewConfiguration.get(overlayContext).scaledTouchSlop.toFloat() }
+            .getOrDefault(dp(12).toFloat())
+        val touchSlopPx = maxOf(systemTouchSlop, dp(18).toFloat())
         val dismissThresholdPx = dp(36).toFloat()
         val maxTranslatePx = dp(110).toFloat()
 
@@ -310,6 +405,7 @@ class CallOverlayController(
                 WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
             PixelFormat.TRANSLUCENT
         ).apply {
+            title = "CLrosCallOverlay"
             gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
             y = dp(10)
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {

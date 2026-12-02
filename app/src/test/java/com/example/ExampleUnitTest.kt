@@ -2363,10 +2363,9 @@ class ExampleUnitTest {
         assertEquals(FloatingOverlayThemeMode.LIGHT, FloatingOverlayThemeMode.fromNameOrDefault("light"))
         assertEquals(FloatingOverlayThemeMode.DARK, FloatingOverlayThemeMode.fromNameOrDefault("DARK"))
 
-        // The 6 themeable styles respect LIGHT, DARK, and SYSTEM modes
-        val darkOnlyStyles = setOf(FloatingOverlayStyle.CLASSIC_PILL, FloatingOverlayStyle.TERMINAL_CLI)
-        val themeableStyles = FloatingOverlayStyle.entries.filter { it !in darkOnlyStyles }
-        assertEquals(6, themeableStyles.size)
+        // All 7 non-terminal styles (including Classic Pill) respect LIGHT, DARK, and SYSTEM modes
+        val themeableStyles = FloatingOverlayStyle.entries.filter { it != FloatingOverlayStyle.TERMINAL_CLI }
+        assertEquals(7, themeableStyles.size)
         themeableStyles.forEach { style ->
             assertTrue(style.supportsLightDarkMode)
             assertFalse(style.resolveEffectiveDarkMode(FloatingOverlayThemeMode.LIGHT, systemIsDark = true))
@@ -2375,14 +2374,12 @@ class ExampleUnitTest {
             assertTrue(style.resolveEffectiveDarkMode(FloatingOverlayThemeMode.SYSTEM, systemIsDark = true))
         }
 
-        // Classic Pill and Terminal CLI stay strictly Dark-only regardless of overlay theme mode or system theme
-        darkOnlyStyles.forEach { style ->
-            assertFalse(style.supportsLightDarkMode)
-            assertTrue(style.resolveEffectiveDarkMode(FloatingOverlayThemeMode.LIGHT, systemIsDark = false))
-            assertTrue(style.resolveEffectiveDarkMode(FloatingOverlayThemeMode.DARK, systemIsDark = false))
-            assertTrue(style.resolveEffectiveDarkMode(FloatingOverlayThemeMode.SYSTEM, systemIsDark = false))
-            assertTrue(style.resolveEffectiveDarkMode(FloatingOverlayThemeMode.SYSTEM, systemIsDark = true))
-        }
+        // Terminal CLI stays strictly Dark-only regardless of overlay theme mode or system theme
+        assertFalse(FloatingOverlayStyle.TERMINAL_CLI.supportsLightDarkMode)
+        assertTrue(FloatingOverlayStyle.TERMINAL_CLI.resolveEffectiveDarkMode(FloatingOverlayThemeMode.LIGHT, systemIsDark = false))
+        assertTrue(FloatingOverlayStyle.TERMINAL_CLI.resolveEffectiveDarkMode(FloatingOverlayThemeMode.DARK, systemIsDark = false))
+        assertTrue(FloatingOverlayStyle.TERMINAL_CLI.resolveEffectiveDarkMode(FloatingOverlayThemeMode.SYSTEM, systemIsDark = false))
+        assertTrue(FloatingOverlayStyle.TERMINAL_CLI.resolveEffectiveDarkMode(FloatingOverlayThemeMode.SYSTEM, systemIsDark = true))
 
         // Style gallery screen is not treated as the Recent Calls root screen
         val recentsRoot = DialerUiState(activeTab = DialerTab.PHONE)
@@ -2479,6 +2476,75 @@ class ExampleUnitTest {
         assertEquals(activeEarpieceTick1, activeEarpieceTick2)
         assertFalse(incomingState == activeEarpieceTick1)
         assertFalse(activeEarpieceTick1 == activeSpeakerOn)
+
+        // Expanded hit-bounds tolerate slight thumb drift off pulsing 44dp overlay buttons
+        val slopPx = 60f
+        assertTrue(
+            com.example.sip.OverlayControlTapEvaluator.isWithinExpandedHitBounds(
+                x = 40f,
+                y = 40f,
+                width = 132,
+                height = 132,
+                slopPx = slopPx
+            )
+        )
+        assertTrue(
+            com.example.sip.OverlayControlTapEvaluator.isWithinExpandedHitBounds(
+                x = -45f,
+                y = 175f,
+                width = 132,
+                height = 132,
+                slopPx = slopPx
+            )
+        )
+        assertFalse(
+            com.example.sip.OverlayControlTapEvaluator.isWithinExpandedHitBounds(
+                x = -61f,
+                y = 40f,
+                width = 132,
+                height = 132,
+                slopPx = slopPx
+            )
+        )
+        assertFalse(
+            com.example.sip.OverlayControlTapEvaluator.isWithinExpandedHitBounds(
+                x = 40f,
+                y = 193f,
+                width = 132,
+                height = 132,
+                slopPx = slopPx
+            )
+        )
+        // Zero-size fallback avoids dropping taps before the first layout pass completes
+        assertTrue(
+            com.example.sip.OverlayControlTapEvaluator.isWithinExpandedHitBounds(
+                x = 500f,
+                y = 500f,
+                width = 0,
+                height = 0,
+                slopPx = slopPx
+            )
+        )
+
+        // Debounce prevents double-firing between direct touch-up and accessibility performClick()
+        assertTrue(
+            com.example.sip.OverlayControlTapEvaluator.shouldTriggerDebouncedAction(
+                nowMs = 1000L,
+                lastTriggerMs = 0L
+            )
+        )
+        assertFalse(
+            com.example.sip.OverlayControlTapEvaluator.shouldTriggerDebouncedAction(
+                nowMs = 1279L,
+                lastTriggerMs = 1000L
+            )
+        )
+        assertTrue(
+            com.example.sip.OverlayControlTapEvaluator.shouldTriggerDebouncedAction(
+                nowMs = 1280L,
+                lastTriggerMs = 1000L
+            )
+        )
     }
 
     @Test

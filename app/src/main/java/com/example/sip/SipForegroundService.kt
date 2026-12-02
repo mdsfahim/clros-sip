@@ -130,12 +130,14 @@ class SipForegroundService : Service() {
             onExpandFullScreen = {
                 val flags = CallOverlayPresentationPolicy.onExpandFullScreen()
                 CallOverlayController.resetPopupDismissed()
+                // Launch CallActivity BEFORE dismissing the visible overlay window so Android
+                // 14–16 preserves the visible-window Background Activity Launch (BAL) exemption.
+                CallActivity.launch(this)
                 sipManager.setMinimized(
                     minimized = flags.isMinimized,
                     showFloatingOverlay = flags.showFloatingOverlay
                 )
                 overlayController.dismiss()
-                CallActivity.launch(this)
             },
             onSwipeUpDismiss = {
                 // Popup hidden visually; ringtone keeps playing and notification + in-app bar remain active
@@ -309,7 +311,7 @@ class SipForegroundService : Service() {
         }
 
         // 1. Fixed top floating call popup ONLY when CallOverlayPresentationPolicy permits it
-        val systemOverlayGranted = OverlayPermissionChecker.hasVerifiedOverlayPermission(this)
+        val systemOverlayGranted = overlayController.canDrawOverlays()
         val showOverlay = CallOverlayPresentationPolicy.shouldDisplayFloatingOverlay(
             call = call,
             systemOverlayGranted = systemOverlayGranted,

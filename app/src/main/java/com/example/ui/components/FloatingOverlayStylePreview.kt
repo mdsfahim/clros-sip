@@ -69,8 +69,7 @@ import com.example.ui.theme.pressScale
 
 /**
  * Shared Jetpack Compose renderer for all 8 [FloatingOverlayStyle] designs in both Incoming and
- * Received/Active states, with Light & Dark palettes (and Dark-only [FloatingOverlayStyle.CLASSIC_PILL]
- * and [FloatingOverlayStyle.TERMINAL_CLI]).
+ * Received/Active states, with full Light & Dark palettes (and Dark-only [FloatingOverlayStyle.TERMINAL_CLI]).
  *
  * Used by both the interactive **Test Live** phone mockup in Floating Call Overlay settings
  * (`interactive = true`) and the visual cards in the dedicated **Overlay Style** gallery
@@ -120,6 +119,7 @@ fun FloatingOverlayStyledCard(
 
     when (style) {
         FloatingOverlayStyle.CLASSIC_PILL -> ClassicPillPreview(
+            isDark = effectiveDark,
             isIncoming = isIncoming,
             speakerOn = speakerOn,
             callerName = callerName,
@@ -321,6 +321,7 @@ private fun OverlaySlotMetaRow(
 
 @Composable
 private fun ClassicPillPreview(
+    isDark: Boolean,
     isIncoming: Boolean,
     speakerOn: Boolean,
     callerName: String,
@@ -335,23 +336,24 @@ private fun ClassicPillPreview(
     onExpandFullScreen: () -> Unit,
     modifier: Modifier
 ) {
-    val bg = Color(0xFF1B1B1D)
-    val border = Color(0xFF2C2C2E)
-    val titleColor = Color(0xFFDCDEDF)
-    val numberColor = Color(0xFFA7ACAA)
-    val subColor = Color(0xFF959A98)
-    val slotBorderColor = Color(0xFF6F7372)
-    val slotTextColor = Color(0xFFD5D8D6)
-    val declineBg = Color(0xFFC63628)
-    val answerBg = Color(0xFF21C17A)
-    val answerIconTint = Color(0xFF111413)
-    val spkInactive = Color(0xFF2E2F31)
+    val bg = if (isDark) Color(0xFF1B1B1D) else Color(0xFFFFFFFF)
+    val border = if (isDark) Color(0xFF2C2C2E) else Color(0xFFDFE4EC)
+    val titleColor = if (isDark) Color(0xFFDCDEDF) else Color(0xFF141820)
+    val numberColor = if (isDark) Color(0xFFA7ACAA) else Color(0xFF475467)
+    val subColor = if (isDark) Color(0xFF959A98) else Color(0xFF667085)
+    val slotBorderColor = if (isDark) Color(0xFF6F7372) else Color(0xFFB8C1D1)
+    val slotTextColor = if (isDark) Color(0xFFD5D8D6) else Color(0xFF1F2937)
+    val declineBg = if (isDark) Color(0xFFC63628) else Color(0xFFD93829)
+    val answerBg = if (isDark) Color(0xFF21C17A) else Color(0xFF1FB872)
+    val answerIconTint = if (isDark) Color(0xFF111413) else Color.White
+    val spkInactive = if (isDark) Color(0xFF2E2F31) else Color(0xFFECEFF4)
+    val spkInactiveIcon = if (isDark) Color.White else Color(0xFF1F2937)
 
     Surface(
         modifier = modifier
             .fillMaxWidth()
             .testTag("floating_overlay_mockup_pill"),
-        shape = CircleShape,
+        shape = RoundedCornerShape(24.dp),
         color = bg,
         border = BorderStroke(1.dp, border),
         shadowElevation = 6.dp
@@ -359,13 +361,13 @@ private fun ClassicPillPreview(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 10.dp),
+                .padding(horizontal = 10.dp, vertical = 7.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             // Left: Crimson Decline / Hangup circle with white handset
             Box(
                 modifier = Modifier
-                    .size(48.dp)
+                    .size(44.dp)
                     .clip(CircleShape)
                     .background(declineBg)
                     .then(if (interactive) Modifier.pressScale() else Modifier)
@@ -377,25 +379,25 @@ private fun ClassicPillPreview(
                     imageVector = PhosphorIcons.PhoneDisconnect,
                     contentDescription = stringResource(if (isIncoming) R.string.action_decline else R.string.action_end_call),
                     tint = Color.White,
-                    modifier = Modifier.size(21.dp)
+                    modifier = Modifier.size(19.dp)
                 )
             }
 
-            // Center: Bold caller name, saved number, outlined [SIM1]/[SIP1] badge + carrier/country
+            // Center: Compact caller name, saved number, outlined [SIM1]/[SIP1] badge + carrier/country
             Column(
                 modifier = Modifier
                     .weight(1f)
                     .clip(RoundedCornerShape(AppRadius.md))
                     .optionalClick(interactive, onExpandFullScreen)
-                    .padding(horizontal = AppSpacing.s75, vertical = 1.dp)
+                    .padding(horizontal = 8.dp, vertical = 0.dp)
                     .testTag("mockup_overlay_caller_area"),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
                 Text(
                     text = callerName,
                     color = titleColor,
-                    fontSize = 17.sp,
-                    lineHeight = 20.sp,
+                    fontSize = 15.5.sp,
+                    lineHeight = 18.sp,
                     fontWeight = FontWeight.Bold,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
@@ -406,14 +408,14 @@ private fun ClassicPillPreview(
                         text = savedNumber,
                         color = numberColor,
                         style = TextStyle(fontFeatureSettings = "tnum"),
-                        fontSize = 12.5.sp,
-                        lineHeight = 15.sp,
+                        fontSize = 12.sp,
+                        lineHeight = 14.sp,
                         fontWeight = FontWeight.Medium,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
                 }
-                Spacer(modifier = Modifier.height(4.dp))
+                Spacer(modifier = Modifier.height(3.dp))
                 OverlaySlotMetaRow(
                     slotLabel = slotLabel,
                     metaLine = metaLine,
@@ -421,17 +423,17 @@ private fun ClassicPillPreview(
                     slotTextColor = slotTextColor,
                     metaTextColor = subColor,
                     centered = true,
-                    badgeCornerRadius = 6.dp,
-                    badgeFontSize = 11f,
-                    metaFontSize = 12f
+                    badgeCornerRadius = 5.dp,
+                    badgeFontSize = 10.5f,
+                    metaFontSize = 11.5f
                 )
             }
 
-            // Right: Emerald Answer circle with dark handset when incoming, Speaker toggle when active
+            // Right: Emerald Answer circle when incoming, Speaker toggle when active
             if (isIncoming) {
                 Box(
                     modifier = Modifier
-                        .size(48.dp)
+                        .size(44.dp)
                         .graphicsLayer { scaleX = pulseScale; scaleY = pulseScale }
                         .clip(CircleShape)
                         .background(answerBg)
@@ -444,13 +446,13 @@ private fun ClassicPillPreview(
                         imageVector = PhosphorIcons.PhoneFilled,
                         contentDescription = stringResource(R.string.action_answer),
                         tint = answerIconTint,
-                        modifier = Modifier.size(20.dp)
+                        modifier = Modifier.size(19.dp)
                     )
                 }
             } else {
                 Box(
                     modifier = Modifier
-                        .size(48.dp)
+                        .size(44.dp)
                         .clip(CircleShape)
                         .background(if (speakerOn) answerBg else spkInactive)
                         .then(if (interactive) Modifier.pressScale() else Modifier)
@@ -461,8 +463,8 @@ private fun ClassicPillPreview(
                     Icon(
                         imageVector = PhosphorIcons.SpeakerHigh,
                         contentDescription = stringResource(R.string.action_speaker),
-                        tint = if (speakerOn) answerIconTint else Color.White,
-                        modifier = Modifier.size(20.dp)
+                        tint = if (speakerOn) answerIconTint else spkInactiveIcon,
+                        modifier = Modifier.size(19.dp)
                     )
                 }
             }

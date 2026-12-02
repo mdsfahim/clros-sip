@@ -209,22 +209,32 @@ class CallActivity : ComponentActivity() {
 
         fun launch(context: Context) {
             val intent = createIntent(context)
-            // On Android 14–16 (API 34+), launching an Activity from a background Service (e.g.,
-            // tapping the floating call overlay) can be silently dropped by Background Activity
-            // Launch (BAL) restrictions unless PendingIntent opts in explicitly.
+            // On Android 14–16 (API 34+, targetSdk 36), launching an Activity from a background
+            // Service (e.g., tapping the floating call overlay) requires BOTH creator and sender
+            // PendingIntent BAL opt-in; otherwise Android 15/16 silently drops the launch.
             if (context !is Activity && Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
                 val launchedViaPendingIntent = runCatching {
+                    val creatorBundle = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.VANILLA_ICE_CREAM) {
+                        ActivityOptions.makeBasic()
+                            .setPendingIntentCreatorBackgroundActivityStartMode(
+                                ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOWED
+                            )
+                            .toBundle()
+                    } else {
+                        null
+                    }
                     val pendingIntent = PendingIntent.getActivity(
                         context,
                         0,
                         intent,
-                        PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+                        PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+                        creatorBundle
                     )
-                    val options = ActivityOptions.makeBasic()
+                    val senderOptions = ActivityOptions.makeBasic()
                         .setPendingIntentBackgroundActivityStartMode(
                             ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOWED
                         )
-                    pendingIntent.send(context, 0, null, null, null, null, options.toBundle())
+                    pendingIntent.send(context, 0, null, null, null, null, senderOptions.toBundle())
                     true
                 }.getOrDefault(false)
                 if (launchedViaPendingIntent) return
