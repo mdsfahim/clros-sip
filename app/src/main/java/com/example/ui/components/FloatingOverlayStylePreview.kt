@@ -278,7 +278,9 @@ private fun OverlaySlotMetaRow(
     centered: Boolean = false,
     badgeCornerRadius: Dp = 6.dp,
     badgeFontSize: Float = 10.5f,
-    metaFontSize: Float = 11.5f
+    metaFontSize: Float = 11.5f,
+    badgeHorizontalPadding: Dp = 5.dp,
+    badgeVerticalPadding: Dp = 1.dp
 ) {
     Row(
         verticalAlignment = Alignment.CenterVertically,
@@ -291,7 +293,7 @@ private fun OverlaySlotMetaRow(
         Box(
             modifier = Modifier
                 .border(1.dp, slotBorderColor, RoundedCornerShape(badgeCornerRadius))
-                .padding(horizontal = 5.dp, vertical = 1.dp),
+                .padding(horizontal = badgeHorizontalPadding, vertical = badgeVerticalPadding),
             contentAlignment = Alignment.Center
         ) {
             Text(
@@ -336,8 +338,8 @@ private fun ClassicPillPreview(
     onExpandFullScreen: () -> Unit,
     modifier: Modifier
 ) {
-    val bg = if (isDark) Color(0xFF1B1B1D) else Color(0xFFFFFFFF)
-    val border = if (isDark) Color(0xFF2C2C2E) else Color(0xFFDFE4EC)
+    val bg = if (isDark) Color(0xFF1E1F21) else Color(0xFFFFFFFF)
+    val border = if (isDark) Color(0xFF2E3033) else Color(0xFFDFE4EC)
     val titleColor = if (isDark) Color(0xFFDCDEDF) else Color(0xFF141820)
     val numberColor = if (isDark) Color(0xFFA7ACAA) else Color(0xFF475467)
     val subColor = if (isDark) Color(0xFF959A98) else Color(0xFF667085)
@@ -345,7 +347,7 @@ private fun ClassicPillPreview(
     val slotTextColor = if (isDark) Color(0xFFD5D8D6) else Color(0xFF1F2937)
     val declineBg = if (isDark) Color(0xFFC63628) else Color(0xFFD93829)
     val answerBg = if (isDark) Color(0xFF21C17A) else Color(0xFF1FB872)
-    val answerIconTint = if (isDark) Color(0xFF111413) else Color.White
+    val answerIconTint = Color.White
     val spkInactive = if (isDark) Color(0xFF2E2F31) else Color(0xFFECEFF4)
     val spkInactiveIcon = if (isDark) Color.White else Color(0xFF1F2937)
 
@@ -353,7 +355,7 @@ private fun ClassicPillPreview(
         modifier = modifier
             .fillMaxWidth()
             .testTag("floating_overlay_mockup_pill"),
-        shape = RoundedCornerShape(24.dp),
+        shape = RoundedCornerShape(22.dp),
         color = bg,
         border = BorderStroke(1.dp, border),
         shadowElevation = 6.dp
@@ -361,13 +363,13 @@ private fun ClassicPillPreview(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 10.dp, vertical = 7.dp),
+                .padding(horizontal = 12.dp, vertical = 11.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             // Left: Crimson Decline / Hangup circle with white handset
             Box(
                 modifier = Modifier
-                    .size(44.dp)
+                    .size(50.dp)
                     .clip(CircleShape)
                     .background(declineBg)
                     .then(if (interactive) Modifier.pressScale() else Modifier)
@@ -379,43 +381,43 @@ private fun ClassicPillPreview(
                     imageVector = PhosphorIcons.PhoneDisconnect,
                     contentDescription = stringResource(if (isIncoming) R.string.action_decline else R.string.action_end_call),
                     tint = Color.White,
-                    modifier = Modifier.size(19.dp)
+                    modifier = Modifier.size(22.dp)
                 )
             }
 
-            // Center: Compact caller name, saved number, outlined [SIM1]/[SIP1] badge + carrier/country
+            // Center: Caller name, saved number, outlined [SIM1]/[SIP1] badge + carrier/country
             Column(
                 modifier = Modifier
                     .weight(1f)
                     .clip(RoundedCornerShape(AppRadius.md))
                     .optionalClick(interactive, onExpandFullScreen)
-                    .padding(horizontal = 8.dp, vertical = 0.dp)
+                    .padding(horizontal = 10.dp, vertical = 0.dp)
                     .testTag("mockup_overlay_caller_area"),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
                 Text(
                     text = callerName,
                     color = titleColor,
-                    fontSize = 15.5.sp,
-                    lineHeight = 18.sp,
-                    fontWeight = FontWeight.Bold,
+                    fontSize = 16.5.sp,
+                    lineHeight = 19.sp,
+                    fontWeight = FontWeight.SemiBold,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
                 if (savedNumber != null) {
-                    Spacer(modifier = Modifier.height(1.dp))
+                    Spacer(modifier = Modifier.height(2.dp))
                     Text(
                         text = savedNumber,
                         color = numberColor,
                         style = TextStyle(fontFeatureSettings = "tnum"),
-                        fontSize = 12.sp,
-                        lineHeight = 14.sp,
+                        fontSize = 12.5.sp,
+                        lineHeight = 15.sp,
                         fontWeight = FontWeight.Medium,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
                 }
-                Spacer(modifier = Modifier.height(3.dp))
+                Spacer(modifier = Modifier.height(4.dp))
                 OverlaySlotMetaRow(
                     slotLabel = slotLabel,
                     metaLine = metaLine,
@@ -424,8 +426,10 @@ private fun ClassicPillPreview(
                     metaTextColor = subColor,
                     centered = true,
                     badgeCornerRadius = 5.dp,
-                    badgeFontSize = 10.5f,
-                    metaFontSize = 11.5f
+                    badgeFontSize = 11f,
+                    metaFontSize = 12f,
+                    badgeHorizontalPadding = 6.dp,
+                    badgeVerticalPadding = 2.dp
                 )
             }
 
@@ -433,7 +437,7 @@ private fun ClassicPillPreview(
             if (isIncoming) {
                 Box(
                     modifier = Modifier
-                        .size(44.dp)
+                        .size(50.dp)
                         .graphicsLayer { scaleX = pulseScale; scaleY = pulseScale }
                         .clip(CircleShape)
                         .background(answerBg)
@@ -446,13 +450,13 @@ private fun ClassicPillPreview(
                         imageVector = PhosphorIcons.PhoneFilled,
                         contentDescription = stringResource(R.string.action_answer),
                         tint = answerIconTint,
-                        modifier = Modifier.size(19.dp)
+                        modifier = Modifier.size(22.dp)
                     )
                 }
             } else {
                 Box(
                     modifier = Modifier
-                        .size(44.dp)
+                        .size(50.dp)
                         .clip(CircleShape)
                         .background(if (speakerOn) answerBg else spkInactive)
                         .then(if (interactive) Modifier.pressScale() else Modifier)
@@ -464,7 +468,7 @@ private fun ClassicPillPreview(
                         imageVector = PhosphorIcons.SpeakerHigh,
                         contentDescription = stringResource(R.string.action_speaker),
                         tint = if (speakerOn) answerIconTint else spkInactiveIcon,
-                        modifier = Modifier.size(19.dp)
+                        modifier = Modifier.size(22.dp)
                     )
                 }
             }

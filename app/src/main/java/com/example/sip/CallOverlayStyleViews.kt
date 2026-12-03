@@ -95,7 +95,7 @@ internal object CallOverlayStyleViews {
     }
 
     // -------------------------------------------------------------------------
-    // 1. Classic Pill (Compact 24dp rounded rectangle — Light & Dark modes)
+    // 1. Classic Pill (22dp rounded rectangle, 50dp circles — Light & Dark modes)
     // -------------------------------------------------------------------------
     private fun buildClassicPill(
         context: Context,
@@ -105,8 +105,8 @@ internal object CallOverlayStyleViews {
         onToggleSpeaker: () -> Unit
     ): CallOverlayViewBinding {
         val dp = context.dpHelper()
-        val bg = if (isDark) "#1B1B1D" else "#FFFFFF"
-        val border = if (isDark) "#2C2C2E" else "#DFE4EC"
+        val bg = if (isDark) "#1E1F21" else "#FFFFFF"
+        val border = if (isDark) "#2E3033" else "#DFE4EC"
         val titleColor = if (isDark) "#DCDEDF" else "#141820"
         val numberColor = if (isDark) "#A7ACAA" else "#475467"
         val subColor = if (isDark) "#959A98" else "#667085"
@@ -114,7 +114,7 @@ internal object CallOverlayStyleViews {
         val slotStroke = if (isDark) "#6F7372" else "#B8C1D1"
         val declineBg = if (isDark) "#C63628" else "#D93829"
         val answerBg = if (isDark) "#21C17A" else "#1FB872"
-        val answerIconColor = if (isDark) Color.parseColor("#111413") else Color.WHITE
+        val answerIconColor = Color.WHITE
         val spkInactiveBg = if (isDark) "#2E2F31" else "#ECEFF4"
         val spkInactiveIcon = if (isDark) Color.WHITE else Color.parseColor("#1F2937")
 
@@ -122,29 +122,29 @@ internal object CallOverlayStyleViews {
         val card = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            background = roundedDrawable(Color.parseColor(bg), dp(24).toFloat(), dp(1), Color.parseColor(border))
+            background = roundedDrawable(Color.parseColor(bg), dp(22).toFloat(), dp(1), Color.parseColor(border))
             elevation = dp(8).toFloat()
-            setPadding(dp(10), dp(7), dp(10), dp(7))
+            setPadding(dp(12), dp(11), dp(12), dp(11))
         }
 
-        val endBtn = circleIconButton(context, dp, 44, declineBg, R.drawable.ic_overlay_call_end, Color.WHITE, R.string.action_end_call, onDeclineOrHangup).apply {
-            val pad = dp(12); setPadding(pad, pad, pad, pad)
+        val endBtn = circleIconButton(context, dp, 50, declineBg, R.drawable.ic_overlay_call_end, Color.WHITE, R.string.action_end_call, onDeclineOrHangup).apply {
+            val pad = dp(13); setPadding(pad, pad, pad, pad)
         }
         val centerCol = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER
             layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
-                marginStart = dp(8); marginEnd = dp(8)
+                marginStart = dp(10); marginEnd = dp(10)
             }
         }
-        val titleTv = singleLineText(context, titleColor, 16f, bold = true, gravity = Gravity.CENTER).apply {
+        val titleTv = singleLineText(context, titleColor, 17f, bold = true, gravity = Gravity.CENTER).apply {
             includeFontPadding = false
         }
-        val numberTv = singleLineText(context, numberColor, 12f, bold = false, gravity = Gravity.CENTER).apply {
+        val numberTv = singleLineText(context, numberColor, 12.5f, bold = false, gravity = Gravity.CENTER).apply {
             fontFeatureSettings = "tnum"
             includeFontPadding = false
             layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
-                topMargin = dp(1)
+                topMargin = dp(2)
             }
             visibility = View.GONE
         }
@@ -155,20 +155,20 @@ internal object CallOverlayStyleViews {
             slotTextColorHex = slotTextColor,
             slotStrokeColorHex = slotStroke,
             subTextColorHex = subColor,
-            slotTextSp = 10.5f,
-            subTextSp = 11.5f,
+            slotTextSp = 11f,
+            subTextSp = 12f,
             badgeCornerDp = 5,
-            badgePadHDp = 5,
-            badgePadVDp = 1,
-            topMarginDp = 3
+            badgePadHDp = 6,
+            badgePadVDp = 2,
+            topMarginDp = 4
         )
         centerCol.addView(titleTv); centerCol.addView(numberTv); centerCol.addView(slotMeta.row)
 
-        val ansBtn = circleIconButton(context, dp, 44, answerBg, R.drawable.ic_overlay_call, answerIconColor, R.string.action_answer, onAnswer).apply {
-            val pad = dp(12); setPadding(pad, pad, pad, pad)
+        val ansBtn = circleIconButton(context, dp, 50, answerBg, R.drawable.ic_overlay_call, answerIconColor, R.string.action_answer, onAnswer).apply {
+            val pad = dp(13); setPadding(pad, pad, pad, pad)
         }
-        val spkBtn = circleIconButton(context, dp, 44, spkInactiveBg, R.drawable.ic_overlay_speaker, spkInactiveIcon, R.string.action_speaker, onToggleSpeaker).apply {
-            val pad = dp(12); setPadding(pad, pad, pad, pad)
+        val spkBtn = circleIconButton(context, dp, 50, spkInactiveBg, R.drawable.ic_overlay_speaker, spkInactiveIcon, R.string.action_speaker, onToggleSpeaker).apply {
+            val pad = dp(13); setPadding(pad, pad, pad, pad)
             visibility = View.GONE
         }
 
