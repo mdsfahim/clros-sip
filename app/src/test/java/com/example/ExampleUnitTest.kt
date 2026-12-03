@@ -170,6 +170,50 @@ class ExampleUnitTest {
         // Heuristic fallback when activeSims is empty
         assertEquals(2, TelecomHelper.resolveSimSlotForPhoneAccountId("sim2", emptyList()))
         assertEquals(1, TelecomHelper.resolveSimSlotForPhoneAccountId("sim1", emptyList()))
+
+        // Regression: single-digit subscriptionId=1 must NEVER substring-match SIM 2's ICCID handle
+        val redactedSims = listOf(
+            TelecomSimInfo(
+                slotIndex = 1,
+                subscriptionId = 1,
+                displayName = "Grameenphone",
+                carrierName = "Grameenphone",
+                iccId = "" // Android 10+ redacts ICCID for dialer apps
+            ),
+            TelecomSimInfo(
+                slotIndex = 2,
+                subscriptionId = 2,
+                displayName = "Robi",
+                carrierName = "Robi",
+                iccId = ""
+            )
+        )
+        assertFalse(TelecomHelper.matchesSubscriptionIdToken("89880020112233445566", 1))
+        assertFalse(TelecomHelper.matchesSubscriptionIdToken("89880020112233445566", 2))
+        assertTrue(TelecomHelper.matchesSubscriptionIdToken("2", 2))
+        assertTrue(TelecomHelper.matchesSubscriptionIdToken("sub_2", 2))
+
+        val matchedSim2BySubId = TelecomHelper.matchSimForCallHandle(
+            handleId = "89880020112233445566",
+            resolvedSubId = 2,
+            phoneAccountLabel = "Robi",
+            activeSims = redactedSims
+        )
+        assertEquals(2, matchedSim2BySubId?.slotIndex)
+        assertEquals("Robi", matchedSim2BySubId?.displayName)
+
+        // Same-carrier dual-SIM: unique-label check stays neutral so resolvedSubId selects SIM 2
+        val sameCarrierSims = listOf(
+            TelecomSimInfo(slotIndex = 1, subscriptionId = 1, displayName = "Robi", carrierName = "Robi"),
+            TelecomSimInfo(slotIndex = 2, subscriptionId = 2, displayName = "Robi", carrierName = "Robi")
+        )
+        val matchedSameCarrierSim2 = TelecomHelper.matchSimForCallHandle(
+            handleId = "89880020112233445566",
+            resolvedSubId = 2,
+            phoneAccountLabel = "Robi",
+            activeSims = sameCarrierSims
+        )
+        assertEquals(2, matchedSameCarrierSim2?.slotIndex)
     }
 
     @Test

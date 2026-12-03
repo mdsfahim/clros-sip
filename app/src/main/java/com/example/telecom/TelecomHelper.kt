@@ -9,12 +9,15 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.provider.BlockedNumberContract
 import android.provider.CallLog
+import android.telecom.PhoneAccount
 import android.telecom.PhoneAccountHandle
 import android.telecom.TelecomManager
 import android.telephony.SubscriptionManager
+import android.telephony.TelephonyManager
 import androidx.core.content.ContextCompat
 import com.example.data.BangladeshNumberUtils
 import com.example.data.SecureSessionStore
@@ -85,6 +88,31 @@ object TelecomHelper {
         }
     }
 
+    /**
+     * Authoritatively resolves the Android telephony subscription ID backing a [PhoneAccountHandle]
+     * using `TelephonyManager.getSubscriptionId(handle)` (API 30+) or
+     * `TelephonyManager.createForPhoneAccountHandle(handle)` (API 26+).
+     *
+     * This avoids relying on `SubscriptionInfo.iccId`, which Android 10+ redacts for Dialer apps.
+     */
+    @SuppressLint("MissingPermission")
+    fun resolveSubscriptionIdForHandle(
+        telephonyManager: TelephonyManager?,
+        handle: PhoneAccountHandle?
+    ): Int? {
+        if (telephonyManager == null || handle == null) return null
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            val subId = runCatching { telephonyManager.getSubscriptionId(handle) }
+                .getOrDefault(SubscriptionManager.INVALID_SUBSCRIPTION_ID)
+            if (SubscriptionManager.isValidSubscriptionId(subId)) return subId
+        }
+        val scopedSubId = runCatching {
+            telephonyManager.createForPhoneAccountHandle(handle)?.subscriptionId
+                ?: SubscriptionManager.INVALID_SUBSCRIPTION_ID
+        }.getOrDefault(SubscriptionManager.INVALID_SUBSCRIPTION_ID)
+        return scopedSubId.takeIf { SubscriptionManager.isValidSubscriptionId(it) }
+    }
+
     @SuppressLint("MissingPermission")
     fun getActiveSims(context: Context): List<TelecomSimInfo> {
         if (!isSimCallingEnabled(context)) return emptyList()
@@ -106,9 +134,16 @@ object TelecomHelper {
         }
 
         val telecomManager = context.getSystemService(TelecomManager::class.java)
-        val phoneAccounts: List<PhoneAccountHandle> = runCatching {
+        val telephonyManager = context.getSystemService(TelephonyManager::class.java)
+        val allPhoneAccounts: List<PhoneAccountHandle> = runCatching {
             telecomManager?.callCapablePhoneAccounts.orEmpty()
         }.getOrDefault(emptyList())
+        val phoneAccounts: List<PhoneAccountHandle> = allPhoneAccounts.filter { handle ->
+            runCatching {
+                telecomManager?.getPhoneAccount(handle)
+                    ?.hasCapabilities(PhoneAccount.CAPABILITY_SIM_SUBSCRIPTION) == true
+            }.getOrDefault(false)
+        }.ifEmpty { allPhoneAccounts }
 
         val subscriptionManager = context.getSystemService(SubscriptionManager::class.java)
         val subs = runCatching {
@@ -116,29 +151,58 @@ object TelecomHelper {
         }.getOrDefault(emptyList())
 
         if (subs.isNotEmpty()) {
-            return subs
-                .sortedBy { it.simSlotIndex }
-                .take(2)
-                .mapIndexed { idx, sub ->
-                    val slot = (sub.simSlotIndex + 1).coerceAtLeast(idx + 1)
-                    val carrier = sub.carrierName?.toString()?.trim().orEmpty()
-                    val display = sub.displayName?.toString()?.trim().orEmpty()
-                        .ifBlank { carrier }
-                        .ifBlank { "SIM $slot" }
-                    val matchedHandle = phoneAccounts.firstOrNull { handle ->
-                        handle.id.contains(sub.subscriptionId.toString()) ||
-                            (!sub.iccId.isNullOrBlank() && handle.id.contains(sub.iccId))
-                    } ?: phoneAccounts.getOrNull(idx)
+            val sortedSubs = subs.sortedBy { it.simSlotIndex }.take(2)
+            val handleMetadata = phoneAccounts.map { handle ->
+                val resolvedSubId = resolveSubscriptionIdForHandle(telephonyManager, handle)
+                val label = runCatching {
+                    telecomManager?.getPhoneAccount(handle)?.label?.toString()?.trim().orEmpty()
+                }.getOrDefault("")
+                Triple(handle, resolvedSubId, label)
+            }
+            val usedHandles = mutableSetOf<PhoneAccountHandle>()
 
-                    TelecomSimInfo(
-                        slotIndex = slot,
-                        subscriptionId = sub.subscriptionId,
-                        displayName = display.take(14),
-                        carrierName = carrier.ifBlank { display },
-                        phoneAccountHandle = matchedHandle,
-                        iccId = sub.iccId.orEmpty()
-                    )
-                }
+            return sortedSubs.mapIndexed { idx, sub ->
+                val slot = if (sub.simSlotIndex >= 0) sub.simSlotIndex + 1 else idx + 1
+                val carrier = sub.carrierName?.toString()?.trim().orEmpty()
+                val display = sub.displayName?.toString()?.trim().orEmpty()
+                    .ifBlank { carrier }
+                    .ifBlank { "SIM $slot" }
+                val icc = runCatching { sub.iccId.orEmpty() }.getOrDefault("")
+
+                val unused = handleMetadata.filter { (h, _, _) -> h !in usedHandles }
+                val matchedEntry =
+                    // 1. Authoritative TelephonyManager PhoneAccountHandle -> subscriptionId lookup
+                    unused.firstOrNull { (_, subId, _) -> subId != null && subId == sub.subscriptionId }
+                        // 2. Non-redacted ICCID match (privileged / legacy devices)
+                        ?: unused.firstOrNull { (h, _, _) ->
+                            icc.length >= 6 && (h.id.contains(icc, ignoreCase = true) || icc.contains(h.id, ignoreCase = true))
+                        }
+                        // 3. Strict exact/delimited subscription ID token match (never bare substring on an ICCID!)
+                        ?: unused.firstOrNull { (h, _, _) ->
+                            matchesSubscriptionIdToken(h.id, sub.subscriptionId)
+                        }
+                        // 4. Unique PhoneAccount label match (skipped if both SIMs share identical carrier names)
+                        ?: unused.singleOrNull { (_, _, paLabel) ->
+                            paLabel.isNotBlank() && (
+                                paLabel.equals(display, ignoreCase = true) ||
+                                    (carrier.isNotBlank() && paLabel.equals(carrier, ignoreCase = true))
+                                )
+                        }
+                        // 5. Strict slot-index fallback without ever reusing an already-claimed handle
+                        ?: handleMetadata.getOrNull(idx)?.takeIf { (h, _, _) -> h !in usedHandles }
+                        ?: unused.firstOrNull()
+
+                val matchedHandle = matchedEntry?.first?.also { usedHandles.add(it) }
+
+                TelecomSimInfo(
+                    slotIndex = slot,
+                    subscriptionId = sub.subscriptionId,
+                    displayName = display.take(14),
+                    carrierName = carrier.ifBlank { display },
+                    phoneAccountHandle = matchedHandle,
+                    iccId = icc
+                )
+            }
         }
 
         if (phoneAccounts.isNotEmpty()) {
@@ -176,6 +240,18 @@ object TelecomHelper {
         val cleaned = number.trim()
         if (cleaned.isEmpty()) return false
 
+        val effectiveSim = simInfo?.let { target ->
+            if (target.phoneAccountHandle != null) {
+                target
+            } else {
+                getActiveSims(context).firstOrNull { sim ->
+                    (target.subscriptionId > 0 && sim.subscriptionId == target.subscriptionId) ||
+                        sim.slotIndex == target.slotIndex
+                } ?: target
+            }
+        }
+        SimCallBridge.recordPendingOutgoingSim(cleaned, effectiveSim)
+
         val hasCallPhone = ContextCompat.checkSelfPermission(
             context,
             Manifest.permission.CALL_PHONE
@@ -187,7 +263,7 @@ object TelecomHelper {
             val telecomManager = context.getSystemService(TelecomManager::class.java)
             if (telecomManager != null) {
                 val extras = Bundle().apply {
-                    simInfo?.phoneAccountHandle?.let { handle ->
+                    effectiveSim?.phoneAccountHandle?.let { handle ->
                         putParcelable(TelecomManager.EXTRA_PHONE_ACCOUNT_HANDLE, handle)
                     }
                 }
@@ -197,18 +273,23 @@ object TelecomHelper {
                 }.getOrDefault(false)
                 if (placed) return true
             }
-            return runCatching {
+            val started = runCatching {
                 val intent = Intent(Intent.ACTION_CALL, uri).apply {
                     addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                    simInfo?.phoneAccountHandle?.let { handle ->
+                    effectiveSim?.phoneAccountHandle?.let { handle ->
                         putExtra(TelecomManager.EXTRA_PHONE_ACCOUNT_HANDLE, handle)
                     }
                 }
                 context.startActivity(intent)
                 true
             }.getOrDefault(false)
+            if (!started) {
+                SimCallBridge.clearPendingOutgoingSim()
+            }
+            return started
         }
 
+        SimCallBridge.clearPendingOutgoingSim()
         return runCatching {
             val intent = Intent(Intent.ACTION_DIAL, uri).apply {
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
@@ -345,6 +426,117 @@ object TelecomHelper {
     }
 
     /**
+     * Checks whether [handleId] references [subscriptionId] as an exact integer or as a
+     * non-digit-bounded token (e.g., `"sub_2"` or `"2"`), avoiding false positives where single-digit
+     * subscription IDs (`1`, `2`) match arbitrary digits inside an ICCID string.
+     */
+    internal fun matchesSubscriptionIdToken(handleId: String?, subscriptionId: Int): Boolean {
+        if (subscriptionId <= 0) return false
+        val trimmed = handleId?.trim().orEmpty()
+        if (trimmed.isEmpty()) return false
+        if (trimmed.toIntOrNull() == subscriptionId) return true
+        val tokenRegex = Regex("(^|[^0-9])$subscriptionId([^0-9]|$)")
+        return tokenRegex.containsMatchIn(trimmed)
+    }
+
+    /**
+     * Matches an explicit live-call [PhoneAccountHandle] (via its ID, resolved subscription ID, and
+     * optional label) against [activeSims] without bare substring collisions.
+     */
+    internal fun matchSimForCallHandle(
+        handleId: String?,
+        resolvedSubId: Int?,
+        phoneAccountLabel: String?,
+        activeSims: List<TelecomSimInfo>,
+        handle: PhoneAccountHandle? = null
+    ): TelecomSimInfo? {
+        if (activeSims.isEmpty()) return null
+        val trimmedId = handleId?.trim().orEmpty()
+        val trimmedLabel = phoneAccountLabel?.trim().orEmpty()
+
+        // 1. Exact PhoneAccountHandle equality or exact handle ID string match
+        if (handle != null) {
+            activeSims.firstOrNull { it.phoneAccountHandle == handle }?.let { return it }
+        }
+        if (trimmedId.isNotEmpty()) {
+            activeSims.firstOrNull { sim ->
+                val simHandleId = sim.phoneAccountHandle?.id?.trim().orEmpty()
+                simHandleId.isNotEmpty() && simHandleId.equals(trimmedId, ignoreCase = true)
+            }?.let { return it }
+        }
+
+        // 2. Authoritative TelephonyManager PhoneAccountHandle -> subscriptionId match
+        if (resolvedSubId != null && resolvedSubId > 0) {
+            activeSims.firstOrNull { it.subscriptionId == resolvedSubId }?.let { return it }
+        }
+
+        // 3. ICCID match (when available)
+        if (trimmedId.isNotEmpty()) {
+            activeSims.firstOrNull { sim ->
+                val icc = sim.iccId.trim()
+                icc.length >= 6 && (trimmedId.contains(icc, ignoreCase = true) || icc.contains(trimmedId, ignoreCase = true))
+            }?.let { return it }
+
+            // 4. Exact / delimited subscription ID token match
+            activeSims.firstOrNull { sim ->
+                matchesSubscriptionIdToken(trimmedId, sim.subscriptionId)
+            }?.let { return it }
+        }
+
+        // 5. Unique label match (ignored if multiple active SIMs share the same carrier name)
+        if (trimmedLabel.isNotEmpty()) {
+            activeSims.singleOrNull { sim ->
+                sim.displayName.equals(trimmedLabel, ignoreCase = true) ||
+                    sim.carrierName.equals(trimmedLabel, ignoreCase = true)
+            }?.let { return it }
+        }
+
+        // 6. Explicit SIM slot token fallback (e.g., "sim2", "slot_2", never ICCID digits)
+        if (trimmedId.isNotEmpty()) {
+            val slotHint = parseExplicitSlotHint(trimmedId)
+            if (slotHint != null) {
+                activeSims.firstOrNull { it.slotIndex == slotHint }?.let { return it }
+            }
+        }
+        return null
+    }
+
+    private fun parseExplicitSlotHint(value: String): Int? {
+        val trimmed = value.trim()
+        if (trimmed.isEmpty()) return null
+        val explicitRegex = Regex("(?i)(?:sim|slot)[_\\-\\s]*([12])(?:[^0-9]|$)")
+        explicitRegex.find(trimmed)?.groupValues?.getOrNull(1)?.toIntOrNull()?.let { return it }
+        if (trimmed == "1" || trimmed == "2") return trimmed.toInt()
+        return null
+    }
+
+    /**
+     * Resolves an active call's [PhoneAccountHandle] against [activeSims] using Android's
+     * authoritative `TelephonyManager.getSubscriptionId(handle)` alongside handle/label matching.
+     */
+    @SuppressLint("MissingPermission")
+    fun resolveSimForCallHandle(
+        context: Context,
+        handle: PhoneAccountHandle?,
+        activeSims: List<TelecomSimInfo>
+    ): TelecomSimInfo? {
+        if (handle == null) return null
+        val telecomManager = context.getSystemService(TelecomManager::class.java)
+        val telephonyManager = context.getSystemService(TelephonyManager::class.java)
+        val resolvedSubId = resolveSubscriptionIdForHandle(telephonyManager, handle)
+        val phoneAccountLabel = runCatching {
+            telecomManager?.getPhoneAccount(handle)?.label?.toString()?.trim()
+        }.getOrNull()
+        return matchSimForCallHandle(
+            handleId = handle.id,
+            resolvedSubId = resolvedSubId,
+            phoneAccountLabel = phoneAccountLabel,
+            activeSims = activeSims,
+            handle = handle
+        )
+    }
+
+    /**
      * Resolves a system `CallLog.Calls.PHONE_ACCOUNT_ID` string to the matching physical SIM slot
      * (1 or 2) by comparing against active SIM PhoneAccountHandle IDs, ICCIDs, and subscription IDs
      * before falling back to heuristic parsing.
@@ -353,32 +545,19 @@ object TelecomHelper {
         phoneAccId: String,
         activeSims: List<TelecomSimInfo>
     ): Int {
+        val matched = matchSimForCallHandle(
+            handleId = phoneAccId,
+            resolvedSubId = null,
+            phoneAccountLabel = null,
+            activeSims = activeSims
+        )
+        if (matched != null) return matched.slotIndex
+
         val trimmed = phoneAccId.trim()
-        if (trimmed.isNotEmpty() && activeSims.isNotEmpty()) {
-            // 1. Exact PhoneAccountHandle ID match
-            activeSims.firstOrNull { sim ->
-                val handleId = sim.phoneAccountHandle?.id?.trim().orEmpty()
-                handleId.isNotEmpty() && handleId.equals(trimmed, ignoreCase = true)
-            }?.let { return it.slotIndex }
-
-            // 2. ICCID match (common on Qualcomm / MediaTek / ColorOS / One UI)
-            activeSims.firstOrNull { sim ->
-                val icc = sim.iccId.trim()
-                icc.length >= 6 && (trimmed.contains(icc, ignoreCase = true) || icc.contains(trimmed, ignoreCase = true))
-            }?.let { return it.slotIndex }
-
-            // 3. Exact or delimited Subscription ID match
-            val numericAccId = trimmed.toIntOrNull()
-            activeSims.firstOrNull { sim ->
-                sim.subscriptionId > 0 && (
-                    numericAccId == sim.subscriptionId ||
-                        trimmed.equals("sub${sim.subscriptionId}", ignoreCase = true) ||
-                        trimmed.contains("sub_${sim.subscriptionId}", ignoreCase = true)
-                    )
-            }?.let { return it.slotIndex }
-        }
-
-        return if (trimmed.contains("sim2", ignoreCase = true) || trimmed.endsWith("2")) 2 else 1
+        return parseExplicitSlotHint(trimmed)
+            ?: if (trimmed.contains("sim2", ignoreCase = true) ||
+                trimmed.endsWith("2") && trimmed.length <= 4
+            ) 2 else 1
     }
 
     /**

@@ -424,6 +424,16 @@ object SimCallBridge {
     private var simCallWasConnected: Boolean = false
     private var simCallEndedEmittedForCall: Boolean = false
     private var ringRecordedForCall: Boolean = false
+    private var pendingOutgoingSim: PendingOutgoingSim? = null
+
+    private data class PendingOutgoingSim(
+        val rawNumber: String,
+        val canonicalKey: String,
+        val simInfo: TelecomSimInfo,
+        val recordedAtMs: Long
+    )
+
+    private const val PENDING_OUTGOING_SIM_WINDOW_MS = 15_000L
 
     private val _callState = MutableStateFlow(CallUiState())
     val callState: StateFlow<CallUiState> = _callState.asStateFlow()
@@ -491,6 +501,24 @@ object SimCallBridge {
         contactResolver = resolver
     }
 
+    fun recordPendingOutgoingSim(number: String, simInfo: TelecomSimInfo?) {
+        if (simInfo == null) {
+            pendingOutgoingSim = null
+            return
+        }
+        val cleaned = number.trim()
+        pendingOutgoingSim = PendingOutgoingSim(
+            rawNumber = cleaned,
+            canonicalKey = com.example.data.BangladeshNumberUtils.canonicalKey(cleaned),
+            simInfo = simInfo,
+            recordedAtMs = android.os.SystemClock.elapsedRealtime()
+        )
+    }
+
+    fun clearPendingOutgoingSim() {
+        pendingOutgoingSim = null
+    }
+
     fun attachService(service: CLrosInCallService) {
         serviceRef = service
         init(service.applicationContext)
@@ -550,6 +578,7 @@ object SimCallBridge {
             simCallEndedEmittedForCall = false
             ringRecordedForCall = false
             stopTimer()
+            pendingOutgoingSim = null
             CallOverlayController.resetPopupDismissed()
             _callState.value = CallUiState()
         }
@@ -564,6 +593,7 @@ object SimCallBridge {
         simCallWasConnected = false
         simCallEndedEmittedForCall = false
         ringRecordedForCall = false
+        pendingOutgoingSim = null
         stopTimer()
         CallOverlayController.resetPopupDismissed()
         _callState.value = CallUiState()
@@ -958,6 +988,7 @@ object SimCallBridge {
             simCallWasConnected = false
             simCallEndedEmittedForCall = false
             ringRecordedForCall = false
+            pendingOutgoingSim = null
             stopTimer()
             CallOverlayController.resetPopupDismissed()
             _callState.value = CallUiState()
@@ -996,32 +1027,86 @@ object SimCallBridge {
             stopTimer()
         }
 
+        val isIncomingDirection = phase == CallPhase.INCOMING_RINGING || runCatching {
+            call.details?.callDirection == Call.Details.DIRECTION_INCOMING
+        }.getOrDefault(false)
+
+        val pendingHint = if (isIncomingDirection) {
+            null
+        } else {
+            pendingOutgoingSim?.takeIf { hint ->
+                val withinWindow = (android.os.SystemClock.elapsedRealtime() - hint.recordedAtMs) <= PENDING_OUTGOING_SIM_WINDOW_MS
+                val sameNumber = hint.rawNumber == number ||
+                    (hint.canonicalKey.isNotEmpty() &&
+                        hint.canonicalKey == com.example.data.BangladeshNumberUtils.canonicalKey(number))
+                withinWindow && sameNumber
+            }?.simInfo
+        }
+
         val (resolvedSlot, accountHandleLabel) = runCatching {
-            val svc = serviceRef ?: return@runCatching (1 to "SIM 1")
+            val svc = serviceRef ?: return@runCatching (
+                pendingHint?.let { it.slotIndex to it.displayName.ifBlank { "SIM ${it.slotIndex}" } }
+                    ?: (1 to "SIM 1")
+                )
             val handle = call.details?.accountHandle
             val activeSims = TelecomHelper.getActiveSims(svc)
-            val matchedSim = if (handle != null) {
-                activeSims.firstOrNull { sim ->
-                    sim.phoneAccountHandle == handle ||
-                        (sim.phoneAccountHandle?.id != null && sim.phoneAccountHandle.id == handle.id) ||
-                        (sim.subscriptionId > 0 && handle.id.contains(sim.subscriptionId.toString()))
-                }
-            } else {
-                null
-            } ?: activeSims.firstOrNull()
+            val matchedSim = TelecomHelper.resolveSimForCallHandle(svc, handle, activeSims)
 
             val tm = svc.getSystemService(android.telecom.TelecomManager::class.java)
             val phoneAccountLabel = handle?.let {
-                tm?.getPhoneAccount(it)?.label?.toString()?.trim()
+                runCatching { tm?.getPhoneAccount(it)?.label?.toString()?.trim() }.getOrNull()
             }.orEmpty()
 
-            val slot = matchedSim?.slotIndex ?: 1
-            val systemSimName = matchedSim?.displayName?.takeIf { it.isNotBlank() }
-                ?: phoneAccountLabel.takeIf { it.isNotBlank() }
-                ?: matchedSim?.carrierName?.takeIf { it.isNotBlank() }
-                ?: "SIM $slot"
-            slot to systemSimName
-        }.getOrDefault(1 to "SIM 1")
+            when {
+                matchedSim != null -> {
+                    if (phase != CallPhase.OUTGOING_CALLING || handle != null) {
+                        pendingOutgoingSim = null
+                    }
+                    val slot = matchedSim.slotIndex
+                    val systemSimName = matchedSim.displayName.takeIf { it.isNotBlank() }
+                        ?: phoneAccountLabel.takeIf { it.isNotBlank() }
+                        ?: matchedSim.carrierName.takeIf { it.isNotBlank() }
+                        ?: "SIM $slot"
+                    slot to systemSimName
+                }
+
+                // While Telecom is still binding the SIM (handle == null in CONNECTING/DIALING) or
+                // when an OEM wraps handle.id opaquely, honor the SIM the user explicitly tapped
+                // rather than falling back to SIM 1.
+                pendingHint != null -> {
+                    val slot = pendingHint.slotIndex
+                    val name = pendingHint.displayName.takeIf { it.isNotBlank() }
+                        ?: phoneAccountLabel.takeIf { it.isNotBlank() }
+                        ?: pendingHint.carrierName.takeIf { it.isNotBlank() }
+                        ?: "SIM $slot"
+                    slot to name
+                }
+
+                !isFreshCall && current.isSimCall && current.accountSlot > 0 -> {
+                    current.accountSlot to current.accountLabel.ifBlank { "SIM ${current.accountSlot}" }
+                }
+
+                handle != null -> {
+                    val guessedSlot = TelecomHelper.resolveSimSlotForPhoneAccountId(handle.id, activeSims)
+                    val guessedSim = activeSims.firstOrNull { it.slotIndex == guessedSlot }
+                    val slot = guessedSim?.slotIndex ?: guessedSlot
+                    val label = guessedSim?.displayName?.takeIf { it.isNotBlank() }
+                        ?: phoneAccountLabel.takeIf { it.isNotBlank() }
+                        ?: "SIM $slot"
+                    slot to label
+                }
+
+                else -> {
+                    val first = activeSims.firstOrNull()
+                    val slot = first?.slotIndex ?: 1
+                    val name = first?.displayName?.takeIf { it.isNotBlank() } ?: "SIM $slot"
+                    slot to name
+                }
+            }
+        }.getOrDefault(
+            pendingHint?.let { it.slotIndex to it.displayName.ifBlank { "SIM ${it.slotIndex}" } }
+                ?: (1 to "SIM 1")
+        )
 
         val isWifiCalling = runCatching {
             call.details?.hasProperty(Call.Details.PROPERTY_WIFI) == true
