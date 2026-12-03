@@ -1,6 +1,7 @@
 package com.example
 
 import android.app.Application
+import android.app.NotificationManager
 import androidx.lifecycle.DefaultLifecycleObserver
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.ProcessLifecycleOwner
@@ -10,6 +11,7 @@ import com.example.data.SecureSessionStore
 import com.example.data.local.CallDirection
 import com.example.security.AppCryptoVault
 import com.example.security.ScreenPrivacyController
+import com.example.sip.CallNotificationBuilder
 import com.example.sip.CallOverlayController
 import com.example.sip.OverlayPermissionChecker
 import com.example.sip.SipBillingClient
@@ -35,6 +37,9 @@ class CLrosSipApplication : Application() {
     override fun onCreate() {
         super.onCreate()
         AppCryptoVault.init(applicationContext)
+        (getSystemService(NotificationManager::class.java))?.let { nm ->
+            CallNotificationBuilder.ensureChannels(applicationContext, nm)
+        }
         val sessionStore = SecureSessionStore(applicationContext)
         ScreenPrivacyController.setEnabled(sessionStore.isScreenPrivacyLockEnabled())
         ThemePreferenceController.setThemeMode(sessionStore.getAppThemeMode())

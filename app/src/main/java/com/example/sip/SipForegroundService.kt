@@ -914,8 +914,10 @@ class SipForegroundService : Service() {
             fallbackBody = fallbackParts.joinToString(" • ")
         }
 
+        val serviceVisual = CallNotificationBuilder.resolveSipServiceNotificationVisual(account)
         return NotificationCompat.Builder(this, CallNotificationBuilder.CHANNEL_SERVICE_ID)
-            .setSmallIcon(R.drawable.ic_stat_clros_sip)
+            .setSmallIcon(serviceVisual.smallIconRes)
+            .setColor(serviceVisual.accentColor)
             .setContentTitle(fallbackTitle)
             .setContentText(fallbackBody)
             .setStyle(NotificationCompat.DecoratedCustomViewStyle())

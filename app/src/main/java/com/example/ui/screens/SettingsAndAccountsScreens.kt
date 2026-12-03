@@ -61,6 +61,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
@@ -68,6 +69,9 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -94,6 +98,7 @@ import androidx.compose.ui.zIndex
 import com.example.BuildConfig
 import com.example.R
 import com.example.sip.AppCallingMode
+import com.example.sip.CallNotificationBuilder
 import com.example.sip.MAX_SIP_ACCOUNTS
 import com.example.sip.SIP_DEFAULT_DOMAIN
 import com.example.sip.SipAccountBillingUiState
@@ -167,11 +172,24 @@ fun SettingsScreen(
 ) {
     BackHandler(onBack = onBack)
     val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
     val c = LocalAppColors.current
     val t = LocalAppTextStyles.current
     val metrics = LocalAppDisplayMetrics.current
     var showModeSwitcherSheet by remember { mutableStateOf(false) }
     var showDialerHeightSheet by remember { mutableStateOf(false) }
+    var callNotificationsHealthy by remember(context) {
+        mutableStateOf(CallNotificationBuilder.isCallNotificationsHealthy(context))
+    }
+    DisposableEffect(lifecycleOwner, context) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                callNotificationsHealthy = CallNotificationBuilder.isCallNotificationsHealthy(context)
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
 
     val cardRadius = AppRadius.xxl
     val nestedIconRadius = AppRadius.nested(cardRadius, metrics.cardPaddingHorizontal)
@@ -505,6 +523,60 @@ fun SettingsScreen(
                                         !hasOverlayPermission -> c.warning
                                         else -> c.inkSecondary
                                     },
+                                    modifier = Modifier.padding(horizontal = AppSpacing.s75, vertical = AppSpacing.s50)
+                                )
+                            }
+                            Spacer(modifier = Modifier.width(AppSpacing.s75))
+                            Icon(
+                                imageVector = PhosphorIcons.CaretRight,
+                                contentDescription = null,
+                                tint = c.inkTertiary,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    }
+                )
+
+                // 3b. Call notifications -> opens Android App Notification Settings for banners & status bar icons
+                val openNotifErrorMsg = stringResource(R.string.settings_call_notifications_open_error)
+                SettingsRowCard(
+                    icon = PhosphorIcons.Bell,
+                    iconBg = if (callNotificationsHealthy) c.mintSoft else c.warningSoft,
+                    iconTint = if (callNotificationsHealthy) c.mintOnSoft else c.warning,
+                    title = stringResource(R.string.settings_call_notifications),
+                    subtitle = stringResource(
+                        if (callNotificationsHealthy) {
+                            R.string.settings_call_notifications_desc_active
+                        } else {
+                            R.string.settings_call_notifications_desc_check
+                        }
+                    ),
+                    onClick = {
+                        runCatching {
+                            context.startActivity(
+                                CallNotificationBuilder.createAppNotificationSettingsIntent(context)
+                            )
+                        }.onFailure {
+                            onNotify(openNotifErrorMsg)
+                        }
+                    },
+                    testTag = "settings_call_notifications_row",
+                    trailing = {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Surface(
+                                shape = CircleShape,
+                                color = if (callNotificationsHealthy) c.mintSoft else c.warningSoft
+                            ) {
+                                Text(
+                                    text = stringResource(
+                                        if (callNotificationsHealthy) {
+                                            R.string.settings_call_notifications_badge_active
+                                        } else {
+                                            R.string.settings_call_notifications_badge_check
+                                        }
+                                    ),
+                                    style = t.caption3,
+                                    color = if (callNotificationsHealthy) c.mintOnSoft else c.warning,
                                     modifier = Modifier.padding(horizontal = AppSpacing.s75, vertical = AppSpacing.s50)
                                 )
                             }

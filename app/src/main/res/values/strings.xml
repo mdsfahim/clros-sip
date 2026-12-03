@@ -174,6 +174,12 @@
     <string name="action_undo">Undo</string>
     <string name="settings_blocklist">Blocklist</string>
     <string name="settings_blocklist_desc">Manage blocked numbers in system filter</string>
+    <string name="settings_call_notifications">Call notifications</string>
+    <string name="settings_call_notifications_desc_active">Incoming banner previews &amp; status bar call icon enabled</string>
+    <string name="settings_call_notifications_desc_check">Tap to enable incoming banners or status bar call icon</string>
+    <string name="settings_call_notifications_badge_active">Active</string>
+    <string name="settings_call_notifications_badge_check">Check</string>
+    <string name="settings_call_notifications_open_error">Could not open system notification settings</string>
     <string name="settings_additional_settings">Additional settings</string>
     <string name="settings_additional_settings_desc">Calling accounts, forwarding, waiting &amp; system call settings</string>
     <string name="default_dialer_restore_banner_message">Set this app as default phone app</string>

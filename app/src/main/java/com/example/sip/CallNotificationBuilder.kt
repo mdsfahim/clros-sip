@@ -5,11 +5,13 @@ import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
+import android.content.ContentResolver
 import android.content.Context
 import android.content.Intent
 import android.media.AudioAttributes
-import android.media.RingtoneManager
+import android.net.Uri
 import android.os.PowerManager
+import android.provider.Settings
 import androidx.core.app.NotificationCompat
 import androidx.core.app.Person
 import com.example.CallActivity
@@ -17,31 +19,158 @@ import com.example.MainActivity
 import com.example.R
 
 /**
+ * Pure delivery spec describing how an incoming call notification should be posted so both SIM
+ * ([com.example.telecom.CLrosInCallService]) and SIP ([SipForegroundService]) share identical
+ * heads-up banner vs. quiet popup-mode shade rules.
+ */
+data class IncomingNotificationSpec(
+    val channelId: String,
+    val silent: Boolean,
+    val attachFullScreenIntent: Boolean,
+    val priority: Int
+)
+
+/**
+ * Small status-bar icon and accent color pair for the persistent SIP service notification.
+ */
+data class SipServiceNotificationVisual(
+    val smallIconRes: Int,
+    val accentColor: Int
+)
+
+/**
  * Shared Android CallStyle notification builder and channel manager used identically by both
  * [com.example.telecom.CLrosInCallService] (SIM calls) and [SipForegroundService] (SIP calls).
  *
- * Separates incoming call channels so that:
+ * Separates call channels so that:
  * - When Floating Call Overlay is OFF (or device is locked), [CHANNEL_INCOMING_BANNER_ID]
- *   (`IMPORTANCE_HIGH`) shows Android's native heads-up banner sliding down from the status bar.
+ *   (`IMPORTANCE_HIGH` with a silent alert audio URI) enables Android's native heads-up banner
+ *   preview and status bar call icon by default without double-ringing.
  * - When Floating Call Overlay is ON on an unlocked screen, [CHANNEL_INCOMING_SHADE_ID]
  *   (`IMPORTANCE_DEFAULT`, silent) keeps the system call notification in the shade WITHOUT
- *   dropping a duplicate heads-up banner over the black floating call popup.
- * - Running/minimized calls always post on [CHANNEL_ONGOING_CALL_ID] (`IMPORTANCE_LOW`, silent)
- *   so tapping the notification shade returns directly to the Active Call screen.
+ *   dropping a duplicate heads-up banner over the floating call popup.
+ * - Running/minimized calls post on [CHANNEL_ONGOING_CALL_ID] (`IMPORTANCE_DEFAULT` with silent
+ *   alert audio URI) so Android 12–16 and OEM skins (ColorOS/OxygenOS/OneUI) enable the status
+ *   bar call icon & live timer chip by default with zero audible beep.
+ * - Idle background SIP registration stays quiet on [CHANNEL_SERVICE_ID] (`IMPORTANCE_LOW`).
  */
 object CallNotificationBuilder {
 
     const val CHANNEL_SERVICE_ID = "clros_sip_service"
-    const val CHANNEL_INCOMING_BANNER_ID = "clros_call_incoming_banner_v2"
-    const val CHANNEL_SIM_INCOMING_BANNER_ID = "clros_sim_incoming_banner"
+    const val CHANNEL_INCOMING_BANNER_ID = "clros_call_incoming_banner_v3"
     const val CHANNEL_INCOMING_SHADE_ID = "clros_call_incoming_shade_v2"
-    const val CHANNEL_ONGOING_CALL_ID = "clros_call_ongoing_v3"
-    private const val LEGACY_CHANNEL_ONGOING_CALL_ID = "clros_call_ongoing_v2"
+    const val CHANNEL_ONGOING_CALL_ID = "clros_call_ongoing_v4"
     const val CHANNEL_MISSED_CALL_ID = "clros_call_missed_v2"
+
+    private const val LEGACY_CHANNEL_INCOMING_BANNER_V2_ID = "clros_call_incoming_banner_v2"
+    private const val LEGACY_CHANNEL_SIM_INCOMING_BANNER_ID = "clros_sim_incoming_banner"
+    private const val LEGACY_CHANNEL_ONGOING_CALL_V3_ID = "clros_call_ongoing_v3"
+    private const val LEGACY_CHANNEL_ONGOING_CALL_V2_ID = "clros_call_ongoing_v2"
     private const val LEGACY_CHANNEL_MISSED_CALL_ID = "clros_call_missed"
-    private const val ONGOING_CALL_ACCENT_COLOR = 0xFF0E9F6E.toInt()
+    private const val CALL_ACCENT_COLOR = 0xFF25C16F.toInt()
+    private const val SIP_ONLINE_ACCENT_COLOR = 0xFF25C16F.toInt()
+    private const val SIP_PARTIAL_ACCENT_COLOR = 0xFFE39A00.toInt()
+    private const val SIP_OFFLINE_ACCENT_COLOR = 0xFF5F6B7A.toInt()
+
+    /**
+     * Picks the status-bar small icon and accent tint for the SIP background service notification:
+     * - All configured accounts connected -> [R.drawable.ic_stat_sip_online]
+     * - Some (e.g. 1 of 2) accounts connected -> [R.drawable.ic_stat_sip_partial]
+     * - Offline / paused / no network -> [R.drawable.ic_stat_sip_offline]
+     */
+    fun resolveSipServiceNotificationVisual(account: SipAccountStatus): SipServiceNotificationVisual {
+        if (!account.isNetworkAvailable || account.isManuallyOffline) {
+            return SipServiceNotificationVisual(
+                smallIconRes = R.drawable.ic_stat_sip_offline,
+                accentColor = SIP_OFFLINE_ACCENT_COLOR
+            )
+        }
+        val runtimeAccounts = account.accounts
+        if (runtimeAccounts.isNotEmpty()) {
+            val totalCount = runtimeAccounts.size
+            val onlineCount = runtimeAccounts.count { !it.isPaused && it.state == SipConnectionState.REGISTERED }
+            return when {
+                onlineCount <= 0 -> SipServiceNotificationVisual(
+                    smallIconRes = R.drawable.ic_stat_sip_offline,
+                    accentColor = SIP_OFFLINE_ACCENT_COLOR
+                )
+                onlineCount < totalCount -> SipServiceNotificationVisual(
+                    smallIconRes = R.drawable.ic_stat_sip_partial,
+                    accentColor = SIP_PARTIAL_ACCENT_COLOR
+                )
+                else -> SipServiceNotificationVisual(
+                    smallIconRes = R.drawable.ic_stat_sip_online,
+                    accentColor = SIP_ONLINE_ACCENT_COLOR
+                )
+            }
+        }
+        return when {
+            account.configuredCount > 0 && account.registeredCount in 1 until account.configuredCount ->
+                SipServiceNotificationVisual(
+                    smallIconRes = R.drawable.ic_stat_sip_partial,
+                    accentColor = SIP_PARTIAL_ACCENT_COLOR
+                )
+            account.state == SipConnectionState.REGISTERED ||
+                (account.configuredCount > 0 && account.registeredCount >= account.configuredCount) ->
+                SipServiceNotificationVisual(
+                    smallIconRes = R.drawable.ic_stat_sip_online,
+                    accentColor = SIP_ONLINE_ACCENT_COLOR
+                )
+            else -> SipServiceNotificationVisual(
+                smallIconRes = R.drawable.ic_stat_sip_offline,
+                accentColor = SIP_OFFLINE_ACCENT_COLOR
+            )
+        }
+    }
+
+    /**
+     * Resolves channel, silent behavior, priority, and full-screen intent attachment for incoming
+     * call notifications.
+     *
+     * When [useBannerChannel] is `true`, we ALWAYS attach `fullScreenIntent` and keep `silent = false`:
+     * per Android's `CallStyle` contract, Android launches full screen when the device is off/locked
+     * and converts `fullScreenIntent` into a pinned high-priority heads-up banner preview with
+     * Answer & Decline actions when the screen is unlocked.
+     */
+    fun resolveIncomingNotificationSpec(
+        useBannerChannel: Boolean,
+        useFullScreenIntent: Boolean
+    ): IncomingNotificationSpec {
+        return if (useBannerChannel) {
+            IncomingNotificationSpec(
+                channelId = CHANNEL_INCOMING_BANNER_ID,
+                silent = false,
+                attachFullScreenIntent = true,
+                priority = NotificationCompat.PRIORITY_MAX
+            )
+        } else {
+            IncomingNotificationSpec(
+                channelId = CHANNEL_INCOMING_SHADE_ID,
+                silent = true,
+                attachFullScreenIntent = useFullScreenIntent,
+                priority = NotificationCompat.PRIORITY_DEFAULT
+            )
+        }
+    }
+
+    private fun silentChannelSoundUri(context: Context): Uri {
+        return Uri.parse(
+            "${ContentResolver.SCHEME_ANDROID_RESOURCE}://${context.packageName}/${R.raw.silent_channel_alert}"
+        )
+    }
 
     fun ensureChannels(context: Context, notificationManager: NotificationManager) {
+        val silentSoundUri = silentChannelSoundUri(context)
+        val ringtoneAudioAttrs = AudioAttributes.Builder()
+            .setUsage(AudioAttributes.USAGE_NOTIFICATION_RINGTONE)
+            .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+            .build()
+        val callStatusAudioAttrs = AudioAttributes.Builder()
+            .setUsage(AudioAttributes.USAGE_NOTIFICATION)
+            .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+            .build()
+
+        // Keep idle SIP background service quiet so it does not clutter the status bar by default.
         val serviceChannel = NotificationChannel(
             CHANNEL_SERVICE_ID,
             context.getString(R.string.notification_channel_sip_name),
@@ -52,6 +181,9 @@ object CallNotificationBuilder {
             setSound(null, null)
         }
 
+        // Unified SIM + SIP incoming call banner channel: IMPORTANCE_HIGH with a silent WAV URI so
+        // Android 12–16 & ColorOS/OxygenOS enable Banner preview + Status bar icon by default
+        // without double-ringing alongside Telecom or CLros Phone's ringtone.
         val incomingBannerChannel = NotificationChannel(
             CHANNEL_INCOMING_BANNER_ID,
             context.getString(R.string.notification_channel_incoming_name),
@@ -61,23 +193,10 @@ object CallNotificationBuilder {
             lockscreenVisibility = Notification.VISIBILITY_PUBLIC
             setShowBadge(false)
             enableVibration(false)
-            setSound(null, null)
+            setSound(silentSoundUri, ringtoneAudioAttrs)
         }
 
-        // SIM incoming banner: IMPORTANCE_HIGH heads-up banner without duplicate sound (Telecom rings natively)
-        val simIncomingBannerChannel = NotificationChannel(
-            CHANNEL_SIM_INCOMING_BANNER_ID,
-            context.getString(R.string.notification_channel_incoming_name),
-            NotificationManager.IMPORTANCE_HIGH
-        ).apply {
-            description = context.getString(R.string.notification_channel_incoming_desc)
-            lockscreenVisibility = Notification.VISIBILITY_PUBLIC
-            setShowBadge(false)
-            enableVibration(false)
-            setSound(null, null)
-        }
-
-        // Non-banner channel for when the floating call popup is active on an unlocked screen
+        // Non-banner shade channel for when the floating call popup is active on an unlocked screen.
         val incomingShadeChannel = NotificationChannel(
             CHANNEL_INCOMING_SHADE_ID,
             context.getString(R.string.notification_channel_incoming_shade_name),
@@ -90,8 +209,9 @@ object CallNotificationBuilder {
             setSound(null, null)
         }
 
-        // Per Android CallStyle guidance, ongoing call channels MUST use IMPORTANCE_DEFAULT (silent)
-        // so Android 12–16 displays the live status-bar call timer chip and persistent shade card.
+        // Active calls channel: IMPORTANCE_DEFAULT with a silent WAV URI so Android 12–16 and
+        // ColorOS/OxygenOS enable the status bar call icon & live timer chip by default with zero
+        // audible chime when a call connects or updates.
         val ongoingCallChannel = NotificationChannel(
             CHANNEL_ONGOING_CALL_ID,
             context.getString(R.string.notification_channel_ongoing_name),
@@ -101,7 +221,7 @@ object CallNotificationBuilder {
             lockscreenVisibility = Notification.VISIBILITY_PUBLIC
             setShowBadge(false)
             enableVibration(false)
-            setSound(null, null)
+            setSound(silentSoundUri, callStatusAudioAttrs)
         }
 
         val missedCallChannel = NotificationChannel(
@@ -117,12 +237,55 @@ object CallNotificationBuilder {
 
         notificationManager.createNotificationChannel(serviceChannel)
         notificationManager.createNotificationChannel(incomingBannerChannel)
-        notificationManager.createNotificationChannel(simIncomingBannerChannel)
         notificationManager.createNotificationChannel(incomingShadeChannel)
         notificationManager.createNotificationChannel(ongoingCallChannel)
         notificationManager.createNotificationChannel(missedCallChannel)
-        runCatching { notificationManager.deleteNotificationChannel(LEGACY_CHANNEL_ONGOING_CALL_ID) }
+
+        // Remove superseded & duplicate legacy channels so Settings shows clean, fresh defaults.
+        runCatching { notificationManager.deleteNotificationChannel(LEGACY_CHANNEL_INCOMING_BANNER_V2_ID) }
+        runCatching { notificationManager.deleteNotificationChannel(LEGACY_CHANNEL_SIM_INCOMING_BANNER_ID) }
+        runCatching { notificationManager.deleteNotificationChannel(LEGACY_CHANNEL_ONGOING_CALL_V3_ID) }
+        runCatching { notificationManager.deleteNotificationChannel(LEGACY_CHANNEL_ONGOING_CALL_V2_ID) }
         runCatching { notificationManager.deleteNotificationChannel(LEGACY_CHANNEL_MISSED_CALL_ID) }
+    }
+
+    /**
+     * Returns `true` when app notifications are allowed and both the incoming heads-up banner
+     * channel (`IMPORTANCE_HIGH`) and active call status-bar channel (`IMPORTANCE_DEFAULT`+)
+     * remain enabled by the user.
+     */
+    fun isCallNotificationsHealthy(context: Context): Boolean {
+        val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+            ?: return false
+        ensureChannels(context, nm)
+        if (!nm.areNotificationsEnabled()) return false
+        val incomingImportance = nm.getNotificationChannel(CHANNEL_INCOMING_BANNER_ID)?.importance
+            ?: NotificationManager.IMPORTANCE_NONE
+        val ongoingImportance = nm.getNotificationChannel(CHANNEL_ONGOING_CALL_ID)?.importance
+            ?: NotificationManager.IMPORTANCE_NONE
+        return incomingImportance >= NotificationManager.IMPORTANCE_HIGH &&
+            ongoingImportance >= NotificationManager.IMPORTANCE_DEFAULT
+    }
+
+    /**
+     * Opens Android's App Notification Settings for CLros Phone so users can inspect or customize
+     * Incoming calls banner previews and Active calls status bar icons in one tap.
+     */
+    fun createAppNotificationSettingsIntent(context: Context): Intent {
+        val intent = Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
+            putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        return if (intent.resolveActivity(context.packageManager) != null) {
+            intent
+        } else {
+            Intent(
+                Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                Uri.fromParts("package", context.packageName, null)
+            ).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+        }
     }
 
     fun isDeviceLockedOrScreenOff(context: Context): Boolean {
@@ -174,11 +337,10 @@ object CallNotificationBuilder {
         answerIntent: PendingIntent,
         declineIntent: PendingIntent
     ): Notification {
-        val channelId = when {
-            !useBannerChannel -> CHANNEL_INCOMING_SHADE_ID
-            call.isSimCall -> CHANNEL_SIM_INCOMING_BANNER_ID
-            else -> CHANNEL_INCOMING_BANNER_ID
-        }
+        val spec = resolveIncomingNotificationSpec(
+            useBannerChannel = useBannerChannel,
+            useFullScreenIntent = useFullScreenIntent
+        )
         val openCallIntent = createOpenCallActivityPendingIntent(
             context = context,
             requestCode = openCallRequestCode
@@ -196,21 +358,21 @@ object CallNotificationBuilder {
             "Incoming Line ${call.accountSlot} • $lineInfo"
         }
 
-        val builder = NotificationCompat.Builder(context, channelId)
-            .setSmallIcon(R.drawable.ic_stat_clros_sip)
+        val builder = NotificationCompat.Builder(context, spec.channelId)
+            .setSmallIcon(R.drawable.ic_stat_call_incoming)
+            .setColor(CALL_ACCENT_COLOR)
             .setContentTitle(call.title)
             .setContentText(subtitle)
             .setOngoing(true)
             .setAutoCancel(false)
             .setCategory(NotificationCompat.CATEGORY_CALL)
-            .setPriority(
-                if (useBannerChannel) NotificationCompat.PRIORITY_MAX
-                else NotificationCompat.PRIORITY_DEFAULT
-            )
+            .setPriority(spec.priority)
             .setOnlyAlertOnce(true)
-            .setSilent(true)
+            .setSilent(spec.silent)
+            .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
             .setContentIntent(openCallIntent)
+            .addPerson(callerPerson)
             .setStyle(
                 NotificationCompat.CallStyle.forIncomingCall(
                     callerPerson,
@@ -219,7 +381,7 @@ object CallNotificationBuilder {
                 )
             )
 
-        if (useFullScreenIntent) {
+        if (spec.attachFullScreenIntent) {
             builder.setFullScreenIntent(openCallIntent, true)
         }
 
@@ -263,15 +425,15 @@ object CallNotificationBuilder {
         }
 
         val builder = NotificationCompat.Builder(context, CHANNEL_ONGOING_CALL_ID)
-            .setSmallIcon(R.drawable.ic_stat_clros_sip)
+            .setSmallIcon(R.drawable.ic_stat_call_active)
             .setContentTitle(call.title)
             .setContentText(subtitle)
             .setOngoing(true)
             .setAutoCancel(false)
-            .setSilent(true)
             .setOnlyAlertOnce(true)
+            .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
             .setColorized(true)
-            .setColor(ONGOING_CALL_ACCENT_COLOR)
+            .setColor(CALL_ACCENT_COLOR)
             .setCategory(NotificationCompat.CATEGORY_CALL)
             .setPriority(NotificationCompat.PRIORITY_DEFAULT)
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
@@ -306,11 +468,10 @@ object CallNotificationBuilder {
         answerIntent: PendingIntent,
         declineIntent: PendingIntent
     ): Notification {
-        val channelId = when {
-            !useBannerChannel -> CHANNEL_INCOMING_SHADE_ID
-            call.isSimCall -> CHANNEL_SIM_INCOMING_BANNER_ID
-            else -> CHANNEL_INCOMING_BANNER_ID
-        }
+        val spec = resolveIncomingNotificationSpec(
+            useBannerChannel = useBannerChannel,
+            useFullScreenIntent = false
+        )
         val openCallIntent = createOpenCallActivityPendingIntent(
             context = context,
             requestCode = openCallRequestCode
@@ -320,24 +481,28 @@ object CallNotificationBuilder {
         } else {
             "Incoming Line ${call.accountSlot} • ${call.accountLabel.ifBlank { "UDP 5060" }}"
         }
-        return NotificationCompat.Builder(context, channelId)
-            .setSmallIcon(R.drawable.ic_stat_clros_sip)
+        val builder = NotificationCompat.Builder(context, spec.channelId)
+            .setSmallIcon(R.drawable.ic_stat_call_incoming)
+            .setColor(CALL_ACCENT_COLOR)
             .setContentTitle(call.title)
             .setContentText(subtitle)
             .setOngoing(true)
             .setAutoCancel(false)
-            .setSilent(true)
+            .setSilent(spec.silent)
             .setOnlyAlertOnce(true)
+            .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
             .setCategory(NotificationCompat.CATEGORY_CALL)
-            .setPriority(
-                if (useBannerChannel) NotificationCompat.PRIORITY_HIGH
-                else NotificationCompat.PRIORITY_DEFAULT
-            )
+            .setPriority(spec.priority)
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
             .setContentIntent(openCallIntent)
             .addAction(0, context.getString(R.string.action_decline), declineIntent)
             .addAction(0, context.getString(R.string.action_answer), answerIntent)
-            .build()
+
+        if (spec.attachFullScreenIntent) {
+            builder.setFullScreenIntent(openCallIntent, true)
+        }
+
+        return builder.build()
     }
 
     /**
@@ -366,14 +531,14 @@ object CallNotificationBuilder {
             else -> context.getString(R.string.return_to_call_bar_tap_hint)
         }
         val builder = NotificationCompat.Builder(context, CHANNEL_ONGOING_CALL_ID)
-            .setSmallIcon(R.drawable.ic_stat_clros_sip)
+            .setSmallIcon(R.drawable.ic_stat_call_active)
             .setContentTitle(call.title)
             .setContentText(subtitle)
             .setOngoing(true)
             .setAutoCancel(false)
-            .setSilent(true)
             .setOnlyAlertOnce(true)
-            .setColor(ONGOING_CALL_ACCENT_COLOR)
+            .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
+            .setColor(CALL_ACCENT_COLOR)
             .setCategory(NotificationCompat.CATEGORY_CALL)
             .setPriority(NotificationCompat.PRIORITY_DEFAULT)
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)

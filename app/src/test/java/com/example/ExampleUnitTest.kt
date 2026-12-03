@@ -2704,8 +2704,75 @@ class ExampleUnitTest {
         assertFalse(CallOverlayPresentationPolicy.canPlaceOutgoingCall(hasActiveSimCall = false, hasActiveSipCall = true))
         assertFalse(CallOverlayPresentationPolicy.canPlaceOutgoingCall(hasActiveSimCall = true, hasActiveSipCall = true))
 
-        // 10. Ongoing call channel upgraded to v3 for IMPORTANCE_DEFAULT status-bar call chip support
-        assertEquals("clros_call_ongoing_v3", com.example.sip.CallNotificationBuilder.CHANNEL_ONGOING_CALL_ID)
+        // 10. Call channels upgraded to v3/v4 with non-silent defaults for heads-up banner & status-bar icons
+        assertEquals("clros_call_incoming_banner_v3", CallNotificationBuilder.CHANNEL_INCOMING_BANNER_ID)
+        assertEquals("clros_call_ongoing_v4", CallNotificationBuilder.CHANNEL_ONGOING_CALL_ID)
+
+        // 11. Incoming banner mode (floating overlay OFF, screen unlocked) stays non-silent with
+        // fullScreenIntent attached so Android 12–16 displays the heads-up Answer/Decline banner preview
+        val unlockedBannerSpec = CallNotificationBuilder.resolveIncomingNotificationSpec(
+            useBannerChannel = true,
+            useFullScreenIntent = false
+        )
+        assertEquals(CallNotificationBuilder.CHANNEL_INCOMING_BANNER_ID, unlockedBannerSpec.channelId)
+        assertFalse(unlockedBannerSpec.silent)
+        assertTrue(unlockedBannerSpec.attachFullScreenIntent)
+        assertEquals(androidx.core.app.NotificationCompat.PRIORITY_MAX, unlockedBannerSpec.priority)
+
+        // 12. Popup-mode shade channel (floating overlay ON, screen unlocked) stays silent without
+        // fullScreenIntent so Android does not drop a duplicate banner over the floating popup
+        val popupShadeSpec = CallNotificationBuilder.resolveIncomingNotificationSpec(
+            useBannerChannel = false,
+            useFullScreenIntent = false
+        )
+        assertEquals(CallNotificationBuilder.CHANNEL_INCOMING_SHADE_ID, popupShadeSpec.channelId)
+        assertTrue(popupShadeSpec.silent)
+        assertFalse(popupShadeSpec.attachFullScreenIntent)
+        assertEquals(androidx.core.app.NotificationCompat.PRIORITY_DEFAULT, popupShadeSpec.priority)
+
+        // 13. SIP service notification small icon switches between online, partial (1 of 2), and offline
+        val acc1Online = com.example.sip.SipAccountRuntimeState(
+            id = "a1", slotIndex = 1, displayName = "Line 1", username = "09649001",
+            state = com.example.sip.SipConnectionState.REGISTERED
+        )
+        val acc2Online = com.example.sip.SipAccountRuntimeState(
+            id = "a2", slotIndex = 2, displayName = "Line 2", username = "09649002",
+            state = com.example.sip.SipConnectionState.REGISTERED
+        )
+        val acc2Offline = acc2Online.copy(state = com.example.sip.SipConnectionState.OFFLINE)
+
+        val allOnlineVisual = CallNotificationBuilder.resolveSipServiceNotificationVisual(
+            com.example.sip.SipAccountStatus(
+                state = com.example.sip.SipConnectionState.REGISTERED,
+                configuredCount = 2,
+                registeredCount = 2,
+                isNetworkAvailable = true,
+                accounts = listOf(acc1Online, acc2Online)
+            )
+        )
+        assertEquals(R.drawable.ic_stat_sip_online, allOnlineVisual.smallIconRes)
+
+        val partialVisual = CallNotificationBuilder.resolveSipServiceNotificationVisual(
+            com.example.sip.SipAccountStatus(
+                state = com.example.sip.SipConnectionState.REGISTERED,
+                configuredCount = 2,
+                registeredCount = 1,
+                isNetworkAvailable = true,
+                accounts = listOf(acc1Online, acc2Offline)
+            )
+        )
+        assertEquals(R.drawable.ic_stat_sip_partial, partialVisual.smallIconRes)
+
+        val offlineVisual = CallNotificationBuilder.resolveSipServiceNotificationVisual(
+            com.example.sip.SipAccountStatus(
+                state = com.example.sip.SipConnectionState.OFFLINE,
+                configuredCount = 2,
+                registeredCount = 0,
+                isNetworkAvailable = false,
+                accounts = listOf(acc1Online, acc2Online)
+            )
+        )
+        assertEquals(R.drawable.ic_stat_sip_offline, offlineVisual.smallIconRes)
     }
 
     @Test
