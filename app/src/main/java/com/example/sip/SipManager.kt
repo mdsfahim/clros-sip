@@ -68,6 +68,9 @@ class SipManager private constructor(context: Context) {
 
     private var callWasConnected = false
     private var callWasDeclinedLocally = false
+    private var isPlacingOutgoingCall = false
+    private val terminatedCallKeyQueue = ArrayDeque<String>()
+    private val terminatedCallKeys = HashSet<String>()
     private var resolvedNameLookup: ((String) -> String?)? = null
     private var resolvedPhotoUriLookup: ((String) -> String?)? = null
     private var beforeCallAudioTransitionListener: (() -> Unit)? = null
@@ -313,6 +316,32 @@ class SipManager private constructor(context: Context) {
             state: Call.State,
             message: String
         ) {
+            if (state == Call.State.Idle) return
+            val wasAlreadyTerminated = isCallMarkedTerminated(call)
+            val isIncomingEvent = state == Call.State.IncomingReceived || state == Call.State.IncomingEarlyMedia
+            val isTerminalEvent = state == Call.State.End || state == Call.State.Error || state == Call.State.Released
+            val isHoldEvent = state == Call.State.Paused ||
+                state == Call.State.Pausing ||
+                state == Call.State.PausedByRemote
+            val isOutgoingInitEvent = state == Call.State.OutgoingInit && isPlacingOutgoingCall
+            val decision = evaluateCallStateTransition(
+                isIncomingEvent = isIncomingEvent,
+                isTerminalEvent = isTerminalEvent,
+                isHoldEvent = isHoldEvent,
+                isOutgoingInitiationEvent = isOutgoingInitEvent,
+                isTrackedActiveCall = activeCall != null && activeCall === call,
+                hasActiveUiCall = _callState.value.isActive,
+                isAlreadyTerminatedCall = wasAlreadyTerminated
+            )
+            if (decision != SipCallStateTransitionDecision.APPLY) {
+                if (decision == SipCallStateTransitionDecision.IGNORE_AND_TERMINATE) {
+                    SecureLogger.i(TAG, "Ignoring and terminating orphaned/stale SIP call in state=$state")
+                    markCallTerminated(call)
+                    runCatching { call.terminate() }
+                }
+                return
+            }
+
             val remoteNum = call.remoteAddress.username?.takeIf { it.isNotBlank() }
                 ?: call.remoteAddress.asStringUriOnly()
             val remoteDisplay = call.remoteAddress.displayName?.takeIf { it.isNotBlank() }
@@ -327,6 +356,7 @@ class SipManager private constructor(context: Context) {
                         (incomingCfg != null && (!incomingCfg.receiveIncomingCalls || pausedAccountIds.contains(incomingCfg.id)))
                     ) {
                         SecureLogger.i(TAG, "Auto-declining incoming SIP call (SIP disabled or Receive calls off) from $remoteNum")
+                        markCallTerminated(call)
                         runCatching { call.decline(Reason.Declined) }
                         return
                     }
@@ -334,6 +364,7 @@ class SipManager private constructor(context: Context) {
                         TelecomHelper.isNumberSystemBlocked(appContext, remoteNum)
                     if (isBlocked) {
                         SecureLogger.i(TAG, "Auto-declining blocked incoming SIP call from $remoteNum")
+                        markCallTerminated(call)
                         runCatching { call.decline(Reason.Declined) }
                         return
                     }
@@ -531,25 +562,36 @@ class SipManager private constructor(context: Context) {
                 Call.State.Paused, Call.State.Pausing, Call.State.PausedByRemote -> {
                     stopRingbackTone()
                     SipTelecomBridge.markHold(true)
-                    _callState.update {
-                        it.copy(
-                            phase = CallPhase.ON_HOLD,
-                            isOnHold = true,
-                            statusDetail = if (state == Call.State.PausedByRemote) "Held by remote" else "On Hold"
-                        )
+                    _callState.update { current ->
+                        if (!current.isActive) {
+                            current
+                        } else {
+                            current.copy(
+                                phase = CallPhase.ON_HOLD,
+                                remoteNumber = current.remoteNumber.ifBlank { remoteNum },
+                                displayName = current.displayName.ifBlank { remoteDisplay },
+                                isOnHold = true,
+                                statusDetail = if (state == Call.State.PausedByRemote) "Held by remote" else "On Hold"
+                            )
+                        }
                     }
                 }
 
                 Call.State.End, Call.State.Error, Call.State.Released -> {
-                    stopRingbackTone()
-                    cancelAudioRouteReinforcement()
+                    markCallTerminated(call)
                     val snapshot = _callState.value
-                    val isRealActive = activeCall == call || snapshot.isActive
+                    val isTrackedCall = activeCall === call
+                    val isRealActive = isTrackedCall || (activeCall == null && snapshot.isActive && !wasAlreadyTerminated)
+
+                    if (isTrackedCall || activeCall == null || core.callsNb == 0) {
+                        stopRingbackTone()
+                        cancelAudioRouteReinforcement()
+                    }
 
                     val declinedLocally = callWasDeclinedLocally ||
                         (!callWasConnected && snapshot.isIncoming && call.reason == Reason.Declined)
 
-                    if (activeCall == call || core.callsNb == 0) {
+                    if (isTrackedCall || (activeCall == null && core.callsNb == 0)) {
                         finalizeRecordingIfNeeded(call, snapshot, emitToast = false)
                         val causeCode = when {
                             state == Call.State.Error -> DisconnectCause.ERROR
@@ -584,18 +626,9 @@ class SipManager private constructor(context: Context) {
                             _feedbackMessages.tryEmit("Call error: $message")
                         }
                     }
-                    if (activeCall == call || core.callsNb == 0) {
-                        stopCallTimer()
-                        audioRouter.releaseCallAudio()
-                        activeCall = null
-                        callWasConnected = false
-                        callWasDeclinedLocally = false
-                        incomingRingStartMillis = 0L
-                        preparedRecordingFile = null
-                        recordingCapturedAudio = false
-                        recordingFinalizedForCall = false
-                        _callState.value = CallUiState()
-                        updateForegroundServicePolicy()
+                    if (isTrackedCall || (activeCall == null && core.callsNb == 0)) {
+                        resetCallStateToIdle()
+                        terminateLingeringCalls(core, preserveCall = null)
                     }
                 }
 
@@ -1055,6 +1088,13 @@ class SipManager private constructor(context: Context) {
                     }
                 }
                 if (inForeground && (needsRefresh || changed)) {
+                    if (shouldSweepLingeringCallsOnNetworkChange(
+                            hasTrackedActiveCall = activeCall != null,
+                            hasActiveUiCall = _callState.value.isActive
+                        )
+                    ) {
+                        terminateLingeringCalls(linphoneCore, preserveCall = null)
+                    }
                     val hasAnyRegisteredTarget = configuredAccounts.any { shouldRegisterAccount(it) }
                     if (hasAnyRegisteredTarget && isNetworkCurrentlyAvailable()) {
                         runCatching {
@@ -1253,6 +1293,7 @@ class SipManager private constructor(context: Context) {
         runOnMain {
             hangup()
             core?.let { linphoneCore ->
+                terminateLingeringCalls(linphoneCore, preserveCall = null)
                 runCatching {
                     linphoneAccountsById.values.forEach { account ->
                         val params = account.params.clone()
@@ -1354,7 +1395,13 @@ class SipManager private constructor(context: Context) {
                 micMuted = false
             )
 
-            val call = linphoneCore.inviteAddressWithParams(remoteAddress, callParams)
+            terminateLingeringCalls(linphoneCore, preserveCall = null)
+            val call = try {
+                isPlacingOutgoingCall = true
+                linphoneCore.inviteAddressWithParams(remoteAddress, callParams)
+            } finally {
+                isPlacingOutgoingCall = false
+            }
             if (call == null) {
                 audioRouter.releaseCallAudio()
                 cleanupUnusedRecordingFile(recFile)
@@ -1460,7 +1507,12 @@ class SipManager private constructor(context: Context) {
             recordingCapturedAudio = false
             recordingFinalizedForCall = false
 
-            val call = linphoneCore.inviteAddressWithParams(remoteAddress, callParams)
+            val call = try {
+                isPlacingOutgoingCall = true
+                linphoneCore.inviteAddressWithParams(remoteAddress, callParams)
+            } finally {
+                isPlacingOutgoingCall = false
+            }
             if (call == null) {
                 cleanupUnusedRecordingFile(recFile)
                 preparedRecordingFile = null
@@ -1539,7 +1591,9 @@ class SipManager private constructor(context: Context) {
     fun hangup() {
         runOnMain {
             val state = _callState.value
-            if (!state.isActive) return@runOnMain
+            val linphoneCore = core
+            val lingeringCalls = runCatching { linphoneCore?.calls?.toList().orEmpty() }.getOrDefault(emptyList())
+            if (!state.isActive && activeCall == null && lingeringCalls.isEmpty()) return@runOnMain
 
             val isDecliningIncoming = state.isIncoming && state.phase == CallPhase.INCOMING_RINGING
             if (isDecliningIncoming) {
@@ -1549,30 +1603,53 @@ class SipManager private constructor(context: Context) {
             runCatching { beforeCallAudioTransitionListener?.invoke() }
             stopRingbackTone()
             cancelAudioRouteReinforcement()
-            val call = activeCall ?: core?.currentCall
-            if (call != null) {
-                runCatching {
-                    finalizeRecordingIfNeeded(call, state, emitToast = false)
+
+            // Linphone's core.currentCall returns null for Paused calls; check activeCall,
+            // currentCall, and the full core.calls list so paused/lingering calls are always ended.
+            val primaryCall = activeCall ?: linphoneCore?.currentCall ?: lingeringCalls.firstOrNull()
+            if (primaryCall != null) {
+                val primaryIsTracked = activeCall === primaryCall
+                val wasOfflineOrOrphan = !primaryIsTracked || !isNetworkAvailable
+                val termResult = runCatching {
+                    finalizeRecordingIfNeeded(primaryCall, state, emitToast = false)
+                    markCallTerminated(primaryCall)
                     if (isDecliningIncoming) {
-                        val declined = runCatching { call.decline(Reason.Declined) }.isSuccess
+                        val declined = runCatching { primaryCall.decline(Reason.Declined) }.isSuccess
                         if (!declined) {
-                            call.terminate()
+                            primaryCall.terminate()
                         }
                     } else {
-                        call.terminate()
+                        primaryCall.terminate()
                     }
-                }.onFailure {
-                    stopCallTimer()
-                    audioRouter.releaseCallAudio()
-                    activeCall = null
-                    callWasDeclinedLocally = false
-                    _callState.value = CallUiState()
+                }
+                // Always sweep any other lingering/paused calls so none can resurface on reconnect.
+                terminateLingeringCalls(linphoneCore, preserveCall = if (termResult.isSuccess && !wasOfflineOrOrphan) primaryCall else null)
+
+                if (termResult.isFailure || wasOfflineOrOrphan) {
+                    if (primaryIsTracked && state.isActive) {
+                        val reason = when {
+                            isDecliningIncoming -> "Declined"
+                            !callWasConnected && state.isIncoming -> "Missed"
+                            !callWasConnected -> "Not connected"
+                            else -> "Completed"
+                        }
+                        emitCompletedCall(
+                            snapshot = state,
+                            wasConnected = callWasConnected,
+                            wasDeclined = isDecliningIncoming,
+                            ringDurationSeconds = 0,
+                            endReason = reason
+                        )
+                    }
+                    SipTelecomBridge.disconnect(
+                        if (isDecliningIncoming) DisconnectCause.REJECTED else DisconnectCause.LOCAL
+                    )
+                    resetCallStateToIdle()
                 }
             } else {
-                stopCallTimer()
-                audioRouter.releaseCallAudio()
-                callWasDeclinedLocally = false
-                _callState.value = CallUiState()
+                terminateLingeringCalls(linphoneCore, preserveCall = null)
+                SipTelecomBridge.disconnect(DisconnectCause.LOCAL)
+                resetCallStateToIdle()
             }
         }
     }
@@ -1818,26 +1895,33 @@ class SipManager private constructor(context: Context) {
                 return@runOnMain
             }
 
+            val call = activeCall
+            if (call == null) {
+                // Defensive cleanup if UI ever holds a stale state without a live engine call.
+                terminateLingeringCalls(core, preserveCall = null)
+                SipTelecomBridge.disconnect(DisconnectCause.LOCAL)
+                resetCallStateToIdle()
+                return@runOnMain
+            }
+
             val newHold = !current.isOnHold
-            activeCall?.let { call ->
-                runCatching {
-                    if (newHold) {
-                        call.pause()
-                    } else {
-                        call.resume()
-                        audioRouter.applyRoute(core, call, current.isSpeakerOn, current.isMuted)
-                    }
-                    SipTelecomBridge.markHold(newHold)
-                    _callState.update {
-                        it.copy(
-                            isOnHold = newHold,
-                            phase = if (newHold) CallPhase.ON_HOLD else CallPhase.CONNECTED,
-                            statusDetail = if (newHold) "On Hold" else "UDP • HD Voice"
-                        )
-                    }
-                }.onFailure {
-                    _feedbackMessages.tryEmit("Unable to change hold state")
+            runCatching {
+                if (newHold) {
+                    call.pause()
+                } else {
+                    call.resume()
+                    audioRouter.applyRoute(core, call, current.isSpeakerOn, current.isMuted)
                 }
+                SipTelecomBridge.markHold(newHold)
+                _callState.update {
+                    it.copy(
+                        isOnHold = newHold,
+                        phase = if (newHold) CallPhase.ON_HOLD else CallPhase.CONNECTED,
+                        statusDetail = if (newHold) "On Hold" else "UDP • HD Voice"
+                    )
+                }
+            }.onFailure {
+                _feedbackMessages.tryEmit("Unable to change hold state")
             }
         }
     }
@@ -2134,6 +2218,20 @@ class SipManager private constructor(context: Context) {
             isNetworkAvailable = available
             lastNetworkIdentity = networkIdentity
 
+            // Sweep any lingering/paused engine calls before network reachability changes so
+            // Linphone cannot re-emit Paused/PausedByRemote for an already-ended session on reconnect.
+            if (shouldSweepLingeringCallsOnNetworkChange(
+                    hasTrackedActiveCall = activeCall != null,
+                    hasActiveUiCall = _callState.value.isActive
+                )
+            ) {
+                terminateLingeringCalls(core, preserveCall = null)
+                if (_callState.value.isActive && activeCall == null) {
+                    SipTelecomBridge.disconnect(DisconnectCause.LOCAL)
+                    resetCallStateToIdle()
+                }
+            }
+
             if (!available) {
                 val hasUnpausedNonOffline = _accountStates.value.any {
                     !it.isPaused && it.state != SipConnectionState.OFFLINE
@@ -2175,6 +2273,72 @@ class SipManager private constructor(context: Context) {
                     recomputeAggregateStatus()
                 }
             }
+        }
+    }
+
+    private fun callTrackingKeys(call: Call): List<String> {
+        val keys = ArrayList<String>(2)
+        keys.add("obj:${System.identityHashCode(call)}")
+        val sipCallId = runCatching { call.callLog?.callId?.trim() }.getOrNull()
+        if (!sipCallId.isNullOrBlank()) {
+            keys.add("sip:$sipCallId")
+        }
+        return keys
+    }
+
+    private fun markCallTerminated(call: Call) {
+        callTrackingKeys(call).forEach { key ->
+            if (terminatedCallKeys.add(key)) {
+                terminatedCallKeyQueue.addLast(key)
+                while (terminatedCallKeyQueue.size > MAX_TERMINATED_CALL_KEYS) {
+                    val evicted = terminatedCallKeyQueue.removeFirst()
+                    terminatedCallKeys.remove(evicted)
+                }
+            }
+        }
+    }
+
+    private fun isCallMarkedTerminated(call: Call): Boolean {
+        return callTrackingKeys(call).any { terminatedCallKeys.contains(it) }
+    }
+
+    private fun resetCallStateToIdle() {
+        stopCallTimer()
+        stopRingbackTone()
+        cancelAudioRouteReinforcement()
+        audioRouter.releaseCallAudio()
+        activeCall = null
+        callWasConnected = false
+        callWasDeclinedLocally = false
+        incomingRingStartMillis = 0L
+        preparedRecordingFile = null
+        recordingCapturedAudio = false
+        recordingFinalizedForCall = false
+        _callState.value = CallUiState()
+        updateForegroundServicePolicy()
+    }
+
+    /**
+     * Sweeps Linphone [Core.getCalls] (including paused calls hidden from [Core.getCurrentCall])
+     * and terminates every lingering call except [preserveCall].
+     */
+    private fun terminateLingeringCalls(linphoneCore: Core?, preserveCall: Call?) {
+        val coreRef = linphoneCore ?: return
+        val calls = runCatching { coreRef.calls.toList() }.getOrDefault(emptyList())
+        var sweptCount = 0
+        calls.forEach { candidate ->
+            if (preserveCall != null && candidate === preserveCall) return@forEach
+            val candidateState = runCatching { candidate.state }.getOrNull()
+            if (candidateState == Call.State.Released || candidateState == Call.State.Idle) return@forEach
+            markCallTerminated(candidate)
+            runCatching { candidate.terminate() }
+            sweptCount++
+        }
+        if (preserveCall == null && sweptCount == 0 && runCatching { coreRef.callsNb > 0 }.getOrDefault(false)) {
+            runCatching { coreRef.terminateAllCalls() }
+        }
+        if (sweptCount > 0) {
+            SecureLogger.i(TAG, "Swept $sweptCount lingering/orphaned SIP call(s)")
         }
     }
 
@@ -2524,6 +2688,55 @@ class SipManager private constructor(context: Context) {
             }
         }
 
+        private const val MAX_TERMINATED_CALL_KEYS = 64
+
+        /**
+         * Pure lifecycle guard deciding whether an incoming Linphone [Call.State] callback should
+         * update UI state, be ignored, or be ignored and force-terminated.
+         *
+         * Prevents orphaned or previously ended calls (especially calls that were held/resumed and
+         * then re-signaled on internet reconnect) from mutating an idle [CallUiState] into a ghost
+         * `"Unknown"` on-hold call.
+         */
+        fun evaluateCallStateTransition(
+            isIncomingEvent: Boolean,
+            isTerminalEvent: Boolean,
+            isHoldEvent: Boolean,
+            isOutgoingInitiationEvent: Boolean,
+            isTrackedActiveCall: Boolean,
+            hasActiveUiCall: Boolean,
+            isAlreadyTerminatedCall: Boolean
+        ): SipCallStateTransitionDecision {
+            if (isTerminalEvent) return SipCallStateTransitionDecision.APPLY
+            if (isAlreadyTerminatedCall) return SipCallStateTransitionDecision.IGNORE_AND_TERMINATE
+            if (isIncomingEvent || isOutgoingInitiationEvent) {
+                return SipCallStateTransitionDecision.APPLY
+            }
+            if (isHoldEvent) {
+                return if (isTrackedActiveCall && hasActiveUiCall) {
+                    SipCallStateTransitionDecision.APPLY
+                } else {
+                    SipCallStateTransitionDecision.IGNORE_AND_TERMINATE
+                }
+            }
+            return if (isTrackedActiveCall && hasActiveUiCall) {
+                SipCallStateTransitionDecision.APPLY
+            } else {
+                SipCallStateTransitionDecision.IGNORE_AND_TERMINATE
+            }
+        }
+
+        /**
+         * Returns true when a network offline/reconnect transition should sweep lingering engine
+         * calls (i.e. whenever there is no verified live call tracked by both engine and UI).
+         */
+        fun shouldSweepLingeringCallsOnNetworkChange(
+            hasTrackedActiveCall: Boolean,
+            hasActiveUiCall: Boolean
+        ): Boolean {
+            return !hasTrackedActiveCall || !hasActiveUiCall
+        }
+
         /**
          * Resolves per-call media encryption based on SIP signaling transport:
          * - TLS accounts use opportunistic SRTP (non-mandatory).
@@ -2537,6 +2750,12 @@ class SipManager private constructor(context: Context) {
             }
         }
     }
+}
+
+enum class SipCallStateTransitionDecision {
+    APPLY,
+    IGNORE,
+    IGNORE_AND_TERMINATE
 }
 
 data class AccountOfflineReconnectEvent(

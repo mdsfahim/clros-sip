@@ -2916,4 +2916,128 @@ class ExampleUnitTest {
             0.001f
         )
     }
+
+    @Test
+    fun sipManager_callLifecycleGuard_blocksGhostOnHoldAfterEndAndReconnect() {
+        // 1. Regression: after a SIP call is held, resumed, and ended, UI is IDLE (hasActiveUiCall=false)
+        //    and activeCall is null. Any late Paused/Pausing/PausedByRemote event on internet reconnect
+        //    MUST be ignored and force-terminated so an empty "Unknown • On Hold" call can never appear.
+        assertEquals(
+            com.example.sip.SipCallStateTransitionDecision.IGNORE_AND_TERMINATE,
+            SipManager.evaluateCallStateTransition(
+                isIncomingEvent = false,
+                isTerminalEvent = false,
+                isHoldEvent = true,
+                isOutgoingInitiationEvent = false,
+                isTrackedActiveCall = false,
+                hasActiveUiCall = false,
+                isAlreadyTerminatedCall = false
+            )
+        )
+
+        // 2. Late Paused/StreamsRunning callback from a call already marked terminated is always rejected
+        //    even if another UI call happens to be active.
+        assertEquals(
+            com.example.sip.SipCallStateTransitionDecision.IGNORE_AND_TERMINATE,
+            SipManager.evaluateCallStateTransition(
+                isIncomingEvent = false,
+                isTerminalEvent = false,
+                isHoldEvent = true,
+                isOutgoingInitiationEvent = false,
+                isTrackedActiveCall = true,
+                hasActiveUiCall = true,
+                isAlreadyTerminatedCall = true
+            )
+        )
+        assertEquals(
+            com.example.sip.SipCallStateTransitionDecision.IGNORE_AND_TERMINATE,
+            SipManager.evaluateCallStateTransition(
+                isIncomingEvent = false,
+                isTerminalEvent = false,
+                isHoldEvent = false,
+                isOutgoingInitiationEvent = false,
+                isTrackedActiveCall = false,
+                hasActiveUiCall = false,
+                isAlreadyTerminatedCall = true
+            )
+        )
+
+        // 3. Legitimate hold on a tracked active call continues to apply cleanly.
+        assertEquals(
+            com.example.sip.SipCallStateTransitionDecision.APPLY,
+            SipManager.evaluateCallStateTransition(
+                isIncomingEvent = false,
+                isTerminalEvent = false,
+                isHoldEvent = true,
+                isOutgoingInitiationEvent = false,
+                isTrackedActiveCall = true,
+                hasActiveUiCall = true,
+                isAlreadyTerminatedCall = false
+            )
+        )
+
+        // 4. Legitimate incoming ringing, outgoing initiation, and terminal cleanup events apply cleanly.
+        assertEquals(
+            com.example.sip.SipCallStateTransitionDecision.APPLY,
+            SipManager.evaluateCallStateTransition(
+                isIncomingEvent = true,
+                isTerminalEvent = false,
+                isHoldEvent = false,
+                isOutgoingInitiationEvent = false,
+                isTrackedActiveCall = false,
+                hasActiveUiCall = false,
+                isAlreadyTerminatedCall = false
+            )
+        )
+        assertEquals(
+            com.example.sip.SipCallStateTransitionDecision.APPLY,
+            SipManager.evaluateCallStateTransition(
+                isIncomingEvent = false,
+                isTerminalEvent = false,
+                isHoldEvent = false,
+                isOutgoingInitiationEvent = true,
+                isTrackedActiveCall = false,
+                hasActiveUiCall = false,
+                isAlreadyTerminatedCall = false
+            )
+        )
+        assertEquals(
+            com.example.sip.SipCallStateTransitionDecision.APPLY,
+            SipManager.evaluateCallStateTransition(
+                isIncomingEvent = false,
+                isTerminalEvent = true,
+                isHoldEvent = false,
+                isOutgoingInitiationEvent = false,
+                isTrackedActiveCall = false,
+                hasActiveUiCall = false,
+                isAlreadyTerminatedCall = true
+            )
+        )
+
+        // 5. Network drop/reconnect sweeps lingering calls whenever there is no verified live call.
+        assertTrue(
+            SipManager.shouldSweepLingeringCallsOnNetworkChange(
+                hasTrackedActiveCall = false,
+                hasActiveUiCall = false
+            )
+        )
+        assertTrue(
+            SipManager.shouldSweepLingeringCallsOnNetworkChange(
+                hasTrackedActiveCall = false,
+                hasActiveUiCall = true
+            )
+        )
+        assertTrue(
+            SipManager.shouldSweepLingeringCallsOnNetworkChange(
+                hasTrackedActiveCall = true,
+                hasActiveUiCall = false
+            )
+        )
+        assertFalse(
+            SipManager.shouldSweepLingeringCallsOnNetworkChange(
+                hasTrackedActiveCall = true,
+                hasActiveUiCall = true
+            )
+        )
+    }
 }
