@@ -38,6 +38,12 @@ import com.example.sip.CallUiState
 import com.example.sip.FloatingOverlayStyle
 import com.example.sip.FloatingOverlayThemeMode
 import com.example.sip.MAX_SIP_ACCOUNTS
+import com.example.sip.MizuBalanceEngine
+import com.example.sip.MizuBalanceFetchResult
+import com.example.sip.MizuBalanceSource
+import com.example.sip.MizuBalanceStore
+import com.example.sip.MizuBalanceUiState
+import com.example.sip.MizuSipBalanceSignal
 import com.example.sip.OverlayPermissionChecker
 import com.example.sip.SIP_DEFAULT_DOMAIN
 import com.example.sip.SipAccountBillingUiState
@@ -239,6 +245,16 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
     private val inFlightBillingIds = java.util.Collections.synchronizedSet(mutableSetOf<String>())
     private val inFlightCdrCheckIds = java.util.Collections.synchronizedSet(mutableSetOf<String>())
     private var cdrHighlightClearJob: Job? = null
+
+    // Isolated MizuDroid-style universal SIP balance state (strictly separate from BanglaCall/Weblink billing)
+    private val mizuBalanceStore = MizuBalanceStore(application)
+    private val _universalSipBalanceEnabled = MutableStateFlow(mizuBalanceStore.isEnabled())
+    val universalSipBalanceEnabled: StateFlow<Boolean> = _universalSipBalanceEnabled.asStateFlow()
+    private val _mizuBalanceStates = MutableStateFlow<Map<String, MizuBalanceUiState>>(emptyMap())
+    val mizuBalanceStates: StateFlow<Map<String, MizuBalanceUiState>> = _mizuBalanceStates.asStateFlow()
+    private val _mizuBalanceDialogAccountId = MutableStateFlow<String?>(null)
+    val mizuBalanceDialogAccountId: StateFlow<String?> = _mizuBalanceDialogAccountId.asStateFlow()
+    private val inFlightMizuBalanceIds = java.util.Collections.synchronizedSet(mutableSetOf<String>())
 
     private val _activeSims = MutableStateFlow<List<TelecomSimInfo>>(emptyList())
     val activeSims: StateFlow<List<TelecomSimInfo>> = _activeSims.asStateFlow()
@@ -514,6 +530,7 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
                             val runtime = accountStates.value.firstOrNull { it.id == targetAccount.id }
                             if (runtime?.state == SipConnectionState.REGISTERED && !runtime.isPaused) {
                                 maybeRefreshBalanceForAccount(targetAccount, force = true, isUserRetry = false)
+                                maybeRefreshMizuBalanceForAccount(targetAccount, force = true)
                             }
                         }
                     }
@@ -529,6 +546,14 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
         viewModelScope.launch {
             configuredAccounts.collect { accounts ->
                 syncBillingStatesWithAccounts(accounts)
+                syncMizuBalanceStatesWithAccounts(accounts)
+            }
+        }
+
+        // Collect isolated passive SIP header/NOTIFY/INFO balance updates for third-party SIP accounts
+        viewModelScope.launch {
+            sipManager.mizuBalanceSignals.collect { signal ->
+                handleIncomingMizuSipBalanceSignal(signal)
             }
         }
 
@@ -540,6 +565,7 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
                     if (runtime.state == SipConnectionState.REGISTERED && !runtime.isPaused) {
                         val cfg = accountsById[runtime.id] ?: return@forEach
                         maybeRefreshBalanceForAccount(cfg, force = false, isUserRetry = false)
+                        maybeRefreshMizuBalanceForAccount(cfg, force = false)
                     }
                 }
             }
@@ -3760,6 +3786,243 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
                 if (enabled) "Screen privacy lock turned on"
                 else "Screen privacy lock turned off"
             )
+        }
+    }
+
+    // ============================================================================================
+    // Isolated MizuDroid-Style Universal SIP Balance Controls (non-BanglaCall / non-Weblink only)
+    // ============================================================================================
+
+    fun setUniversalSipBalanceEnabled(enabled: Boolean) {
+        mizuBalanceStore.setEnabled(enabled)
+        sipManager.setMizuBalanceEnabled(enabled)
+        _universalSipBalanceEnabled.value = enabled
+        if (!enabled) {
+            _mizuBalanceDialogAccountId.value = null
+            _mizuBalanceStates.value = emptyMap()
+            viewModelScope.launch { _messages.emit("Universal SIP balance turned off") }
+        } else {
+            val accounts = _configuredAccounts.value
+            syncMizuBalanceStatesWithAccounts(accounts)
+            val onlineIds = accountStates.value
+                .filter { it.state == SipConnectionState.REGISTERED && !it.isPaused }
+                .map { it.id }
+                .toSet()
+            accounts.forEach { acc ->
+                if (acc.id in onlineIds) {
+                    maybeRefreshMizuBalanceForAccount(acc, force = false)
+                }
+            }
+            viewModelScope.launch { _messages.emit("Universal SIP balance turned on") }
+        }
+    }
+
+    fun openMizuBalanceDialog(accountId: String) {
+        if (!_universalSipBalanceEnabled.value) return
+        val account = _configuredAccounts.value.firstOrNull { it.id == accountId } ?: return
+        if (!MizuBalanceEngine.isEligibleAccount(account)) return
+        if (!_mizuBalanceStates.value.containsKey(accountId)) {
+            syncMizuBalanceStatesWithAccounts(_configuredAccounts.value)
+        }
+        _mizuBalanceDialogAccountId.value = accountId
+    }
+
+    fun dismissMizuBalanceDialog() {
+        _mizuBalanceDialogAccountId.value = null
+    }
+
+    fun saveMizuBalanceApiUrl(accountId: String, rawUrl: String) {
+        if (!_universalSipBalanceEnabled.value) return
+        val account = _configuredAccounts.value.firstOrNull { it.id == accountId } ?: return
+        if (!MizuBalanceEngine.isEligibleAccount(account)) return
+
+        val check = MizuBalanceEngine.validateAndNormalizeUrl(rawUrl)
+        val normalized = check.normalizedUrl
+        if (!check.isValid || normalized == null) {
+            viewModelScope.launch {
+                _messages.emit(check.errorMessage ?: "Enter a valid https:// Balance API URL")
+            }
+            return
+        }
+
+        mizuBalanceStore.setApiUrl(accountId, normalized)
+        _mizuBalanceStates.update { map ->
+            val current = map[accountId] ?: MizuBalanceUiState(
+                accountId = account.id,
+                accountLabel = account.displayName.ifBlank { account.username },
+                username = account.username
+            )
+            map + (accountId to current.copy(apiUrl = normalized, errorMessage = null))
+        }
+        maybeRefreshMizuBalanceForAccount(account, force = true)
+    }
+
+    fun clearMizuBalanceApiUrl(accountId: String) {
+        mizuBalanceStore.setApiUrl(accountId, "")
+        val cached = mizuBalanceStore.getCachedBalance(accountId)
+        if (cached?.source == MizuBalanceSource.HTTP_API) {
+            mizuBalanceStore.clearCachedBalance(accountId)
+        }
+        _mizuBalanceStates.update { map ->
+            val current = map[accountId] ?: return@update map
+            val keepSipHeader = current.source != MizuBalanceSource.HTTP_API && current.hasBalance
+            map + (
+                accountId to current.copy(
+                    apiUrl = "",
+                    balanceText = if (keepSipHeader) current.balanceText else null,
+                    amount = if (keepSipHeader) current.amount else null,
+                    currency = if (keepSipHeader) current.currency else "",
+                    source = if (keepSipHeader) current.source else null,
+                    lastSyncedAtMillis = if (keepSipHeader) current.lastSyncedAtMillis else 0L,
+                    isLoading = false,
+                    errorMessage = null
+                )
+            )
+        }
+        viewModelScope.launch { _messages.emit("Balance API URL cleared") }
+    }
+
+    fun refreshMizuBalanceNow(accountId: String) {
+        if (!_universalSipBalanceEnabled.value) return
+        val account = _configuredAccounts.value.firstOrNull { it.id == accountId } ?: return
+        if (!MizuBalanceEngine.isEligibleAccount(account)) return
+        val url = mizuBalanceStore.getApiUrl(accountId)
+        if (url.isBlank()) {
+            sipManager.refreshRegistrationIfLoggedIn()
+            viewModelScope.launch { _messages.emit("Requested SIP refresh for server balance headers") }
+            return
+        }
+        maybeRefreshMizuBalanceForAccount(account, force = true)
+    }
+
+    private fun syncMizuBalanceStatesWithAccounts(accounts: List<SipAccountConfig>) {
+        if (!_universalSipBalanceEnabled.value) {
+            _mizuBalanceStates.value = emptyMap()
+            return
+        }
+        _mizuBalanceStates.update { existing ->
+            val next = LinkedHashMap<String, MizuBalanceUiState>()
+            accounts.forEach { acc ->
+                if (!MizuBalanceEngine.isEligibleAccount(acc)) return@forEach
+                val prev = existing[acc.id]
+                val apiUrl = mizuBalanceStore.getApiUrl(acc.id)
+                val cached = mizuBalanceStore.getCachedBalance(acc.id)
+                next[acc.id] = MizuBalanceUiState(
+                    accountId = acc.id,
+                    accountLabel = acc.displayName.ifBlank { acc.username },
+                    username = acc.username,
+                    apiUrl = apiUrl,
+                    balanceText = prev?.balanceText ?: cached?.displayText,
+                    amount = prev?.amount ?: cached?.amount,
+                    currency = prev?.currency?.ifBlank { cached?.currency.orEmpty() } ?: cached?.currency.orEmpty(),
+                    source = prev?.source ?: cached?.source,
+                    lastSyncedAtMillis = maxOf(prev?.lastSyncedAtMillis ?: 0L, cached?.syncedAtMillis ?: 0L),
+                    isLoading = prev?.isLoading == true,
+                    errorMessage = prev?.errorMessage
+                )
+            }
+            next
+        }
+    }
+
+    private fun handleIncomingMizuSipBalanceSignal(signal: MizuSipBalanceSignal) {
+        if (!_universalSipBalanceEnabled.value) return
+        val matched = _configuredAccounts.value.firstOrNull { acc ->
+            MizuBalanceEngine.isEligibleAccount(acc) && (
+                (!signal.accountId.isNullOrBlank() && acc.id == signal.accountId) ||
+                    (signal.username.isNotBlank() && acc.username.equals(signal.username, ignoreCase = true))
+                )
+        } ?: return
+
+        mizuBalanceStore.saveCachedBalance(matched.id, signal.parsed, signal.observedAtMillis)
+        _mizuBalanceStates.update { map ->
+            val prev = map[matched.id]
+            map + (
+                matched.id to MizuBalanceUiState(
+                    accountId = matched.id,
+                    accountLabel = matched.displayName.ifBlank { matched.username },
+                    username = matched.username,
+                    apiUrl = prev?.apiUrl ?: mizuBalanceStore.getApiUrl(matched.id),
+                    balanceText = signal.parsed.displayText,
+                    amount = signal.parsed.amount,
+                    currency = signal.parsed.currency,
+                    source = signal.parsed.source,
+                    lastSyncedAtMillis = signal.observedAtMillis,
+                    isLoading = false,
+                    errorMessage = null
+                )
+            )
+        }
+    }
+
+    private fun maybeRefreshMizuBalanceForAccount(account: SipAccountConfig, force: Boolean) {
+        if (!_universalSipBalanceEnabled.value) return
+        if (!MizuBalanceEngine.isEligibleAccount(account)) return
+        val templateUrl = mizuBalanceStore.getApiUrl(account.id)
+        if (templateUrl.isBlank()) return
+
+        val now = System.currentTimeMillis()
+        val current = _mizuBalanceStates.value[account.id]
+        if (!force && current != null && current.lastSyncedAtMillis > 0L) {
+            val elapsed = now - current.lastSyncedAtMillis
+            if (elapsed in 0L until MizuBalanceEngine.AUTO_REFRESH_COOLDOWN_MS) {
+                return
+            }
+        }
+        if (!inFlightMizuBalanceIds.add(account.id)) return
+
+        _mizuBalanceStates.update { map ->
+            val cur = map[account.id] ?: MizuBalanceUiState(
+                accountId = account.id,
+                accountLabel = account.displayName.ifBlank { account.username },
+                username = account.username,
+                apiUrl = templateUrl
+            )
+            map + (account.id to cur.copy(isLoading = true, errorMessage = null))
+        }
+
+        viewModelScope.launch {
+            try {
+                when (val result = MizuBalanceEngine.fetchBalanceFromUrl(templateUrl, account)) {
+                    is MizuBalanceFetchResult.Success -> {
+                        val syncedAt = System.currentTimeMillis()
+                        mizuBalanceStore.saveCachedBalance(account.id, result.parsed, syncedAt)
+                        _mizuBalanceStates.update { map ->
+                            val cur = map[account.id] ?: MizuBalanceUiState(
+                                accountId = account.id,
+                                accountLabel = account.displayName.ifBlank { account.username },
+                                username = account.username,
+                                apiUrl = templateUrl
+                            )
+                            map + (
+                                account.id to cur.copy(
+                                    apiUrl = templateUrl,
+                                    balanceText = result.parsed.displayText,
+                                    amount = result.parsed.amount,
+                                    currency = result.parsed.currency,
+                                    source = result.parsed.source,
+                                    lastSyncedAtMillis = syncedAt,
+                                    isLoading = false,
+                                    errorMessage = null
+                                )
+                            )
+                        }
+                    }
+                    is MizuBalanceFetchResult.Failure -> {
+                        _mizuBalanceStates.update { map ->
+                            val cur = map[account.id] ?: return@update map
+                            map + (
+                                account.id to cur.copy(
+                                    isLoading = false,
+                                    errorMessage = result.reason
+                                )
+                            )
+                        }
+                    }
+                }
+            } finally {
+                inFlightMizuBalanceIds.remove(account.id)
+            }
         }
     }
 

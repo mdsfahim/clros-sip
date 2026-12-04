@@ -35,9 +35,12 @@ import org.linphone.core.Account
 import org.linphone.core.AudioDevice
 import org.linphone.core.Call
 import org.linphone.core.CallStats
+import org.linphone.core.Content
 import org.linphone.core.Core
 import org.linphone.core.CoreListenerStub
+import org.linphone.core.Event
 import org.linphone.core.Factory
+import org.linphone.core.InfoMessage
 import org.linphone.core.MediaEncryption
 import org.linphone.core.Reason
 import org.linphone.core.RegistrationState
@@ -94,6 +97,7 @@ class SipManager private constructor(context: Context) {
     private var networkCallbackRegistered: Boolean = false
     @Volatile private var isSipFeatureEnabled: Boolean = true
     @Volatile private var isAppInForeground: Boolean = true
+    @Volatile private var mizuBalanceEnabled: Boolean = MizuBalanceStore(appContext).isEnabled()
 
     // Active call recording, noise cancellation & ring duration tracking
     private var autoRecordEnabled: Boolean = SecureSessionStore(appContext).isAutoRecordEnabled()
@@ -195,6 +199,10 @@ class SipManager private constructor(context: Context) {
     private val _accountReconnectedAfterOffline = MutableSharedFlow<AccountOfflineReconnectEvent>(extraBufferCapacity = 8)
     val accountReconnectedAfterOffline: SharedFlow<AccountOfflineReconnectEvent> = _accountReconnectedAfterOffline.asSharedFlow()
 
+    // Isolated MizuDroid-style passive SIP balance signals (never used for BanglaCall/Weblink)
+    private val _mizuBalanceSignals = MutableSharedFlow<MizuSipBalanceSignal>(extraBufferCapacity = 8)
+    val mizuBalanceSignals: SharedFlow<MizuSipBalanceSignal> = _mizuBalanceSignals.asSharedFlow()
+
     private val coreListener = object : CoreListenerStub() {
 
         override fun onAccountRegistrationStateChanged(
@@ -285,6 +293,23 @@ class SipManager private constructor(context: Context) {
                     } else if (effectiveNow == SipConnectionState.OFFLINE || effectiveNow == SipConnectionState.ERROR) {
                         markAccountOfflineTimestampIfUnset(cfg.id)
                     }
+                }
+            }
+            if (state == RegistrationState.Ok && mizuBalanceEnabled && matchedConfig != null &&
+                MizuBalanceEngine.isEligibleAccount(matchedConfig)
+            ) {
+                val parsed = MizuBalanceEngine.extractFromHeaders(
+                    headerLookup = { headerName -> account.getCustomHeader(headerName) },
+                    source = MizuBalanceSource.SIP_HEADER
+                )
+                if (parsed != null) {
+                    _mizuBalanceSignals.tryEmit(
+                        MizuSipBalanceSignal(
+                            accountId = matchedConfig.id,
+                            username = matchedConfig.username,
+                            parsed = parsed
+                        )
+                    )
                 }
             }
             recomputeAggregateStatus()
@@ -636,6 +661,65 @@ class SipManager private constructor(context: Context) {
             }
         }
 
+        override fun onNotifyReceived(core: Core, linphoneEvent: Event, notifiedEvent: String, body: Content?) {
+            if (!mizuBalanceEnabled) return
+            val eventLower = notifiedEvent.trim().lowercase()
+            val headerParsed = MizuBalanceEngine.extractFromHeaders(
+                headerLookup = { name -> linphoneEvent.getCustomHeader(name) },
+                source = MizuBalanceSource.SIP_NOTIFY
+            )
+            val bodyParsed = if (headerParsed == null &&
+                (eventLower.contains("balance") || eventLower.contains("credit") || eventLower.contains("account"))
+            ) {
+                val text = runCatching { body?.utf8Text ?: body?.stringBuffer }.getOrNull().orEmpty()
+                MizuBalanceEngine.parseRawBalancePayload(text, MizuBalanceSource.SIP_NOTIFY)
+            } else {
+                null
+            }
+            val parsed = headerParsed ?: bodyParsed ?: return
+            val targetUser = runCatching {
+                linphoneEvent.to?.username?.takeIf { it.isNotBlank() }
+                    ?: linphoneEvent.resource?.username?.takeIf { it.isNotBlank() }
+            }.getOrNull().orEmpty()
+            val matched = configuredAccounts.firstOrNull { acc ->
+                MizuBalanceEngine.isEligibleAccount(acc) &&
+                    (targetUser.isBlank() || acc.username.equals(targetUser, ignoreCase = true))
+            } ?: return
+            _mizuBalanceSignals.tryEmit(
+                MizuSipBalanceSignal(
+                    accountId = matched.id,
+                    username = matched.username,
+                    parsed = parsed
+                )
+            )
+        }
+
+        override fun onInfoReceived(core: Core, call: Call, message: InfoMessage) {
+            if (!mizuBalanceEnabled) return
+            val parsed = MizuBalanceEngine.extractFromHeaders(
+                headerLookup = { name -> message.getHeader(name) },
+                source = MizuBalanceSource.SIP_INFO
+            ) ?: run {
+                val bodyText = runCatching { message.content?.utf8Text ?: message.content?.stringBuffer }.getOrNull().orEmpty()
+                if (bodyText.contains("balance", ignoreCase = true) || bodyText.contains("credit", ignoreCase = true)) {
+                    MizuBalanceEngine.parseRawBalancePayload(bodyText, MizuBalanceSource.SIP_INFO)
+                } else {
+                    null
+                }
+            } ?: return
+            val activeSlotIdx = (_callState.value.accountSlot - 1).coerceIn(0, (configuredAccounts.size - 1).coerceAtLeast(0))
+            val matched = configuredAccounts.getOrNull(activeSlotIdx)
+                ?.takeIf { MizuBalanceEngine.isEligibleAccount(it) }
+                ?: return
+            _mizuBalanceSignals.tryEmit(
+                MizuSipBalanceSignal(
+                    accountId = matched.id,
+                    username = matched.username,
+                    parsed = parsed
+                )
+            )
+        }
+
         override fun onCallStatsUpdated(core: Core, call: Call, callStats: CallStats) {
             if (call != activeCall) return
             if (callStats.type != StreamType.Audio) return
@@ -644,6 +728,10 @@ class SipManager private constructor(context: Context) {
                 if (!state.isActive) state else state.copy(networkQuality = computed)
             }
         }
+    }
+
+    fun setMizuBalanceEnabled(enabled: Boolean) {
+        mizuBalanceEnabled = enabled
     }
 
     fun setDisplayNameResolver(resolver: (String) -> String?) {

@@ -87,6 +87,7 @@ import com.example.ui.DialerViewModel
 import com.example.ui.components.AppBottomSnackbarHost
 import com.example.ui.components.FloatingFeatureSuggestionBanner
 import com.example.ui.components.InAppActiveCallBar
+import com.example.ui.components.MizuBalanceSetupDialog
 import com.example.ui.components.TranslucentBottomBannerSurface
 import com.example.ui.components.collectDeduplicatedBottomMessages
 import com.example.ui.screens.AccountPickerBottomSheet
@@ -396,6 +397,9 @@ private fun CLrosSipApp(
     val configuredAccounts by viewModel.configuredAccounts.collectAsStateWithLifecycle()
     val accountStates by viewModel.accountStates.collectAsStateWithLifecycle()
     val billingStates by viewModel.billingStates.collectAsStateWithLifecycle()
+    val universalSipBalanceEnabled by viewModel.universalSipBalanceEnabled.collectAsStateWithLifecycle()
+    val mizuBalanceStates by viewModel.mizuBalanceStates.collectAsStateWithLifecycle()
+    val mizuBalanceDialogAccountId by viewModel.mizuBalanceDialogAccountId.collectAsStateWithLifecycle()
     val audioCodecs by viewModel.audioCodecs.collectAsStateWithLifecycle()
     val weeklyUsagePreviewSummary by viewModel.weeklyUsagePreviewSummary.collectAsStateWithLifecycle()
     val weeklyUsageSummary by viewModel.weeklyUsageSummary.collectAsStateWithLifecycle()
@@ -1180,6 +1184,9 @@ private fun CLrosSipApp(
                     accounts = configuredAccounts,
                     accountStates = accountStates,
                     billingStates = billingStates,
+                    universalSipBalanceEnabled = universalSipBalanceEnabled,
+                    mizuBalanceStates = mizuBalanceStates,
+                    onOpenMizuBalanceDialog = viewModel::openMizuBalanceDialog,
                     activeSims = activeSims,
                     callLogs = callLogs,
                     filteredCallLogs = filteredCallLogs,
@@ -1351,6 +1358,7 @@ private fun CLrosSipApp(
                         configuredAccountCount = configuredAccounts.size,
                         autoRecordEnabled = uiState.autoRecordCalls,
                         noiseCancellationEnabled = uiState.noiseCancellationEnabled,
+                        universalSipBalanceEnabled = universalSipBalanceEnabled,
                         recordingsCount = recordings.size,
                         hasOverlayPermission = uiState.hasOverlayPermission,
                         isFloatingOverlayEnabled = uiState.isFloatingOverlayEnabled,
@@ -1379,6 +1387,7 @@ private fun CLrosSipApp(
                         onOpenCallingAccounts = { viewModel.openCallingAccountsScreen(fromSettings = true) },
                         onOpenCallRecording = viewModel::openCallRecordingScreen,
                         onToggleNoiseCancellation = viewModel::setNoiseCancellationEnabled,
+                        onToggleUniversalSipBalance = viewModel::setUniversalSipBalanceEnabled,
                         onOpenFloatingOverlay = viewModel::openFloatingOverlayScreen,
                         onOpenBlocklist = ::openSystemBlocklist,
                         onOpenAdditionalSettings = ::openSystemCallSettings,
@@ -1504,7 +1513,10 @@ private fun CLrosSipApp(
                         onOpenCallLogImporter = viewModel::openCallLogImporterScreen,
                         onOpenAudioCodecs = viewModel::openAudioCodecsScreen,
                         usagePreviewSummary = weeklyUsagePreviewSummary,
-                        onOpenUsageStatistics = viewModel::openUsageStatisticsScreen
+                        onOpenUsageStatistics = viewModel::openUsageStatisticsScreen,
+                        universalSipBalanceEnabled = universalSipBalanceEnabled,
+                        mizuBalanceStates = mizuBalanceStates,
+                        onOpenMizuBalanceDialog = viewModel::openMizuBalanceDialog
                     )
                 }
 
@@ -1595,10 +1607,13 @@ private fun CLrosSipApp(
                     accounts = activeSipAccounts,
                     accountStates = accountStates,
                     billingStates = billingStates,
+                    universalSipBalanceEnabled = universalSipBalanceEnabled,
+                    mizuBalanceStates = mizuBalanceStates,
                     onSelectAccount = { idx ->
                         runWithSipMicPermission(PendingCallAction.PickerSipConfirm(idx))
                     },
                     onBalancePillClick = viewModel::openBalanceOptInPrompt,
+                    onMizuBalancePillClick = viewModel::openMizuBalanceDialog,
                     onDismiss = viewModel::dismissAccountPicker
                 )
             } else {
@@ -1608,6 +1623,8 @@ private fun CLrosSipApp(
                     accounts = activeSipAccounts,
                     accountStates = accountStates,
                     billingStates = billingStates,
+                    universalSipBalanceEnabled = universalSipBalanceEnabled,
+                    mizuBalanceStates = mizuBalanceStates,
                     onSelectSim = { simInfo ->
                         runWithSimCallPermission(PendingCallAction.PickerSimConfirm(simInfo))
                     },
@@ -1615,8 +1632,24 @@ private fun CLrosSipApp(
                         runWithSipMicPermission(PendingCallAction.PickerSipConfirm(idx))
                     },
                     onBalancePillClick = viewModel::openBalanceOptInPrompt,
+                    onMizuBalancePillClick = viewModel::openMizuBalanceDialog,
                     onDismiss = viewModel::dismissAccountPicker
                 )
+            }
+        }
+
+        // Isolated MizuDroid-style Balance Detail & API URL Setup Dialog (other SIP providers only)
+        if (universalSipBalanceEnabled) {
+            mizuBalanceDialogAccountId?.let { accountId ->
+                mizuBalanceStates[accountId]?.let { mizuState ->
+                    MizuBalanceSetupDialog(
+                        state = mizuState,
+                        onSaveApiUrl = { url -> viewModel.saveMizuBalanceApiUrl(accountId, url) },
+                        onRefreshNow = { viewModel.refreshMizuBalanceNow(accountId) },
+                        onClearApiUrl = { viewModel.clearMizuBalanceApiUrl(accountId) },
+                        onDismiss = viewModel::dismissMizuBalanceDialog
+                    )
+                }
             }
         }
 

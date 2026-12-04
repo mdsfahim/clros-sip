@@ -117,7 +117,9 @@ import com.example.data.DualSimCallButtonStyle
 import com.example.data.WeeklyCallUsageSummary
 import com.example.ui.AccountPickerTarget
 import com.example.ui.components.DialerHeightConfig
+import com.example.sip.MizuBalanceUiState
 import com.example.ui.components.DialpadCallButtonMode
+import com.example.ui.components.MizuBalanceBadgePill
 import com.example.ui.components.SipBalanceBadgePill
 import com.example.ui.components.openTelegramSupportLink
 import com.example.ui.components.resolveDialpadCallButtonMode
@@ -146,6 +148,7 @@ fun SettingsScreen(
     configuredAccountCount: Int,
     autoRecordEnabled: Boolean,
     noiseCancellationEnabled: Boolean = true,
+    universalSipBalanceEnabled: Boolean = true,
     recordingsCount: Int,
     hasOverlayPermission: Boolean,
     isFloatingOverlayEnabled: Boolean,
@@ -162,6 +165,7 @@ fun SettingsScreen(
     onOpenCallingAccounts: () -> Unit,
     onOpenCallRecording: () -> Unit,
     onToggleNoiseCancellation: (Boolean) -> Unit = {},
+    onToggleUniversalSipBalance: (Boolean) -> Unit = {},
     onOpenFloatingOverlay: () -> Unit,
     onOpenBlocklist: () -> Unit,
     onOpenAdditionalSettings: () -> Unit,
@@ -483,6 +487,80 @@ fun SettingsScreen(
                             ),
                             modifier = Modifier.testTag("settings_noise_cancellation_switch")
                         )
+                    }
+                }
+
+                // 2c. Universal SIP balance (isolated MizuDroid-style balance for other SIP providers)
+                if (sipFeatureEnabled) {
+                    Surface(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(cardRadius))
+                            .pressScale()
+                            .toggleable(
+                                value = universalSipBalanceEnabled,
+                                role = Role.Switch,
+                                onValueChange = onToggleUniversalSipBalance
+                            )
+                            .testTag("settings_universal_sip_balance_row"),
+                        shape = RoundedCornerShape(cardRadius),
+                        color = c.surface,
+                        border = BorderStroke(1.dp, c.outline)
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 64.dp)
+                                .padding(
+                                    horizontal = metrics.cardPaddingHorizontal,
+                                    vertical = metrics.cardPaddingVertical
+                                ),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(40.dp)
+                                    .clip(RoundedCornerShape(nestedIconRadius))
+                                    .background(if (universalSipBalanceEnabled) c.mintSoft else c.surfaceMuted),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = PhosphorIcons.Globe,
+                                    contentDescription = null,
+                                    tint = if (universalSipBalanceEnabled) c.mintOnSoft else c.inkSecondary,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                            Spacer(modifier = Modifier.width(AppSpacing.s100))
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(2.dp)
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.settings_universal_sip_balance_title),
+                                    style = t.body3,
+                                    color = c.inkPrimary
+                                )
+                                Text(
+                                    text = stringResource(R.string.settings_universal_sip_balance_desc),
+                                    style = t.caption5,
+                                    color = c.inkSecondary
+                                )
+                            }
+                            Spacer(modifier = Modifier.width(AppSpacing.s75))
+                            Switch(
+                                checked = universalSipBalanceEnabled,
+                                onCheckedChange = null,
+                                colors = SwitchDefaults.colors(
+                                    checkedThumbColor = c.onAccent,
+                                    checkedTrackColor = c.mint,
+                                    uncheckedThumbColor = c.inkSecondary,
+                                    uncheckedTrackColor = c.surfaceMuted,
+                                    uncheckedBorderColor = c.outline
+                                ),
+                                modifier = Modifier.testTag("settings_universal_sip_balance_switch")
+                            )
+                        }
                     }
                 }
 
@@ -1607,6 +1685,9 @@ fun CallingAccountsScreen(
     onOpenAudioCodecs: () -> Unit = {},
     usagePreviewSummary: WeeklyCallUsageSummary = CallUsageStatsCalculator.computeLast7Days(emptyList(), CallUsageFilter.ALL),
     onOpenUsageStatistics: () -> Unit = {},
+    universalSipBalanceEnabled: Boolean = false,
+    mizuBalanceStates: Map<String, MizuBalanceUiState> = emptyMap(),
+    onOpenMizuBalanceDialog: (String) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     BackHandler(onBack = onBack)
@@ -2333,6 +2414,59 @@ fun CallingAccountsScreen(
                                                                 .testTag("sip_acc_bg_alive_${index + 1}")
                                                         )
                                                     }
+
+                                                    // 3. Isolated MizuDroid-style Balance row for non-BanglaCall/Weblink SIP accounts
+                                                    val mizuState = if (universalSipBalanceEnabled) {
+                                                        mizuBalanceStates[account.id]
+                                                    } else {
+                                                        null
+                                                    }
+                                                    if (mizuState != null) {
+                                                        HorizontalDivider(
+                                                            color = c.outline.copy(alpha = 0.45f)
+                                                        )
+                                                        Row(
+                                                            modifier = Modifier
+                                                                .fillMaxWidth()
+                                                                .heightIn(min = 48.dp)
+                                                                .clip(RoundedCornerShape(AppRadius.sm))
+                                                                .clickable { onOpenMizuBalanceDialog(account.id) }
+                                                                .padding(vertical = 4.dp)
+                                                                .testTag("sip_acc_mizu_balance_${index + 1}"),
+                                                            verticalAlignment = Alignment.CenterVertically,
+                                                            horizontalArrangement = Arrangement.spacedBy(AppSpacing.s75)
+                                                        ) {
+                                                            Column(
+                                                                modifier = Modifier.weight(1f),
+                                                                verticalArrangement = Arrangement.spacedBy(1.dp)
+                                                            ) {
+                                                                Text(
+                                                                    text = stringResource(R.string.mizu_balance_setup_row_label),
+                                                                    style = t.caption3,
+                                                                    color = c.inkPrimary,
+                                                                    maxLines = 1,
+                                                                    overflow = TextOverflow.Ellipsis
+                                                                )
+                                                                Text(
+                                                                    text = stringResource(
+                                                                        if (mizuState.hasApiUrl) R.string.mizu_balance_setup_row_desc_configured
+                                                                        else R.string.mizu_balance_setup_row_desc_auto
+                                                                    ),
+                                                                    style = t.caption5,
+                                                                    color = c.inkSecondary,
+                                                                    maxLines = 1,
+                                                                    overflow = TextOverflow.Ellipsis
+                                                                )
+                                                            }
+                                                            MizuBalanceBadgePill(
+                                                                state = mizuState,
+                                                                isAccountOnline = runtime?.state == SipConnectionState.REGISTERED,
+                                                                compactForTightChip = true,
+                                                                onClick = null,
+                                                                testTag = "sip_acc_mizu_balance_pill_${index + 1}"
+                                                            )
+                                                        }
+                                                    }
                                                 }
                                             }
                                         }
@@ -2774,9 +2908,12 @@ fun AccountPickerBottomSheet(
     accounts: List<SipAccountConfig>,
     accountStates: List<SipAccountRuntimeState>,
     billingStates: Map<String, SipAccountBillingUiState> = emptyMap(),
+    universalSipBalanceEnabled: Boolean = false,
+    mizuBalanceStates: Map<String, MizuBalanceUiState> = emptyMap(),
     onSelectSim: (TelecomSimInfo) -> Unit,
     onSelectAccount: (Int) -> Unit,
     onBalancePillClick: (String) -> Unit = {},
+    onMizuBalancePillClick: (String) -> Unit = {},
     onDismiss: () -> Unit
 ) {
     val c = LocalAppColors.current
@@ -2940,7 +3077,23 @@ fun AccountPickerBottomSheet(
                                     overflow = TextOverflow.Ellipsis,
                                     modifier = Modifier.weight(1f)
                                 )
-                                if (billing != null) {
+                                val mizuState = if (universalSipBalanceEnabled && billing?.isSupported != true) {
+                                    mizuBalanceStates[acc.id]
+                                } else {
+                                    null
+                                }
+                                if (mizuState != null) {
+                                    MizuBalanceBadgePill(
+                                        state = mizuState,
+                                        isAccountOnline = runtimeState == SipConnectionState.REGISTERED,
+                                        compactForTightChip = true,
+                                        onClick = {
+                                            onDismiss()
+                                            onMizuBalancePillClick(acc.id)
+                                        },
+                                        testTag = "account_picker_mizu_balance_${idx + 1}"
+                                    )
+                                } else if (billing != null) {
                                     SipBalanceBadgePill(
                                         billing = billing,
                                         isAccountOnline = runtimeState == SipConnectionState.REGISTERED,
@@ -3015,8 +3168,11 @@ fun SipAccountDialDialog(
     accounts: List<SipAccountConfig>,
     accountStates: List<SipAccountRuntimeState>,
     billingStates: Map<String, SipAccountBillingUiState> = emptyMap(),
+    universalSipBalanceEnabled: Boolean = false,
+    mizuBalanceStates: Map<String, MizuBalanceUiState> = emptyMap(),
     onSelectAccount: (Int) -> Unit,
     onBalancePillClick: (String) -> Unit = {},
+    onMizuBalancePillClick: (String) -> Unit = {},
     onDismiss: () -> Unit
 ) {
     val c = LocalAppColors.current
@@ -3112,7 +3268,23 @@ fun SipAccountDialDialog(
                                         overflow = TextOverflow.Ellipsis,
                                         modifier = Modifier.weight(1f)
                                     )
-                                    if (billing != null) {
+                                    val mizuState = if (universalSipBalanceEnabled && billing?.isSupported != true) {
+                                        mizuBalanceStates[acc.id]
+                                    } else {
+                                        null
+                                    }
+                                    if (mizuState != null) {
+                                        MizuBalanceBadgePill(
+                                            state = mizuState,
+                                            isAccountOnline = runtimeState == SipConnectionState.REGISTERED,
+                                            compactForTightChip = true,
+                                            onClick = {
+                                                onDismiss()
+                                                onMizuBalancePillClick(acc.id)
+                                            },
+                                            testTag = "sip_dial_dialog_mizu_balance_${idx + 1}"
+                                        )
+                                    } else if (billing != null) {
                                         SipBalanceBadgePill(
                                             billing = billing,
                                             isAccountOnline = runtimeState == SipConnectionState.REGISTERED,

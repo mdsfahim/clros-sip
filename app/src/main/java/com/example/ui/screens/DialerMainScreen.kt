@@ -137,6 +137,8 @@ import com.example.ui.components.DialpadSheet
 import com.example.ui.components.SipBalanceBadgePill
 import com.example.ui.components.SipBalanceErrorTopBanner
 import com.example.ui.components.SipBalanceOptInDialog
+import com.example.sip.MizuBalanceUiState
+import com.example.ui.components.MizuBalanceBadgePill
 import com.example.ui.components.SipBalanceOptInTopBanner
 import com.example.ui.components.SipBalanceUnavailableDialog
 import com.example.ui.components.SipBillingPasswordDialog
@@ -166,6 +168,9 @@ fun DialerMainScreen(
     accounts: List<SipAccountConfig>,
     accountStates: List<SipAccountRuntimeState>,
     billingStates: Map<String, SipAccountBillingUiState> = emptyMap(),
+    universalSipBalanceEnabled: Boolean = false,
+    mizuBalanceStates: Map<String, MizuBalanceUiState> = emptyMap(),
+    onOpenMizuBalanceDialog: (String) -> Unit = {},
     activeSims: List<TelecomSimInfo>,
     callLogs: List<CallLogEntity>,
     filteredCallLogs: List<CallLogEntity> = callLogs,
@@ -526,7 +531,23 @@ fun DialerMainScreen(
                                                                     overflow = TextOverflow.Ellipsis
                                                                 )
                                                             }
-                                                            if (billing != null) {
+                                                            val mizuState = if (universalSipBalanceEnabled && billing?.isSupported != true) {
+                                                                mizuBalanceStates[acc.id]
+                                                            } else {
+                                                                null
+                                                            }
+                                                            if (mizuState != null) {
+                                                                MizuBalanceBadgePill(
+                                                                    state = mizuState,
+                                                                    isAccountOnline = isOnline,
+                                                                    compactForTightChip = true,
+                                                                    onClick = {
+                                                                        accountPopupExpanded = false
+                                                                        onOpenMizuBalanceDialog(acc.id)
+                                                                    },
+                                                                    testTag = "popup_mizu_balance_${idx + 1}"
+                                                                )
+                                                            } else if (billing != null) {
                                                                 SipBalanceBadgePill(
                                                                     billing = billing,
                                                                     isAccountOnline = isOnline,
@@ -761,11 +782,12 @@ fun DialerMainScreen(
                     }
                 }
 
-                // Top SIP Balance Opt-In banner (all configured SIP accounts until answered Yes/No)
-                val pendingBalanceOptIn = remember(billingStates, uiState.effectiveSipEnabled) {
+                // Top SIP Balance Opt-In banner (BanglaCall/Weblink always; other providers only when Universal SIP Balance is off)
+                val pendingBalanceOptIn = remember(billingStates, uiState.effectiveSipEnabled, universalSipBalanceEnabled) {
                     if (!uiState.effectiveSipEnabled) null
                     else billingStates.values.firstOrNull {
-                        it.balanceConsent == SipBalanceConsent.UNASKED
+                        it.balanceConsent == SipBalanceConsent.UNASKED &&
+                            (it.isSupported || !universalSipBalanceEnabled)
                     }
                 }
                 AnimatedVisibility(

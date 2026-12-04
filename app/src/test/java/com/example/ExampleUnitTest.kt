@@ -36,6 +36,8 @@ import com.example.sip.OverlaySwipeGestureEvaluator
 import com.example.security.AppCryptoVault
 import com.example.security.ScreenPrivacyController
 import com.example.security.SecureLogger
+import com.example.sip.MizuBalanceEngine
+import com.example.sip.MizuBalanceSource
 import com.example.sip.SipAccountBillingUiState
 import com.example.sip.SipAccountConfig
 import com.example.sip.SipBalanceTier
@@ -3040,4 +3042,112 @@ class ExampleUnitTest {
             )
         )
     }
+
+    @Test
+    fun mizuBalanceEngine_isolatesProvidersValidatesUrlsExpandsPlaceholdersAndParsesPayloads() {
+        // 1. Strict isolation: BanglaCall / AmarIP and Weblink stay on SipBillingClient and are excluded
+        val banglaCall = SipAccountConfig(
+            id = "bc1",
+            displayName = "BanglaCall",
+            username = "09649200610",
+            password = "secret",
+            serverDomain = "sip.amarip.com"
+        )
+        val weblink = SipAccountConfig(
+            id = "wl1",
+            displayName = "Weblink",
+            username = "09647123456",
+            password = "secret",
+            serverDomain = "sip.weblink.com.bd"
+        )
+        val thirdParty = SipAccountConfig(
+            id = "tp1",
+            displayName = "VoipProvider",
+            username = "alice+1",
+            authUsername = "auth_alice",
+            password = "p@ss word",
+            serverDomain = "sip.voipprovider.net"
+        )
+        assertFalse(MizuBalanceEngine.isEligibleAccount(banglaCall))
+        assertFalse(MizuBalanceEngine.isEligibleAccount(weblink))
+        assertTrue(MizuBalanceEngine.isEligibleAccount(thirdParty))
+
+        // 2. URL validation: supports optional MizuDroid leading '*', enforces https://, blocks local/private hosts
+        val validWithStar = MizuBalanceEngine.validateAndNormalizeUrl(
+            "*https://api.voipprovider.net/balance?user=USERNAME&pass=PASSWORD"
+        )
+        assertTrue(validWithStar.isValid)
+        assertEquals(
+            "https://api.voipprovider.net/balance?user=USERNAME&pass=PASSWORD",
+            validWithStar.normalizedUrl
+        )
+
+        val cleartextHttp = MizuBalanceEngine.validateAndNormalizeUrl(
+            "http://api.voipprovider.net/balance?user=USERNAME"
+        )
+        assertFalse(cleartextHttp.isValid)
+        assertTrue(cleartextHttp.isCleartextHttp)
+
+        assertFalse(MizuBalanceEngine.validateAndNormalizeUrl("file:///etc/passwd").isValid)
+        assertFalse(MizuBalanceEngine.validateAndNormalizeUrl("https://localhost/balance").isValid)
+        assertFalse(MizuBalanceEngine.validateAndNormalizeUrl("https://127.0.0.1/balance").isValid)
+        assertFalse(MizuBalanceEngine.validateAndNormalizeUrl("https://192.168.1.5/balance").isValid)
+        assertFalse(MizuBalanceEngine.validateAndNormalizeUrl("https://10.0.0.2/balance").isValid)
+        assertFalse(MizuBalanceEngine.validateAndNormalizeUrl("https://169.254.169.254/latest/meta-data").isValid)
+        assertFalse(MizuBalanceEngine.validateAndNormalizeUrl("https://[::1]/balance").isValid)
+
+        // 3. Placeholder expansion URL-encodes credentials safely and preserves domain
+        val expanded = MizuBalanceEngine.expandUrlTemplate(
+            "https://api.voipprovider.net/bal?u=USERNAME&a=AUTHUSER&p=PASSWORD&d=DOMAIN",
+            thirdParty
+        )
+        assertTrue(expanded.contains("u=alice%2B1"))
+        assertTrue(expanded.contains("a=auth_alice"))
+        assertTrue(expanded.contains("p=p%40ss+word") || expanded.contains("p=p%40ss%20word"))
+        assertTrue(expanded.contains("d=sip.voipprovider.net"))
+
+        // 4. Passive SIP header extraction
+        val headerMap = mapOf(
+            "X-Balance" to "14.75",
+            "X-Currency" to "USD"
+        )
+        val fromHeader = MizuBalanceEngine.extractFromHeaders(
+            headerLookup = { headerMap[it] },
+            source = MizuBalanceSource.SIP_HEADER
+        )
+        assertEquals(14.75, fromHeader?.amount ?: 0.0, 0.001)
+        assertEquals("$", fromHeader?.currency)
+        assertEquals("$14.75", fromHeader?.displayText)
+
+        // 5. XML, JSON, and plain-text payload parsing + currency formatting
+        val fromXml = MizuBalanceEngine.parseRawBalancePayload(
+            raw = "<response><balance>23.40</balance><currency>EUR</currency></response>",
+            source = MizuBalanceSource.HTTP_API
+        )
+        assertEquals(23.40, fromXml?.amount ?: 0.0, 0.001)
+        assertEquals("€23.40", fromXml?.displayText)
+
+        val fromJson = MizuBalanceEngine.parseRawBalancePayload(
+            raw = """{"balance": 8.5, "currency": "USD"}""",
+            source = MizuBalanceSource.HTTP_API
+        )
+        assertEquals(8.5, fromJson?.amount ?: 0.0, 0.001)
+        assertEquals("$8.50", fromJson?.displayText)
+
+        val fromPlain = MizuBalanceEngine.parseRawBalancePayload(
+            raw = "Balance: 120.00 BDT",
+            source = MizuBalanceSource.SIP_NOTIFY
+        )
+        assertEquals(120.0, fromPlain?.amount ?: 0.0, 0.001)
+        assertEquals("৳120.00", fromPlain?.displayText)
+
+        // Reject HTML error pages
+        assertNull(
+            MizuBalanceEngine.parseRawBalancePayload(
+                raw = "<!DOCTYPE html><html><body>404 Not Found</body></html>",
+                source = MizuBalanceSource.HTTP_API
+            )
+        )
+    }
 }
+
