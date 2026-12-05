@@ -3194,6 +3194,148 @@ class ExampleUnitTest {
             )
         )
     }
+
+    @Test
+    fun mizuBalanceEngine_extractsFromRawSipPacketsAndRejectsOutgoingOrNonBalancePayloads() {
+        // 1. REGISTER 200 OK with proprietary KS Network header + currency header
+        val register200CustomHeader = """
+            channel [0x7b8c1234]: received [418] new bytes from [UDP://110.76.128.122:5060]:
+            SIP/2.0 200 OK
+            Via: SIP/2.0/UDP 10.0.0.5:5060;branch=z9hG4bK.abc
+            From: <sip:09652123456@110.76.128.122>;tag=123
+            To: <sip:09652123456@110.76.128.122>;tag=456
+            Call-ID: reg-1
+            CSeq: 2 REGISTER
+            X-KSNet-Balance: 85.40
+            X-Currency: BDT
+            Content-Length: 0
+        """.trimIndent()
+        val det1 = MizuBalanceEngine.extractFromRawSipLogMessage(register200CustomHeader)
+        assertEquals("09652123456", det1?.username)
+        assertEquals("110.76.128.122", det1?.serverHost)
+        assertEquals(85.40, det1?.parsed?.amount ?: 0.0, 0.001)
+        assertEquals("৳85.40", det1?.parsed?.displayText)
+        assertEquals(MizuBalanceSource.SIP_HEADER, det1?.parsed?.source)
+
+        // 2. Alternate Belle-SIP log format (message received from [TLS://...]) with P-Account-Balance
+        val tlsRegister200 = """
+            channel [0x7b8c9999]: message received from [TLS://110.76.128.122:5061]:
+            SIP/2.0 200 OK
+            To: <sip:09652123456@110.76.128.122>;tag=999
+            P-Account-Balance: 45.20
+            Content-Length: 0
+        """.trimIndent()
+        val det2 = MizuBalanceEngine.extractFromRawSipLogMessage(tlsRegister200)
+        assertEquals(45.20, det2?.parsed?.amount ?: 0.0, 0.001)
+        assertEquals("45.20", det2?.parsed?.displayText)
+
+        // 3. SIP/2.0 200 OK reason phrase carrying balance
+        val reasonPhrase200 = """
+            channel [0x7b8c1234]: received [220] new bytes from [UDP://110.76.128.122:5060]:
+            SIP/2.0 200 OK Balance: 32.50 BDT
+            To: <sip:09652123456@110.76.128.122>;tag=77
+            Content-Length: 0
+        """.trimIndent()
+        val det3 = MizuBalanceEngine.extractFromRawSipLogMessage(reasonPhrase200)
+        assertEquals(32.50, det3?.parsed?.amount ?: 0.0, 0.001)
+        assertEquals("৳32.50", det3?.parsed?.displayText)
+
+        // 4. Server-pushed SIP MESSAGE with text body and MizuDroid CREDIT format
+        val sipMessageBdt = """
+            channel [0x7b8c1234]: received [310] new bytes from [UDP://110.76.128.122:5060]:
+            MESSAGE sip:09652123456@110.76.128.122 SIP/2.0
+            From: <sip:110.76.128.122>;tag=srv1
+            To: <sip:09652123456@110.76.128.122>
+            Content-Type: text/plain
+            Content-Length: 19
+
+            Balance: 120.50 BDT
+        """.trimIndent()
+        val det4 = MizuBalanceEngine.extractFromRawSipLogMessage(sipMessageBdt)
+        assertEquals("09652123456", det4?.username)
+        assertEquals(120.50, det4?.parsed?.amount ?: 0.0, 0.001)
+        assertEquals("৳120.50", det4?.parsed?.displayText)
+        assertEquals(MizuBalanceSource.SIP_MESSAGE, det4?.parsed?.source)
+
+        val sipMessageMizuCredit = """
+            channel [0x7b8c1234]: received [300] new bytes from [UDP://110.76.128.122:5060]:
+            MESSAGE sip:09652123456@110.76.128.122 SIP/2.0
+            From: <sip:balance@110.76.128.122>;tag=srv2
+            To: <sip:09652123456@110.76.128.122>
+            Content-Type: text/plain
+
+            CREDIT,Credit: 2 USD
+        """.trimIndent()
+        val det5 = MizuBalanceEngine.extractFromRawSipLogMessage(sipMessageMizuCredit)
+        assertEquals(2.0, det5?.parsed?.amount ?: 0.0, 0.001)
+        assertEquals("$2.00", det5?.parsed?.displayText)
+        assertEquals(MizuBalanceSource.SIP_MESSAGE, det5?.parsed?.source)
+
+        // 5. Server-pushed SIP MESSAGE with standalone numeric amount from server URI
+        val sipMessageNumericServer = """
+            channel [0x7b8c1234]: received [260] new bytes from [UDP://110.76.128.122:5060]:
+            MESSAGE sip:09652123456@110.76.128.122 SIP/2.0
+            From: <sip:110.76.128.122>;tag=srv3
+            To: <sip:09652123456@110.76.128.122>
+            Content-Type: text/plain
+
+            45.20
+        """.trimIndent()
+        val det6 = MizuBalanceEngine.extractFromRawSipLogMessage(sipMessageNumericServer)
+        assertEquals(45.20, det6?.parsed?.amount ?: 0.0, 0.001)
+        assertEquals("45.20", det6?.parsed?.displayText)
+
+        // 6. NOTIFY with Event: message-summary containing balance vs voicemail-only MWI
+        val notifyWithBalance = """
+            channel [0x7b8c1234]: received [310] new bytes from [UDP://110.76.128.122:5060]:
+            NOTIFY sip:09652123456@110.76.128.122 SIP/2.0
+            Event: message-summary
+            Content-Type: application/simple-message-summary
+
+            Messages-Waiting: no
+            Account-Balance: 64.75 BDT
+        """.trimIndent()
+        val det7 = MizuBalanceEngine.extractFromRawSipLogMessage(notifyWithBalance)
+        assertEquals(64.75, det7?.parsed?.amount ?: 0.0, 0.001)
+        assertEquals("৳64.75", det7?.parsed?.displayText)
+        assertEquals(MizuBalanceSource.SIP_NOTIFY, det7?.parsed?.source)
+
+        val notifyVoicemailOnly = """
+            channel [0x7b8c1234]: received [280] new bytes from [UDP://110.76.128.122:5060]:
+            NOTIFY sip:09652123456@110.76.128.122 SIP/2.0
+            Event: message-summary
+            Content-Type: application/simple-message-summary
+
+            Messages-Waiting: yes
+            Voice-Message: 2/0 (0/0)
+        """.trimIndent()
+        assertNull(MizuBalanceEngine.extractFromRawSipLogMessage(notifyVoicemailOnly))
+
+        // 7. Outgoing packets must ALWAYS be ignored
+        val outgoingPacket = """
+            channel [0x7b8c1234]: message sent to [UDP://110.76.128.122:5060]:
+            REGISTER sip:110.76.128.122 SIP/2.0
+            X-Balance: 999.00
+            Content-Length: 0
+        """.trimIndent()
+        assertNull(MizuBalanceEngine.extractFromRawSipLogMessage(outgoingPacket))
+
+        // 8. 200 OK with SDP body must NOT misread SDP ports/numbers as balance
+        val invite200Sdp = """
+            channel [0x7b8c1234]: received [450] new bytes from [UDP://110.76.128.122:5060]:
+            SIP/2.0 200 OK
+            To: <sip:09652123456@110.76.128.122>;tag=sdp1
+            Content-Type: application/sdp
+
+            v=0
+            o=- 12345 12345 IN IP4 110.76.128.122
+            s=Session
+            c=IN IP4 110.76.128.122
+            t=0 0
+            m=audio 16384 RTP/AVP 0 8 18
+        """.trimIndent()
+        assertNull(MizuBalanceEngine.extractFromRawSipLogMessage(invite200Sdp))
+    }
 }
 
 

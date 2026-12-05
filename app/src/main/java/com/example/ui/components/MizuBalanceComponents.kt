@@ -324,30 +324,28 @@ fun MizuBalanceSetupDialog(
                                 overflow = TextOverflow.Ellipsis
                             )
                         }
-                        if (state.hasApiUrl) {
-                            Spacer(modifier = Modifier.width(AppSpacing.s75))
-                            OutlinedButton(
-                                onClick = onRefreshNow,
-                                enabled = !state.isLoading,
-                                shape = RoundedCornerShape(AppRadius.lg),
-                                border = BorderStroke(1.dp, c.outline),
-                                modifier = Modifier
-                                    .heightIn(min = 48.dp)
-                                    .testTag("mizu_balance_refresh_btn")
-                            ) {
-                                if (state.isLoading) {
-                                    CircularProgressIndicator(
-                                        modifier = Modifier.size(14.dp),
-                                        strokeWidth = 2.dp,
-                                        color = c.mint
-                                    )
-                                } else {
-                                    Text(
-                                        text = stringResource(R.string.mizu_balance_refresh_cta),
-                                        style = t.buttonSm,
-                                        color = c.inkPrimary
-                                    )
-                                }
+                        Spacer(modifier = Modifier.width(AppSpacing.s75))
+                        OutlinedButton(
+                            onClick = onRefreshNow,
+                            enabled = !state.isLoading,
+                            shape = RoundedCornerShape(AppRadius.lg),
+                            border = BorderStroke(1.dp, c.outline),
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("mizu_balance_refresh_btn")
+                        ) {
+                            if (state.isLoading) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(14.dp),
+                                    strokeWidth = 2.dp,
+                                    color = c.mint
+                                )
+                            } else {
+                                Text(
+                                    text = stringResource(R.string.mizu_balance_refresh_cta),
+                                    style = t.buttonSm,
+                                    color = c.inkPrimary
+                                )
                             }
                         }
                     }

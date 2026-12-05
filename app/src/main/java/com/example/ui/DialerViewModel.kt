@@ -3927,12 +3927,33 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
 
     private fun handleIncomingMizuSipBalanceSignal(signal: MizuSipBalanceSignal) {
         if (!_universalSipBalanceEnabled.value) return
-        val matched = _configuredAccounts.value.firstOrNull { acc ->
-            MizuBalanceEngine.isEligibleAccount(acc) && (
-                (!signal.accountId.isNullOrBlank() && acc.id == signal.accountId) ||
-                    (signal.username.isNotBlank() && acc.username.equals(signal.username, ignoreCase = true))
-                )
-        } ?: return
+        val eligible = _configuredAccounts.value.filter { MizuBalanceEngine.isEligibleAccount(it) }
+        if (eligible.isEmpty()) return
+
+        val sigId = signal.accountId?.trim().orEmpty()
+        val sigUser = signal.username.trim()
+        val sigHost = signal.serverDomain.trim()
+
+        val matched = eligible.firstOrNull { sigId.isNotEmpty() && it.id == sigId }
+            ?: eligible.firstOrNull { acc ->
+                sigUser.isNotEmpty() && sigHost.isNotEmpty() &&
+                    (acc.username.equals(sigUser, ignoreCase = true) ||
+                        acc.authUsername.equals(sigUser, ignoreCase = true)) &&
+                    (acc.serverDomain.trim().equals(sigHost, ignoreCase = true) ||
+                        acc.outboundProxy.trim().contains(sigHost, ignoreCase = true))
+            }
+            ?: eligible.firstOrNull { acc ->
+                sigUser.isNotEmpty() &&
+                    (acc.username.equals(sigUser, ignoreCase = true) ||
+                        acc.authUsername.equals(sigUser, ignoreCase = true))
+            }
+            ?: eligible.firstOrNull { acc ->
+                sigHost.isNotEmpty() &&
+                    (acc.serverDomain.trim().equals(sigHost, ignoreCase = true) ||
+                        acc.outboundProxy.trim().contains(sigHost, ignoreCase = true))
+            }
+            ?: eligible.singleOrNull()
+            ?: return
 
         mizuBalanceStore.saveCachedBalance(matched.id, signal.parsed, signal.observedAtMillis)
         _mizuBalanceStates.update { map ->

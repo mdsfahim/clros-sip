@@ -3,6 +3,14 @@
 All notable changes to **CLros Phone** are documented in this file.
 The GitHub Release workflow automatically pulls the matching version section below as Release Highlights and appends the git commit changelog.
 
+## [1.1.8.2]
+
+### Highlights
+- **Universal SIP Balance for Third-Party Providers (MizuDroid-Style):** Added an isolated Universal SIP Balance module for third-party SIP providers (such as KS Network and other standard VoIP softswitches) while keeping existing **BanglaCall / AmarIP** and **Weblink** billing untouched and separate. Displays balances right inside the SIP accounts popup and Calling Accounts balance pills, with an on/off toggle in **Settings**.
+- **Automatic SIP Balance Detection (`REGISTER`, `MESSAGE`, `NOTIFY`, `INFO`, Calls):** Enabled incoming server-pushed SIP `MESSAGE` handling and added silent, in-memory SIP packet inspection (with Android logcat disabled so credentials and packets are never logged) to automatically detect proprietary balance headers, `200 OK` reason phrases, `Warning`/`Contact` fields, and text/JSON/XML balance pushes without requiring a manual portal URL.
+- **Optional HTTPS Balance API URL & Instant SIP Refresh:** Supports optional MizuDroid-style `https://` Balance API URLs with automatic `USERNAME`, `PASSWORD`, `AUTHUSER`, `DOMAIN`, and `MD5CHECKSUM` placeholder expansion, strict SSRF/private-network protection, encrypted caching, and an always-available **Refresh** button to trigger a live SIP re-registration balance check anytime.
+- **Landscape Floating Call Overlay Sizing (55% Width):** Refined the floating call overlay window so landscape orientation uses a compact `55%` screen width instead of spanning full width, while portrait orientation remains full width.
+
 ## [1.1.6.3]
 
 ### Highlights

@@ -35,12 +35,17 @@ import org.linphone.core.Account
 import org.linphone.core.AudioDevice
 import org.linphone.core.Call
 import org.linphone.core.CallStats
+import org.linphone.core.ChatMessage
+import org.linphone.core.ChatRoom
 import org.linphone.core.Content
 import org.linphone.core.Core
 import org.linphone.core.CoreListenerStub
 import org.linphone.core.Event
 import org.linphone.core.Factory
 import org.linphone.core.InfoMessage
+import org.linphone.core.LogLevel
+import org.linphone.core.LoggingService
+import org.linphone.core.LoggingServiceListener
 import org.linphone.core.MediaEncryption
 import org.linphone.core.Reason
 import org.linphone.core.RegistrationState
@@ -98,6 +103,7 @@ class SipManager private constructor(context: Context) {
     @Volatile private var isSipFeatureEnabled: Boolean = true
     @Volatile private var isAppInForeground: Boolean = true
     @Volatile private var mizuBalanceEnabled: Boolean = MizuBalanceStore(appContext).isEnabled()
+    @Volatile private var mizuSipSnifferAttached: Boolean = false
 
     // Active call recording, noise cancellation & ring duration tracking
     private var autoRecordEnabled: Boolean = SecureSessionStore(appContext).isAutoRecordEnabled()
@@ -200,8 +206,117 @@ class SipManager private constructor(context: Context) {
     val accountReconnectedAfterOffline: SharedFlow<AccountOfflineReconnectEvent> = _accountReconnectedAfterOffline.asSharedFlow()
 
     // Isolated MizuDroid-style passive SIP balance signals (never used for BanglaCall/Weblink)
-    private val _mizuBalanceSignals = MutableSharedFlow<MizuSipBalanceSignal>(extraBufferCapacity = 8)
+    private val _mizuBalanceSignals = MutableSharedFlow<MizuSipBalanceSignal>(
+        replay = 8,
+        extraBufferCapacity = 16
+    )
     val mizuBalanceSignals: SharedFlow<MizuSipBalanceSignal> = _mizuBalanceSignals.asSharedFlow()
+
+    // In-memory Belle-SIP packet observer (logcat explicitly disabled so no SIP data is ever logged)
+    private val mizuSipPacketListener = LoggingServiceListener { _: LoggingService, _: String, _: LogLevel, message: String ->
+        if (!mizuBalanceEnabled) return@LoggingServiceListener
+        val detection = runCatching {
+            MizuBalanceEngine.extractFromRawSipLogMessage(message)
+        }.getOrNull() ?: return@LoggingServiceListener
+        val matched = findEligibleMizuAccount(
+            targetUser = detection.username,
+            targetHost = detection.serverHost
+        ) ?: return@LoggingServiceListener
+        emitMizuBalanceSignal(matched, detection.parsed)
+    }
+
+    private fun configureMizuSipPacketSniffer(factory: Factory) {
+        runCatching {
+            // Ensure Linphone/Belle-SIP never writes raw SIP traffic or credentials to Android logcat
+            factory.enableLogcatLogs(false)
+            val loggingService = factory.loggingService
+            if (mizuBalanceEnabled) {
+                loggingService.setLogLevel(LogLevel.Message)
+                if (!mizuSipSnifferAttached) {
+                    loggingService.addListener(mizuSipPacketListener)
+                    mizuSipSnifferAttached = true
+                }
+            } else {
+                if (mizuSipSnifferAttached) {
+                    loggingService.removeListener(mizuSipPacketListener)
+                    mizuSipSnifferAttached = false
+                }
+                loggingService.setLogLevel(LogLevel.Warning)
+            }
+        }
+    }
+
+    private fun findEligibleMizuAccount(
+        targetUser: String = "",
+        targetHost: String = ""
+    ): SipAccountConfig? {
+        val eligible = configuredAccounts.filter { MizuBalanceEngine.isEligibleAccount(it) }
+        if (eligible.isEmpty()) return null
+
+        val cleanUser = targetUser.trim()
+        val cleanHost = targetHost.trim().lowercase()
+
+        if (cleanUser.isNotEmpty() && cleanHost.isNotEmpty()) {
+            eligible.firstOrNull { acc ->
+                acc.username.equals(cleanUser, ignoreCase = true) &&
+                    (acc.serverDomain.trim().equals(cleanHost, ignoreCase = true) ||
+                        acc.outboundProxy.trim().contains(cleanHost, ignoreCase = true))
+            }?.let { return it }
+        }
+        if (cleanUser.isNotEmpty()) {
+            eligible.firstOrNull { acc ->
+                acc.username.equals(cleanUser, ignoreCase = true) ||
+                    acc.authUsername.equals(cleanUser, ignoreCase = true)
+            }?.let { return it }
+        }
+        if (cleanHost.isNotEmpty()) {
+            eligible.firstOrNull { acc ->
+                acc.serverDomain.trim().equals(cleanHost, ignoreCase = true) ||
+                    acc.outboundProxy.trim().contains(cleanHost, ignoreCase = true)
+            }?.let { return it }
+        }
+        return eligible.singleOrNull()
+    }
+
+    private fun emitMizuBalanceSignal(matched: SipAccountConfig, parsed: MizuParsedBalance) {
+        val now = System.currentTimeMillis()
+        runCatching {
+            MizuBalanceStore(appContext).saveCachedBalance(matched.id, parsed, now)
+        }
+        _mizuBalanceSignals.tryEmit(
+            MizuSipBalanceSignal(
+                accountId = matched.id,
+                username = matched.username,
+                serverDomain = matched.serverDomain,
+                parsed = parsed,
+                observedAtMillis = now
+            )
+        )
+    }
+
+    private fun inspectCallForMizuBalance(call: Call) {
+        if (!mizuBalanceEnabled) return
+        runCatching {
+            val activeSlotIdx = (_callState.value.accountSlot - 1)
+                .coerceIn(0, (configuredAccounts.size - 1).coerceAtLeast(0))
+            val matched = configuredAccounts.getOrNull(activeSlotIdx)
+                ?.takeIf { MizuBalanceEngine.isEligibleAccount(it) }
+                ?: findEligibleMizuAccount(
+                    targetUser = call.callLog.localAddress?.username.orEmpty(),
+                    targetHost = call.callLog.localAddress?.domain.orEmpty()
+                )
+                ?: return
+
+            val parsed = MizuBalanceEngine.extractFromHeaders(
+                headerLookup = { name -> call.remoteParams?.getCustomHeader(name) },
+                source = MizuBalanceSource.SIP_HEADER
+            ) ?: call.errorInfo?.warnings?.takeIf { it.isNotBlank() }?.let { warnings ->
+                MizuBalanceEngine.parseBalanceFromMessageText(warnings, MizuBalanceSource.SIP_HEADER)
+            } ?: return
+
+            emitMizuBalanceSignal(matched, parsed)
+        }
+    }
 
     private val coreListener = object : CoreListenerStub() {
 
@@ -301,15 +416,20 @@ class SipManager private constructor(context: Context) {
                 val parsed = MizuBalanceEngine.extractFromHeaders(
                     headerLookup = { headerName -> account.getCustomHeader(headerName) },
                     source = MizuBalanceSource.SIP_HEADER
-                )
+                ) ?: MizuBalanceEngine.parseBalanceFromMessageText(
+                    raw = message,
+                    source = MizuBalanceSource.SIP_HEADER
+                ) ?: runCatching { account.errorInfo?.warnings }.getOrNull()?.let { warnings ->
+                    MizuBalanceEngine.parseBalanceFromMessageText(warnings, MizuBalanceSource.SIP_HEADER)
+                } ?: runCatching { account.contactAddress?.asString() }.getOrNull()?.let { contact ->
+                    if (contact.contains("balance", ignoreCase = true) || contact.contains("credit", ignoreCase = true)) {
+                        MizuBalanceEngine.parseBalanceFromMessageText(contact, MizuBalanceSource.SIP_HEADER)
+                    } else {
+                        null
+                    }
+                }
                 if (parsed != null) {
-                    _mizuBalanceSignals.tryEmit(
-                        MizuSipBalanceSignal(
-                            accountId = matchedConfig.id,
-                            username = matchedConfig.username,
-                            parsed = parsed
-                        )
-                    )
+                    emitMizuBalanceSignal(matchedConfig, parsed)
                 }
             }
             recomputeAggregateStatus()
@@ -342,6 +462,15 @@ class SipManager private constructor(context: Context) {
             message: String
         ) {
             if (state == Call.State.Idle) return
+            if (mizuBalanceEnabled && (
+                    state == Call.State.OutgoingProgress ||
+                        state == Call.State.Connected ||
+                        state == Call.State.End ||
+                        state == Call.State.Released
+                    )
+            ) {
+                inspectCallForMizuBalance(call)
+            }
             val wasAlreadyTerminated = isCallMarkedTerminated(call)
             val isIncomingEvent = state == Call.State.IncomingReceived || state == Call.State.IncomingEarlyMedia
             val isTerminalEvent = state == Call.State.End || state == Call.State.Error || state == Call.State.Released
@@ -661,63 +790,89 @@ class SipManager private constructor(context: Context) {
             }
         }
 
+        override fun onMessageReceived(core: Core, chatRoom: ChatRoom, message: ChatMessage) {
+            if (!mizuBalanceEnabled) return
+            runCatching {
+                val headerParsed = MizuBalanceEngine.extractFromHeaders(
+                    headerLookup = { name -> message.getCustomHeader(name) },
+                    source = MizuBalanceSource.SIP_MESSAGE
+                )
+                val bodyText = buildString {
+                    message.textContent?.takeIf { it.isNotBlank() }?.let { append(it) }
+                    if (isEmpty()) {
+                        @Suppress("DEPRECATION")
+                        message.utf8Text?.takeIf { it.isNotBlank() }?.let { append(it) }
+                    }
+                    if (isEmpty()) {
+                        message.contents.firstNotNullOfOrNull { content ->
+                            content.utf8Text?.takeIf { it.isNotBlank() }
+                                ?: content.stringBuffer?.takeIf { it.isNotBlank() }
+                        }?.let { append(it) }
+                    }
+                }.trim()
+                val fromUri = message.fromAddress?.asString().orEmpty()
+                val parsed = headerParsed
+                    ?: MizuBalanceEngine.parseSystemSipMessageBody(bodyText, fromUri)
+                    ?: return
+                val targetUser = chatRoom.localAddress?.username?.takeIf { it.isNotBlank() }
+                    ?: message.toAddress?.username?.takeIf { it.isNotBlank() }
+                    ?: message.localAddress?.username.orEmpty()
+                val targetHost = chatRoom.localAddress?.domain?.takeIf { it.isNotBlank() }
+                    ?: message.fromAddress?.domain?.takeIf { it.isNotBlank() }
+                    ?: message.toAddress?.domain.orEmpty()
+                val matched = findEligibleMizuAccount(targetUser = targetUser, targetHost = targetHost) ?: return
+                emitMizuBalanceSignal(matched, parsed)
+            }
+        }
+
         override fun onNotifyReceived(core: Core, linphoneEvent: Event, notifiedEvent: String, body: Content?) {
             if (!mizuBalanceEnabled) return
-            val eventLower = notifiedEvent.trim().lowercase()
-            val headerParsed = MizuBalanceEngine.extractFromHeaders(
-                headerLookup = { name -> linphoneEvent.getCustomHeader(name) },
-                source = MizuBalanceSource.SIP_NOTIFY
-            )
-            val bodyParsed = if (headerParsed == null &&
-                (eventLower.contains("balance") || eventLower.contains("credit") || eventLower.contains("account"))
-            ) {
-                val text = runCatching { body?.utf8Text ?: body?.stringBuffer }.getOrNull().orEmpty()
-                MizuBalanceEngine.parseRawBalancePayload(text, MizuBalanceSource.SIP_NOTIFY)
-            } else {
-                null
-            }
-            val parsed = headerParsed ?: bodyParsed ?: return
-            val targetUser = runCatching {
-                linphoneEvent.to?.username?.takeIf { it.isNotBlank() }
-                    ?: linphoneEvent.resource?.username?.takeIf { it.isNotBlank() }
-            }.getOrNull().orEmpty()
-            val matched = configuredAccounts.firstOrNull { acc ->
-                MizuBalanceEngine.isEligibleAccount(acc) &&
-                    (targetUser.isBlank() || acc.username.equals(targetUser, ignoreCase = true))
-            } ?: return
-            _mizuBalanceSignals.tryEmit(
-                MizuSipBalanceSignal(
-                    accountId = matched.id,
-                    username = matched.username,
-                    parsed = parsed
+            runCatching {
+                val headerParsed = MizuBalanceEngine.extractFromHeaders(
+                    headerLookup = { name -> linphoneEvent.getCustomHeader(name) },
+                    source = MizuBalanceSource.SIP_NOTIFY
                 )
-            )
+                val bodyParsed = if (headerParsed == null) {
+                    val text = runCatching { body?.utf8Text ?: body?.stringBuffer }.getOrNull().orEmpty()
+                    MizuBalanceEngine.parseBalanceFromMessageText(text, MizuBalanceSource.SIP_NOTIFY)
+                } else {
+                    null
+                }
+                val parsed = headerParsed ?: bodyParsed ?: return
+                val targetUser = runCatching {
+                    linphoneEvent.to?.username?.takeIf { it.isNotBlank() }
+                        ?: linphoneEvent.resource?.username?.takeIf { it.isNotBlank() }
+                }.getOrNull().orEmpty()
+                val targetHost = runCatching {
+                    linphoneEvent.from?.domain?.takeIf { it.isNotBlank() }
+                        ?: linphoneEvent.to?.domain?.takeIf { it.isNotBlank() }
+                        ?: linphoneEvent.resource?.domain?.takeIf { it.isNotBlank() }
+                }.getOrNull().orEmpty()
+                val matched = findEligibleMizuAccount(targetUser = targetUser, targetHost = targetHost) ?: return
+                emitMizuBalanceSignal(matched, parsed)
+            }
         }
 
         override fun onInfoReceived(core: Core, call: Call, message: InfoMessage) {
             if (!mizuBalanceEnabled) return
-            val parsed = MizuBalanceEngine.extractFromHeaders(
-                headerLookup = { name -> message.getHeader(name) },
-                source = MizuBalanceSource.SIP_INFO
-            ) ?: run {
-                val bodyText = runCatching { message.content?.utf8Text ?: message.content?.stringBuffer }.getOrNull().orEmpty()
-                if (bodyText.contains("balance", ignoreCase = true) || bodyText.contains("credit", ignoreCase = true)) {
-                    MizuBalanceEngine.parseRawBalancePayload(bodyText, MizuBalanceSource.SIP_INFO)
-                } else {
-                    null
-                }
-            } ?: return
-            val activeSlotIdx = (_callState.value.accountSlot - 1).coerceIn(0, (configuredAccounts.size - 1).coerceAtLeast(0))
-            val matched = configuredAccounts.getOrNull(activeSlotIdx)
-                ?.takeIf { MizuBalanceEngine.isEligibleAccount(it) }
-                ?: return
-            _mizuBalanceSignals.tryEmit(
-                MizuSipBalanceSignal(
-                    accountId = matched.id,
-                    username = matched.username,
-                    parsed = parsed
-                )
-            )
+            runCatching {
+                val parsed = MizuBalanceEngine.extractFromHeaders(
+                    headerLookup = { name -> message.getHeader(name) },
+                    source = MizuBalanceSource.SIP_INFO
+                ) ?: run {
+                    val bodyText = runCatching { message.content?.utf8Text ?: message.content?.stringBuffer }.getOrNull().orEmpty()
+                    MizuBalanceEngine.parseBalanceFromMessageText(bodyText, MizuBalanceSource.SIP_INFO)
+                } ?: return
+                val activeSlotIdx = (_callState.value.accountSlot - 1).coerceIn(0, (configuredAccounts.size - 1).coerceAtLeast(0))
+                val matched = configuredAccounts.getOrNull(activeSlotIdx)
+                    ?.takeIf { MizuBalanceEngine.isEligibleAccount(it) }
+                    ?: findEligibleMizuAccount(
+                        targetUser = call.callLog.localAddress?.username.orEmpty(),
+                        targetHost = call.callLog.localAddress?.domain.orEmpty()
+                    )
+                    ?: return
+                emitMizuBalanceSignal(matched, parsed)
+            }
         }
 
         override fun onCallStatsUpdated(core: Core, call: Call, callStats: CallStats) {
@@ -732,6 +887,7 @@ class SipManager private constructor(context: Context) {
 
     fun setMizuBalanceEnabled(enabled: Boolean) {
         mizuBalanceEnabled = enabled
+        runCatching { configureMizuSipPacketSniffer(Factory.instance()) }
     }
 
     fun setDisplayNameResolver(resolver: (String) -> String?) {
@@ -776,6 +932,7 @@ class SipManager private constructor(context: Context) {
         return try {
             val factory = Factory.instance()
             factory.setDebugMode(false, "CLrosSip")
+            configureMizuSipPacketSniffer(factory)
             val nativeLibDir = appContext.applicationInfo?.nativeLibraryDir
             if (!nativeLibDir.isNullOrBlank()) {
                 runCatching { factory.setMspluginsDir(nativeLibDir) }
@@ -788,7 +945,7 @@ class SipManager private constructor(context: Context) {
             config.setBool("video", "auto_initiate", false)
             config.setBool("video", "auto_accept", false)
             config.setBool("misc", "use_camera2_api", false)
-            config.setBool("misc", "chat_enabled", false)
+            config.setBool("misc", "chat_enabled", true)
             config.setBool("misc", "store_friends", false)
             config.setBool("misc", "enable_remote_provisioning", false)
             config.setBool("misc", "use_rls_presence", false)

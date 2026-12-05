@@ -28,6 +28,7 @@ import kotlin.math.abs
  */
 enum class MizuBalanceSource(val label: String) {
     SIP_HEADER("SIP Server Header"),
+    SIP_MESSAGE("SIP Server Message"),
     SIP_NOTIFY("SIP Server Notify"),
     SIP_INFO("SIP Server Info"),
     HTTP_API("Balance API URL")
@@ -43,8 +44,15 @@ data class MizuParsedBalance(
 data class MizuSipBalanceSignal(
     val accountId: String?,
     val username: String,
+    val serverDomain: String = "",
     val parsed: MizuParsedBalance,
     val observedAtMillis: Long = System.currentTimeMillis()
+)
+
+data class RawSipBalanceDetection(
+    val username: String,
+    val serverHost: String,
+    val parsed: MizuParsedBalance
 )
 
 data class MizuBalanceUiState(
@@ -99,25 +107,78 @@ object MizuBalanceEngine {
 
     val SIP_BALANCE_HEADER_NAMES: List<String> = listOf(
         "X-Balance",
+        "x-balance",
         "Balance",
-        "X-Account-Balance",
-        "X-Credit",
-        "Credit",
+        "balance",
         "P-Balance",
+        "p-balance",
+        "X-Account-Balance",
+        "P-Account-Balance",
+        "Account-Balance",
+        "X-Credit",
+        "x-credit",
+        "Credit",
+        "credit",
+        "P-Credit",
         "X-User-Balance",
+        "User-Balance",
         "X-Remaining-Balance",
+        "X-Current-Balance",
+        "X-Available-Balance",
         "X-Normalized-Balance",
         "X-Voucher-Balance",
         "X-Billing-Balance",
-        "X-Prepaid-Balance"
+        "X-Prepaid-Balance",
+        "X-VoipSwitch-Balance",
+        "X-Call-Balance",
+        "X-Balance-Amount",
+        "X-Credit-Amount",
+        "X-Account-Credit",
+        "X-User-Credit",
+        "X-Balance-Info",
+        "X-Credit-Info",
+        "Balance-Info",
+        "Credit-Info",
+        "Server-Balance",
+        "X-Mizu-Balance",
+        "X-Wallet-Balance",
+        "X-Money"
     )
 
     val SIP_CURRENCY_HEADER_NAMES: List<String> = listOf(
         "X-Currency",
+        "x-currency",
         "Currency",
+        "currency",
         "X-Balance-Currency",
-        "X-Credit-Currency"
+        "X-Credit-Currency",
+        "P-Currency"
     )
+
+    private val IGNORED_STANDARD_SIP_HEADERS: Set<String> = setOf(
+        "via", "v", "from", "f", "to", "t", "call-id", "i", "cseq", "contact", "m",
+        "max-forwards", "expires", "content-length", "l", "content-type", "c", "date",
+        "timestamp", "authorization", "www-authenticate", "proxy-authenticate",
+        "proxy-authorization", "user-agent", "server", "allow", "supported", "k",
+        "require", "route", "record-route", "accept", "accept-encoding", "accept-language",
+        "event", "o", "subscription-state", "min-expires", "rack", "rseq",
+        "session-expires", "min-se", "refer-to", "referred-by", "reason", "retry-after",
+        "content-disposition", "content-encoding", "mime-version", "p-associated-uri",
+        "p-served-user", "service-route", "path", "privacy", "security-server",
+        "security-verify", "authentication-info"
+    )
+
+    private val BALANCE_HEADER_KEYWORDS: List<String> = listOf(
+        "balance", "credit", "money", "wallet", "prepaid", "deposit", "quota", "fund"
+    )
+
+    private val BALANCE_TEXT_CUE_REGEX = Regex(
+        "(?:balance|credit|bal\\b|remaining|taka|bdt|usd|eur|gbp|inr|aed|sar|myr|sgd|pkr|tk\\b|৳|\\$|€|£|₹|¥)",
+        RegexOption.IGNORE_CASE
+    )
+
+    private val SIP_URI_USER_REGEX = Regex("sips?:([^@;>\\s]+)@([^:;>\\s]+)", RegexOption.IGNORE_CASE)
+    private val BELLE_SIP_HOST_REGEX = Regex("from\\s+\\[(?:UDP|TCP|TLS)://\\[?([^:\\]]+)", RegexOption.IGNORE_CASE)
 
     val PLACEHOLDER_CHIPS: List<String> = listOf(
         "USERNAME",
@@ -153,6 +214,214 @@ object MizuBalanceEngine {
             source = source,
             fallbackCurrency = headerCurrency
         )
+    }
+
+    /**
+     * Parses balance from free-form SIP MESSAGE, NOTIFY, INFO, Warning, or 200 OK reason text.
+     * Requires an explicit balance/credit/currency cue (or JSON/XML balance field) so standard
+     * SIP status phrases or voicemail MWI notifications are never mistaken for account balances.
+     */
+    fun parseBalanceFromMessageText(
+        raw: String,
+        source: MizuBalanceSource,
+        fallbackCurrency: String = ""
+    ): MizuParsedBalance? {
+        val trimmed = raw.trim()
+        if (trimmed.isEmpty()) return null
+
+        // Skip SDP payloads and standard voicemail-only MWI bodies
+        if (trimmed.startsWith("v=0") && trimmed.contains("\no=")) return null
+        val lower = trimmed.lowercase(Locale.US)
+        if (lower.contains("messages-waiting:") && !BALANCE_TEXT_CUE_REGEX.containsMatchIn(trimmed)) {
+            return null
+        }
+
+        // JSON or XML structured balance payloads
+        if (trimmed.startsWith("{") || (trimmed.contains("<") && trimmed.contains(">"))) {
+            parseRawBalancePayload(trimmed, source, fallbackCurrency)?.let { return it }
+        }
+
+        // MizuDroid "CREDIT,Credit: 2 USD" or "Balance: 45.20 BDT" / "Your balance is 120.50 Tk"
+        if (!BALANCE_TEXT_CUE_REGEX.containsMatchIn(trimmed) && fallbackCurrency.isBlank()) {
+            return null
+        }
+
+        // Prefer the number immediately following a balance/credit keyword when multiple numbers exist
+        val labeledRegex = Regex(
+            "(?:balance|credit|bal|remaining|amount|wallet|money)\\s*[:=\\-]?\\s*(?:is\\s+)?([৳$€£₹¥]?\\s*-?\\d{1,12}(?:,\\d{3})*(?:\\.\\d{1,6})?\\s*(?:[A-Za-z]{2,5}|[৳$€£₹¥])?)",
+            RegexOption.IGNORE_CASE
+        )
+        labeledRegex.find(trimmed)?.groupValues?.getOrNull(1)?.let { snippet ->
+            val cueCurr = detectCurrencyInText(trimmed).ifBlank { fallbackCurrency }
+            parseTextBalance(snippet, source, cueCurr)?.let { return it }
+        }
+
+        return parseTextBalance(trimmed, source, fallbackCurrency)
+    }
+
+    private val PURE_AMOUNT_MESSAGE_REGEX = Regex(
+        "^\\s*[৳$€£₹¥]?\\s*-?\\d{1,9}(?:,\\d{3})*(?:\\.\\d{1,6})?\\s*(?:[A-Za-z]{2,5}|[৳$€£₹¥])?\\s*$"
+    )
+
+    /**
+     * Parses balance text from an incoming SIP MESSAGE body, allowing standalone numeric amounts
+     * when the sender is a server/system balance address (e.g. `sip:110.76.128.122` or `sip:balance@...`).
+     */
+    fun parseSystemSipMessageBody(
+        rawBody: String,
+        fromHeaderOrUri: String = "",
+        fallbackCurrency: String = ""
+    ): MizuParsedBalance? {
+        parseBalanceFromMessageText(rawBody, MizuBalanceSource.SIP_MESSAGE, fallbackCurrency)?.let { return it }
+
+        val trimmed = rawBody.trim()
+        if (trimmed.isEmpty() || !PURE_AMOUNT_MESSAGE_REGEX.matches(trimmed)) return null
+
+        val fromLower = fromHeaderOrUri.lowercase(Locale.US)
+        val isServerSender = fromLower.contains("balance") ||
+            fromLower.contains("credit") ||
+            fromLower.contains("billing") ||
+            fromLower.contains("account") ||
+            fromLower.contains("system") ||
+            fromLower.contains("admin") ||
+            (fromLower.contains("sip:") && !fromLower.contains("@"))
+        return if (isServerSender) {
+            parseTextBalance(trimmed, MizuBalanceSource.SIP_MESSAGE, fallbackCurrency)
+        } else {
+            null
+        }
+    }
+
+    /**
+     * Inspects an in-memory received Belle-SIP log block (`received [N] new bytes from [...]` or
+     * `message received from [...]`) to extract ANY proprietary SIP balance header, Warning,
+     * Contact param, 200 OK reason phrase, or non-SDP MESSAGE/NOTIFY/INFO/200-OK body.
+     * Strictly ignores outgoing (`sent [...]` / `message sent to [...]`) packets.
+     */
+    fun extractFromRawSipLogMessage(rawLog: String): RawSipBalanceDetection? {
+        if (rawLog.isBlank()) return null
+        val isOutgoing = rawLog.contains("message sent to [", ignoreCase = true) ||
+            rawLog.contains("sent [", ignoreCase = true)
+        if (isOutgoing) return null
+        val isIncoming = (rawLog.contains("received [", ignoreCase = true) && rawLog.contains("from [", ignoreCase = true)) ||
+            rawLog.contains("message received from [", ignoreCase = true)
+        if (!isIncoming) return null
+
+        val serverHost = BELLE_SIP_HOST_REGEX.find(rawLog)?.groupValues?.getOrNull(1)?.trim().orEmpty()
+        val sipStartIdx = listOf(
+            rawLog.indexOf("SIP/2.0 "),
+            rawLog.indexOf("MESSAGE "),
+            rawLog.indexOf("NOTIFY "),
+            rawLog.indexOf("INFO "),
+            rawLog.indexOf("INVITE "),
+            rawLog.indexOf("BYE ")
+        ).filter { it >= 0 }.minOrNull() ?: return null
+
+        val sipPacket = rawLog.substring(sipStartIdx)
+        val normalized = sipPacket.replace("\r\n", "\n")
+        val splitIdx = normalized.indexOf("\n\n")
+        val headerBlock = if (splitIdx >= 0) normalized.substring(0, splitIdx) else normalized
+        val bodyBlock = if (splitIdx >= 0) normalized.substring(splitIdx + 2).trim() else ""
+
+        val lines = headerBlock.lines()
+        val startLine = lines.firstOrNull()?.trim().orEmpty()
+        if (startLine.isEmpty()) return null
+
+        val source = when {
+            startLine.startsWith("MESSAGE ", ignoreCase = true) -> MizuBalanceSource.SIP_MESSAGE
+            startLine.startsWith("NOTIFY ", ignoreCase = true) -> MizuBalanceSource.SIP_NOTIFY
+            startLine.startsWith("INFO ", ignoreCase = true) -> MizuBalanceSource.SIP_INFO
+            else -> MizuBalanceSource.SIP_HEADER
+        }
+
+        val headers = mutableListOf<Pair<String, String>>()
+        for (i in 1 until lines.size) {
+            val line = lines[i]
+            val colon = line.indexOf(':')
+            if (colon <= 0) continue
+            val name = line.substring(0, colon).trim()
+            val value = line.substring(colon + 1).trim()
+            if (name.isNotEmpty() && value.isNotEmpty()) {
+                headers.add(name to value)
+            }
+        }
+
+        val contentType = headers.firstOrNull { it.first.equals("Content-Type", ignoreCase = true) || it.first == "c" }
+            ?.second?.lowercase(Locale.US).orEmpty()
+        val fromHeader = headers.firstOrNull { it.first.equals("From", ignoreCase = true) || it.first == "f" }
+            ?.second.orEmpty()
+
+        // Resolve local SIP username from Request-URI, To, or Contact
+        var detectedUser = ""
+        if (!startLine.startsWith("SIP/2.0", ignoreCase = true)) {
+            SIP_URI_USER_REGEX.find(startLine)?.groupValues?.getOrNull(1)?.let { detectedUser = it.trim() }
+        }
+        if (detectedUser.isEmpty()) {
+            val toVal = headers.firstOrNull { it.first.equals("To", ignoreCase = true) || it.first == "t" }?.second.orEmpty()
+            SIP_URI_USER_REGEX.find(toVal)?.groupValues?.getOrNull(1)?.let { detectedUser = it.trim() }
+        }
+        if (detectedUser.isEmpty()) {
+            val contactVal = headers.firstOrNull { it.first.equals("Contact", ignoreCase = true) || it.first == "m" }?.second.orEmpty()
+            SIP_URI_USER_REGEX.find(contactVal)?.groupValues?.getOrNull(1)?.let { detectedUser = it.trim() }
+        }
+
+        // Detect any currency header in the packet
+        val packetCurrency = headers.firstOrNull { (name, _) ->
+            val low = name.lowercase(Locale.US)
+            low.contains("currency") || low == "curr" || low == "x-curr" || low.endsWith("-unit")
+        }?.second.orEmpty()
+
+        // 1. Any custom/proprietary header whose name matches balance/credit keywords
+        for ((name, value) in headers) {
+            val lowName = name.lowercase(Locale.US)
+            if (lowName in IGNORED_STANDARD_SIP_HEADERS) continue
+            val isBalanceHeader = BALANCE_HEADER_KEYWORDS.any { lowName.contains(it) } ||
+                lowName == "bal" || lowName == "x-bal" || lowName == "p-bal" ||
+                lowName.endsWith("-bal") || lowName.endsWith("_bal")
+            if (isBalanceHeader) {
+                parseRawBalancePayload(value, source, packetCurrency)?.let { parsed ->
+                    return RawSipBalanceDetection(detectedUser, serverHost, parsed)
+                }
+            }
+        }
+
+        // 2. Warning / Contact / P-Asserted-Identity / Remote-Party-ID / Subject / Organization
+        for ((name, value) in headers) {
+            val lowName = name.lowercase(Locale.US)
+            if (lowName == "warning" || lowName == "contact" || lowName == "p-asserted-identity" ||
+                lowName == "remote-party-id" || lowName == "subject" || lowName == "organization"
+            ) {
+                if (value.contains("balance", ignoreCase = true) || value.contains("credit", ignoreCase = true)) {
+                    parseBalanceFromMessageText(value, source, packetCurrency)?.let { parsed ->
+                        return RawSipBalanceDetection(detectedUser, serverHost, parsed)
+                    }
+                }
+            }
+        }
+
+        // 3. SIP 200 OK status line reason phrase (e.g. "SIP/2.0 200 OK Balance: 45.20 BDT")
+        if (startLine.startsWith("SIP/2.0 200", ignoreCase = true)) {
+            val reasonPart = startLine.removePrefix("SIP/2.0 200").trim().removePrefix("OK").trim()
+            if (reasonPart.isNotEmpty()) {
+                parseBalanceFromMessageText(reasonPart, source, packetCurrency)?.let { parsed ->
+                    return RawSipBalanceDetection(detectedUser, serverHost, parsed)
+                }
+            }
+        }
+
+        // 4. Non-SDP SIP body (MESSAGE, NOTIFY, INFO, or 200 OK with body)
+        if (bodyBlock.isNotEmpty() && !contentType.contains("sdp")) {
+            val parsedBody = if (source == MizuBalanceSource.SIP_MESSAGE) {
+                parseSystemSipMessageBody(bodyBlock, fromHeader, packetCurrency)
+            } else {
+                parseBalanceFromMessageText(bodyBlock, source, packetCurrency)
+            }
+            if (parsedBody != null) {
+                return RawSipBalanceDetection(detectedUser, serverHost, parsedBody)
+            }
+        }
+
+        return null
     }
 
     /**
