@@ -76,6 +76,7 @@ class SipManager private constructor(context: Context) {
 
     private var callWasConnected = false
     private var callWasDeclinedLocally = false
+    private var callHasEarlyMedia = false
     private var isPlacingOutgoingCall = false
     private val terminatedCallKeyQueue = ArrayDeque<String>()
     private val terminatedCallKeys = HashSet<String>()
@@ -104,6 +105,7 @@ class SipManager private constructor(context: Context) {
     @Volatile private var isAppInForeground: Boolean = true
     @Volatile private var mizuBalanceEnabled: Boolean = MizuBalanceStore(appContext).isEnabled()
     @Volatile private var mizuSipSnifferAttached: Boolean = false
+    private val mizuSubscribeLastProbeAtMs = LinkedHashMap<String, Long>()
 
     // Active call recording, noise cancellation & ring duration tracking
     private var autoRecordEnabled: Boolean = SecureSessionStore(appContext).isAutoRecordEnabled()
@@ -231,6 +233,13 @@ class SipManager private constructor(context: Context) {
             factory.enableLogcatLogs(false)
             val loggingService = factory.loggingService
             if (mizuBalanceEnabled) {
+                // Enable Debug on belle-sip so raw incoming SIP packets reach the in-memory
+                // listener across all SDK builds (system logcat stays strictly disabled).
+                loggingService.setDomain("belle-sip")
+                loggingService.setLogLevel(LogLevel.Debug)
+                loggingService.setDomain("liblinphone")
+                loggingService.setLogLevel(LogLevel.Message)
+                loggingService.setDomain("")
                 loggingService.setLogLevel(LogLevel.Message)
                 if (!mizuSipSnifferAttached) {
                     loggingService.addListener(mizuSipPacketListener)
@@ -241,7 +250,51 @@ class SipManager private constructor(context: Context) {
                     loggingService.removeListener(mizuSipPacketListener)
                     mizuSipSnifferAttached = false
                 }
+                loggingService.setDomain("belle-sip")
                 loggingService.setLogLevel(LogLevel.Warning)
+                loggingService.setDomain("liblinphone")
+                loggingService.setLogLevel(LogLevel.Warning)
+                loggingService.setDomain("")
+                loggingService.setLogLevel(LogLevel.Warning)
+            }
+        }
+    }
+
+    /**
+     * Sends lightweight RFC 3265 one-shot (`expires = 0`) SUBSCRIBE probes (`message-summary` and
+     * `balance`) through the specific third-party account so VoIP switches that only push credit
+     * in NOTIFY responses (like MizuDroid's automatic balance check) immediately return balance.
+     */
+    private fun probeMizuBalanceViaSubscribe(
+        linphoneCore: Core,
+        account: Account,
+        cfg: SipAccountConfig,
+        force: Boolean = false
+    ) {
+        if (!mizuBalanceEnabled || !MizuBalanceEngine.isEligibleAccount(cfg)) return
+        val now = System.currentTimeMillis()
+        val lastProbe = mizuSubscribeLastProbeAtMs[cfg.id] ?: 0L
+        if (!force && now - lastProbe in 0L until MIZU_SUBSCRIBE_COOLDOWN_MS) return
+        mizuSubscribeLastProbeAtMs[cfg.id] = now
+
+        runCatching {
+            val cleanUser = cfg.username.trim()
+            val domain = cfg.serverDomain.trim().ifBlank { SIP_DEFAULT_DOMAIN }
+            if (cleanUser.isEmpty() || domain.isEmpty()) return
+            val resourceAddr = Factory.instance().createAddress("sip:$cleanUser@$domain") ?: return
+            val previousDefault = linphoneCore.defaultAccount
+            try {
+                linphoneCore.defaultAccount = account
+                listOf("message-summary", "balance").forEach { eventPkg ->
+                    runCatching {
+                        val subEvent = linphoneCore.createSubscribe(resourceAddr, eventPkg, 0)
+                        subEvent?.sendSubscribe(null)
+                    }
+                }
+            } finally {
+                if (previousDefault != null && previousDefault !== account) {
+                    runCatching { linphoneCore.defaultAccount = previousDefault }
+                }
             }
         }
     }
@@ -431,6 +484,9 @@ class SipManager private constructor(context: Context) {
                 if (parsed != null) {
                     emitMizuBalanceSignal(matchedConfig, parsed)
                 }
+                // Trigger one-shot SUBSCRIBE probes (message-summary & balance) for switches that
+                // return balance via NOTIFY rather than REGISTER 200 OK headers.
+                probeMizuBalanceViaSubscribe(core, account, matchedConfig, force = false)
             }
             recomputeAggregateStatus()
         }
@@ -581,6 +637,7 @@ class SipManager private constructor(context: Context) {
                     activeCall = call
                     callWasConnected = false
                     callWasDeclinedLocally = false
+                    callHasEarlyMedia = false
                     val current = _callState.value
                     audioRouter.activateCallAudio(
                         core = core,
@@ -605,12 +662,11 @@ class SipManager private constructor(context: Context) {
                     activeCall = call
                     callWasConnected = false
                     val current = _callState.value
-                    audioRouter.activateCallAudio(
+                    audioRouter.applyRoute(
                         core = core,
                         call = call,
                         speakerOn = current.isSpeakerOn,
-                        micMuted = current.isMuted,
-                        noiseCancellationEnabled = noiseCancellationEnabled
+                        micMuted = current.isMuted
                     )
                     _callState.update {
                         it.copy(
@@ -632,7 +688,14 @@ class SipManager private constructor(context: Context) {
                         speakerOn = current.isSpeakerOn,
                         micMuted = current.isMuted
                     )
-                    startRingbackTone()
+                    val remoteHasAudio = runCatching {
+                        call.remoteParams?.isAudioEnabled == true
+                    }.getOrDefault(false)
+                    if (shouldPlayLocalRingbackTone(callHasEarlyMedia, remoteHasAudio)) {
+                        startRingbackTone()
+                    } else {
+                        stopRingbackTone()
+                    }
                     _callState.update {
                         it.copy(
                             phase = CallPhase.OUTGOING_CALLING,
@@ -646,16 +709,15 @@ class SipManager private constructor(context: Context) {
 
                 Call.State.OutgoingEarlyMedia -> {
                     activeCall = call
+                    callHasEarlyMedia = true
                     stopRingbackTone()
                     val current = _callState.value
-                    audioRouter.activateCallAudio(
+                    audioRouter.applyRoute(
                         core = core,
                         call = call,
                         speakerOn = current.isSpeakerOn,
-                        micMuted = current.isMuted,
-                        noiseCancellationEnabled = noiseCancellationEnabled
+                        micMuted = current.isMuted
                     )
-                    scheduleAudioRouteReinforcement(call)
                     _callState.update {
                         it.copy(
                             phase = CallPhase.OUTGOING_CALLING,
@@ -890,6 +952,22 @@ class SipManager private constructor(context: Context) {
         runCatching { configureMizuSipPacketSniffer(Factory.instance()) }
     }
 
+    /**
+     * Triggers an immediate targeted SIP re-REGISTER and one-shot SUBSCRIBE balance probe for a
+     * specific third-party account (isolated from BanglaCall/Weblink billing).
+     */
+    fun refreshMizuBalanceForAccount(accountId: String) {
+        runOnMain {
+            if (!mizuBalanceEnabled || !isSipFeatureEnabled || isManuallyOffline) return@runOnMain
+            val linphoneCore = core ?: return@runOnMain
+            val cfg = configuredAccounts.firstOrNull { it.id == accountId } ?: return@runOnMain
+            if (!MizuBalanceEngine.isEligibleAccount(cfg)) return@runOnMain
+            val account = linphoneAccountsById[accountId] ?: return@runOnMain
+            runCatching { account.refreshRegister() }
+            probeMizuBalanceViaSubscribe(linphoneCore, account, cfg, force = true)
+        }
+    }
+
     fun setDisplayNameResolver(resolver: (String) -> String?) {
         resolvedNameLookup = resolver
     }
@@ -931,7 +1009,6 @@ class SipManager private constructor(context: Context) {
         if (core != null) return core
         return try {
             val factory = Factory.instance()
-            factory.setDebugMode(false, "CLrosSip")
             configureMizuSipPacketSniffer(factory)
             val nativeLibDir = appContext.applicationInfo?.nativeLibraryDir
             if (!nativeLibDir.isNullOrBlank()) {
@@ -999,7 +1076,10 @@ class SipManager private constructor(context: Context) {
             created.micGainDb = 0f
             created.playbackGainDb = 0f
             created.ring = null
+            created.ringback = null
+            created.remoteRingbackTone = null
             created.isNativeRingingEnabled = false
+            runCatching { created.enableChat() }
             created.isKeepAliveEnabled = true
             created.isIpv6Enabled = false
             audioRouter.applyNoiseCancellation(created, noiseCancellationEnabled)
@@ -1015,6 +1095,7 @@ class SipManager private constructor(context: Context) {
 
             created.addListener(coreListener)
             created.start()
+            configureMizuSipPacketSniffer(factory)
             created.isNetworkReachable = isNetworkAvailable
             created.reloadSoundDevices()
             core = created
@@ -1657,6 +1738,7 @@ class SipManager private constructor(context: Context) {
 
             activeCall = call
             callWasConnected = false
+            callHasEarlyMedia = false
             audioRouter.applyRoute(
                 core = linphoneCore,
                 call = call,
@@ -2555,6 +2637,7 @@ class SipManager private constructor(context: Context) {
         activeCall = null
         callWasConnected = false
         callWasDeclinedLocally = false
+        callHasEarlyMedia = false
         incomingRingStartMillis = 0L
         preparedRecordingFile = null
         recordingCapturedAudio = false
@@ -2653,36 +2736,30 @@ class SipManager private constructor(context: Context) {
     }
 
     private fun startRingbackTone() {
-        if (ringbackJob?.isActive == true) return
-        ringbackJob = scope.launch {
-            ringbackToneGenerator = runCatching {
-                ToneGenerator(AudioManager.STREAM_VOICE_CALL, 72)
-            }.getOrNull()
-            try {
-                while (isActive) {
-                    runCatching {
-                        ringbackToneGenerator?.startTone(ToneGenerator.TONE_SUP_RINGTONE, 1800)
-                    }
-                    delay(4000L)
-                }
-            } finally {
-                runCatching {
-                    ringbackToneGenerator?.stopTone()
-                    ringbackToneGenerator?.release()
-                }
-                ringbackToneGenerator = null
-            }
+        if (ringbackToneGenerator != null) return
+        ringbackJob?.cancel()
+        ringbackJob = null
+        runCatching {
+            val generator = ToneGenerator(AudioManager.STREAM_VOICE_CALL, 60)
+            // Start continuous native ringback cadence without arbitrary duration cutoffs so
+            // AudioFlinger renders smooth, glitch-free tones until stopRingbackTone() is called.
+            generator.startTone(ToneGenerator.TONE_SUP_RINGTONE)
+            ringbackToneGenerator = generator
+        }.onFailure {
+            runCatching { ringbackToneGenerator?.release() }
+            ringbackToneGenerator = null
         }
     }
 
     private fun stopRingbackTone() {
         ringbackJob?.cancel()
         ringbackJob = null
-        runCatching {
-            ringbackToneGenerator?.stopTone()
-            ringbackToneGenerator?.release()
-        }
+        val generator = ringbackToneGenerator ?: return
         ringbackToneGenerator = null
+        runCatching {
+            generator.stopTone()
+            generator.release()
+        }
     }
 
     private fun startCallTimer() {
@@ -2934,6 +3011,17 @@ class SipManager private constructor(context: Context) {
         }
 
         private const val MAX_TERMINATED_CALL_KEYS = 64
+        private const val MIZU_SUBSCRIBE_COOLDOWN_MS = 60_000L
+
+        /**
+         * Plays local synthetic ringback ONLY when the SIP server has not provided early media
+         * (`183 Session Progress` / remote SDP audio), preventing double-tone and cadence glitches
+         * when gateways like KS Network stream carrier ringback over RTP.
+         */
+        fun shouldPlayLocalRingbackTone(
+            hasEarlyMedia: Boolean,
+            hasRemoteAudio: Boolean
+        ): Boolean = !hasEarlyMedia && !hasRemoteAudio
 
         /**
          * Pure lifecycle guard deciding whether an incoming Linphone [Call.State] callback should

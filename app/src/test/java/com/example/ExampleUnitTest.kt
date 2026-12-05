@@ -2085,7 +2085,7 @@ class ExampleUnitTest {
     }
 
     @Test
-    fun sipServerSuggestions_suggestsAmarIpAndWeblinkIpOnly() {
+    fun sipServerSuggestions_suggestsAmarIpWeblinkAndKsNetwork() {
         assertEquals(
             listOf("103.170.231.10", "sip.amarip.net"),
             BangladeshNumberUtils.suggestSipServerAddresses("09649644260")
@@ -2102,7 +2102,27 @@ class ExampleUnitTest {
             listOf("103.129.202.202"),
             BangladeshNumberUtils.suggestSipServerAddresses("8809647112233")
         )
-        assertTrue(BangladeshNumberUtils.suggestSipServerAddresses("09652112233").isEmpty())
+        assertEquals(
+            listOf("110.76.128.122"),
+            BangladeshNumberUtils.suggestSipServerAddresses("09652112233")
+        )
+        assertEquals(
+            listOf("110.76.128.122"),
+            BangladeshNumberUtils.suggestSipServerAddresses("09652")
+        )
+        assertEquals(
+            listOf("110.76.128.122"),
+            BangladeshNumberUtils.suggestSipServerAddresses("+8809652112233")
+        )
+        assertEquals(
+            listOf("110.76.128.122"),
+            BangladeshNumberUtils.suggestSipServerAddresses("8809652112233")
+        )
+        assertEquals(
+            listOf("110.76.128.122"),
+            BangladeshNumberUtils.suggestSipServerAddresses("008809652112233")
+        )
+        assertTrue(BangladeshNumberUtils.suggestSipServerAddresses("09617112233").isEmpty())
         assertTrue(BangladeshNumberUtils.suggestSipServerAddresses("09696112233").isEmpty())
 
         // buildServerSuggestions surfaces provider servers even with empty history and deduplicates
@@ -2113,6 +2133,17 @@ class ExampleUnitTest {
             username = "09647112233"
         )
         assertEquals(listOf("103.129.202.202"), firstAccountWeblink.map { it.serverDomain })
+
+        val firstAccountKsNetwork = com.example.sip.buildServerSuggestions(
+            existingAccounts = emptyList(),
+            historyServers = emptyList(),
+            query = "",
+            username = "09652112233"
+        )
+        assertEquals(1, firstAccountKsNetwork.size)
+        assertEquals("110.76.128.122", firstAccountKsNetwork.first().serverDomain)
+        assertEquals(5060, firstAccountKsNetwork.first().serverPort)
+        assertEquals(com.example.sip.SipTransportProtocol.UDP, firstAccountKsNetwork.first().transport)
 
         val amarIpWithHistory = com.example.sip.buildServerSuggestions(
             existingAccounts = emptyList(),
@@ -3335,6 +3366,64 @@ class ExampleUnitTest {
             m=audio 16384 RTP/AVP 0 8 18
         """.trimIndent()
         assertNull(MizuBalanceEngine.extractFromRawSipLogMessage(invite200Sdp))
+
+        // 9. Currency code BEFORE amount in multi-number message (must NOT grab phone number!)
+        val msgCurrencyBeforeNumber = """
+            channel [0x7b8c1234]: received [320] new bytes from [UDP://110.76.128.122:5060]:
+            MESSAGE sip:09652123456@110.76.128.122 SIP/2.0
+            From: <sip:110.76.128.122>;tag=srv9
+            To: <sip:09652123456@110.76.128.122>
+            Content-Type: text/plain
+
+            Account 09652123456 Your balance is BDT 45.20
+        """.trimIndent()
+        val det9 = MizuBalanceEngine.extractFromRawSipLogMessage(msgCurrencyBeforeNumber)
+        assertEquals(45.20, det9?.parsed?.amount ?: 0.0, 0.001)
+        assertEquals("৳45.20", det9?.parsed?.displayText)
+
+        // 10. Quoted From display name carrying balance
+        val fromDisplayBalance = """
+            channel [0x7b8c1234]: received [290] new bytes from [UDP://110.76.128.122:5060]:
+            SIP/2.0 200 OK
+            From: "Balance: Tk. 120.50" <sip:09652123456@110.76.128.122>;tag=d1
+            To: <sip:09652123456@110.76.128.122>;tag=d2
+            Content-Length: 0
+        """.trimIndent()
+        val det10 = MizuBalanceEngine.extractFromRawSipLogMessage(fromDisplayBalance)
+        assertEquals(120.50, det10?.parsed?.amount ?: 0.0, 0.001)
+        assertEquals("৳120.50", det10?.parsed?.displayText)
+
+        // 11. iTelSwitchPlus REGISTER 200 OK custom header with Credit-Limit & Total-Limit & Currency
+        val itelSwitchHeader = """
+            channel [0x7b8c1234]: received [430] new bytes from [UDP://110.76.128.122:5060]:
+            SIP/2.0 200 OK
+            From: <sip:09652123456@110.76.128.122>;tag=it1
+            To: <sip:09652123456@110.76.128.122>;tag=it2
+            Server: iTelSwitchPlus
+            iTelSwitchPlus: Balance=14.2416 Credit-Limit=0.0 Total-Limit=14.2416 Currency=BDT
+            Content-Length: 0
+        """.trimIndent()
+        val det11 = MizuBalanceEngine.extractFromRawSipLogMessage(itelSwitchHeader)
+        assertEquals("09652123456", det11?.username)
+        assertEquals("110.76.128.122", det11?.serverHost)
+        assertEquals(14.2416, det11?.parsed?.amount ?: 0.0, 0.0001)
+        assertEquals("৳14.24", det11?.parsed?.displayText)
+
+        // 12. MizuDroid-style Credit-Limit / Total-Limit without "Balance=" prefix (even if Currency=NONE)
+        val creditLimitLine = MizuBalanceEngine.parseBalanceFromMessageText(
+            raw = "Registered. 14.2416 Credit-Limit=0.0 Total-Limit=14.2416 Currency=NONE",
+            source = MizuBalanceSource.SIP_HEADER
+        )
+        assertEquals(14.2416, creditLimitLine?.amount ?: 0.0, 0.0001)
+        assertEquals("14.24", creditLimitLine?.displayText)
+    }
+
+    @Test
+    fun sipManager_ringbackGuardPreventsOverlapWithEarlyMedia() {
+        assertTrue(SipManager.shouldPlayLocalRingbackTone(hasEarlyMedia = false, hasRemoteAudio = false))
+        assertFalse(SipManager.shouldPlayLocalRingbackTone(hasEarlyMedia = true, hasRemoteAudio = false))
+        assertFalse(SipManager.shouldPlayLocalRingbackTone(hasEarlyMedia = false, hasRemoteAudio = true))
+        assertFalse(SipManager.shouldPlayLocalRingbackTone(hasEarlyMedia = true, hasRemoteAudio = true))
     }
 }
 

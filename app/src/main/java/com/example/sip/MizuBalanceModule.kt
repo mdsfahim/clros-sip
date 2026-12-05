@@ -142,7 +142,21 @@ object MizuBalanceEngine {
         "Server-Balance",
         "X-Mizu-Balance",
         "X-Wallet-Balance",
-        "X-Money"
+        "X-Money",
+        "iTelSwitchPlus",
+        "iTelSwitch",
+        "X-iTelSwitchPlus",
+        "P-iTelSwitchPlus",
+        "VoipSwitch",
+        "VOS3000",
+        "PortaBilling",
+        "Sippy",
+        "Server-Info",
+        "X-Server-Info",
+        "Account-Info",
+        "X-Account-Info",
+        "User-Info",
+        "X-User-Info"
     )
 
     val SIP_CURRENCY_HEADER_NAMES: List<String> = listOf(
@@ -169,7 +183,7 @@ object MizuBalanceEngine {
     )
 
     private val BALANCE_HEADER_KEYWORDS: List<String> = listOf(
-        "balance", "credit", "money", "wallet", "prepaid", "deposit", "quota", "fund"
+        "balance", "credit", "money", "wallet", "prepaid", "deposit", "quota", "fund", "amount", "billing"
     )
 
     private val BALANCE_TEXT_CUE_REGEX = Regex(
@@ -246,17 +260,83 @@ object MizuBalanceEngine {
             return null
         }
 
+        // Softswitch key=value / Credit-Limit / Total-Limit / Currency formats (e.g. iTelSwitchPlus / KS Network)
+        parseKeyValueSoftswitchBalance(trimmed, source, fallbackCurrency)?.let { return it }
+
         // Prefer the number immediately following a balance/credit keyword when multiple numbers exist
+        // Handles both "Balance: 45.20 BDT" and "Your balance is BDT 45.20" / "Balance: Tk. 120.50"
         val labeledRegex = Regex(
-            "(?:balance|credit|bal|remaining|amount|wallet|money)\\s*[:=\\-]?\\s*(?:is\\s+)?([৳$€£₹¥]?\\s*-?\\d{1,12}(?:,\\d{3})*(?:\\.\\d{1,6})?\\s*(?:[A-Za-z]{2,5}|[৳$€£₹¥])?)",
+            "(?:balance|credit|bal|remaining|amount|wallet|money)\\s*[:=\\-]?\\s*(?:is\\s+)?((?:(?:[৳$€£₹¥]|BDT|USD|EUR|GBP|INR|AED|SAR|MYR|SGD|CAD|AUD|PKR|NPR|JPY|CNY|TRY|ZAR|CHF|TK|TAKA)\\.?\\s*)?-?\\d{1,12}(?:,\\d{3})*(?:\\.\\d{1,6})?(?:\\s*(?:[A-Za-z]{2,5}|[৳$€£₹¥]))?)",
             RegexOption.IGNORE_CASE
         )
         labeledRegex.find(trimmed)?.groupValues?.getOrNull(1)?.let { snippet ->
-            val cueCurr = detectCurrencyInText(trimmed).ifBlank { fallbackCurrency }
+            val cueCurr = detectCurrencyInText(snippet).ifBlank {
+                detectCurrencyInText(trimmed).ifBlank { fallbackCurrency }
+            }
             parseTextBalance(snippet, source, cueCurr)?.let { return it }
         }
 
         return parseTextBalance(trimmed, source, fallbackCurrency)
+    }
+
+    /**
+     * Parses softswitch status/header lines such as:
+     * - `Balance=14.2416 Credit-Limit=0.0 Total-Limit=14.2416 Currency=BDT`
+     * - `Registered. 14.2416 Credit-Limit=0.0 Total-Limit=14.2416 Currency=USD`
+     */
+    private fun parseKeyValueSoftswitchBalance(
+        text: String,
+        source: MizuBalanceSource,
+        fallbackCurrency: String
+    ): MizuParsedBalance? {
+        val hasSoftswitchMarkers = text.contains("Credit-Limit", ignoreCase = true) ||
+            text.contains("Total-Limit", ignoreCase = true) ||
+            Regex("\\b(?:account[-_ ]?|remaining[-_ ]?|available[-_ ]?)?balance\\s*[=:]", RegexOption.IGNORE_CASE)
+                .containsMatchIn(text)
+        if (!hasSoftswitchMarkers) return null
+
+        val kvCurrency = Regex(
+            "\\bcurr(?:ency)?\\s*[:=]\\s*([৳$€£₹¥]|[A-Za-z]{2,8})",
+            RegexOption.IGNORE_CASE
+        ).find(text)?.groupValues?.getOrNull(1).orEmpty()
+
+        val resolvedCurrency = normalizeCurrencyToken(kvCurrency).ifBlank {
+            detectCurrencyInText(text).ifBlank { normalizeCurrencyToken(fallbackCurrency) }
+        }
+
+        val explicitBalanceVal = Regex(
+            "\\b(?:account[-_ ]?|remaining[-_ ]?|available[-_ ]?)?(?:balance|bal|wallet|money)\\s*[:=]\\s*(-?\\d{1,12}(?:,\\d{3})*(?:\\.\\d{1,6})?)",
+            RegexOption.IGNORE_CASE
+        ).find(text)?.groupValues?.getOrNull(1)
+
+        val leadingBeforeLimitVal = if (explicitBalanceVal == null) {
+            Regex(
+                "(?:registered\\.?\\s+)?(-?\\d{1,12}(?:,\\d{3})*(?:\\.\\d{1,6})?)\\s+(?:credit[-_ ]?limit|total[-_ ]?limit)\\s*[:=]",
+                RegexOption.IGNORE_CASE
+            ).find(text)?.groupValues?.getOrNull(1)
+        } else {
+            null
+        }
+
+        val totalLimitVal = if (explicitBalanceVal == null && leadingBeforeLimitVal == null) {
+            Regex(
+                "\\btotal[-_ ]?limit\\s*[:=]\\s*(-?\\d{1,12}(?:,\\d{3})*(?:\\.\\d{1,6})?)",
+                RegexOption.IGNORE_CASE
+            ).find(text)?.groupValues?.getOrNull(1)
+        } else {
+            null
+        }
+
+        val rawNum = (explicitBalanceVal ?: leadingBeforeLimitVal ?: totalLimitVal)
+            ?.replace(",", "")
+            ?: return null
+        val amount = rawNum.toDoubleOrNull()?.takeIf { it.isFinite() } ?: return null
+        return MizuParsedBalance(
+            amount = amount,
+            currency = resolvedCurrency,
+            displayText = formatBalanceDisplay(amount, resolvedCurrency, compactForTightChip = false),
+            source = source
+        )
     }
 
     private val PURE_AMOUNT_MESSAGE_REGEX = Regex(
@@ -371,13 +451,22 @@ object MizuBalanceEngine {
             low.contains("currency") || low == "curr" || low == "x-curr" || low.endsWith("-unit")
         }?.second.orEmpty()
 
-        // 1. Any custom/proprietary header whose name matches balance/credit keywords
+        // 1. Any custom/proprietary header whose name OR value carries balance/softswitch billing fields
         for ((name, value) in headers) {
             val lowName = name.lowercase(Locale.US)
-            if (lowName in IGNORED_STANDARD_SIP_HEADERS) continue
+            val hasExplicitValueMarker = value.contains("Balance=", ignoreCase = true) ||
+                value.contains("Balance:", ignoreCase = true) ||
+                value.contains("Credit-Limit=", ignoreCase = true) ||
+                value.contains("Total-Limit=", ignoreCase = true) ||
+                value.contains("Account-Balance", ignoreCase = true) ||
+                value.contains("Available-Balance", ignoreCase = true)
+            if (lowName in IGNORED_STANDARD_SIP_HEADERS && !hasExplicitValueMarker) continue
             val isBalanceHeader = BALANCE_HEADER_KEYWORDS.any { lowName.contains(it) } ||
                 lowName == "bal" || lowName == "x-bal" || lowName == "p-bal" ||
-                lowName.endsWith("-bal") || lowName.endsWith("_bal")
+                lowName.endsWith("-bal") || lowName.endsWith("_bal") ||
+                lowName.contains("itelswitch") || lowName.contains("voipswitch") ||
+                lowName.contains("vos3000") || lowName.contains("portabilling") ||
+                hasExplicitValueMarker
             if (isBalanceHeader) {
                 parseRawBalancePayload(value, source, packetCurrency)?.let { parsed ->
                     return RawSipBalanceDetection(detectedUser, serverHost, parsed)
@@ -385,7 +474,8 @@ object MizuBalanceEngine {
             }
         }
 
-        // 2. Warning / Contact / P-Asserted-Identity / Remote-Party-ID / Subject / Organization
+        // 2. Warning / Contact / P-Asserted-Identity / Remote-Party-ID / Subject / Organization / quoted From-To display names
+        val quotedDisplayRegex = Regex("\"([^\"]{2,80})\"")
         for ((name, value) in headers) {
             val lowName = name.lowercase(Locale.US)
             if (lowName == "warning" || lowName == "contact" || lowName == "p-asserted-identity" ||
@@ -393,6 +483,15 @@ object MizuBalanceEngine {
             ) {
                 if (value.contains("balance", ignoreCase = true) || value.contains("credit", ignoreCase = true)) {
                     parseBalanceFromMessageText(value, source, packetCurrency)?.let { parsed ->
+                        return RawSipBalanceDetection(detectedUser, serverHost, parsed)
+                    }
+                }
+            } else if (lowName == "from" || lowName == "f" || lowName == "to" || lowName == "t") {
+                val displayName = quotedDisplayRegex.find(value)?.groupValues?.getOrNull(1).orEmpty()
+                if (displayName.contains("balance", ignoreCase = true) ||
+                    displayName.contains("credit", ignoreCase = true)
+                ) {
+                    parseBalanceFromMessageText(displayName, source, packetCurrency)?.let { parsed ->
                         return RawSipBalanceDetection(detectedUser, serverHost, parsed)
                     }
                 }
@@ -446,7 +545,10 @@ object MizuBalanceEngine {
             parseXmlBalance(trimmed, source, fallbackCurrency)?.let { return it }
         }
 
-        // 3. Key=value or query-style / plain text (e.g. "Balance: $12.50", "12.50 USD", "BDT 45.20")
+        // 3. Softswitch key=value / iTelSwitchPlus / Credit-Limit strings
+        parseKeyValueSoftswitchBalance(trimmed, source, fallbackCurrency)?.let { return it }
+
+        // 4. Plain text (e.g. "Balance: $12.50", "12.50 USD", "BDT 45.20")
         return parseTextBalance(trimmed, source, fallbackCurrency)
     }
 
@@ -596,6 +698,7 @@ object MizuBalanceEngine {
         val t = raw.trim()
         if (t.isEmpty()) return ""
         return when (t.uppercase(Locale.US)) {
+            "NONE", "N/A", "NA", "NULL", "DEFAULT", "-" -> ""
             "USD", "$" -> "$"
             "EUR", "€" -> "€"
             "GBP", "£" -> "£"

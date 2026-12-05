@@ -3,6 +3,13 @@
 All notable changes to **CLros Phone** are documented in this file.
 The GitHub Release workflow automatically pulls the matching version section below as Release Highlights and appends the git commit changelog.
 
+## [1.1.8.3]
+
+### Highlights
+- **KS Network SIP Server Auto-Suggestion:** Entering a KS Network (`09652`, `+8809652`, `8809652`, or `008809652`) username in the SIP login or add-account screen now automatically suggests `110.76.128.122` (UDP `5060`) for one-tap server setup.
+- **iTelSwitchPlus & KS Network SIP Balance Parsing:** Expanded the Universal SIP Balance parser to recognize MizuDroid-compatible `iTelSwitchPlus` / `Credit-Limit=` / `Total-Limit=` / `Currency=` registration messages, `Server` headers, quoted SIP `From`/`To` display names, and currency-prefixed numeric balance tokens, with improved multi-account matching and targeted live refresh.
+- **Smooth Outgoing SIP Ringback Audio:** Fixed the choppy/glitchy outgoing `"tuttut"` ringback tone on KS Network and similar trunks by guarding local ringback against early media, using a continuous native ringback tone, and caching noise-cancellation DSP configuration so mid-call audio stays clean.
+
 ## [1.1.8.2]
 
 ### Highlights

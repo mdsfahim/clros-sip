@@ -312,14 +312,16 @@ object BangladeshNumberUtils {
     }
 
     /**
-     * Suggests known SIP server addresses when the entered username belongs to AmarIP (`09649`)
-     * or Weblink (`09647`). Weblink intentionally suggests only its IP address (`103.129.202.202`).
+     * Suggests known SIP server addresses when the entered username belongs to AmarIP (`09649`),
+     * Weblink (`09647`), or KS Network (`09652`). Weblink and KS Network intentionally suggest
+     * only their IP addresses (`103.129.202.202` and `110.76.128.122`).
      */
     fun suggestSipServerAddresses(rawUsername: String): List<String> {
         val prefix = extractBangladeshSipPrefix5(rawUsername) ?: return emptyList()
         return when (prefix) {
             "09649" -> listOf("103.170.231.10", "sip.amarip.net")
             "09647" -> listOf("103.129.202.202")
+            "09652" -> listOf("110.76.128.122")
             else -> emptyList()
         }
     }

@@ -530,7 +530,14 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
                             val runtime = accountStates.value.firstOrNull { it.id == targetAccount.id }
                             if (runtime?.state == SipConnectionState.REGISTERED && !runtime.isPaused) {
                                 maybeRefreshBalanceForAccount(targetAccount, force = true, isUserRetry = false)
-                                maybeRefreshMizuBalanceForAccount(targetAccount, force = true)
+                                if (_universalSipBalanceEnabled.value &&
+                                    MizuBalanceEngine.isEligibleAccount(targetAccount) &&
+                                    mizuBalanceStore.getApiUrl(targetAccount.id).isBlank()
+                                ) {
+                                    sipManager.refreshMizuBalanceForAccount(targetAccount.id)
+                                } else {
+                                    maybeRefreshMizuBalanceForAccount(targetAccount, force = true)
+                                }
                             }
                         }
                     }
@@ -3888,8 +3895,8 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
         if (!MizuBalanceEngine.isEligibleAccount(account)) return
         val url = mizuBalanceStore.getApiUrl(accountId)
         if (url.isBlank()) {
-            sipManager.refreshRegistrationIfLoggedIn()
-            viewModelScope.launch { _messages.emit("Requested SIP refresh for server balance headers") }
+            sipManager.refreshMizuBalanceForAccount(accountId)
+            viewModelScope.launch { _messages.emit("Checking SIP server for balance update…") }
             return
         }
         maybeRefreshMizuBalanceForAccount(account, force = true)

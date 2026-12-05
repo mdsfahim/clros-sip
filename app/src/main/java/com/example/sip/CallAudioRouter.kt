@@ -26,6 +26,7 @@ class CallAudioRouter(context: Context) {
     private var focusRequest: AudioFocusRequest? = null
     private var isSessionActive: Boolean = false
     private var preparedIncomingCall: Call? = null
+    private var lastAppliedNoiseCancellation: Boolean? = null
 
     /**
      * Ensures Linphone's mic/call streams remain dormant during incoming SIP ringing without
@@ -91,6 +92,10 @@ class CallAudioRouter(context: Context) {
      * and Android's voice-communication audio pipeline.
      */
     fun applyNoiseCancellation(core: Core?, enabled: Boolean) {
+        if (lastAppliedNoiseCancellation == enabled && isSessionActive) {
+            return
+        }
+        lastAppliedNoiseCancellation = enabled
         runCatching {
             core?.let { linphoneCore ->
                 linphoneCore.isEchoCancellationEnabled = enabled
@@ -150,6 +155,7 @@ class CallAudioRouter(context: Context) {
     fun releaseCallAudio() {
         isSessionActive = false
         preparedIncomingCall = null
+        lastAppliedNoiseCancellation = null
         runCatching {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                 audioManager.clearCommunicationDevice()

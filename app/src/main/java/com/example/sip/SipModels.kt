@@ -500,7 +500,7 @@ fun buildDisplayNameSuggestions(
 
 /**
  * Generates tap-to-fill server suggestions (domain + port + transport + outbound proxy) combining:
- * 1. Provider server addresses detected from AmarIP (`09649`) or Weblink (`09647`) usernames, and
+ * 1. Provider server addresses detected from AmarIP (`09649`), Weblink (`09647`), or KS Network (`09652`) usernames, and
  * 2. Previously configured accounts and remembered server history.
  */
 fun buildServerSuggestions(
@@ -514,7 +514,7 @@ fun buildServerSuggestions(
     val seen = LinkedHashMap<String, SipServerSuggestion>()
     val providerKeys = HashSet<String>()
 
-    // 1. Always surface AmarIP / Weblink server suggestions first (even on the 1st account)
+    // 1. Always surface AmarIP / Weblink / KS Network server suggestions first (even on the 1st account)
     providerHosts.forEach { rawHost ->
         val host = rawHost.trim()
         if (host.isNotEmpty()) {
