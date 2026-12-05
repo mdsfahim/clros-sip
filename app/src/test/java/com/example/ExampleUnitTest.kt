@@ -3149,5 +3149,51 @@ class ExampleUnitTest {
             )
         )
     }
+
+    @Test
+    fun callOverlayController_uses55PercentWidthInLandscapeAndFullWidthInPortrait() {
+        assertEquals(0.55f, CallOverlayController.LANDSCAPE_WIDTH_FRACTION, 0.0001f)
+
+        // Portrait phone -> full width (MATCH_PARENT)
+        assertEquals(
+            android.view.WindowManager.LayoutParams.MATCH_PARENT,
+            CallOverlayController.resolveOverlayWindowWidthPx(
+                displayWidthPx = 1080,
+                displayHeightPx = 2400,
+                isLandscapeConfig = false
+            )
+        )
+
+        // Landscape phone (2400x1080) -> exactly 55% of width = 1320px
+        assertEquals(
+            1320,
+            CallOverlayController.resolveOverlayWindowWidthPx(
+                displayWidthPx = 2400,
+                displayHeightPx = 1080,
+                isLandscapeConfig = true
+            )
+        )
+
+        // Landscape tablet (2560x1600) -> 55% = 1408px
+        assertEquals(
+            1408,
+            CallOverlayController.resolveOverlayWindowWidthPx(
+                displayWidthPx = 2560,
+                displayHeightPx = 1600,
+                isLandscapeConfig = true
+            )
+        )
+
+        // Invalid dimensions fall back safely to MATCH_PARENT
+        assertEquals(
+            android.view.WindowManager.LayoutParams.MATCH_PARENT,
+            CallOverlayController.resolveOverlayWindowWidthPx(
+                displayWidthPx = 0,
+                displayHeightPx = 0,
+                isLandscapeConfig = true
+            )
+        )
+    }
 }
+
 

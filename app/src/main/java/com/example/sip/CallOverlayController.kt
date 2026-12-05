@@ -11,6 +11,7 @@ import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import android.provider.Settings
+import android.util.DisplayMetrics
 import android.util.Log
 import android.view.Display
 import android.view.Gravity
@@ -26,6 +27,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlin.math.abs
+import kotlin.math.roundToInt
 
 /**
  * Pure hit-test and debounce helpers for floating overlay buttons and the caller-info expand area.
@@ -83,12 +85,18 @@ private class SwipeDismissOverlayContainer(
     private val dismissThresholdPx: Float,
     private val maxTranslatePx: Float,
     private val isAnimatingOutProvider: () -> Boolean,
-    private val onRequestDismissAnimation: (card: View, maxTranslatePx: Float) -> Unit
+    private val onRequestDismissAnimation: (card: View, maxTranslatePx: Float) -> Unit,
+    private val onConfigurationUpdated: () -> Unit = {}
 ) : FrameLayout(context) {
 
     private var initialRawX = 0f
     private var initialRawY = 0f
     private var swipingUp = false
+
+    override fun onConfigurationChanged(newConfig: Configuration?) {
+        super.onConfigurationChanged(newConfig)
+        onConfigurationUpdated()
+    }
 
     override fun onInterceptTouchEvent(ev: MotionEvent): Boolean {
         if (isAnimatingOutProvider()) return true
@@ -198,10 +206,15 @@ class CallOverlayController(
         (overlayContext.getSystemService(Context.WINDOW_SERVICE) as? WindowManager)
             ?: (context.getSystemService(Context.WINDOW_SERVICE) as WindowManager)
 
+    private val displayManager: DisplayManager? =
+        (context.applicationContext ?: context).getSystemService(Context.DISPLAY_SERVICE) as? DisplayManager
+
     private var activeBinding: CallOverlayViewBinding? = null
     private var attachedRootView: View? = null
+    private var attachedWindowParams: WindowManager.LayoutParams? = null
     private var attachedStyle: FloatingOverlayStyle? = null
     private var attachedEffectiveDark: Boolean? = null
+    private var registeredDisplayListener: DisplayManager.DisplayListener? = null
     private var isAnimatingOut: Boolean = false
 
     val isShowing: Boolean
@@ -247,6 +260,8 @@ class CallOverlayController(
         if (activeBinding == null || attachedRootView == null || attachedStyle != style || attachedEffectiveDark != effectiveDark) {
             dismiss()
             attachOverlayView(style, effectiveDark)
+        } else {
+            updateOverlayWindowWidthIfNeeded()
         }
         activeBinding?.bind(call)
         return activeBinding != null && attachedRootView != null
@@ -258,10 +273,12 @@ class CallOverlayController(
             return
         }
         isAnimatingOut = false
+        unregisterDisplayOrientationListener()
         val binding = activeBinding
         val root = attachedRootView
         activeBinding = null
         attachedRootView = null
+        attachedWindowParams = null
         attachedStyle = null
         attachedEffectiveDark = null
         binding?.release()
@@ -383,7 +400,8 @@ class CallOverlayController(
             dismissThresholdPx = dismissThresholdPx,
             maxTranslatePx = maxTranslatePx,
             isAnimatingOutProvider = { isAnimatingOut },
-            onRequestDismissAnimation = { card, maxDist -> animateUpAndDismiss(card, maxDist) }
+            onRequestDismissAnimation = { card, maxDist -> animateUpAndDismiss(card, maxDist) },
+            onConfigurationUpdated = { mainHandler.post { updateOverlayWindowWidthIfNeeded() } }
         ).apply {
             clipChildren = false
             clipToPadding = false
@@ -396,9 +414,10 @@ class CallOverlayController(
             )
         }
 
-        // Fixed at the top below system status bar & display cutout (no FLAG_LAYOUT_IN_SCREEN)
+        // Fixed at the top below system status bar & display cutout (no FLAG_LAYOUT_IN_SCREEN).
+        // Covers full width in portrait and 55% of screen width (horizontally centered) in landscape.
         val params = WindowManager.LayoutParams(
-            WindowManager.LayoutParams.MATCH_PARENT,
+            resolveCurrentOverlayWindowWidthPx(),
             WindowManager.LayoutParams.WRAP_CONTENT,
             WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
@@ -422,13 +441,16 @@ class CallOverlayController(
             windowManager.addView(gestureRoot, params)
             activeBinding = binding
             attachedRootView = gestureRoot
+            attachedWindowParams = params
             attachedStyle = style
             attachedEffectiveDark = isDark
+            registerDisplayOrientationListener()
         }.onFailure { err ->
             Log.e(TAG, "Unable to attach floating call overlay window", err)
             binding.release()
             activeBinding = null
             attachedRootView = null
+            attachedWindowParams = null
             attachedStyle = null
             attachedEffectiveDark = null
             if (err is WindowManager.BadTokenException || err is SecurityException) {
@@ -439,6 +461,71 @@ class CallOverlayController(
                 setRuntimeOptIn(false)
             }
         }
+    }
+
+    private fun resolveCurrentOverlayWindowWidthPx(): Int {
+        val (widthPx, heightPx) = resolveCurrentDisplayBoundsPx()
+        val isLandscapeConfig = overlayContext.resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
+        return resolveOverlayWindowWidthPx(
+            displayWidthPx = widthPx,
+            displayHeightPx = heightPx,
+            isLandscapeConfig = isLandscapeConfig
+        )
+    }
+
+    private fun resolveCurrentDisplayBoundsPx(): Pair<Int, Int> {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            val bounds = runCatching { windowManager.currentWindowMetrics.bounds }.getOrNull()
+            if (bounds != null && bounds.width() > 0 && bounds.height() > 0) {
+                return bounds.width() to bounds.height()
+            }
+        }
+        val defaultDisplay = runCatching { displayManager?.getDisplay(Display.DEFAULT_DISPLAY) }.getOrNull()
+        if (defaultDisplay != null) {
+            val dm = DisplayMetrics()
+            @Suppress("DEPRECATION")
+            val ok = runCatching { defaultDisplay.getRealMetrics(dm) }.isSuccess
+            if (ok && dm.widthPixels > 0 && dm.heightPixels > 0) {
+                return dm.widthPixels to dm.heightPixels
+            }
+        }
+        val resDm = overlayContext.resources.displayMetrics
+        return resDm.widthPixels to resDm.heightPixels
+    }
+
+    private fun updateOverlayWindowWidthIfNeeded() {
+        val root = attachedRootView ?: return
+        val params = attachedWindowParams ?: return
+        if (!root.isAttachedToWindow) return
+        val desiredWidth = resolveCurrentOverlayWindowWidthPx()
+        if (params.width != desiredWidth) {
+            params.width = desiredWidth
+            runCatching { windowManager.updateViewLayout(root, params) }
+        }
+    }
+
+    private fun registerDisplayOrientationListener() {
+        if (registeredDisplayListener != null) return
+        val dm = displayManager ?: return
+        val listener = object : DisplayManager.DisplayListener {
+            override fun onDisplayAdded(displayId: Int) = Unit
+            override fun onDisplayRemoved(displayId: Int) = Unit
+            override fun onDisplayChanged(displayId: Int) {
+                if (displayId == Display.DEFAULT_DISPLAY) {
+                    updateOverlayWindowWidthIfNeeded()
+                }
+            }
+        }
+        runCatching {
+            dm.registerDisplayListener(listener, mainHandler)
+            registeredDisplayListener = listener
+        }
+    }
+
+    private fun unregisterDisplayOrientationListener() {
+        val listener = registeredDisplayListener ?: return
+        registeredDisplayListener = null
+        runCatching { displayManager?.unregisterDisplayListener(listener) }
     }
 
     private fun animateUpAndDismiss(card: View, distancePx: Float) {
@@ -461,6 +548,25 @@ class CallOverlayController(
 
     companion object {
         private const val TAG = "CallOverlayController"
+        const val LANDSCAPE_WIDTH_FRACTION: Float = 0.55f
+
+        /**
+         * Returns `MATCH_PARENT` in portrait and exactly 55% of the screen width in landscape
+         * so the floating call overlay never spans edge-to-edge over landscape videos or games.
+         */
+        fun resolveOverlayWindowWidthPx(
+            displayWidthPx: Int,
+            displayHeightPx: Int,
+            isLandscapeConfig: Boolean = displayWidthPx > displayHeightPx
+        ): Int {
+            val isLandscape = displayWidthPx > displayHeightPx ||
+                (displayWidthPx > 0 && displayHeightPx <= 0 && isLandscapeConfig)
+            if (!isLandscape || displayWidthPx <= 0) {
+                return WindowManager.LayoutParams.MATCH_PARENT
+            }
+            return (displayWidthPx * LANDSCAPE_WIDTH_FRACTION).roundToInt().coerceAtLeast(1)
+        }
+
         private val _runtimeOptIn = MutableStateFlow(false)
         val runtimeOptIn: StateFlow<Boolean> = _runtimeOptIn.asStateFlow()
 
