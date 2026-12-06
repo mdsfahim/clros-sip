@@ -1,0 +1,1503 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="light">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>CLros Phone — Unified Dialer &amp; Multi-Account SIP Softphone</title>
+<meta name="description" content="CLros Phone unifies everyday SIM calling and multi-account SIP VoIP in one Material 3 dialer. Native G.729, Android Telecom, privacy-first.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Sora:wght@500;600;700;800&display=swap" rel="stylesheet">
+<style>
+  /* ============ THEME TOKENS ============ */
+  :root{
+    --mint:#139A55;
+    --mint-bright:#25C16F;
+    --mint-soft:#0E7C44;
+
+    --bg:#F3FAF6;
+    --bg-2:#E9F6EF;
+    --surface:#FFFFFF;
+    --surface-2:#F1F9F4;
+    --border:rgba(18,130,76,0.13);
+    --border-strong:rgba(18,130,76,0.28);
+    --divider:rgba(18,130,76,0.08);
+    --text:#0A1E16;
+    --muted:#4A6858;
+    --muted-2:#7C9789;
+    --radius:16px;
+
+    --nav-bg:rgba(243,250,246,0.85);
+    --nav-border:rgba(18,130,76,0.10);
+    --hero-glow:rgba(37,193,111,0.16);
+    --grid-line:rgba(18,130,76,0.05);
+    --card-bg:linear-gradient(165deg,#FFFFFF,#F7FCF9);
+    --card-featured-bg:linear-gradient(165deg,#E9FBF2,#F6FCF9);
+    --card-shadow:0 16px 36px -18px rgba(10,60,35,0.18);
+    --ghost-bg:rgba(18,130,76,0.06);
+    --ghost-hover:rgba(18,130,76,0.12);
+    --footer-bg:linear-gradient(180deg,transparent,rgba(37,193,111,0.05));
+    --footer-border:rgba(18,130,76,0.10);
+    --grad:linear-gradient(100deg,#129E56,#0C7A42 60%,#0A6B5E);
+    --codec-bg:linear-gradient(165deg,#FFFFFF,#F7FCF9);
+    --stack-bg:rgba(255,255,255,0.78);
+    --stack-bg-hover:#FFFFFF;
+    --tag-bg:rgba(37,193,111,0.12);
+    --tag-border:rgba(37,193,111,0.30);
+
+    --dialer-scale: 0.631;
+  }
+
+  [data-theme="dark"]{
+    --mint:#25C16F;
+    --mint-bright:#3DE58F;
+    --mint-soft:#6EE7B7;
+
+    --bg:#06120E;
+    --bg-2:#0A1A14;
+    --surface:#0D211A;
+    --surface-2:#112A21;
+    --border:rgba(110,231,183,0.14);
+    --border-strong:rgba(110,231,183,0.28);
+    --divider:rgba(110,231,183,0.06);
+    --text:#E6F4EC;
+    --muted:#8FAEA1;
+    --muted-2:#5F7D70;
+
+    --nav-bg:rgba(6,18,14,0.75);
+    --nav-border:rgba(110,231,183,0.08);
+    --hero-glow:rgba(37,193,111,0.16);
+    --grid-line:rgba(110,231,183,0.04);
+    --card-bg:linear-gradient(165deg,rgba(17,42,33,0.75),rgba(10,26,20,0.55));
+    --card-featured-bg:linear-gradient(165deg,rgba(28,66,51,0.65),rgba(10,26,20,0.55));
+    --card-shadow:0 16px 36px -18px rgba(0,0,0,0.9);
+    --ghost-bg:rgba(110,231,183,0.05);
+    --ghost-hover:rgba(110,231,183,0.10);
+    --footer-bg:linear-gradient(180deg,transparent,rgba(37,193,111,0.035));
+    --footer-border:rgba(110,231,183,0.09);
+    --grad:linear-gradient(100deg,#6EE7B7,#25C16F 55%,#12b8a0);
+    --codec-bg:linear-gradient(165deg,rgba(17,42,33,0.8),rgba(10,26,20,0.5));
+    --stack-bg:rgba(17,42,33,0.45);
+    --stack-bg-hover:rgba(17,42,33,0.70);
+    --tag-bg:rgba(37,193,111,0.15);
+    --tag-border:rgba(37,193,111,0.30);
+  }
+
+  *{margin:0;padding:0;box-sizing:border-box}
+  html{scroll-behavior:smooth}
+  body{
+    font-family:'Inter',system-ui,-apple-system,sans-serif;
+    background:var(--bg);
+    color:var(--text);
+    line-height:1.55;
+    -webkit-font-smoothing:antialiased;
+    overflow-x:hidden;
+    transition:background-color .3s ease, color .3s ease;
+    font-size:14.5px;
+  }
+  ::selection{background:rgba(37,193,111,.35);color:var(--text)}
+
+  h1,h2,h3,h4,.brand span{font-family:'Sora',sans-serif;letter-spacing:-0.02em}
+
+  .container{max-width:1120px;margin:0 auto;padding:0 20px}
+
+  /* ---------- NAV ---------- */
+  nav{
+    position:sticky;top:0;z-index:50;
+    backdrop-filter:blur(16px) saturate(160%);
+    -webkit-backdrop-filter:blur(16px) saturate(160%);
+    background:var(--nav-bg);
+    border-bottom:1px solid var(--nav-border);
+    transition:background-color .3s ease, border-color .3s ease;
+  }
+  .nav-inner{
+    max-width:1120px;margin:0 auto;padding:10px 20px;
+    display:flex;align-items:center;justify-content:space-between;gap:16px;
+  }
+  .brand{display:flex;align-items:center;gap:9px;text-decoration:none;color:var(--text);flex:0 0 auto}
+  .logo{
+    width:32px;height:32px;border-radius:9px;
+    display:grid;place-items:center;
+    background:linear-gradient(145deg,#2ee083,#12934f);
+    box-shadow:0 5px 14px -5px rgba(37,193,111,.7), inset 0 1px 0 rgba(255,255,255,.35);
+    flex:0 0 auto;
+  }
+  .logo svg{width:17px;height:17px;fill:#04130c}
+  .brand span{font-size:15px;font-weight:700}
+  .brand span b{color:var(--mint)}
+  .nav-links{display:flex;gap:22px;align-items:center;flex:1;justify-content:center}
+  .nav-links a{
+    color:var(--muted);text-decoration:none;font-size:13px;font-weight:500;
+    transition:color .2s;
+  }
+  .nav-links a:hover{color:var(--mint-soft)}
+
+  .nav-right{display:flex;align-items:center;gap:9px;flex:0 0 auto}
+
+  .theme-toggle{
+    width:34px;height:34px;border-radius:9px;
+    display:grid;place-items:center;
+    background:var(--ghost-bg);
+    border:1px solid var(--border-strong);
+    color:var(--text);
+    cursor:pointer;
+    transition:background .2s, border-color .2s, transform .15s;
+    flex:0 0 auto;
+    -webkit-appearance:none;
+    appearance:none;
+  }
+  .theme-toggle:hover{background:var(--ghost-hover);border-color:var(--mint);transform:translateY(-1px)}
+  .theme-toggle svg{
+    width:16px;height:16px;
+    stroke:currentColor;fill:none;
+    stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round;
+  }
+  .theme-toggle .icon-sun{display:none}
+  .theme-toggle .icon-moon{display:block}
+  [data-theme="dark"] .theme-toggle .icon-sun{display:block}
+  [data-theme="dark"] .theme-toggle .icon-moon{display:none}
+
+  .btn{
+    display:inline-flex;align-items:center;gap:7px;
+    padding:9px 16px;border-radius:10px;
+    font-size:13px;font-weight:600;text-decoration:none;
+    border:1px solid transparent;cursor:pointer;
+    transition:transform .16s ease, box-shadow .22s ease, background .2s, border-color .2s;
+    white-space:nowrap;
+    -webkit-appearance:none;
+    appearance:none;
+  }
+  .btn-primary{
+    background:linear-gradient(145deg,#2ee083,#1aa85c);
+    color:#03170e;
+    box-shadow:0 8px 22px -8px rgba(37,193,111,.8), inset 0 1px 0 rgba(255,255,255,.3);
+  }
+  .btn-primary:hover{transform:translateY(-1px);box-shadow:0 12px 28px -8px rgba(37,193,111,.9), inset 0 1px 0 rgba(255,255,255,.35)}
+  .btn-ghost{
+    background:var(--ghost-bg);
+    color:var(--text);
+    border-color:var(--border-strong);
+  }
+  .btn-ghost:hover{background:var(--ghost-hover);border-color:var(--mint);transform:translateY(-1px)}
+  .btn svg{width:15px;height:15px;flex:0 0 auto}
+
+  /* ---------- HERO ---------- */
+  .hero{position:relative;padding:52px 0 60px;overflow:hidden}
+  .hero::before{
+    content:"";position:absolute;top:-360px;left:50%;transform:translateX(-50%);
+    width:900px;height:900px;
+    background:radial-gradient(circle,var(--hero-glow),rgba(37,193,111,.04) 42%,transparent 62%);
+    pointer-events:none;
+  }
+  .hero::after{
+    content:"";position:absolute;inset:0;
+    background-image:linear-gradient(var(--grid-line) 1px,transparent 1px),
+                     linear-gradient(90deg,var(--grid-line) 1px,transparent 1px);
+    background-size:56px 56px;
+    mask-image:radial-gradient(ellipse 70% 55% at 50% 25%,#000 20%,transparent 75%);
+    -webkit-mask-image:radial-gradient(ellipse 70% 55% at 50% 25%,#000 20%,transparent 75%);
+    pointer-events:none;
+  }
+  .hero-inner{
+    position:relative;z-index:2;
+    max-width:1120px;margin:0 auto;padding:0 20px;
+    display:grid;grid-template-columns:1.1fr .9fr;gap:40px;align-items:center;
+  }
+  .pill{
+    display:inline-flex;align-items:center;gap:7px;
+    padding:5px 11px;border-radius:100px;
+    background:var(--tag-bg);
+    border:1px solid var(--tag-border);
+    color:var(--mint-soft);font-size:11.5px;font-weight:600;letter-spacing:.02em;
+    margin-bottom:18px;
+  }
+  .pill .dot{width:5px;height:5px;border-radius:50%;background:var(--mint-bright);box-shadow:0 0 8px var(--mint-bright);animation:pulse 2s infinite}
+  @keyframes pulse{0%,100%{opacity:1}50%{opacity:.35}}
+
+  .hero h1{
+    font-size:clamp(30px,4.4vw,50px);
+    line-height:1.06;font-weight:800;
+    margin-bottom:16px;
+  }
+  .hero h1 .grad{
+    background:var(--grad);
+    -webkit-background-clip:text;background-clip:text;color:transparent;
+  }
+  .hero p.lead{
+    font-size:15px;color:var(--muted);max-width:500px;margin-bottom:24px;
+    line-height:1.6;
+  }
+  .cta-row{display:flex;gap:10px;flex-wrap:wrap;margin-bottom:32px}
+  .hero-stats{display:flex;gap:30px;flex-wrap:wrap}
+  .hero-stats div{display:flex;flex-direction:column}
+  .hero-stats b{
+    font-family:'Sora',sans-serif;font-size:19px;font-weight:700;color:var(--mint-soft);
+    letter-spacing:-.02em;
+  }
+  .hero-stats span{font-size:11.5px;color:var(--muted-2);letter-spacing:.02em;margin-top:1px}
+
+  /* ---------- PHONE FRAME ---------- */
+  .hero-visual{position:relative;display:flex;justify-content:center}
+  .hero-visual::before{
+    content:"";position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);
+    width:380px;height:380px;border-radius:50%;
+    background:radial-gradient(circle,rgba(37,193,111,.22),transparent 65%);
+    filter:blur(22px);pointer-events:none;
+  }
+  .phone{
+    position:relative;z-index:2;
+    width:260px;height:547px;
+    border-radius:22px;
+    padding:6px;
+    background:linear-gradient(165deg,#1a3529,#08140f 45%,#0f2219);
+    border:1px solid rgba(110,231,183,.18);
+    box-shadow:
+      0 30px 60px -25px rgba(6,30,20,.45),
+      0 0 0 1px rgba(255,255,255,.02) inset;
+    animation:floatPhone 7s ease-in-out infinite;
+  }
+  @keyframes floatPhone{0%,100%{transform:translateY(0)}50%{transform:translateY(-10px)}}
+  .phone-screen{
+    width:100%;height:100%;
+    border-radius:16px;
+    background-color:#131513;
+    overflow:hidden;position:relative;
+    border:1px solid rgba(0,0,0,.6);
+  }
+
+  /* ================================================================ */
+  /* ============ DIALER PREVIEW — FULLY THEME-ISOLATED ============= */
+  /* ================================================================ */
+  .dialer-scale{
+    position:absolute;
+    top:0;left:50%;
+    width:390px;height:844px;
+    background-color:#131513 !important;
+    display:flex;
+    flex-direction:column;
+    overflow:hidden;
+    font-family:"Roboto",-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;
+    transform-origin:top center;
+    transform:translateX(-50%) scale(var(--dialer-scale, 0.631));
+    color-scheme:dark !important;
+    isolation:isolate;
+  }
+
+  /* Force dark color-scheme on everything inside the dialer */
+  .dialer-scale,
+  .dialer-scale *{
+    color-scheme: dark;
+  }
+
+  /* Strip native button appearance so light-mode defaults never leak in */
+  .dialer-scale button{
+    -webkit-appearance: none;
+    appearance: none;
+    background-color: transparent;
+    border: none;
+    font-family: inherit;
+    color: inherit;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  /* Explicit dark backgrounds on every visible row of the dialer */
+  .dialer-scale .status-bar,
+  .dialer-scale .app-header,
+  .dialer-scale .tabs,
+  .dialer-scale .filter-row,
+  .dialer-scale .empty-state{
+    background-color: #131513;
+  }
+
+  /* ---------- DIALER: STATUS BAR ---------- */
+  .dialer-scale .status-bar{
+    display:flex;justify-content:space-between;align-items:center;
+    padding:8px 18px 4px;
+    font-size:13.5px;font-weight:500;color:#eef0ee;
+    flex-shrink:0;
+  }
+  .dialer-scale .status-left,
+  .dialer-scale .status-right{display:flex;align-items:center;gap:6px}
+
+  /* ---------- DIALER: APP HEADER ---------- */
+  .dialer-scale .app-header{
+    display:flex;justify-content:space-between;align-items:center;
+    padding:16px 18px 14px;
+    flex-shrink:0;
+  }
+  .dialer-scale .app-title{
+    font-size:21px;font-weight:500;letter-spacing:-0.2px;color:#f2f4f2;
+  }
+  .dialer-scale .header-actions{display:flex;align-items:center;gap:14px}
+  .dialer-scale .btn-add-sip{
+    display:inline-flex;align-items:center;gap:6px;
+    background-color:#172820;
+    border:1px solid #2b5c43;
+    color:#5ee0a0;font-size:13px;font-weight:500;
+    padding:7px 14px;border-radius:999px;cursor:pointer;
+    transition:background 0.15s;
+  }
+  .dialer-scale .btn-add-sip:active{background-color:#1f382c}
+  .dialer-scale .btn-settings{
+    background-color:transparent;
+    color:#d6dad6;cursor:pointer;
+    display:flex;align-items:center;justify-content:center;padding:2px;
+  }
+
+  /* ---------- DIALER: TABS (Recent calls / Contacts) ---------- */
+  .dialer-scale .tabs{
+    display:grid;grid-template-columns:1fr 1fr;
+    padding:8px 16px 4px;
+    flex-shrink:0;
+    background-color:#131513;
+  }
+  .dialer-scale .tab-item{
+    display:flex;flex-direction:column;align-items:center;
+    cursor:pointer;
+    background-color:transparent;
+  }
+  .dialer-scale .tab-label{
+    font-size:19px;font-weight:500;color:#aeb3ae;
+    transition:color 0.15s;
+  }
+  .dialer-scale .tab-item.active .tab-label{color:#32d583;font-weight:600}
+  .dialer-scale .tab-indicator{
+    width:28px;height:3px;border-radius:2px;
+    background-color:transparent;margin-top:6px;
+  }
+  .dialer-scale .tab-item.active .tab-indicator{background-color:#32d583}
+
+  /* ---------- DIALER: FILTER CHIPS ---------- */
+  .dialer-scale .filter-row{
+    display:flex;align-items:center;gap:8px;
+    padding:14px 16px 10px;
+    flex-shrink:0;
+    background-color:#131513;
+  }
+  .dialer-scale .chip{
+    font-size:12.5px;font-weight:500;
+    padding:6px 14px;border-radius:999px;
+    border:1.5px solid transparent;
+    background-color:#242624;
+    color:#9ba09b;
+    cursor:pointer;transition:all 0.15s;
+  }
+  .dialer-scale .chip.active{
+    background-color:#172820;
+    border-color:#32d583;
+    color:#5ce09e;
+  }
+
+  /* ---------- DIALER: EMPTY STATE ---------- */
+  .dialer-scale .empty-state{
+    flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;
+    padding:0 28px 18px;text-align:center;
+    background-color:#131513;
+  }
+  .dialer-scale .dialed-display{
+    font-size:26px;font-weight:400;letter-spacing:1.5px;color:#f2f4f2;
+    min-height:32px;margin-bottom:6px;display:none;
+  }
+  .dialer-scale .empty-icon-circle{
+    width:62px;height:62px;border-radius:50%;
+    background-color:#1a2c23;
+    display:flex;align-items:center;justify-content:center;
+    margin-bottom:18px;
+  }
+  .dialer-scale .empty-title{
+    font-size:15.5px;font-weight:600;color:#f0f2f0;margin-bottom:8px;
+  }
+  .dialer-scale .empty-subtitle{
+    font-size:13.5px;color:#999e99;line-height:1.4;
+  }
+
+  /* ---------- DIALER: DIALPAD SHEET ---------- */
+  .dialer-scale .dialpad-sheet{
+    background-color:#1c1e1c;
+    border-top:1px solid #2b2e2b;
+    border-radius:26px 26px 0 0;
+    padding:10px 0 8px;
+    flex-shrink:0;
+    display:flex;flex-direction:column;align-items:center;
+  }
+  .dialer-scale .sheet-handle{
+    width:26px;height:4px;border-radius:99px;
+    background-color:#464946;margin-bottom:14px;
+  }
+  .dialer-scale .keypad-grid{
+    width:100%;
+    display:grid;grid-template-columns:repeat(3,1fr);
+    row-gap:14px;padding:0 22px;
+  }
+  .dialer-scale .key-btn{
+    display:flex;flex-direction:column;align-items:center;justify-content:center;
+    padding:4px 0;cursor:pointer;border-radius:14px;
+    transition:background 0.1s;
+    background-color:transparent;
+  }
+  .dialer-scale .key-btn:active{background-color:rgba(255,255,255,0.06)}
+  .dialer-scale .key-main{
+    font-size:29px;font-weight:400;color:#f2f4f2;line-height:1.1;
+  }
+  .dialer-scale .key-main.star{font-size:28px;transform:translateY(3px)}
+  .dialer-scale .key-main.hash{font-size:26px;font-weight:400}
+  .dialer-scale .key-sub{
+    font-size:11px;font-weight:400;letter-spacing:0.7px;color:#8c918c;
+    margin-top:3px;min-height:14px;
+    display:flex;align-items:center;justify-content:center;
+  }
+
+  /* ---------- DIALER: SIP HINT ---------- */
+  .dialer-scale .sip-hint-pill{
+    margin:14px 0 12px;
+    display:inline-flex;align-items:center;gap:6px;
+    background-color:#192a21;
+    border:1px solid #2b5a42;
+    border-radius:999px;padding:5px 14px;
+    color:#70d9a3;font-size:12px;font-weight:500;
+  }
+
+  /* ---------- DIALER: ACTION ROW ---------- */
+  .dialer-scale .action-row{
+    width:100%;
+    display:flex;align-items:center;justify-content:space-between;
+    padding:0 22px;margin-bottom:14px;
+    background-color:#1c1e1c;
+  }
+  .dialer-scale .side-icon-btn{
+    width:40px;height:40px;
+    background-color:transparent;
+    color:#cfd3cf;
+    display:flex;align-items:center;justify-content:center;
+    cursor:pointer;border-radius:50%;
+  }
+  .dialer-scale .side-icon-btn:active{background-color:rgba(255,255,255,0.08)}
+  .dialer-scale .call-btn{
+    flex:1;max-width:248px;height:48px;margin:0 14px;
+    background-color:#29d380;
+    border-radius:14px;
+    color:#ffffff;display:flex;align-items:center;justify-content:center;
+    gap:8px;position:relative;cursor:pointer;
+    transition:filter 0.12s;
+  }
+  .dialer-scale .call-btn:active{filter:brightness(0.92)}
+  .dialer-scale .call-btn-text{font-size:14.5px;font-weight:600;letter-spacing:0.1px}
+  .dialer-scale .call-btn-sim{position:relative;display:inline-flex;align-items:center}
+  .dialer-scale .sim-num{position:absolute;top:-5px;right:-4px;font-size:9px;font-weight:700;color:#ffffff}
+  .dialer-scale .call-btn-badge{
+    position:absolute;right:12px;
+    display:flex;flex-direction:column;align-items:center;gap:2.5px;
+  }
+  .dialer-scale .badge-bar{width:2.5px;height:9px;border-radius:2px;background-color:#a9f4ce}
+  .dialer-scale .badge-dot{width:2.5px;height:2.5px;border-radius:50%;background-color:#a9f4ce}
+
+  /* ---------- DIALER: GESTURE BAR ---------- */
+  .dialer-scale .gesture-bar{
+    width:108px;height:4px;border-radius:99px;
+    background-color:#e6e8e6;margin-top:4px;
+  }
+
+  /* ---------- FLOATING BADGES (always dark) ---------- */
+  .float-badge{
+    position:absolute;z-index:6;
+    display:flex;align-items:center;gap:6px;
+    padding:7px 12px;border-radius:11px;
+    background:rgba(13,33,26,0.92);
+    backdrop-filter:blur(12px);
+    -webkit-backdrop-filter:blur(12px);
+    border:1px solid rgba(110,231,183,0.28);
+    font-size:11px;font-weight:600;color:#e6f4ec;
+    box-shadow:0 14px 28px -14px rgba(0,0,0,.45);
+    white-space:nowrap;
+  }
+  .float-badge .dot{
+    width:6px;height:6px;border-radius:50%;
+    background:#3de58f;
+    box-shadow:0 0 8px #3de58f;
+  }
+  .badge-1{top:50px;left:-45px;animation:floatBadge 6s ease-in-out infinite}
+  .badge-2{bottom:70px;right:-50px;animation:floatBadge 6s ease-in-out infinite .8s}
+  @keyframes floatBadge{0%,100%{transform:translateY(0)}50%{transform:translateY(-7px)}}
+
+  /* ---------- SECTIONS ---------- */
+  section{position:relative}
+  .section-head{text-align:center;max-width:600px;margin:0 auto 36px}
+  .eyebrow{
+    display:inline-block;font-size:11px;font-weight:700;letter-spacing:.16em;
+    text-transform:uppercase;color:var(--mint);margin-bottom:10px;
+  }
+  .section-head h2{
+    font-size:clamp(22px,3vw,32px);font-weight:700;line-height:1.15;margin-bottom:10px;
+  }
+  .section-head p{color:var(--muted);font-size:14px;line-height:1.6}
+
+  .features{padding:64px 0}
+  .feature-grid{
+    display:grid;grid-template-columns:repeat(3,1fr);gap:14px;
+  }
+  .card{
+    background:var(--card-bg);
+    border:1px solid var(--border);
+    border-radius:var(--radius);
+    padding:20px 18px;
+    transition:background-color .3s ease, border-color .2s, transform .2s, box-shadow .2s;
+    position:relative;overflow:hidden;
+  }
+  .card::before{
+    content:"";position:absolute;inset:0;
+    background:radial-gradient(320px circle at 0% 0%,rgba(37,193,111,.1),transparent 55%);
+    opacity:0;transition:opacity .3s;pointer-events:none;
+  }
+  .card:hover{border-color:var(--border-strong);transform:translateY(-3px);box-shadow:var(--card-shadow)}
+  .card:hover::before{opacity:1}
+  .card-icon{
+    width:38px;height:38px;border-radius:10px;
+    display:grid;place-items:center;margin-bottom:14px;
+    background:rgba(37,193,111,.11);
+    border:1px solid rgba(37,193,111,.22);
+  }
+  .card-icon svg{width:19px;height:19px;stroke:var(--mint);fill:none;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
+  .card h3{font-size:14.5px;font-weight:600;margin-bottom:6px}
+  .card p{font-size:12.5px;color:var(--muted);line-height:1.55}
+  .card p b{color:var(--text);font-weight:600}
+
+  /* ---------- CODECS ---------- */
+  .codecs{padding:64px 0;border-top:1px solid var(--divider)}
+  .codec-wrap{
+    display:grid;grid-template-columns:1fr 1fr;gap:36px;align-items:center;
+  }
+  .codec-copy h2{font-size:clamp(20px,2.6vw,28px);font-weight:700;line-height:1.18;margin-bottom:12px}
+  .codec-copy p{color:var(--muted);font-size:13.5px;margin-bottom:16px;line-height:1.6}
+  .codec-copy ul{list-style:none;display:flex;flex-direction:column;gap:9px}
+  .codec-copy li{display:flex;gap:9px;align-items:flex-start;font-size:12.5px;color:var(--muted);line-height:1.55}
+  .codec-copy li svg{width:15px;height:15px;flex:0 0 auto;margin-top:2px;stroke:var(--mint);fill:none;stroke-width:2.2;stroke-linecap:round;stroke-linejoin:round}
+  .codec-copy li b{color:var(--text);font-weight:600}
+
+  .codec-panel{
+    background:var(--codec-bg);
+    border:1px solid var(--border);
+    border-radius:var(--radius);
+    overflow:hidden;
+    transition:background-color .3s ease, border-color .3s ease;
+  }
+  .codec-panel-head{
+    display:flex;align-items:center;gap:8px;
+    padding:12px 16px;border-bottom:1px solid var(--border);
+    font-size:11px;font-weight:600;letter-spacing:.1em;text-transform:uppercase;color:var(--muted-2);
+  }
+  .codec-panel-head .dot{width:7px;height:7px;border-radius:50%;background:var(--mint-bright);box-shadow:0 0 8px var(--mint-bright)}
+  .codec-row{
+    display:grid;grid-template-columns:1.3fr .8fr 1fr;gap:10px;
+    padding:10px 16px;font-size:12px;
+    border-bottom:1px solid var(--divider);
+    align-items:center;
+  }
+  .codec-row:last-child{border-bottom:none}
+  .codec-row .name{font-weight:600;color:var(--text);display:flex;align-items:center;gap:7px}
+  .codec-row .name em{
+    font-style:normal;font-size:9px;font-weight:700;letter-spacing:.06em;
+    padding:1px 6px;border-radius:4px;
+    background:var(--tag-bg);color:var(--mint-soft);
+    border:1px solid var(--tag-border);
+  }
+  .codec-row .rate{color:var(--muted);font-size:11.5px}
+  .codec-row .use{color:var(--muted-2);font-size:11.5px;text-align:right}
+
+  /* ---------- DOWNLOAD ---------- */
+  .download{padding:64px 0;border-top:1px solid var(--divider)}
+  .dl-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:14px;margin-bottom:24px}
+  .dl-card{
+    position:relative;
+    background:var(--card-bg);
+    border:1px solid var(--border);
+    border-radius:var(--radius);
+    padding:22px 20px;
+    display:flex;flex-direction:column;
+    transition:background-color .3s ease, border-color .2s, transform .2s;
+  }
+  .dl-card:hover{transform:translateY(-3px);border-color:var(--border-strong)}
+  .dl-card.featured{
+    border-color:rgba(37,193,111,.5);
+    background:var(--card-featured-bg);
+    box-shadow:0 20px 50px -30px rgba(37,193,111,.9);
+  }
+  .dl-tag{
+    position:absolute;top:-9px;left:20px;
+    font-size:9.5px;font-weight:700;letter-spacing:.12em;text-transform:uppercase;
+    padding:3px 9px;border-radius:5px;
+    background:linear-gradient(145deg,#2ee083,#1aa85c);color:#03170e;
+    box-shadow:0 5px 12px -5px rgba(37,193,111,.9);
+  }
+  .dl-card .abi{
+    font-family:'Sora',sans-serif;font-size:15px;font-weight:700;margin-bottom:4px;
+    color:var(--text);
+  }
+  .dl-card .abi span{color:var(--muted-2);font-weight:500;font-size:12px}
+  .dl-card p{font-size:12px;color:var(--muted);margin-bottom:14px;flex:1;line-height:1.5}
+  .dl-card .btn{width:100%;justify-content:center;padding:9px 12px}
+  .dl-meta{
+    margin-top:10px;font-size:10.5px;color:var(--muted-2);
+    display:flex;align-items:center;gap:5px;
+  }
+  .dl-meta svg{width:12px;height:12px;stroke:var(--mint);fill:none;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+  .dl-foot{
+    display:flex;gap:12px;flex-wrap:wrap;justify-content:center;
+    font-size:11.5px;color:var(--muted-2);
+  }
+  .dl-foot span{display:flex;align-items:center;gap:6px}
+  .dl-foot span::before{content:"";width:4px;height:4px;border-radius:50%;background:var(--mint);opacity:.7}
+
+  /* ---------- STACK ---------- */
+  .stack{padding:64px 0;border-top:1px solid var(--divider)}
+  .stack-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:12px}
+  .stack-item{
+    display:flex;gap:12px;align-items:flex-start;
+    background:var(--stack-bg);
+    border:1px solid var(--border);
+    border-radius:12px;padding:14px 16px;
+    transition:background-color .2s, border-color .2s;
+  }
+  .stack-item:hover{border-color:var(--border-strong);background:var(--stack-bg-hover)}
+  .stack-item .ico{
+    width:32px;height:32px;border-radius:8px;flex:0 0 auto;
+    display:grid;place-items:center;
+    background:rgba(37,193,111,.1);border:1px solid rgba(37,193,111,.22);
+  }
+  .stack-item .ico svg{
+    width:16px;height:16px;
+    stroke:var(--mint);fill:none;
+    stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round;
+  }
+  .stack-item h4{font-size:12.5px;font-weight:600;margin-bottom:2px}
+  .stack-item p{font-size:11.5px;color:var(--muted);line-height:1.45}
+
+  /* ---------- FOOTER ---------- */
+  footer{
+    border-top:1px solid var(--footer-border);
+    padding:36px 0 26px;
+    background:var(--footer-bg);
+    transition:background .3s ease, border-color .3s ease;
+  }
+  .foot-top{
+    display:flex;justify-content:space-between;gap:30px;flex-wrap:wrap;
+    padding-bottom:24px;border-bottom:1px solid var(--footer-border);
+  }
+  .foot-brand{max-width:300px}
+  .foot-brand p{font-size:12px;color:var(--muted);margin-top:10px;line-height:1.55}
+  .foot-links{display:flex;gap:44px;flex-wrap:wrap}
+  .foot-col h5{
+    font-size:10.5px;font-weight:700;letter-spacing:.14em;text-transform:uppercase;
+    color:var(--mint);margin-bottom:10px;font-family:'Inter',sans-serif;
+  }
+  .foot-col a{
+    display:block;color:var(--muted);text-decoration:none;font-size:12px;
+    margin-bottom:7px;transition:color .2s;
+  }
+  .foot-col a:hover{color:var(--mint-soft)}
+  .foot-bottom{
+    display:flex;justify-content:space-between;gap:16px;flex-wrap:wrap;
+    padding-top:18px;font-size:11.5px;color:var(--muted-2);
+  }
+  .foot-bottom a{color:var(--muted);text-decoration:none}
+  .foot-bottom a:hover{color:var(--mint-soft)}
+
+  /* ---------- REVEAL ---------- */
+  .reveal{opacity:0;transform:translateY(18px);transition:opacity .6s cubic-bezier(.2,.7,.3,1),transform .6s cubic-bezier(.2,.7,.3,1)}
+  .reveal.in{opacity:1;transform:none}
+
+  /* ================================================= */
+  /* ============ RESPONSIVE COMPACTING ============= */
+  /* ================================================= */
+
+  @media (min-width:1400px){
+    .container,.nav-inner,.hero-inner{max-width:1180px}
+    .hero{padding:64px 0 72px}
+    .features,.codecs,.download,.stack{padding:76px 0}
+  }
+
+  @media (max-width:1024px){
+    .hero-inner{gap:32px}
+    .phone{width:240px;height:505px;border-radius:20px}
+    .phone-screen{border-radius:14px}
+    :root{--dialer-scale:0.579}
+    .feature-grid,.dl-grid,.stack-grid{grid-template-columns:repeat(2,1fr)}
+    .codec-wrap{gap:28px}
+    .float-badge{display:none}
+  }
+
+  @media (max-width:860px){
+    .nav-links{display:none}
+    .hero{padding:44px 0 54px}
+    .hero-inner{grid-template-columns:1fr;gap:44px;text-align:center}
+    .hero p.lead{margin-left:auto;margin-right:auto;max-width:440px}
+    .cta-row{justify-content:center}
+    .hero-stats{justify-content:center;gap:26px}
+    .section-head{margin-bottom:28px}
+    .features,.codecs,.download,.stack{padding:52px 0}
+    .codec-wrap{grid-template-columns:1fr;gap:28px}
+    .codec-copy{text-align:left}
+  }
+
+  @media (max-width:640px){
+    .container,.nav-inner,.hero-inner{padding-left:16px;padding-right:16px}
+    .hero{padding:36px 0 46px}
+    .hero h1{font-size:clamp(27px,7vw,36px)}
+    .hero p.lead{font-size:14px;margin-bottom:20px}
+    .cta-row{gap:8px;margin-bottom:26px}
+    .btn{padding:9px 14px;font-size:12.5px}
+    .hero-stats{gap:22px}
+    .hero-stats b{font-size:17px}
+    .hero-stats span{font-size:10.5px}
+    .phone{width:220px;height:463px;border-radius:18px;padding:5px}
+    .phone-screen{border-radius:13px}
+    :root{--dialer-scale:0.528}
+    .features,.codecs,.download,.stack{padding:44px 0}
+    .section-head{margin-bottom:24px}
+    .section-head h2{font-size:clamp(20px,5.5vw,26px)}
+    .section-head p{font-size:13px}
+    .feature-grid,.dl-grid,.stack-grid{grid-template-columns:1fr;gap:10px}
+    .card{padding:16px 16px}
+    .card-icon{width:34px;height:34px;margin-bottom:11px}
+    .card-icon svg{width:17px;height:17px}
+    .card h3{font-size:14px}
+    .card p{font-size:12px}
+    .codec-row{grid-template-columns:1fr .7fr;font-size:11.5px;padding:9px 14px}
+    .codec-row .use{display:none}
+    .codec-panel-head{padding:10px 14px;font-size:10px}
+    .dl-card{padding:18px 16px}
+    .stack-item{padding:12px 14px}
+    .foot-top{gap:24px}
+    .foot-links{gap:32px;width:100%}
+    .foot-col{flex:1;min-width:100px}
+    .foot-bottom{font-size:11px;gap:10px}
+  }
+
+  @media (max-width:420px){
+    .container,.nav-inner,.hero-inner{padding-left:14px;padding-right:14px}
+    .nav-inner{padding-top:9px;padding-bottom:9px}
+    .brand span{font-size:14px}
+    .logo{width:30px;height:30px}
+    .logo svg{width:15px;height:15px}
+    .theme-toggle{width:32px;height:32px}
+    .btn{padding:8px 12px;font-size:12px}
+    .btn svg{width:14px;height:14px}
+    .hero{padding:30px 0 40px}
+    .pill{font-size:10.5px;padding:4px 9px;margin-bottom:14px}
+    .hero-stats{gap:18px}
+    .hero-stats b{font-size:16px}
+    .hero-stats span{font-size:10px}
+    .phone{width:200px;height:421px;border-radius:16px;padding:4px}
+    .phone-screen{border-radius:12px}
+    :root{--dialer-scale:0.477}
+    .features,.codecs,.download,.stack{padding:38px 0}
+    .eyebrow{font-size:10px;margin-bottom:8px}
+    .card{padding:14px 14px}
+    .dl-card{padding:16px 14px}
+    .dl-foot{font-size:10.5px;gap:8px}
+    .foot-links{gap:24px}
+    .foot-col h5{font-size:10px;margin-bottom:8px}
+    .foot-col a{font-size:11.5px;margin-bottom:6px}
+  }
+
+  @media (max-width:340px){
+    .hero h1{font-size:25px}
+    .phone{width:180px;height:379px;border-radius:14px;padding:4px}
+    .phone-screen{border-radius:10px}
+    :root{--dialer-scale:0.426}
+    .btn{padding:7px 10px;font-size:11.5px}
+    .hero-stats{gap:14px}
+  }
+
+  @media (max-height:700px){
+    .hero{padding:32px 0 40px}
+    .hero-inner{gap:32px}
+  }
+
+  @media (prefers-reduced-motion:reduce){
+    *,*::before,*::after{
+      animation-duration:.01ms !important;
+      animation-iteration-count:1 !important;
+      transition-duration:.01ms !important;
+    }
+  }
+</style>
+</head>
+<body>
+
+<!-- ============ NAV ============ -->
+<nav>
+  <div class="nav-inner">
+    <a class="brand" href="#top">
+      <div class="logo">
+        <svg viewBox="0 0 24 24"><path d="M6.62 10.79c1.44 2.83 3.76 5.15 6.59 6.59l2.2-2.2c.27-.27.67-.36 1.02-.24 1.12.37 2.33.57 3.57.57.55 0 1 .45 1 1V20c0 .55-.45 1-1 1-9.39 0-17-7.61-17-17 0-.55.45-1 1-1h3.5c.55 0 1 .45 1 1 0 1.25.2 2.45.57 3.57.11.35.03.74-.25 1.02l-2.2 2.2z"/></svg>
+      </div>
+      <span>CLros <b>Phone</b></span>
+    </a>
+    <div class="nav-links">
+      <a href="#features">Features</a>
+      <a href="#codecs">Codecs</a>
+      <a href="#download">Download</a>
+      <a href="#stack">Tech Stack</a>
+    </div>
+    <div class="nav-right">
+      <button class="theme-toggle" id="themeToggle" type="button" aria-label="Toggle color theme" title="Toggle light / dark theme">
+        <svg class="icon-moon" viewBox="0 0 24 24"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg>
+        <svg class="icon-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4.2"/><path d="M12 2.2v2.2M12 19.6v2.2M4.4 4.4l1.6 1.6M18 18l1.6 1.6M2.2 12h2.2M19.6 12h2.2M4.4 19.6l1.6-1.6M18 6l1.6-1.6"/></svg>
+      </button>
+      <a class="btn btn-primary" href="#download">
+        <svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 3v10.6l3.3-3.3 1.4 1.4L12 17.4l-4.7-4.7 1.4-1.4L12 13.6V3h0zM5 19h14v2H5z"/></svg>
+        Get App
+      </a>
+    </div>
+  </div>
+</nav>
+
+<!-- ============ HERO ============ -->
+<header class="hero" id="top">
+  <div class="hero-inner">
+    <div class="hero-copy">
+      <span class="pill"><span class="dot"></span> GPL-3.0 · Open Source · Privacy-first</span>
+      <h1>Your SIM. Your SIP.<br><span class="grad">One dialer.</span></h1>
+      <p class="lead">
+        CLros Phone brings SIM calling and multi-account SIP VoIP together inside a single
+        Material 3 dialer — native G.729 audio, full Telecom integration, encryption at rest.
+      </p>
+      <div class="cta-row">
+        <a class="btn btn-primary" href="#download">
+          <svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 3v10.6l3.3-3.3 1.4 1.4L12 17.4l-4.7-4.7 1.4-1.4L12 13.6V3h0zM5 19h14v2H5z"/></svg>
+          Download APK
+        </a>
+        <a class="btn btn-ghost" href="https://github.com/mdsfahim/clros-sip" target="_blank" rel="noopener">
+          <svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 .5A11.5 11.5 0 0 0 .5 12a11.5 11.5 0 0 0 7.86 10.92c.58.1.79-.25.79-.56v-2c-3.2.7-3.88-1.37-3.88-1.37-.53-1.34-1.29-1.7-1.29-1.7-1.05-.72.08-.7.08-.7 1.16.08 1.77 1.19 1.77 1.19 1.03 1.77 2.71 1.26 3.37.96.1-.75.4-1.26.73-1.55-2.55-.29-5.23-1.28-5.23-5.7 0-1.26.45-2.29 1.19-3.1-.12-.29-.52-1.46.11-3.05 0 0 .96-.31 3.15 1.18a10.9 10.9 0 0 1 5.74 0c2.18-1.49 3.14-1.18 3.14-1.18.63 1.59.23 2.76.12 3.05.74.81 1.18 1.84 1.18 3.1 0 4.43-2.69 5.4-5.25 5.69.41.36.78 1.06.78 2.14v3.17c0 .31.2.67.8.56A11.5 11.5 0 0 0 23.5 12 11.5 11.5 0 0 0 12 .5z"/></svg>
+          GitHub
+        </a>
+      </div>
+      <div class="hero-stats">
+        <div><b>5</b><span>SIP accounts</span></div>
+        <div><b>~8 kbps</b><span>G.729 calls</span></div>
+        <div><b>AES-256</b><span>Encrypted at rest</span></div>
+      </div>
+    </div>
+
+    <!-- ============ DIALER PREVIEW ============ -->
+    <div class="hero-visual">
+      <div class="phone">
+        <div class="phone-screen">
+          <div class="dialer-scale">
+            <!-- Status Bar -->
+            <div class="status-bar">
+              <div class="status-left">
+                <span>1:54</span>
+                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                  <rect x="4" y="3" width="16" height="18" rx="2.5"></rect>
+                  <line x1="8" y1="8" x2="16" y2="8" stroke-opacity="0.5"></line>
+                </svg>
+              </div>
+              <div class="status-right">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor">
+                  <path d="M12 18.5a1.8 1.8 0 1 0 0-3.6 1.8 1.8 0 0 0 0 3.6zm-5.6-4.2a8.2 8.2 0 0 1 11.2 0l1.6-1.6a10.5 10.5 0 0 0-14.4 0l1.6 1.6zm-3.2-3.2a12.8 12.8 0 0 1 17.6 0l1.6-1.6a15 15 0 0 0-20.8 0l1.6 1.6z"/>
+                </svg>
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor">
+                  <path d="M2 20h18V4L2 20z"/>
+                </svg>
+                <svg width="14" height="15" viewBox="0 0 24 24" fill="currentColor">
+                  <path d="M15.5 4H14V2h-4v2H8.5C7.67 4 7 4.67 7 5.5v15c0 .83.67 1.5 1.5 1.5h7c.83 0 1.5-.67 1.5-1.5v-15c0-.83-.67-1.5-1.5-1.5zm-4 14v-4.5H9.5l3-6.5v4.5h2l-3 6.5z"/>
+                </svg>
+              </div>
+            </div>
+
+            <!-- App Header -->
+            <header class="app-header">
+              <h1 class="app-title">CLros Phone</h1>
+              <div class="header-actions">
+                <button class="btn-add-sip" type="button">
+                  <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round">
+                    <line x1="12" y1="5" x2="12" y2="19"></line>
+                    <line x1="5" y1="12" x2="19" y2="12"></line>
+                  </svg>
+                  <span>Add SIP</span>
+                </button>
+                <button class="btn-settings" type="button" aria-label="Settings">
+                  <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                    <circle cx="12" cy="12" r="3"></circle>
+                    <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"></path>
+                  </svg>
+                </button>
+              </div>
+            </header>
+
+            <!-- Tabs -->
+            <nav class="tabs">
+              <button class="tab-item active" type="button">
+                <span class="tab-label">Recent calls</span>
+                <span class="tab-indicator"></span>
+              </button>
+              <button class="tab-item" type="button">
+                <span class="tab-label">Contacts</span>
+                <span class="tab-indicator"></span>
+              </button>
+            </nav>
+
+            <!-- Filter Chips -->
+            <div class="filter-row">
+              <button class="chip active" type="button">All</button>
+              <button class="chip" type="button">Missed</button>
+              <button class="chip" type="button">Incoming</button>
+              <button class="chip" type="button">Outgoing</button>
+            </div>
+
+            <!-- Empty State -->
+            <main class="empty-state">
+              <div id="dialedDisplay" class="dialed-display"></div>
+              <div id="emptyContent" style="display:flex;flex-direction:column;align-items:center;">
+                <div class="empty-icon-circle">
+                  <svg width="24" height="24" viewBox="0 0 24 24" fill="#38d689">
+                    <circle cx="6.5" cy="5" r="1.7"/>
+                    <circle cx="12" cy="5" r="1.7"/>
+                    <circle cx="17.5" cy="5" r="1.7"/>
+                    <circle cx="6.5" cy="10" r="1.7"/>
+                    <circle cx="12" cy="10" r="1.7"/>
+                    <circle cx="17.5" cy="10" r="1.7"/>
+                    <circle cx="6.5" cy="15" r="1.7"/>
+                    <circle cx="12" cy="15" r="1.7"/>
+                    <circle cx="17.5" cy="15" r="1.7"/>
+                    <circle cx="12" cy="20" r="1.7"/>
+                  </svg>
+                </div>
+                <div class="empty-title">No recent calls</div>
+                <div class="empty-subtitle">Tap the mint dialpad to place a CLros Phone call.</div>
+              </div>
+            </main>
+
+            <!-- Dialpad Sheet -->
+            <section class="dialpad-sheet">
+              <div class="sheet-handle"></div>
+
+              <div class="keypad-grid">
+                <button class="key-btn" data-key="1" type="button">
+                  <span class="key-main">1</span>
+                  <span class="key-sub">
+                    <svg width="16" height="10" viewBox="0 0 24 14" fill="none" stroke="currentColor" stroke-width="2">
+                      <circle cx="6" cy="7" r="3.5"/>
+                      <circle cx="18" cy="7" r="3.5"/>
+                      <line x1="6" y1="10.5" x2="18" y2="10.5"/>
+                    </svg>
+                  </span>
+                </button>
+                <button class="key-btn" data-key="2" type="button">
+                  <span class="key-main">2</span>
+                  <span class="key-sub">ABC</span>
+                </button>
+                <button class="key-btn" data-key="3" type="button">
+                  <span class="key-main">3</span>
+                  <span class="key-sub">DEF</span>
+                </button>
+                <button class="key-btn" data-key="4" type="button">
+                  <span class="key-main">4</span>
+                  <span class="key-sub">GHI</span>
+                </button>
+                <button class="key-btn" data-key="5" type="button">
+                  <span class="key-main">5</span>
+                  <span class="key-sub">JKL</span>
+                </button>
+                <button class="key-btn" data-key="6" type="button">
+                  <span class="key-main">6</span>
+                  <span class="key-sub">MNO</span>
+                </button>
+                <button class="key-btn" data-key="7" type="button">
+                  <span class="key-main">7</span>
+                  <span class="key-sub">PQRS</span>
+                </button>
+                <button class="key-btn" data-key="8" type="button">
+                  <span class="key-main">8</span>
+                  <span class="key-sub">TUV</span>
+                </button>
+                <button class="key-btn" data-key="9" type="button">
+                  <span class="key-main">9</span>
+                  <span class="key-sub">WXYZ</span>
+                </button>
+                <button class="key-btn" data-key="*" type="button">
+                  <span class="key-main star">*</span>
+                  <span class="key-sub">,</span>
+                </button>
+                <button class="key-btn" data-key="0" type="button">
+                  <span class="key-main">0</span>
+                  <span class="key-sub">+</span>
+                </button>
+                <button class="key-btn" data-key="#" type="button">
+                  <span class="key-main hash">#</span>
+                  <span class="key-sub">;</span>
+                </button>
+              </div>
+
+              <div class="sip-hint-pill">
+                <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+                  <polyline points="18 15 12 9 6 15"></polyline>
+                </svg>
+                <span>Swipe up on call button to add SIP calling</span>
+              </div>
+
+              <div class="action-row">
+                <button class="side-icon-btn" type="button" aria-label="Dialpad">
+                  <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor">
+                    <circle cx="6.5" cy="5" r="1.7"/>
+                    <circle cx="12" cy="5" r="1.7"/>
+                    <circle cx="17.5" cy="5" r="1.7"/>
+                    <circle cx="6.5" cy="10" r="1.7"/>
+                    <circle cx="12" cy="10" r="1.7"/>
+                    <circle cx="17.5" cy="10" r="1.7"/>
+                    <circle cx="6.5" cy="15" r="1.7"/>
+                    <circle cx="12" cy="15" r="1.7"/>
+                    <circle cx="17.5" cy="15" r="1.7"/>
+                    <circle cx="12" cy="20" r="1.7"/>
+                  </svg>
+                </button>
+
+                <button class="call-btn" type="button">
+                  <span class="call-btn-sim">
+                    <svg width="17" height="17" viewBox="0 0 24 24" fill="currentColor">
+                      <path d="M6.62 10.79a15.05 15.05 0 0 0 6.59 6.59l2.2-2.2a1 1 0 0 1 1.01-.24c1.12.37 2.33.57 3.58.57a1 1 0 0 1 1 1V20a1 1 0 0 1-1 1C10.61 21 3 13.39 3 4a1 1 0 0 1 1-1h3.5a1 1 0 0 1 1 1c0 1.25.2 2.46.57 3.58a1 1 0 0 1-.25 1.01l-2.2 2.2z"/>
+                    </svg>
+                    <span class="sim-num">1</span>
+                  </span>
+                  <span class="call-btn-text">T-Mobile</span>
+                  <span class="call-btn-badge" aria-hidden="true">
+                    <span class="badge-bar"></span>
+                    <span class="badge-dot"></span>
+                  </span>
+                </button>
+
+                <button class="side-icon-btn" id="backspaceBtn" type="button" aria-label="Backspace">
+                  <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                    <path d="M21 5H9l-7 7 7 7h12a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2z"></path>
+                    <line x1="17" y1="9.5" x2="12" y2="14.5"></line>
+                    <line x1="12" y1="9.5" x2="17" y2="14.5"></line>
+                  </svg>
+                </button>
+              </div>
+
+              <div class="gesture-bar"></div>
+            </section>
+          </div>
+        </div>
+      </div>
+      <div class="float-badge badge-1"><span class="dot"></span> SIP Registered</div>
+      <div class="float-badge badge-2"><span class="dot"></span> G.729 · 8 kbps</div>
+    </div>
+  </div>
+</header>
+
+<!-- ============ FEATURES ============ -->
+<section class="features" id="features">
+  <div class="container">
+    <div class="section-head reveal">
+      <span class="eyebrow">Capabilities</span>
+      <h2>Everything a dialer should be</h2>
+      <p>Built for people who live on both cellular and SIP — without ever switching apps.</p>
+    </div>
+
+    <div class="feature-grid">
+      <div class="card reveal">
+        <div class="card-icon">
+          <svg viewBox="0 0 24 24"><rect x="6" y="2" width="12" height="20" rx="3"/><path d="M11 18h2"/></svg>
+        </div>
+        <h3>Dual-Mode Dialer &amp; SIP</h3>
+        <p>Switch effortlessly between <b>Default Phone Dialer + SIP</b> and <b>Only SIP</b> calling modes.</p>
+      </div>
+
+      <div class="card reveal">
+        <div class="card-icon">
+          <svg viewBox="0 0 24 24"><path d="M12 3 3 8l9 5 9-5-9-5z"/><path d="m3 13 9 5 9-5"/><path d="m3 18 9 5 9-5"/></svg>
+        </div>
+        <h3>Multi-Account SIP</h3>
+        <p>Run up to <b>5 SIP accounts</b> over UDP, TCP, or TLS — drag to set your default outbound line.</p>
+      </div>
+
+      <div class="card reveal">
+        <div class="card-icon">
+          <svg viewBox="0 0 24 24"><path d="M3 12h2l2-7 4 14 3-10 2 5h5"/></svg>
+        </div>
+        <h3>Native G.729 Audio</h3>
+        <p>Bundled <b>bcg729</b> plugin across all ABIs for ultra-low-bandwidth calls around 8 kbps.</p>
+      </div>
+
+      <div class="card reveal">
+        <div class="card-icon">
+          <svg viewBox="0 0 24 24"><path d="M6 3h12v18l-6-4-6 4V3z"/><path d="M9 8h6"/></svg>
+        </div>
+        <h3>Android Telecom Native</h3>
+        <p>Real <b>InCallService</b> + <b>ConnectionService</b>. Bluetooth, speaker, hold, mute, DTMF.</p>
+      </div>
+
+      <div class="card reveal">
+        <div class="card-icon">
+          <svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+        </div>
+        <h3>Smart T9 &amp; Carrier ID</h3>
+        <p>Instant <b>T9 search</b> across contacts and history, plus automatic carrier badges.</p>
+      </div>
+
+      <div class="card reveal">
+        <div class="card-icon">
+          <svg viewBox="0 0 24 24"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="m9 12 2 2 4-4"/></svg>
+        </div>
+        <h3>Privacy &amp; Recording</h3>
+        <p>Native SIP recording with player. Credentials sealed in <b>Keystore AES-256</b>.</p>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ============ CODECS ============ -->
+<section class="codecs" id="codecs">
+  <div class="container">
+    <div class="codec-wrap">
+      <div class="codec-copy reveal">
+        <span class="eyebrow">Audio Codecs</span>
+        <h2>Studio-grade audio, tuned for your network</h2>
+        <p>
+          Toggle and prioritize codecs from a single screen. CLros Phone negotiates the best
+          available codec for every call — you stay in control of what comes first.
+        </p>
+        <ul>
+          <li>
+            <svg viewBox="0 0 24 24"><path d="m5 12 5 5L20 7"/></svg>
+            <span><b>G.729 native (bcg729)</b> — ~8 kbps for weak mobile data and VoIP carriers.</span>
+          </li>
+          <li>
+            <svg viewBox="0 0 24 24"><path d="m5 12 5 5L20 7"/></svg>
+            <span><b>Opus &amp; G.722</b> — wideband HD voice over Wi-Fi, 4G, and 5G.</span>
+          </li>
+          <li>
+            <svg viewBox="0 0 24 24"><path d="m5 12 5 5L20 7"/></svg>
+            <span><b>PCMU / PCMA / GSM / Speex</b> — maximum PSTN and legacy compatibility.</span>
+          </li>
+          <li>
+            <svg viewBox="0 0 24 24"><path d="m5 12 5 5L20 7"/></svg>
+            <span>Changes apply instantly to the Linphone Core and persist across restarts.</span>
+          </li>
+        </ul>
+      </div>
+
+      <div class="codec-panel reveal">
+        <div class="codec-panel-head">
+          <span class="dot"></span> Audio Codec Manager
+        </div>
+        <div class="codec-row">
+          <div class="name">G.729 <em>NATIVE</em></div>
+          <div class="rate">8 kHz</div>
+          <div class="use">Low-bandwidth VoIP</div>
+        </div>
+        <div class="codec-row">
+          <div class="name">Opus</div>
+          <div class="rate">48 kHz</div>
+          <div class="use">HD voice · Wi-Fi</div>
+        </div>
+        <div class="codec-row">
+          <div class="name">G.722</div>
+          <div class="rate">16 kHz</div>
+          <div class="use">Wideband PBX</div>
+        </div>
+        <div class="codec-row">
+          <div class="name">PCMU / PCMA</div>
+          <div class="rate">8 kHz</div>
+          <div class="use">PSTN compatibility</div>
+        </div>
+        <div class="codec-row">
+          <div class="name">GSM / Speex</div>
+          <div class="rate">8–32 kHz</div>
+          <div class="use">Legacy fallback</div>
+        </div>
+        <div class="codec-row">
+          <div class="name">L16 / BV16</div>
+          <div class="rate">Variable</div>
+          <div class="use">Specialized endpoints</div>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ============ DOWNLOAD ============ -->
+<section class="download" id="download">
+  <div class="container">
+    <div class="section-head reveal">
+      <span class="eyebrow">Download</span>
+      <h2>Choose the right APK</h2>
+      <p>Every release is automatically built, 16 KB zip-aligned, signed, and checksummed by GitHub Actions.</p>
+    </div>
+
+    <div class="dl-grid">
+      <div class="dl-card featured reveal">
+        <span class="dl-tag">Recommended</span>
+        <div class="abi">arm64-v8a <span>· 64-bit</span></div>
+        <p>Primary build for modern Snapdragon &amp; MediaTek phones. 16 KB ELF aligned.</p>
+        <a class="btn btn-primary" href="https://github.com/mdsfahim/clros-sip/releases/latest" target="_blank" rel="noopener">
+          <svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 3v10.6l3.3-3.3 1.4 1.4L12 17.4l-4.7-4.7 1.4-1.4L12 13.6V3h0zM5 19h14v2H5z"/></svg>
+          Download APK
+        </a>
+        <div class="dl-meta">
+          <svg viewBox="0 0 24 24"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="m9 12 2 2 4-4"/></svg>
+          SHA-256 checksum
+        </div>
+      </div>
+
+      <div class="dl-card reveal">
+        <div class="abi">armeabi-v7a <span>· 32-bit</span></div>
+        <p>For older 32-bit Android devices that still need reliable SIP calling.</p>
+        <a class="btn btn-ghost" href="https://github.com/mdsfahim/clros-sip/releases/latest" target="_blank" rel="noopener">
+          <svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 3v10.6l3.3-3.3 1.4 1.4L12 17.4l-4.7-4.7 1.4-1.4L12 13.6V3h0zM5 19h14v2H5z"/></svg>
+          Download APK
+        </a>
+        <div class="dl-meta">
+          <svg viewBox="0 0 24 24"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="m9 12 2 2 4-4"/></svg>
+          SHA-256 checksum
+        </div>
+      </div>
+
+      <div class="dl-card reveal">
+        <div class="abi">universal <span>· Fallback</span></div>
+        <p>Best choice when unsure of your device ABI. Larger file size.</p>
+        <a class="btn btn-ghost" href="https://github.com/mdsfahim/clros-sip/releases/latest" target="_blank" rel="noopener">
+          <svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 3v10.6l3.3-3.3 1.4 1.4L12 17.4l-4.7-4.7 1.4-1.4L12 13.6V3h0zM5 19h14v2H5z"/></svg>
+          Download APK
+        </a>
+        <div class="dl-meta">
+          <svg viewBox="0 0 24 24"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="m9 12 2 2 4-4"/></svg>
+          SHA-256 checksum
+        </div>
+      </div>
+    </div>
+
+    <div class="dl-foot">
+      <span>Android 10 – 17 · API 29+</span>
+      <span>mdsfahim.app.clrosphone</span>
+      <span>GPL-3.0 Licensed</span>
+      <span>Verify with SHA-256</span>
+    </div>
+  </div>
+</section>
+
+<!-- ============ STACK ============ -->
+<section class="stack" id="stack">
+  <div class="container">
+    <div class="section-head reveal">
+      <span class="eyebrow">Under the Hood</span>
+      <h2>Modern Android, end to end</h2>
+      <p>Built with tools that make an open-source dialer fast, private, and maintainable.</p>
+    </div>
+
+    <div class="stack-grid">
+      <div class="stack-item reveal">
+        <div class="ico">
+          <svg viewBox="0 0 24 24"><path d="m8 8-4 4 4 4"/><path d="m16 8 4 4-4 4"/><path d="M14 5 10 19"/></svg>
+        </div>
+        <div>
+          <h4>Kotlin 2.x</h4>
+          <p>Coroutines &amp; StateFlow throughout.</p>
+        </div>
+      </div>
+
+      <div class="stack-item reveal">
+        <div class="ico">
+          <svg viewBox="0 0 24 24"><path d="m12 4 8 4-8 4-8-4 8-4z"/><path d="m4 12 8 4 8-4"/><path d="m4 16 8 4 8-4"/></svg>
+        </div>
+        <div>
+          <h4>Jetpack Compose</h4>
+          <p>Material 3, edge-to-edge layouts.</p>
+        </div>
+      </div>
+
+      <div class="stack-item reveal">
+        <div class="ico">
+          <svg viewBox="0 0 24 24"><path d="M6.6 10.8a15.1 15.1 0 0 0 6.6 6.6l2.2-2.2a1 1 0 0 1 1-.25 11.4 11.4 0 0 0 3.6.57 1 1 0 0 1 1 1V20a1 1 0 0 1-1 1A17 17 0 0 1 3 4a1 1 0 0 1 1-1h3.5a1 1 0 0 1 1 1 11.4 11.4 0 0 0 .57 3.6 1 1 0 0 1-.25 1l-2.22 2.2z"/></svg>
+        </div>
+        <div>
+          <h4>Linphone SDK 5.5</h4>
+          <p>SIP &amp; media engine + bcg729.</p>
+        </div>
+      </div>
+
+      <div class="stack-item reveal">
+        <div class="ico">
+          <svg viewBox="0 0 24 24"><path d="M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7l-1.7 1.7"/><path d="M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7l1.7-1.7"/></svg>
+        </div>
+        <div>
+          <h4>Android Telecom</h4>
+          <p>InCallService + ConnectionService.</p>
+        </div>
+      </div>
+
+      <div class="stack-item reveal">
+        <div class="ico">
+          <svg viewBox="0 0 24 24"><rect x="4" y="10" width="16" height="11" rx="2.5"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/><circle cx="12" cy="15.5" r="1.2"/></svg>
+        </div>
+        <div>
+          <h4>Encrypted Storage</h4>
+          <p>Room + EncryptedSharedPreferences.</p>
+        </div>
+      </div>
+
+      <div class="stack-item reveal">
+        <div class="ico">
+          <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3.2"/><path d="M12 2.5v2.2M12 19.3v2.2M4.3 4.3l1.6 1.6M18.1 18.1l1.6 1.6M2.5 12h2.2M19.3 12h2.2M4.3 19.7l1.6-1.6M18.1 5.9l1.6-1.6"/></svg>
+        </div>
+        <div>
+          <h4>GitHub Actions CI</h4>
+          <p>Multi-ABI builds &amp; checksums.</p>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ============ FOOTER ============ -->
+<footer>
+  <div class="container">
+    <div class="foot-top">
+      <div class="foot-brand">
+        <a class="brand" href="#top" style="margin-bottom:2px">
+          <div class="logo">
+            <svg viewBox="0 0 24 24"><path d="M6.62 10.79c1.44 2.83 3.76 5.15 6.59 6.59l2.2-2.2c.27-.27.67-.36 1.02-.24 1.12.37 2.33.57 3.57.57.55 0 1 .45 1 1V20c0 .55-.45 1-1 1-9.39 0-17-7.61-17-17 0-.55.45-1 1-1h3.5c.55 0 1 .45 1 1 0 1.25.2 2.45.57 3.57.11.35.03.74-.25 1.02l-2.2 2.2z"/></svg>
+          </div>
+          <span>CLros <b>Phone</b></span>
+        </a>
+        <p>A unified Android dialer and multi-account SIP softphone. Open source, privacy-first, built for everyday calling.</p>
+      </div>
+
+      <div class="foot-links">
+        <div class="foot-col">
+          <h5>Product</h5>
+          <a href="#features">Features</a>
+          <a href="#codecs">Audio Codecs</a>
+          <a href="#download">Download</a>
+          <a href="#stack">Tech Stack</a>
+        </div>
+        <div class="foot-col">
+          <h5>Community</h5>
+          <a href="https://github.com/mdsfahim/clros-sip" target="_blank" rel="noopener">GitHub Repo</a>
+          <a href="https://github.com/mdsfahim/clros-sip/issues/new" target="_blank" rel="noopener">Report an Issue</a>
+          <a href="https://github.com/mdsfahim/clros-sip/releases" target="_blank" rel="noopener">Releases</a>
+          <a href="https://t.me/Fahim_Dev" target="_blank" rel="noopener">Telegram Support</a>
+        </div>
+        <div class="foot-col">
+          <h5>Legal</h5>
+          <a href="https://github.com/mdsfahim/clros-sip/blob/main/LICENSE" target="_blank" rel="noopener">GPL-3.0 License</a>
+          <a href="https://github.com/mdsfahim/clros-sip/blob/main/CHANGELOG.md" target="_blank" rel="noopener">Changelog</a>
+        </div>
+      </div>
+    </div>
+
+    <div class="foot-bottom">
+      <div>© <span id="year"></span> CLros Phone · Maintained by <a href="https://github.com/mdsfahim" target="_blank" rel="noopener">MD SHAMSUZZAMAN FAHIM</a></div>
+      <div>Open source · GPL-3.0</div>
+    </div>
+  </div>
+</footer>
+
+<script>
+  // ---------- Theme ----------
+  const root = document.documentElement;
+
+  (function initTheme(){
+    let stored = null;
+    try { stored = localStorage.getItem('clros-theme'); } catch(e) {}
+    if (stored === 'dark' || stored === 'light') {
+      root.setAttribute('data-theme', stored);
+    } else {
+      root.setAttribute('data-theme', 'light');
+    }
+  })();
+
+  const themeToggle = document.getElementById('themeToggle');
+  if (themeToggle) {
+    themeToggle.addEventListener('click', () => {
+      const next = root.getAttribute('data-theme') === 'dark' ? 'light' : 'dark';
+      root.setAttribute('data-theme', next);
+      try { localStorage.setItem('clros-theme', next); } catch(e) {}
+    });
+  }
+
+  // ---------- Year ----------
+  document.getElementById('year').textContent = new Date().getFullYear();
+
+  // ---------- Scroll reveal ----------
+  const io = new IntersectionObserver((entries) => {
+    entries.forEach((entry) => {
+      if (entry.isIntersecting) {
+        entry.target.classList.add('in');
+        io.unobserve(entry.target);
+      }
+    });
+  }, { threshold: 0.1, rootMargin: '0px 0px -30px 0px' });
+
+  document.querySelectorAll('.reveal').forEach((el, i) => {
+    el.style.transitionDelay = (i % 3) * 50 + 'ms';
+    io.observe(el);
+  });
+
+  // ---------- Smooth nav ----------
+  document.querySelectorAll('a[href^="#"]').forEach(a => {
+    a.addEventListener('click', (e) => {
+      const id = a.getAttribute('href');
+      if (id.length > 1) {
+        const target = document.querySelector(id);
+        if (target) {
+          e.preventDefault();
+          target.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        }
+      }
+    });
+  });
+
+  // ---------- Dialer preview interactivity ----------
+  const tabs = document.querySelectorAll('.tab-item');
+  tabs.forEach(tab => {
+    tab.addEventListener('click', () => {
+      tabs.forEach(t => t.classList.remove('active'));
+      tab.classList.add('active');
+    });
+  });
+
+  const chips = document.querySelectorAll('.chip');
+  chips.forEach(chip => {
+    chip.addEventListener('click', () => {
+      chips.forEach(c => c.classList.remove('active'));
+      chip.classList.add('active');
+    });
+  });
+
+  let dialed = '';
+  const displayEl = document.getElementById('dialedDisplay');
+  const emptyEl = document.getElementById('emptyContent');
+
+  function updateDialed() {
+    if (!displayEl || !emptyEl) return;
+    displayEl.textContent = dialed;
+    if (dialed.length > 0) {
+      displayEl.style.display = 'block';
+      emptyEl.style.display = 'none';
+    } else {
+      displayEl.style.display = 'none';
+      emptyEl.style.display = 'flex';
+    }
+  }
+
+  document.querySelectorAll('.key-btn').forEach(btn => {
+    btn.addEventListener('click', () => {
+      dialed += btn.dataset.key;
+      updateDialed();
+    });
+  });
+
+  const backspaceBtn = document.getElementById('backspaceBtn');
+  if (backspaceBtn) {
+    backspaceBtn.addEventListener('click', () => {
+      dialed = dialed.slice(0, -1);
+      updateDialed();
+    });
+  }
+</script>
+
+</body>
+</html>
