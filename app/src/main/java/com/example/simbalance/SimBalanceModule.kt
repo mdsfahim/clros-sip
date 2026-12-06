@@ -2,13 +2,10 @@ package com.example.simbalance
 
 import android.Manifest
 import android.annotation.SuppressLint
-import android.content.BroadcastReceiver
 import android.content.Context
-import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Handler
 import android.os.Looper
-import android.provider.Telephony
 import android.telephony.TelephonyManager
 import androidx.core.content.ContextCompat
 import com.example.telecom.TelecomSimInfo
@@ -21,48 +18,42 @@ import kotlin.coroutines.resume
 /**
  * Supported Bangladeshi SIM operators for silent on-device balance checking.
  *
- * Airtel is intentionally separated from Robi and marked [isUnderDevelopment] = true
- * so it displays an "Under development" circular status badge without dialing USSD.
+ * Airtel and Banglalink are marked [isUnderDevelopment] = true so they display an
+ * "Under development" circular status badge without dialing USSD.
  */
 enum class BdSimOperator(
     val displayName: String,
     val shortLabel: String,
     val balanceUssd: String,
-    val smsSenders: Set<String>,
     val isUnderDevelopment: Boolean = false,
-    val usesSmsReply: Boolean = false,
     val isSupportedForCheck: Boolean = true
 ) {
     GRAMEENPHONE(
         displayName = "Grameenphone",
         shortLabel = "GP",
-        balanceUssd = "*121*1*1*1#",
-        smsSenders = setOf("GP", "121", "Grameenphone")
+        balanceUssd = "*121*1*1*1#"
     ),
     ROBI(
         displayName = "Robi",
         shortLabel = "Robi",
-        balanceUssd = "*222#",
-        smsSenders = setOf("Robi", "121")
+        balanceUssd = "*222#"
     ),
     BANGLALINK(
         displayName = "Banglalink",
         shortLabel = "Banglalink",
-        balanceUssd = "*121*1*1*1#",
-        smsSenders = setOf("Banglalink", "BL", "121"),
-        usesSmsReply = true
+        balanceUssd = "",
+        isUnderDevelopment = true,
+        isSupportedForCheck = false
     ),
     TELETALK(
         displayName = "Teletalk",
         shortLabel = "Teletalk",
-        balanceUssd = "*152#",
-        smsSenders = setOf("Teletalk", "121")
+        balanceUssd = "*152#"
     ),
     AIRTEL(
         displayName = "Airtel",
         shortLabel = "Airtel",
         balanceUssd = "",
-        smsSenders = emptySet(),
         isUnderDevelopment = true,
         isSupportedForCheck = false
     ),
@@ -70,7 +61,6 @@ enum class BdSimOperator(
         displayName = "Other / Skip",
         shortLabel = "Skip",
         balanceUssd = "",
-        smsSenders = emptySet(),
         isSupportedForCheck = false
     );
 
@@ -134,14 +124,12 @@ enum class SimBalanceConsent {
 enum class SimBalanceSetupStep {
     NONE,
     OPT_IN,
-    CARRIER_PICKER,
-    BANGLALINK_SMS_CONSENT
+    CARRIER_PICKER
 }
 
 enum class SimBalanceStatus {
     IDLE,
     CHECKING,
-    WAITING_FOR_SMS,
     READY,
     UNDER_DEVELOPMENT,
     PERMISSION_REQUIRED,
@@ -206,22 +194,21 @@ data class SimBalanceUiState(
 object SimBalanceParser {
 
     // Matches:
-    // - Teletalk: "ব্যালান্স 71.95"
-    // - Robi:     "Bal:TK 50.14"
-    // - GP:       "Balance 0.15 tk."
-    // - BL:       "Balance: 10.27 TK"
+    // - Teletalk:   "ব্যালান্স 71.95"
+    // - Robi:       "Bal:TK 50.14"
+    // - GP:         "Balance 0.15 tk."
+    // - Banglalink: "Your main account balance is Tk 12.34" / "Balance: 10.27 TK"
     private val balanceRegex = Regex(
-        """(?:ব্যালান্স|Balance:?|Bal:)\s*(?:TK\.?|BDT|Tk\.?|৳)?\s*([\d০-৯.,]+)""",
+        """(?:ব্যালান্স|Balance(?:\s+is)?(?::)?|Bal:)\s*:?\s*(?:TK\.?|BDT|Tk\.?|৳)?\s*([\d০-৯.,]+)""",
         RegexOption.IGNORE_CASE
     )
 
     // Matches:
-    // - Teletalk: "মেয়াদ 02/11/2036 06:00:00"
-    // - Robi:     "Val:27/12/2026"
-    // - GP:       "Valid till 28/07/2026"
-    // - BL:       "EXP:02-11-2026"
+    // - Teletalk:   "মেয়াদ 02/11/2036 06:00:00"
+    // - Robi:       "Val:27/12/2026"
+    // - GP / BL:    "Valid till 28/07/2026" / "Validity 28/07/2026" / "EXP:02-11-2026"
     private val expiryRegex = Regex(
-        """(?:মেয়াদ|Valid(?:\s+till)?|Val:|Exp:)\s*([\d০-৯]{2}[/-][\d০-৯]{2}[/-][\d০-৯]{4}(?:\s+[\d০-৯]{2}:[\d০-৯]{2}:[\d০-৯]{2})?)""",
+        """(?:মেয়াদ|Valid(?:\s+till)?|Validity|Val:|Exp:)\s*:?\s*([\d০-৯]{2}[/-][\d০-৯]{2}[/-][\d০-৯]{4}(?:\s+[\d০-৯]{2}:[\d০-৯]{2}:[\d০-৯]{2})?)""",
         RegexOption.IGNORE_CASE
     )
 
@@ -234,8 +221,6 @@ object SimBalanceParser {
         """([\d০-৯.,]+\s*(?:MB|GB|এমবি|জিবি))""",
         RegexOption.IGNORE_CASE
     )
-
-    private val banglalinkSenderWordRegex = Regex("""\bbl\b""", RegexOption.IGNORE_CASE)
 
     fun parse(rawText: String, parsePacks: Boolean = false): ParsedSimBalanceInfo {
         val raw = rawText.trim()
@@ -296,18 +281,6 @@ object SimBalanceParser {
         )
     }
 
-    /**
-     * Strictly matches known Banglalink carrier sender IDs (`Banglalink`, `BL`, `121`) so
-     * personal SMS messages and unrelated shortcodes are ignored.
-     */
-    fun isBanglalinkSender(sender: String?): Boolean {
-        val clean = sender.orEmpty().trim()
-        if (clean.isEmpty()) return false
-        return clean.contains("banglalink", ignoreCase = true) ||
-            clean.equals("121", ignoreCase = true) ||
-            banglalinkSenderWordRegex.containsMatchIn(clean)
-    }
-
     private fun normalizeBengaliDigits(input: String): String {
         val sb = StringBuilder(input.length)
         for (ch in input) {
@@ -331,7 +304,6 @@ object SimBalancePolicy {
     const val AUTO_REFRESH_COOLDOWN_MS = 2L * 60L * 1000L
     const val MANUAL_DEBOUNCE_MS = 10_000L
     const val USSD_TIMEOUT_MS = 20_000L
-    const val SMS_WAIT_TIMEOUT_MS = 45_000L
 
     fun storageKey(sim: TelecomSimInfo): String {
         return if (sim.subscriptionId > 0) {
@@ -384,13 +356,6 @@ class SimBalanceUssdClient(context: Context) {
             Manifest.permission.READ_PHONE_STATE
         ) == PackageManager.PERMISSION_GRANTED
         return hasCallPhone && hasPhoneState
-    }
-
-    fun hasReceiveSmsPermission(): Boolean {
-        return ContextCompat.checkSelfPermission(
-            appContext,
-            Manifest.permission.RECEIVE_SMS
-        ) == PackageManager.PERMISSION_GRANTED
     }
 
     @SuppressLint("MissingPermission")
@@ -460,40 +425,5 @@ class SimBalanceUssdClient(context: Context) {
 
             result ?: SimUssdOutcome.Failure("Carrier USSD timed out")
         }
-    }
-}
-
-/**
- * Foreground-only BroadcastReceiver that listens strictly for Banglalink statement SMS replies
- * when Banglalink SIM balance checking is enabled and SMS permission is granted.
- */
-class BanglalinkSmsReceiver(
-    private val onStatementReceived: (sender: String, body: String, parsed: ParsedSimBalanceInfo, subscriptionId: Int?) -> Unit
-) : BroadcastReceiver() {
-
-    override fun onReceive(context: Context, intent: Intent) {
-        if (intent.action != Telephony.Sms.Intents.SMS_RECEIVED_ACTION) return
-        val messages = runCatching { Telephony.Sms.Intents.getMessagesFromIntent(intent) }.getOrNull()
-        if (messages.isNullOrEmpty()) return
-
-        val sender = messages[0].originatingAddress.orEmpty().trim()
-        if (!SimBalanceParser.isBanglalinkSender(sender)) return
-
-        val fullBody = buildString {
-            messages.forEach { msg ->
-                append(msg.messageBody.orEmpty())
-            }
-        }.trim()
-        if (fullBody.isEmpty()) return
-
-        val parsed = SimBalanceParser.parse(fullBody, parsePacks = true)
-        if (!parsed.hasAnyField) return
-
-        val subId = intent.getIntExtra("subscription", -1)
-            .takeIf { it > 0 }
-            ?: intent.getIntExtra("android.telephony.extra.SUBSCRIPTION_INDEX", -1)
-                .takeIf { it > 0 }
-
-        onStatementReceived(sender, fullBody, parsed, subId)
     }
 }

@@ -6,7 +6,6 @@ import android.content.ClipboardManager
 import android.content.ContentUris
 import android.content.Context
 import android.content.Intent
-import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
@@ -15,7 +14,6 @@ import android.os.Handler
 import android.os.Looper
 import android.provider.ContactsContract
 import android.provider.Settings
-import android.provider.Telephony
 import com.example.sip.OverlayPermissionChecker
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
@@ -84,13 +82,10 @@ import com.example.telecom.MissedCallNotifier
 import com.example.telecom.SimCallBridge
 import com.example.telecom.TelecomHelper
 import com.example.telecom.TelecomSimInfo
-import com.example.simbalance.BanglalinkSmsReceiver
-import com.example.simbalance.BdSimOperator
 import com.example.simbalance.SimBalanceSetupStep
 import com.example.ui.DialerTab
 import com.example.ui.DialerViewModel
 import com.example.ui.components.AppBottomSnackbarHost
-import com.example.ui.components.BanglalinkSmsConsentDialog
 import com.example.ui.components.FloatingFeatureSuggestionBanner
 import com.example.ui.components.InAppActiveCallBar
 import com.example.ui.components.MizuBalanceSetupDialog
@@ -102,6 +97,7 @@ import com.example.ui.components.collectDeduplicatedBottomMessages
 import com.example.ui.screens.AccountPickerBottomSheet
 import com.example.ui.screens.AppInfoScreen
 import com.example.ui.screens.AudioCodecsScreen
+import com.example.ui.screens.BalanceSettingsScreen
 import com.example.ui.screens.CallDetailsScreen
 import com.example.ui.screens.CallRecordingScreen
 import com.example.ui.screens.CallLogImporterScreen
@@ -901,12 +897,6 @@ private fun CLrosSipApp(
         }
     }
 
-    val banglalinkSmsPermissionLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.RequestPermission()
-    ) { granted ->
-        viewModel.onBanglalinkSmsPermissionResult(granted)
-    }
-
     fun runWithSimBalanceUssdPermissions(action: PendingSimBalanceAction) {
         if (viewModel.hasUssdPermissionsForSimBalance()) {
             when (action) {
@@ -918,69 +908,6 @@ private fun CLrosSipApp(
             simUssdPermissionLauncher.launch(
                 arrayOf(Manifest.permission.CALL_PHONE, Manifest.permission.READ_PHONE_STATE)
             )
-        }
-    }
-
-    val hasBanglalinkSim = remember(simBalanceStates) {
-        simBalanceStates.any { it.operator == BdSimOperator.BANGLALINK }
-    }
-
-    // Foreground-only Banglalink statement SMS listener (active only while in Default+SIP mode with Banglalink SIM & permission)
-    DisposableEffect(
-        lifecycleOwner,
-        context,
-        uiState.callingMode,
-        simBalanceEnabled,
-        hasBanglalinkSim
-    ) {
-        val shouldListen = uiState.callingMode == AppCallingMode.DEFAULT_DIALER_PLUS_SIP &&
-            simBalanceEnabled &&
-            hasBanglalinkSim &&
-            ContextCompat.checkSelfPermission(
-                context,
-                Manifest.permission.RECEIVE_SMS
-            ) == PackageManager.PERMISSION_GRANTED
-
-        if (!shouldListen) {
-            onDispose { }
-        } else {
-            val receiver = BanglalinkSmsReceiver { sender, body, parsed, subId ->
-                viewModel.onBanglalinkSmsReceived(sender, body, parsed, subId)
-            }
-            var registered = false
-            fun registerIfNeeded() {
-                if (registered) return
-                runCatching {
-                    val filter = IntentFilter(Telephony.Sms.Intents.SMS_RECEIVED_ACTION)
-                    ContextCompat.registerReceiver(
-                        context,
-                        receiver,
-                        filter,
-                        ContextCompat.RECEIVER_EXPORTED
-                    )
-                    registered = true
-                }
-            }
-            fun unregisterIfNeeded() {
-                if (!registered) return
-                runCatching { context.unregisterReceiver(receiver) }
-                registered = false
-            }
-            if (lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) {
-                registerIfNeeded()
-            }
-            val observer = LifecycleEventObserver { _, event ->
-                when (event) {
-                    Lifecycle.Event.ON_START -> registerIfNeeded()
-                    Lifecycle.Event.ON_STOP -> unregisterIfNeeded()
-                    else -> Unit
-                }
-            }
-            lifecycleOwner.lifecycle.addObserver(observer)
-            onDispose {
-                lifecycleOwner.lifecycle.removeObserver(observer)
-                unregisterIfNeeded()
-            }
         }
     }
 
@@ -1204,6 +1131,7 @@ private fun CLrosSipApp(
         !uiState.showUsageStatisticsScreen &&
         !uiState.showCallLogImporterScreen &&
         !uiState.showCallRecordingScreen &&
+        !uiState.showBalanceSettingsScreen &&
         !uiState.showAppInfoScreen &&
         uiState.callDetailNumber == null &&
         uiState.contactDetailId == null
@@ -1536,8 +1464,31 @@ private fun CLrosSipApp(
                         onOpenCallingAccounts = { viewModel.openCallingAccountsScreen(fromSettings = true) },
                         onOpenCallRecording = viewModel::openCallRecordingScreen,
                         onToggleNoiseCancellation = viewModel::setNoiseCancellationEnabled,
-                        onToggleUniversalSipBalance = viewModel::setUniversalSipBalanceEnabled,
                         simBalanceEnabled = simBalanceEnabled,
+                        onOpenBalanceSettings = viewModel::openBalanceSettingsScreen,
+                        onOpenFloatingOverlay = viewModel::openFloatingOverlayScreen,
+                        onOpenBlocklist = ::openSystemBlocklist,
+                        onOpenAdditionalSettings = ::openSystemCallSettings,
+                        onOpenAppInfo = viewModel::openAppInfoScreen,
+                        onToggleScreenPrivacyLock = viewModel::setScreenPrivacyLockEnabled,
+                        onNotify = viewModel::notifyMessage
+                    )
+                }
+
+                // Balance Settings Screen (Universal SIP balance + SIM balance options)
+                AnimatedVisibility(
+                    visible = uiState.showBalanceSettingsScreen,
+                    enter = AppMotion.screenEnter(reducedMotion),
+                    exit = AppMotion.screenExit(reducedMotion)
+                ) {
+                    BalanceSettingsScreen(
+                        callingMode = uiState.callingMode,
+                        sipFeatureEnabled = uiState.effectiveSipEnabled,
+                        universalSipBalanceEnabled = universalSipBalanceEnabled,
+                        simBalanceEnabled = simBalanceEnabled,
+                        simBalanceStates = simBalanceStates,
+                        onBack = viewModel::closeBalanceSettingsScreen,
+                        onToggleUniversalSipBalance = viewModel::setUniversalSipBalanceEnabled,
                         onToggleSimBalance = { enabled ->
                             if (enabled && !viewModel.hasUssdPermissionsForSimBalance()) {
                                 runWithSimBalanceUssdPermissions(PendingSimBalanceAction.OpenCarrierPicker)
@@ -1548,12 +1499,10 @@ private fun CLrosSipApp(
                         onOpenSimOperatorPicker = {
                             runWithSimBalanceUssdPermissions(PendingSimBalanceAction.OpenCarrierPicker)
                         },
-                        onOpenFloatingOverlay = viewModel::openFloatingOverlayScreen,
-                        onOpenBlocklist = ::openSystemBlocklist,
-                        onOpenAdditionalSettings = ::openSystemCallSettings,
-                        onOpenAppInfo = viewModel::openAppInfoScreen,
-                        onToggleScreenPrivacyLock = viewModel::setScreenPrivacyLockEnabled,
-                        onNotify = viewModel::notifyMessage
+                        onRefreshSimBalance = { storageKey ->
+                            runWithSimBalanceUssdPermissions(PendingSimBalanceAction.RefreshSim(storageKey))
+                        },
+                        onOpenSimBalanceDetail = viewModel::openSimBalanceDetail
                     )
                 }
 
@@ -1794,6 +1743,8 @@ private fun CLrosSipApp(
                     billingStates = billingStates,
                     universalSipBalanceEnabled = universalSipBalanceEnabled,
                     mizuBalanceStates = mizuBalanceStates,
+                    simBalanceEnabled = simBalanceEnabled && uiState.callingMode == AppCallingMode.DEFAULT_DIALER_PLUS_SIP,
+                    simBalanceStates = simBalanceStates,
                     onSelectSim = { simInfo ->
                         runWithSimCallPermission(PendingCallAction.PickerSimConfirm(simInfo))
                     },
@@ -1802,6 +1753,7 @@ private fun CLrosSipApp(
                     },
                     onBalancePillClick = viewModel::openBalanceOptInPrompt,
                     onMizuBalancePillClick = viewModel::openMizuBalanceDialog,
+                    onSimBalancePillClick = viewModel::openSimBalanceDetail,
                     onDismiss = viewModel::dismissAccountPicker
                 )
             }
@@ -1842,15 +1794,6 @@ private fun CLrosSipApp(
                     onDismiss = viewModel::dismissSimBalanceSetupDialog
                 )
             }
-            SimBalanceSetupStep.BANGLALINK_SMS_CONSENT -> {
-                BanglalinkSmsConsentDialog(
-                    onAgreeAllowSms = {
-                        banglalinkSmsPermissionLauncher.launch(Manifest.permission.RECEIVE_SMS)
-                    },
-                    onContinueWithoutSms = viewModel::declineBanglalinkSmsForNow,
-                    onDismiss = viewModel::declineBanglalinkSmsForNow
-                )
-            }
             SimBalanceSetupStep.NONE -> Unit
         }
 
@@ -1859,14 +1802,12 @@ private fun CLrosSipApp(
                 simBalanceStates.firstOrNull { it.storageKey == detailKey }?.let { detailState ->
                     SimBalanceDetailDialog(
                         state = detailState,
-                        hasBanglalinkSmsPermission = viewModel.hasSmsPermissionForBanglalink(),
                         onRefreshNow = {
                             runWithSimBalanceUssdPermissions(PendingSimBalanceAction.RefreshSim(detailKey))
                         },
                         onSelectOperator = { op ->
                             viewModel.updateSingleSimOperator(detailKey, op)
                         },
-                        onRequestBanglalinkSmsConsent = viewModel::requestBanglalinkSmsConsentDialog,
                         onDismiss = viewModel::dismissSimBalanceDetail
                     )
                 }
@@ -2002,6 +1943,7 @@ private fun CLrosSipApp(
             !uiState.showUsageStatisticsScreen &&
             !uiState.showCallLogImporterScreen &&
             !uiState.showCallRecordingScreen &&
+            !uiState.showBalanceSettingsScreen &&
             !uiState.showAppInfoScreen &&
             uiState.callDetailNumber == null &&
             uiState.contactDetailId == null &&

@@ -857,13 +857,6 @@ class SecureSessionStore(context: Context) {
         }
     }
 
-    fun isBanglalinkSmsConsentDeclined(): Boolean =
-        prefs.getBoolean(KEY_SIM_BANGLALINK_SMS_DECLINED, false)
-
-    fun setBanglalinkSmsConsentDeclined(declined: Boolean) {
-        prefs.edit().putBoolean(KEY_SIM_BANGLALINK_SMS_DECLINED, declined).apply()
-    }
-
     fun getSimOperatorSelections(): Map<String, BdSimOperator> {
         val raw = prefs.getString(KEY_SIM_OPERATOR_MAP, null) ?: return emptyMap()
         return runCatching {
@@ -1032,7 +1025,6 @@ class SecureSessionStore(context: Context) {
         private const val KEY_FLOATING_OVERLAY_STYLE = "pref_floating_overlay_style_v1"
         private const val KEY_FLOATING_OVERLAY_THEME_MODE = "pref_floating_overlay_theme_mode_v1"
         private const val KEY_SIM_BALANCE_CONSENT = "pref_sim_balance_consent_v1"
-        private const val KEY_SIM_BANGLALINK_SMS_DECLINED = "pref_sim_banglalink_sms_declined_v1"
         private const val KEY_SIM_OPERATOR_MAP = "pref_sim_operator_map_v1"
         private const val KEY_SIM_BALANCE_CACHE_PREFIX = "pref_sim_balance_cache_"
 

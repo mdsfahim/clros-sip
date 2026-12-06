@@ -118,10 +118,12 @@ import com.example.data.WeeklyCallUsageSummary
 import com.example.ui.AccountPickerTarget
 import com.example.ui.components.DialerHeightConfig
 import com.example.sip.MizuBalanceUiState
+import com.example.simbalance.SimBalancePolicy
 import com.example.simbalance.SimBalanceUiState
 import com.example.ui.components.CallingAccountsSimBalanceSection
 import com.example.ui.components.DialpadCallButtonMode
 import com.example.ui.components.MizuBalanceBadgePill
+import com.example.ui.components.SimBalanceBadgePill
 import com.example.ui.components.SipBalanceBadgePill
 import com.example.ui.components.openTelegramSupportLink
 import com.example.ui.components.resolveDialpadCallButtonMode
@@ -167,10 +169,8 @@ fun SettingsScreen(
     onOpenCallingAccounts: () -> Unit,
     onOpenCallRecording: () -> Unit,
     onToggleNoiseCancellation: (Boolean) -> Unit = {},
-    onToggleUniversalSipBalance: (Boolean) -> Unit = {},
     simBalanceEnabled: Boolean = false,
-    onToggleSimBalance: (Boolean) -> Unit = {},
-    onOpenSimOperatorPicker: () -> Unit = {},
+    onOpenBalanceSettings: () -> Unit = {},
     onOpenFloatingOverlay: () -> Unit,
     onOpenBlocklist: () -> Unit,
     onOpenAdditionalSettings: () -> Unit,
@@ -495,173 +495,56 @@ fun SettingsScreen(
                     }
                 }
 
-                // 2c. Universal SIP balance (isolated MizuDroid-style balance for other SIP providers)
-                if (sipFeatureEnabled) {
-                    Surface(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(cardRadius))
-                            .pressScale()
-                            .toggleable(
-                                value = universalSipBalanceEnabled,
-                                role = Role.Switch,
-                                onValueChange = onToggleUniversalSipBalance
-                            )
-                            .testTag("settings_universal_sip_balance_row"),
-                        shape = RoundedCornerShape(cardRadius),
-                        color = c.surface,
-                        border = BorderStroke(1.dp, c.outline)
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .heightIn(min = 64.dp)
-                                .padding(
-                                    horizontal = metrics.cardPaddingHorizontal,
-                                    vertical = metrics.cardPaddingVertical
-                                ),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(40.dp)
-                                    .clip(RoundedCornerShape(nestedIconRadius))
-                                    .background(if (universalSipBalanceEnabled) c.mintSoft else c.surfaceMuted),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(
-                                    imageVector = PhosphorIcons.Globe,
-                                    contentDescription = null,
-                                    tint = if (universalSipBalanceEnabled) c.mintOnSoft else c.inkSecondary,
-                                    modifier = Modifier.size(20.dp)
-                                )
-                            }
-                            Spacer(modifier = Modifier.width(AppSpacing.s100))
-                            Column(
-                                modifier = Modifier.weight(1f),
-                                verticalArrangement = Arrangement.spacedBy(2.dp)
+                // 2c. Balance -> opens dedicated Balance settings section (Universal SIP balance & SIM balance)
+                val anyBalanceEnabled = (sipFeatureEnabled && universalSipBalanceEnabled) ||
+                    (isDefaultMode && simBalanceEnabled)
+                val balanceSubtitle = when {
+                    sipFeatureEnabled && universalSipBalanceEnabled && isDefaultMode && simBalanceEnabled ->
+                        stringResource(R.string.settings_balance_subtitle_both_on)
+                    sipFeatureEnabled && universalSipBalanceEnabled ->
+                        stringResource(R.string.settings_balance_subtitle_sip_on)
+                    isDefaultMode && simBalanceEnabled ->
+                        stringResource(R.string.settings_balance_subtitle_sim_on)
+                    else ->
+                        stringResource(R.string.settings_balance_subtitle_off)
+                }
+                SettingsRowCard(
+                    icon = PhosphorIcons.Wallet,
+                    iconBg = if (anyBalanceEnabled) c.mintSoft else c.surfaceMuted,
+                    iconTint = if (anyBalanceEnabled) c.mintOnSoft else c.inkSecondary,
+                    title = stringResource(R.string.settings_balance_title),
+                    subtitle = balanceSubtitle,
+                    onClick = onOpenBalanceSettings,
+                    testTag = "settings_balance_row",
+                    trailing = {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Surface(
+                                shape = CircleShape,
+                                color = if (anyBalanceEnabled) c.mintSoft else c.surfaceMuted
                             ) {
                                 Text(
-                                    text = stringResource(R.string.settings_universal_sip_balance_title),
-                                    style = t.body3,
-                                    color = c.inkPrimary
-                                )
-                                Text(
-                                    text = stringResource(R.string.settings_universal_sip_balance_desc),
-                                    style = t.caption5,
-                                    color = c.inkSecondary
+                                    text = stringResource(
+                                        if (anyBalanceEnabled) {
+                                            R.string.settings_balance_badge_on
+                                        } else {
+                                            R.string.settings_balance_badge_off
+                                        }
+                                    ),
+                                    style = t.caption3,
+                                    color = if (anyBalanceEnabled) c.mintOnSoft else c.inkSecondary,
+                                    modifier = Modifier.padding(horizontal = AppSpacing.s75, vertical = AppSpacing.s50)
                                 )
                             }
                             Spacer(modifier = Modifier.width(AppSpacing.s75))
-                            Switch(
-                                checked = universalSipBalanceEnabled,
-                                onCheckedChange = null,
-                                colors = SwitchDefaults.colors(
-                                    checkedThumbColor = c.onAccent,
-                                    checkedTrackColor = c.mint,
-                                    uncheckedThumbColor = c.inkSecondary,
-                                    uncheckedTrackColor = c.surfaceMuted,
-                                    uncheckedBorderColor = c.outline
-                                ),
-                                modifier = Modifier.testTag("settings_universal_sip_balance_switch")
+                            Icon(
+                                imageVector = PhosphorIcons.CaretRight,
+                                contentDescription = null,
+                                tint = c.inkTertiary,
+                                modifier = Modifier.size(18.dp)
                             )
                         }
                     }
-                }
-
-                // 2d. Bangladeshi SIM Card Balance (Default Dialer + SIP mode only)
-                if (isDefaultMode) {
-                    Surface(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(cardRadius))
-                            .pressScale()
-                            .toggleable(
-                                value = simBalanceEnabled,
-                                role = Role.Switch,
-                                onValueChange = onToggleSimBalance
-                            )
-                            .testTag("settings_sim_balance_row"),
-                        shape = RoundedCornerShape(cardRadius),
-                        color = c.surface,
-                        border = BorderStroke(1.dp, c.outline)
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .heightIn(min = 64.dp)
-                                .padding(
-                                    horizontal = metrics.cardPaddingHorizontal,
-                                    vertical = metrics.cardPaddingVertical
-                                ),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(40.dp)
-                                    .clip(RoundedCornerShape(nestedIconRadius))
-                                    .background(if (simBalanceEnabled) c.mintSoft else c.surfaceMuted),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(
-                                    imageVector = PhosphorIcons.SimCard,
-                                    contentDescription = null,
-                                    tint = if (simBalanceEnabled) c.mintOnSoft else c.inkSecondary,
-                                    modifier = Modifier.size(20.dp)
-                                )
-                            }
-                            Spacer(modifier = Modifier.width(AppSpacing.s100))
-                            Column(
-                                modifier = Modifier.weight(1f),
-                                verticalArrangement = Arrangement.spacedBy(2.dp)
-                            ) {
-                                Text(
-                                    text = stringResource(R.string.settings_sim_balance_title),
-                                    style = t.body3,
-                                    color = c.inkPrimary
-                                )
-                                Text(
-                                    text = stringResource(R.string.settings_sim_balance_desc),
-                                    style = t.caption5,
-                                    color = c.inkSecondary
-                                )
-                            }
-                            Spacer(modifier = Modifier.width(AppSpacing.s75))
-                            Switch(
-                                checked = simBalanceEnabled,
-                                onCheckedChange = null,
-                                colors = SwitchDefaults.colors(
-                                    checkedThumbColor = c.onAccent,
-                                    checkedTrackColor = c.mint,
-                                    uncheckedThumbColor = c.inkSecondary,
-                                    uncheckedTrackColor = c.surfaceMuted,
-                                    uncheckedBorderColor = c.outline
-                                ),
-                                modifier = Modifier.testTag("settings_sim_balance_switch")
-                            )
-                        }
-                    }
-
-                    AnimatedVisibility(visible = simBalanceEnabled) {
-                        SettingsRowCard(
-                            icon = PhosphorIcons.SlidersHorizontal,
-                            iconBg = c.mintSoft,
-                            iconTint = c.mintOnSoft,
-                            title = stringResource(R.string.sim_operator_picker_title),
-                            subtitle = stringResource(R.string.sim_operator_picker_subtitle),
-                            onClick = onOpenSimOperatorPicker,
-                            testTag = "settings_sim_operator_picker_row",
-                            trailing = {
-                                Icon(
-                                    imageVector = PhosphorIcons.CaretRight,
-                                    contentDescription = null,
-                                    tint = c.inkTertiary,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                            }
-                        )
-                    }
-                }
+                )
 
                 // 3. Floating call overlay -> opens dedicated Floating Overlay section
                 val overlayActive = hasOverlayPermission && isFloatingOverlayEnabled
@@ -1659,7 +1542,7 @@ fun SettingsScreen(
 }
 
 @Composable
-private fun SettingsRowCard(
+internal fun SettingsRowCard(
     icon: ImageVector,
     iconBg: Color,
     iconTint: Color,
@@ -3023,10 +2906,13 @@ fun AccountPickerBottomSheet(
     billingStates: Map<String, SipAccountBillingUiState> = emptyMap(),
     universalSipBalanceEnabled: Boolean = false,
     mizuBalanceStates: Map<String, MizuBalanceUiState> = emptyMap(),
+    simBalanceEnabled: Boolean = false,
+    simBalanceStates: List<SimBalanceUiState> = emptyList(),
     onSelectSim: (TelecomSimInfo) -> Unit,
     onSelectAccount: (Int) -> Unit,
     onBalancePillClick: (String) -> Unit = {},
     onMizuBalancePillClick: (String) -> Unit = {},
+    onSimBalancePillClick: (String) -> Unit = {},
     onDismiss: () -> Unit
 ) {
     val c = LocalAppColors.current
@@ -3070,6 +2956,15 @@ fun AccountPickerBottomSheet(
             // Native SIM options
             if (target.includeSimOptions && activeSims.isNotEmpty()) {
                 activeSims.forEach { sim ->
+                    val simState = if (simBalanceEnabled) {
+                        val key = SimBalancePolicy.storageKey(sim)
+                        simBalanceStates.firstOrNull { it.storageKey == key }
+                            ?: simBalanceStates.firstOrNull {
+                                it.subscriptionId == sim.subscriptionId && it.slotIndex == sim.slotIndex
+                            }
+                    } else {
+                        null
+                    }
                     Surface(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -3103,22 +2998,56 @@ fun AccountPickerBottomSheet(
                                 )
                             }
                             Spacer(modifier = Modifier.width(10.dp))
-                            Column(modifier = Modifier.weight(1f)) {
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(2.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Text(
+                                        text = "CALL WITH \"${sim.displayName.uppercase()}\"",
+                                        style = t.buttonSm,
+                                        color = c.inkPrimary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    if (simState != null) {
+                                        SimBalanceBadgePill(
+                                            state = simState,
+                                            onClick = {
+                                                onDismiss()
+                                                onSimBalancePillClick(simState.storageKey)
+                                            },
+                                            testTag = "sim_picker_balance_${sim.slotIndex}"
+                                        )
+                                    }
+                                }
+                                val simSubLine = buildString {
+                                    append("SIM ${sim.slotIndex} • ")
+                                    if (simState != null) {
+                                        append(simState.operator.shortLabel)
+                                        val exp = simState.expiryDate
+                                        if (!simState.operator.isUnderDevelopment && !exp.isNullOrBlank()) {
+                                            append(" • Exp ")
+                                            append(exp)
+                                        }
+                                    } else {
+                                        append("Cellular")
+                                    }
+                                }
                                 Text(
-                                    text = "CALL WITH \"${sim.displayName.uppercase()}\"",
-                                    style = t.buttonSm,
-                                    color = c.inkPrimary,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                Text(
-                                    text = "SIM ${sim.slotIndex} • Cellular",
+                                    text = simSubLine,
                                     style = t.monoCaption,
                                     color = c.inkSecondary,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
                             }
+                            Spacer(modifier = Modifier.width(10.dp))
                             Icon(
                                 imageVector = PhosphorIcons.Phone,
                                 contentDescription = "Call with ${sim.displayName}",

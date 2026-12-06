@@ -591,6 +591,7 @@ class ExampleUnitTest {
         assertFalse(DialerViewModel.isViewingRecentCallsScreen(recentsRoot.copy(showAudioCodecsScreen = true)))
         assertFalse(DialerViewModel.isViewingRecentCallsScreen(recentsRoot.copy(showUsageStatisticsScreen = true)))
         assertFalse(DialerViewModel.isViewingRecentCallsScreen(recentsRoot.copy(showCallLogImporterScreen = true)))
+        assertFalse(DialerViewModel.isViewingRecentCallsScreen(recentsRoot.copy(showBalanceSettingsScreen = true)))
         assertFalse(DialerViewModel.isViewingRecentCallsScreen(recentsRoot.copy(showAppInfoScreen = true)))
         assertFalse(DialerViewModel.isViewingRecentCallsScreen(recentsRoot.copy(callDetailNumber = "01712345678")))
         assertFalse(DialerViewModel.isViewingRecentCallsScreen(recentsRoot.copy(contactDetailId = "contact-1")))
@@ -3450,8 +3451,9 @@ class ExampleUnitTest {
 
         val bl = BdSimOperator.detect("Banglalink", "BL 4G")
         assertEquals(BdSimOperator.BANGLALINK, bl)
-        assertEquals("*121*1*1*1#", bl.balanceUssd)
-        assertTrue(bl.usesSmsReply)
+        assertEquals("", bl.balanceUssd)
+        assertTrue(bl.isUnderDevelopment)
+        assertFalse(bl.isSupportedForCheck)
 
         val teletalk = BdSimOperator.detect("Teletalk", "Teletalk 4G")
         assertEquals(BdSimOperator.TELETALK, teletalk)
@@ -3476,34 +3478,31 @@ class ExampleUnitTest {
         assertEquals("71.95", teletalkBn.balance)
         assertEquals("02/11/2036 06:00:00", teletalkBn.expiry)
 
-        val blSms = SimBalanceParser.parse(
+        val blUssd = SimBalanceParser.parse("Your main account balance is Tk 12.34 valid till 02-11-2026.")
+        assertEquals("12.34", blUssd.balance)
+        assertEquals("02-11-2026", blUssd.expiry)
+
+        val blStatement = SimBalanceParser.parse(
             "Balance: 10.27 TK EXP:02-11-2026, Bonus: 45 mins & 1.5 GB Internet.",
             parsePacks = true
         )
-        assertEquals("10.27", blSms.balance)
-        assertEquals("02-11-2026", blSms.expiry)
-        assertEquals("45", blSms.minutes)
-        assertEquals("1.5 GB", blSms.dataPack)
+        assertEquals("10.27", blStatement.balance)
+        assertEquals("02-11-2026", blStatement.expiry)
+        assertEquals("45", blStatement.minutes)
+        assertEquals("1.5 GB", blStatement.dataPack)
 
         // Promo text without balance keyword must not spoof balance
         val promoOnly = SimBalanceParser.parse("Special Offer! Recharge 54TK to enjoy 2GB bonus")
         assertNull(promoOnly.balance)
 
-        // Non-destructive merge preserves existing balance when partial SMS pack statement arrives
+        // Non-destructive merge preserves existing balance when partial statement arrives
         val existing = ParsedSimBalanceInfo(balance = "25.00", expiry = "15/10/2026", rawText = "Bal:TK 25.00")
-        val partialSms = SimBalanceParser.parse("Remaining 30 mins and 500 MB", parsePacks = true)
-        val merged = SimBalanceParser.merge(existing, partialSms, isSmsUpdate = true)
+        val partialStatement = SimBalanceParser.parse("Remaining 30 mins and 500 MB", parsePacks = true)
+        val merged = SimBalanceParser.merge(existing, partialStatement, isSmsUpdate = true)
         assertEquals("25.00", merged.balance)
         assertEquals("15/10/2026", merged.expiry)
         assertEquals("30", merged.minutes)
         assertEquals("500 MB", merged.dataPack)
-
-        // Strict Banglalink sender matching
-        assertTrue(SimBalanceParser.isBanglalinkSender("Banglalink"))
-        assertTrue(SimBalanceParser.isBanglalinkSender("BL"))
-        assertTrue(SimBalanceParser.isBanglalinkSender("121"))
-        assertFalse(SimBalanceParser.isBanglalinkSender("BlockedCaller"))
-        assertFalse(SimBalanceParser.isBanglalinkSender("Grameenphone"))
     }
 
     @Test
@@ -3540,6 +3539,15 @@ class ExampleUnitTest {
             SimBalancePolicy.canAutoRefreshPostCall(
                 enabled = true,
                 operator = BdSimOperator.BANGLALINK,
+                lastAutoRefreshMillis = 0L,
+                nowMillis = now,
+                hasActiveCall = false
+            )
+        )
+        assertFalse(
+            SimBalancePolicy.canAutoRefreshPostCall(
+                enabled = true,
+                operator = BdSimOperator.GRAMEENPHONE,
                 lastAutoRefreshMillis = now - 30_000L,
                 nowMillis = now,
                 hasActiveCall = false

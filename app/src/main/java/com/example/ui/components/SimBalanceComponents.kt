@@ -164,13 +164,6 @@ fun SimBalanceBadgePill(
             borderColor = c.outline
             showSpinner = true
         }
-        SimBalanceStatus.WAITING_FOR_SMS -> {
-            label = state.formattedBalance ?: stringResource(R.string.sim_balance_waiting_sms)
-            bgColor = c.warningSoft
-            fgColor = c.warning
-            borderColor = c.warning.copy(alpha = 0.42f)
-            showSpinner = true
-        }
         SimBalanceStatus.READY -> {
             label = state.formattedBalance ?: stringResource(R.string.sim_balance_tap_to_check)
             val numeric = state.balanceAmount?.toDoubleOrNull()
@@ -617,108 +610,6 @@ fun SimOperatorPickerDialog(
 }
 
 /**
- * Step 3 (Banglalink only): Explicit explanation & consent popup before asking Android SMS permission.
- */
-@Composable
-fun BanglalinkSmsConsentDialog(
-    onAgreeAllowSms: () -> Unit,
-    onContinueWithoutSms: () -> Unit,
-    onDismiss: () -> Unit
-) {
-    val c = LocalAppColors.current
-    val t = LocalAppTextStyles.current
-
-    Dialog(onDismissRequest = onDismiss) {
-        Surface(
-            modifier = Modifier
-                .fillMaxWidth()
-                .testTag("sim_bl_sms_consent_dialog"),
-            shape = RoundedCornerShape(AppRadius.xxl),
-            color = c.surface,
-            border = BorderStroke(1.dp, c.outline)
-        ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(AppSpacing.s200),
-                verticalArrangement = Arrangement.spacedBy(AppSpacing.s100)
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(AppSpacing.s100)
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(40.dp)
-                            .clip(CircleShape)
-                            .background(c.mintSoft),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = PhosphorIcons.ChatCircleText,
-                            contentDescription = null,
-                            tint = c.mintOnSoft,
-                            modifier = Modifier.size(20.dp)
-                        )
-                    }
-                    Text(
-                        text = stringResource(R.string.sim_bl_sms_consent_title),
-                        style = t.heading6,
-                        color = c.inkPrimary,
-                        modifier = Modifier.weight(1f)
-                    )
-                }
-
-                Text(
-                    text = stringResource(R.string.sim_bl_sms_consent_body),
-                    style = t.body6,
-                    color = c.inkSecondary
-                )
-
-                Column(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalArrangement = Arrangement.spacedBy(AppSpacing.s50)
-                ) {
-                    Button(
-                        onClick = onAgreeAllowSms,
-                        shape = RoundedCornerShape(AppRadius.xl),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = c.mint,
-                            contentColor = c.onAccent
-                        ),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(min = 48.dp)
-                            .pressScale()
-                            .testTag("sim_bl_sms_agree_button")
-                    ) {
-                        Text(
-                            text = stringResource(R.string.sim_bl_sms_consent_agree),
-                            style = t.buttonSm
-                        )
-                    }
-                    OutlinedButton(
-                        onClick = onContinueWithoutSms,
-                        shape = RoundedCornerShape(AppRadius.xl),
-                        border = BorderStroke(1.dp, c.outline),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(min = 48.dp)
-                            .testTag("sim_bl_sms_skip_button")
-                    ) {
-                        Text(
-                            text = stringResource(R.string.sim_bl_sms_consent_skip),
-                            style = t.buttonSm,
-                            color = c.inkPrimary
-                        )
-                    }
-                }
-            }
-        }
-    }
-}
-
-/**
  * Compact SIM card rows for the Calling Accounts screen (Default Dialer + SIP mode only).
  */
 @OptIn(ExperimentalLayoutApi::class)
@@ -926,10 +817,8 @@ fun CallingAccountsSimBalanceSection(
 @Composable
 fun SimBalanceDetailDialog(
     state: SimBalanceUiState,
-    hasBanglalinkSmsPermission: Boolean,
     onRefreshNow: () -> Unit,
     onSelectOperator: (BdSimOperator) -> Unit,
-    onRequestBanglalinkSmsConsent: () -> Unit,
     onDismiss: () -> Unit
 ) {
     val c = LocalAppColors.current
@@ -1013,7 +902,7 @@ fun SimBalanceDetailDialog(
                         ) {
                             SimAirtelUnderDevelopmentPill(compact = false)
                             Text(
-                                text = stringResource(R.string.sim_balance_airtel_desc),
+                                text = stringResource(R.string.sim_balance_airtel_desc, state.operator.displayName),
                                 style = t.caption5,
                                 color = c.inkPrimary
                             )
@@ -1043,8 +932,6 @@ fun SimBalanceDetailDialog(
                                             state.status == SimBalanceStatus.CHECKING ->
                                                 stringResource(R.string.sim_balance_checking)
                                             state.hasBalance -> state.formattedBalance.orEmpty()
-                                            state.status == SimBalanceStatus.WAITING_FOR_SMS ->
-                                                stringResource(R.string.sim_balance_waiting_sms)
                                             else -> "--"
                                         },
                                         style = t.heading4,
@@ -1130,41 +1017,6 @@ fun SimBalanceDetailDialog(
                                     text = err,
                                     style = t.caption5,
                                     color = c.destructive
-                                )
-                            }
-                        }
-                    }
-
-                    if (state.operator == BdSimOperator.BANGLALINK && !hasBanglalinkSmsPermission) {
-                        Surface(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(AppRadius.lg))
-                                .pressScale()
-                                .clickable(onClick = onRequestBanglalinkSmsConsent)
-                                .testTag("sim_balance_detail_bl_sms_cta"),
-                            shape = RoundedCornerShape(AppRadius.lg),
-                            color = c.mintSoft,
-                            border = BorderStroke(1.dp, c.mint.copy(alpha = 0.4f))
-                        ) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 12.dp, vertical = 10.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(AppSpacing.s75)
-                            ) {
-                                Icon(
-                                    imageVector = PhosphorIcons.ChatCircleText,
-                                    contentDescription = null,
-                                    tint = c.mintOnSoft,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                                Text(
-                                    text = "Enable automatic Banglalink SMS balance reading",
-                                    style = t.caption3,
-                                    color = c.mintOnSoft,
-                                    modifier = Modifier.weight(1f)
                                 )
                             }
                         }

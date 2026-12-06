@@ -179,6 +179,7 @@ data class DialerUiState(
     val usageStatsFilter: CallUsageFilter = CallUsageFilter.ALL,
     val showCallLogImporterScreen: Boolean = false,
     val showCallRecordingScreen: Boolean = false,
+    val showBalanceSettingsScreen: Boolean = false,
     val showAppInfoScreen: Boolean = false,
     val showOverlayPermissionDialog: Boolean = false,
     val hasOverlayPermission: Boolean = false,
@@ -284,7 +285,6 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
     val simOperatorDrafts: StateFlow<Map<String, BdSimOperator>> = _simOperatorDrafts.asStateFlow()
     private val _simBalanceDetailKey = MutableStateFlow<String?>(null)
     val simBalanceDetailKey: StateFlow<String?> = _simBalanceDetailKey.asStateFlow()
-    private val simSmsWaitJobs = mutableMapOf<String, Job>()
     private var simPostCallBalanceJob: Job? = null
     private var simUssdBatchJob: Job? = null
 
@@ -628,8 +628,6 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
         postSimCallRefreshJob?.cancel()
         simPostCallBalanceJob?.cancel()
         simUssdBatchJob?.cancel()
-        simSmsWaitJobs.values.forEach { it.cancel() }
-        simSmsWaitJobs.clear()
         unregisterSystemCallLogObserver()
         recordingPlayer.release()
         super.onCleared()
@@ -1043,6 +1041,7 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
                 showCallingAccountsScreen = false,
                 showAudioCodecsScreen = false,
                 showCallRecordingScreen = false,
+                showBalanceSettingsScreen = false,
                 callDetailNumber = null,
                 contactDetailId = null
             )
@@ -1430,6 +1429,7 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
                 showCallingAccountsScreen = false,
                 showAudioCodecsScreen = false,
                 showCallRecordingScreen = false,
+                showBalanceSettingsScreen = false,
                 showAppInfoScreen = false,
                 isDialpadOpen = false
             )
@@ -1448,9 +1448,33 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
                 showUsageStatisticsScreen = false,
                 showCallLogImporterScreen = false,
                 showCallRecordingScreen = false,
+                showBalanceSettingsScreen = false,
                 showAppInfoScreen = false
             )
         }
+        clearMissedCallBadgesIfViewingRecents()
+    }
+
+    fun openBalanceSettingsScreen() {
+        _uiState.update {
+            it.copy(
+                showSettingsScreen = true,
+                showBalanceSettingsScreen = true,
+                showThemeSettingsScreen = false,
+                showFloatingOverlayScreen = false,
+                showFloatingOverlayStyleScreen = false,
+                showCallingAccountsScreen = false,
+                showAudioCodecsScreen = false,
+                showCallLogImporterScreen = false,
+                showCallRecordingScreen = false,
+                showAppInfoScreen = false,
+                isDialpadOpen = false
+            )
+        }
+    }
+
+    fun closeBalanceSettingsScreen() {
+        _uiState.update { it.copy(showBalanceSettingsScreen = false) }
         clearMissedCallBadgesIfViewingRecents()
     }
 
@@ -1466,6 +1490,7 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
                 showAudioCodecsScreen = false,
                 showCallLogImporterScreen = false,
                 showCallRecordingScreen = false,
+                showBalanceSettingsScreen = false,
                 isDialpadOpen = false
             )
         }
@@ -1486,6 +1511,7 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
                 showCallingAccountsScreen = false,
                 showAudioCodecsScreen = false,
                 showCallRecordingScreen = false,
+                showBalanceSettingsScreen = false,
                 showAppInfoScreen = false,
                 isDialpadOpen = false
             )
@@ -1508,6 +1534,7 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
                 showCallingAccountsScreen = false,
                 showAudioCodecsScreen = false,
                 showCallRecordingScreen = false,
+                showBalanceSettingsScreen = false,
                 showAppInfoScreen = false,
                 isDialpadOpen = false
             )
@@ -1627,6 +1654,7 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
                 showFloatingOverlayScreen = false,
                 showFloatingOverlayStyleScreen = false,
                 showCallRecordingScreen = false,
+                showBalanceSettingsScreen = false,
                 showAppInfoScreen = false,
                 isDialpadOpen = false
             )
@@ -1753,6 +1781,7 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
                 showFloatingOverlayScreen = false,
                 showFloatingOverlayStyleScreen = false,
                 showCallingAccountsScreen = false,
+                showBalanceSettingsScreen = false,
                 showAppInfoScreen = false
             )
         }
@@ -2164,6 +2193,7 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
                 showUsageStatisticsScreen = false,
                 showCallLogImporterScreen = false,
                 showCallRecordingScreen = false,
+                showBalanceSettingsScreen = false,
                 showAppInfoScreen = false,
                 pendingAccountPickerTarget = null
             )
@@ -2359,6 +2389,7 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
                 !state.showUsageStatisticsScreen &&
                 !state.showCallLogImporterScreen &&
                 !state.showCallRecordingScreen &&
+                !state.showBalanceSettingsScreen &&
                 !state.showAppInfoScreen &&
                 state.callDetailNumber == null &&
                 state.contactDetailId == null &&
@@ -4160,43 +4191,8 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
         sessionStore.setSimBalanceConsent(SimBalanceConsent.ENABLED)
         _simBalanceEnabled.value = true
         syncSimBalanceStatesWithActiveSims(sims)
-
-        val hasBanglalinkSelected = sims.any { sim ->
-            val key = SimBalancePolicy.storageKey(sim)
-            existingSaved[key] == BdSimOperator.BANGLALINK
-        }
-        if (hasBanglalinkSelected && !simUssdClient.hasReceiveSmsPermission()) {
-            _simBalanceSetupStep.value = SimBalanceSetupStep.BANGLALINK_SMS_CONSENT
-        } else {
-            _simBalanceSetupStep.value = SimBalanceSetupStep.NONE
-            refreshAllSupportedSimBalances()
-        }
-    }
-
-    fun onBanglalinkSmsPermissionResult(granted: Boolean) {
-        sessionStore.setBanglalinkSmsConsentDeclined(!granted)
-        _simBalanceSetupStep.value = SimBalanceSetupStep.NONE
-        viewModelScope.launch {
-            _messages.emit(
-                if (granted) {
-                    "Banglalink SMS balance reading enabled"
-                } else {
-                    "Continuing without SMS permission — check Messages app for Banglalink SMS"
-                }
-            )
-        }
-        refreshAllSupportedSimBalances()
-    }
-
-    fun declineBanglalinkSmsForNow() {
-        sessionStore.setBanglalinkSmsConsentDeclined(true)
         _simBalanceSetupStep.value = SimBalanceSetupStep.NONE
         refreshAllSupportedSimBalances()
-    }
-
-    fun requestBanglalinkSmsConsentDialog() {
-        if (_uiState.value.callingMode != AppCallingMode.DEFAULT_DIALER_PLUS_SIP) return
-        _simBalanceSetupStep.value = SimBalanceSetupStep.BANGLALINK_SMS_CONSENT
     }
 
     fun setSimBalanceEnabled(enabled: Boolean) {
@@ -4225,18 +4221,7 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
         sessionStore.setSimBalanceConsent(SimBalanceConsent.ENABLED)
         _simBalanceEnabled.value = true
         syncSimBalanceStatesWithActiveSims(sims)
-
-        val hasBanglalinkSelected = sims.any { sim ->
-            savedOps[SimBalancePolicy.storageKey(sim)] == BdSimOperator.BANGLALINK
-        }
-        if (hasBanglalinkSelected &&
-            !simUssdClient.hasReceiveSmsPermission() &&
-            !sessionStore.isBanglalinkSmsConsentDeclined()
-        ) {
-            _simBalanceSetupStep.value = SimBalanceSetupStep.BANGLALINK_SMS_CONSENT
-        } else {
-            viewModelScope.launch { _messages.emit("SIM card balance turned on") }
-        }
+        viewModelScope.launch { _messages.emit("SIM card balance turned on") }
     }
 
     fun updateSingleSimOperator(storageKey: String, operator: BdSimOperator) {
@@ -4244,13 +4229,7 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
         currentMap[storageKey] = operator
         sessionStore.saveSimOperatorSelections(currentMap)
         syncSimBalanceStatesWithActiveSims(_activeSims.value)
-        if (operator == BdSimOperator.BANGLALINK &&
-            _simBalanceEnabled.value &&
-            !simUssdClient.hasReceiveSmsPermission() &&
-            !sessionStore.isBanglalinkSmsConsentDeclined()
-        ) {
-            _simBalanceSetupStep.value = SimBalanceSetupStep.BANGLALINK_SMS_CONSENT
-        } else if (_simBalanceEnabled.value && operator.isSupportedForCheck && !operator.isUnderDevelopment) {
+        if (_simBalanceEnabled.value && operator.isSupportedForCheck && !operator.isUnderDevelopment) {
             refreshSimBalance(storageKey, isManual = true)
         }
     }
@@ -4264,8 +4243,6 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun hasUssdPermissionsForSimBalance(): Boolean = simUssdClient.hasRequiredUssdPermissions()
-
-    fun hasSmsPermissionForBanglalink(): Boolean = simUssdClient.hasReceiveSmsPermission()
 
     fun refreshAllSupportedSimBalances() {
         if (_uiState.value.callingMode != AppCallingMode.DEFAULT_DIALER_PLUS_SIP) return
@@ -4353,65 +4330,37 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
                     )
                 }
                 val merged = SimBalanceParser.merge(existingParsed, parsed, isSmsUpdate = false)
-
-                if (current.operator.usesSmsReply && parsed.balance == null) {
-                    // Banglalink replies via SMS shortly after USSD *121*1*1*1#
-                    val snapshot = CachedSimBalanceSnapshot(
-                        operator = current.operator,
-                        balance = merged.balance,
-                        expiry = merged.expiry,
-                        minutes = merged.minutes,
-                        dataPack = merged.dataPack,
-                        rawText = outcome.responseText,
-                        updatedAtMillis = existingSnapshot?.updatedAtMillis ?: now,
-                        lastAutoRefreshMillis = if (isAutoPostCall) now else (existingSnapshot?.lastAutoRefreshMillis ?: 0L)
-                    )
-                    sessionStore.setCachedSimBalance(storageKey, snapshot)
-                    _simBalanceStates.update { list ->
-                        list.map {
-                            if (it.storageKey == storageKey) {
-                                it.copy(
-                                    balanceAmount = merged.balance,
-                                    expiryDate = merged.expiry,
-                                    minutes = merged.minutes,
-                                    dataPack = merged.dataPack,
-                                    rawResponse = outcome.responseText,
-                                    status = SimBalanceStatus.WAITING_FOR_SMS,
-                                    errorMessage = null,
-                                    lastAutoRefreshMillis = snapshot.lastAutoRefreshMillis
-                                )
-                            } else it
-                        }
-                    }
-                    scheduleBanglalinkSmsTimeout(storageKey)
-                } else {
-                    val snapshot = CachedSimBalanceSnapshot(
-                        operator = current.operator,
-                        balance = merged.balance,
-                        expiry = merged.expiry,
-                        minutes = merged.minutes,
-                        dataPack = merged.dataPack,
-                        rawText = outcome.responseText,
-                        updatedAtMillis = now,
-                        lastAutoRefreshMillis = if (isAutoPostCall) now else (existingSnapshot?.lastAutoRefreshMillis ?: 0L)
-                    )
-                    sessionStore.setCachedSimBalance(storageKey, snapshot)
-                    _simBalanceStates.update { list ->
-                        list.map {
-                            if (it.storageKey == storageKey) {
-                                it.copy(
-                                    balanceAmount = merged.balance,
-                                    expiryDate = merged.expiry,
-                                    minutes = merged.minutes,
-                                    dataPack = merged.dataPack,
-                                    rawResponse = outcome.responseText,
-                                    status = if (merged.balance != null) SimBalanceStatus.READY else SimBalanceStatus.ERROR,
-                                    errorMessage = if (merged.balance == null) "Could not parse balance from carrier reply" else null,
-                                    lastUpdatedMillis = now,
-                                    lastAutoRefreshMillis = snapshot.lastAutoRefreshMillis
-                                )
-                            } else it
-                        }
+                val snapshot = CachedSimBalanceSnapshot(
+                    operator = current.operator,
+                    balance = merged.balance,
+                    expiry = merged.expiry,
+                    minutes = merged.minutes,
+                    dataPack = merged.dataPack,
+                    rawText = outcome.responseText,
+                    updatedAtMillis = now,
+                    lastAutoRefreshMillis = if (isAutoPostCall) now else (existingSnapshot?.lastAutoRefreshMillis ?: 0L)
+                )
+                sessionStore.setCachedSimBalance(storageKey, snapshot)
+                val smsNoticeOnly = parsed.balance == null && outcome.responseText.contains("sms", ignoreCase = true)
+                _simBalanceStates.update { list ->
+                    list.map {
+                        if (it.storageKey == storageKey) {
+                            it.copy(
+                                balanceAmount = merged.balance,
+                                expiryDate = merged.expiry,
+                                minutes = merged.minutes,
+                                dataPack = merged.dataPack,
+                                rawResponse = outcome.responseText,
+                                status = if (merged.balance != null) SimBalanceStatus.READY else SimBalanceStatus.ERROR,
+                                errorMessage = when {
+                                    merged.balance != null -> null
+                                    smsNoticeOnly -> "Carrier replied by SMS; check Messages app"
+                                    else -> "Could not parse balance from carrier reply"
+                                },
+                                lastUpdatedMillis = now,
+                                lastAutoRefreshMillis = snapshot.lastAutoRefreshMillis
+                            )
+                        } else it
                     }
                 }
             }
@@ -4431,87 +4380,6 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
                         } else it
                     }
                 }
-            }
-        }
-    }
-
-    private fun scheduleBanglalinkSmsTimeout(storageKey: String) {
-        simSmsWaitJobs[storageKey]?.cancel()
-        simSmsWaitJobs[storageKey] = viewModelScope.launch {
-            delay(SimBalancePolicy.SMS_WAIT_TIMEOUT_MS)
-            _simBalanceStates.update { list ->
-                list.map {
-                    if (it.storageKey == storageKey && it.status == SimBalanceStatus.WAITING_FOR_SMS) {
-                        val fallbackStatus = if (it.hasBalance) SimBalanceStatus.READY else SimBalanceStatus.IDLE
-                        val fallbackMsg = if (!simUssdClient.hasReceiveSmsPermission()) {
-                            "Check Messages app for Banglalink SMS"
-                        } else {
-                            "Banglalink SMS not received yet"
-                        }
-                        it.copy(
-                            status = fallbackStatus,
-                            errorMessage = if (fallbackStatus == SimBalanceStatus.IDLE) fallbackMsg else null
-                        )
-                    } else it
-                }
-            }
-        }
-    }
-
-    fun onBanglalinkSmsReceived(
-        sender: String,
-        body: String,
-        parsed: ParsedSimBalanceInfo,
-        subscriptionId: Int?
-    ) {
-        if (_uiState.value.callingMode != AppCallingMode.DEFAULT_DIALER_PLUS_SIP) return
-        if (!_simBalanceEnabled.value) return
-        val currentList = _simBalanceStates.value
-        val target = currentList.firstOrNull {
-            subscriptionId != null && it.subscriptionId == subscriptionId && it.operator == BdSimOperator.BANGLALINK
-        } ?: currentList.firstOrNull {
-            it.operator == BdSimOperator.BANGLALINK && it.status == SimBalanceStatus.WAITING_FOR_SMS
-        } ?: currentList.firstOrNull {
-            it.operator == BdSimOperator.BANGLALINK
-        } ?: return
-
-        simSmsWaitJobs.remove(target.storageKey)?.cancel()
-        val existingParsed = ParsedSimBalanceInfo(
-            balance = target.balanceAmount,
-            expiry = target.expiryDate,
-            minutes = target.minutes,
-            dataPack = target.dataPack,
-            rawText = target.rawResponse
-        )
-        val merged = SimBalanceParser.merge(existingParsed, parsed, isSmsUpdate = true)
-        val now = System.currentTimeMillis()
-        val formattedRaw = "SMS ($sender):\n$body"
-        val snapshot = CachedSimBalanceSnapshot(
-            operator = target.operator,
-            balance = merged.balance,
-            expiry = merged.expiry,
-            minutes = merged.minutes,
-            dataPack = merged.dataPack,
-            rawText = formattedRaw,
-            updatedAtMillis = now,
-            lastAutoRefreshMillis = target.lastAutoRefreshMillis
-        )
-        sessionStore.setCachedSimBalance(target.storageKey, snapshot)
-
-        _simBalanceStates.update { list ->
-            list.map {
-                if (it.storageKey == target.storageKey) {
-                    it.copy(
-                        balanceAmount = merged.balance,
-                        expiryDate = merged.expiry,
-                        minutes = merged.minutes,
-                        dataPack = merged.dataPack,
-                        rawResponse = formattedRaw,
-                        status = SimBalanceStatus.READY,
-                        errorMessage = null,
-                        lastUpdatedMillis = now
-                    )
-                } else it
             }
         }
     }
@@ -4555,12 +4423,12 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
         val next = sims.map { sim ->
             val key = SimBalancePolicy.storageKey(sim)
             val operator = savedOperators[key] ?: BdSimOperator.detect(sim.carrierName, sim.displayName)
-            val cached = sessionStore.getCachedSimBalance(key)?.takeIf { it.operator == operator }
-            val prev = prevByKey[key]?.takeIf { it.operator == operator }
+            val cached = if (operator.isUnderDevelopment) null else sessionStore.getCachedSimBalance(key)?.takeIf { it.operator == operator }
+            val prev = if (operator.isUnderDevelopment) null else prevByKey[key]?.takeIf { it.operator == operator }
             val initialStatus = when {
                 operator.isUnderDevelopment -> SimBalanceStatus.UNDER_DEVELOPMENT
                 !operator.isSupportedForCheck -> SimBalanceStatus.IDLE
-                prev?.status == SimBalanceStatus.CHECKING || prev?.status == SimBalanceStatus.WAITING_FOR_SMS -> prev.status
+                prev?.status == SimBalanceStatus.CHECKING -> prev.status
                 cached?.balance != null || prev?.balanceAmount != null -> SimBalanceStatus.READY
                 else -> prev?.status ?: SimBalanceStatus.IDLE
             }
@@ -4587,8 +4455,6 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
     private fun cancelAllSimBalanceWork() {
         simPostCallBalanceJob?.cancel()
         simUssdBatchJob?.cancel()
-        simSmsWaitJobs.values.forEach { it.cancel() }
-        simSmsWaitJobs.clear()
     }
 
     fun notifyMessage(text: String) {
@@ -4607,6 +4473,7 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
                 !state.showUsageStatisticsScreen &&
                 !state.showCallLogImporterScreen &&
                 !state.showCallRecordingScreen &&
+                !state.showBalanceSettingsScreen &&
                 !state.showAppInfoScreen &&
                 state.callDetailNumber == null &&
                 state.contactDetailId == null

@@ -3,12 +3,19 @@
 All notable changes to **CLros Phone** are documented in this file.
 The GitHub Release workflow automatically pulls the matching version section below as Release Highlights and appends the git commit changelog.
 
+## [1.1.8.6]
+
+### Highlights
+- **Play Protect & Sideload Compatibility Fix:** Removed SMS permissions and listeners from the SIM balance feature so APK updates install cleanly without extra permission blocks.
+- **Select Calling Account Popup Balance Display:** Added live SIM balance badges, operator labels, and expiry details right inside the **Select calling account** popup alongside SIP account balances.
+- **Updated Carrier Status Badges:** Marked carriers pending balance support with the circular "Under development" status badge across the dialer popup, calling account picker, and **Calling Accounts**, while keeping supported carriers checking via direct silent USSD.
+
 ## [1.1.8.5]
 
 ### Highlights
-- **SIM Card Balance Checker (Default Dialer + SIP Mode):** Added built-in SIM card balance checking via silent USSD requests and optional SMS statement parsing, with an "Under development" status badge for carriers pending full support.
-- **Guided Setup & Per-SIM Carrier Selection:** Prompts in **Default Dialer + SIP** mode whether to show SIM balances, lets you choose the carrier for each active SIM slot (`SIM 1`–`SIM 3`) first, and requests SMS permission with an explicit consent dialog only when a carrier requiring SMS balance replies is selected.
-- **Quick Surfaces & Smart Refresh:** Displays SIM balances in the dialer header quick popup, **Calling Accounts**, and **Settings**, supporting manual refresh and cooldown-protected automatic updates after SIM calls.
+- **SIM Card Balance Checker (Default Dialer + SIP Mode):** Added built-in SIM card balance checking via direct silent USSD requests without extra SMS permissions, along with an "Under development" status badge for carriers pending full support.
+- **Guided Setup & Per-SIM Carrier Selection:** Prompts in **Default Dialer + SIP** mode whether to show SIM balances and lets you choose the carrier for each active SIM slot (`SIM 1`–`SIM 3`) to match the proper balance USSD code.
+- **Dialer, Calling Account Selector & Smart Refresh:** Displays SIM balances in the dialer header quick popup, the **Select calling account** popup, **Calling Accounts**, and **Settings**, supporting manual refresh and cooldown-protected automatic updates after SIM calls.
 
 ## [1.1.8.3]
 

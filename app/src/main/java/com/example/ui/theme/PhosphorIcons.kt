@@ -1062,4 +1062,28 @@ object PhosphorIcons {
             lineTo(14f, 16f)
         }
     }
+
+    val Wallet: ImageVector by lazy {
+        stroked("PhWallet") {
+            moveTo(4f, 6.5f)
+            lineTo(18f, 6.5f)
+            curveTo(19.1f, 6.5f, 20f, 7.4f, 20f, 8.5f)
+            verticalLineTo(17.5f)
+            curveTo(20f, 18.6f, 19.1f, 19.5f, 18f, 19.5f)
+            lineTo(5.5f, 19.5f)
+            curveTo(4.4f, 19.5f, 3.5f, 18.6f, 3.5f, 17.5f)
+            verticalLineTo(6.5f)
+            close()
+            moveTo(3.5f, 6.5f)
+            curveTo(3.5f, 5.4f, 4.4f, 4.5f, 5.5f, 4.5f)
+            lineTo(17f, 4.5f)
+            moveTo(15.5f, 11.5f)
+            lineTo(20f, 11.5f)
+            verticalLineTo(14.5f)
+            lineTo(15.5f, 14.5f)
+            curveTo(14.7f, 14.5f, 14f, 13.8f, 14f, 13f)
+            curveTo(14f, 12.2f, 14.7f, 11.5f, 15.5f, 11.5f)
+            close()
+        }
+    }
 }
