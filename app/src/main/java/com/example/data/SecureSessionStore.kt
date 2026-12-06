@@ -6,6 +6,9 @@ import androidx.security.crypto.EncryptedSharedPreferences
 import androidx.security.crypto.MasterKey
 import com.example.BuildConfig
 import com.example.data.local.CallDirection
+import com.example.simbalance.BdSimOperator
+import com.example.simbalance.CachedSimBalanceSnapshot
+import com.example.simbalance.SimBalanceConsent
 import com.example.sip.AppCallingMode
 import com.example.sip.CachedBillingSnapshot
 import com.example.sip.CdrCallLogDraft
@@ -836,6 +839,90 @@ class SecureSessionStore(context: Context) {
         }
     }
 
+    // --- SIM Card Balance Persistence (Bangladeshi Operators) ---
+
+    fun getSimBalanceConsent(): SimBalanceConsent {
+        val raw = prefs.getString(KEY_SIM_BALANCE_CONSENT, null)
+        return SimBalanceConsent.fromStoredOrDefault(raw)
+    }
+
+    fun setSimBalanceConsent(consent: SimBalanceConsent) {
+        prefs.edit().apply {
+            if (consent == SimBalanceConsent.UNASKED) {
+                remove(KEY_SIM_BALANCE_CONSENT)
+            } else {
+                putString(KEY_SIM_BALANCE_CONSENT, consent.name)
+            }
+            apply()
+        }
+    }
+
+    fun isBanglalinkSmsConsentDeclined(): Boolean =
+        prefs.getBoolean(KEY_SIM_BANGLALINK_SMS_DECLINED, false)
+
+    fun setBanglalinkSmsConsentDeclined(declined: Boolean) {
+        prefs.edit().putBoolean(KEY_SIM_BANGLALINK_SMS_DECLINED, declined).apply()
+    }
+
+    fun getSimOperatorSelections(): Map<String, BdSimOperator> {
+        val raw = prefs.getString(KEY_SIM_OPERATOR_MAP, null) ?: return emptyMap()
+        return runCatching {
+            val obj = JSONObject(raw)
+            buildMap {
+                val keys = obj.keys()
+                while (keys.hasNext()) {
+                    val key = keys.next().trim()
+                    if (key.isEmpty()) continue
+                    val op = BdSimOperator.fromStoredOrNull(obj.optString(key, "")) ?: continue
+                    put(key, op)
+                }
+            }
+        }.getOrDefault(emptyMap())
+    }
+
+    fun saveSimOperatorSelections(selections: Map<String, BdSimOperator>) {
+        val obj = JSONObject()
+        selections.forEach { (key, op) ->
+            if (key.isNotBlank()) {
+                obj.put(key, op.name)
+            }
+        }
+        prefs.edit().putString(KEY_SIM_OPERATOR_MAP, obj.toString()).apply()
+    }
+
+    fun getCachedSimBalance(storageKey: String): CachedSimBalanceSnapshot? {
+        if (storageKey.isBlank()) return null
+        val raw = prefs.getString("$KEY_SIM_BALANCE_CACHE_PREFIX$storageKey", null) ?: return null
+        return runCatching {
+            val obj = JSONObject(raw)
+            val op = BdSimOperator.fromStoredOrNull(obj.optString("op", "")) ?: return null
+            CachedSimBalanceSnapshot(
+                operator = op,
+                balance = obj.optString("bal", "").takeIf { it.isNotBlank() },
+                expiry = obj.optString("exp", "").takeIf { it.isNotBlank() },
+                minutes = obj.optString("min", "").takeIf { it.isNotBlank() },
+                dataPack = obj.optString("data", "").takeIf { it.isNotBlank() },
+                rawText = obj.optString("raw", ""),
+                updatedAtMillis = obj.optLong("upd", 0L).coerceAtLeast(0L),
+                lastAutoRefreshMillis = obj.optLong("auto", 0L).coerceAtLeast(0L)
+            )
+        }.getOrNull()
+    }
+
+    fun setCachedSimBalance(storageKey: String, snapshot: CachedSimBalanceSnapshot) {
+        if (storageKey.isBlank()) return
+        val obj = JSONObject()
+            .put("op", snapshot.operator.name)
+            .put("bal", snapshot.balance.orEmpty())
+            .put("exp", snapshot.expiry.orEmpty())
+            .put("min", snapshot.minutes.orEmpty())
+            .put("data", snapshot.dataPack.orEmpty())
+            .put("raw", snapshot.rawText.take(600))
+            .put("upd", snapshot.updatedAtMillis)
+            .put("auto", snapshot.lastAutoRefreshMillis)
+        prefs.edit().putString("$KEY_SIM_BALANCE_CACHE_PREFIX$storageKey", obj.toString()).apply()
+    }
+
     private fun readSimMissedRingEntries(): List<SimMissedRingEntry> {
         val raw = prefs.getString(KEY_SIM_MISSED_RING_CACHE, null) ?: return emptyList()
         return runCatching {
@@ -944,6 +1031,10 @@ class SecureSessionStore(context: Context) {
         private const val KEY_LAST_DETECTED_CLIPBOARD_NUMBER = "pref_last_detected_clipboard_number_v1"
         private const val KEY_FLOATING_OVERLAY_STYLE = "pref_floating_overlay_style_v1"
         private const val KEY_FLOATING_OVERLAY_THEME_MODE = "pref_floating_overlay_theme_mode_v1"
+        private const val KEY_SIM_BALANCE_CONSENT = "pref_sim_balance_consent_v1"
+        private const val KEY_SIM_BANGLALINK_SMS_DECLINED = "pref_sim_banglalink_sms_declined_v1"
+        private const val KEY_SIM_OPERATOR_MAP = "pref_sim_operator_map_v1"
+        private const val KEY_SIM_BALANCE_CACHE_PREFIX = "pref_sim_balance_cache_"
 
         private const val LEGACY_KEY_USERNAME = "sip_username"
         private const val LEGACY_KEY_PASSWORD = "sip_password"

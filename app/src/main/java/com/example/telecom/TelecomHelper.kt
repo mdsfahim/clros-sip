@@ -151,7 +151,7 @@ object TelecomHelper {
         }.getOrDefault(emptyList())
 
         if (subs.isNotEmpty()) {
-            val sortedSubs = subs.sortedBy { it.simSlotIndex }.take(2)
+            val sortedSubs = subs.sortedBy { it.simSlotIndex }.take(3)
             val handleMetadata = phoneAccounts.map { handle ->
                 val resolvedSubId = resolveSubscriptionIdForHandle(telephonyManager, handle)
                 val label = runCatching {
@@ -206,7 +206,7 @@ object TelecomHelper {
         }
 
         if (phoneAccounts.isNotEmpty()) {
-            return phoneAccounts.take(2).mapIndexed { idx, handle ->
+            return phoneAccounts.take(3).mapIndexed { idx, handle ->
                 val label = runCatching {
                     telecomManager?.getPhoneAccount(handle)?.label?.toString()?.trim()
                 }.getOrNull().orEmpty().ifBlank { "SIM ${idx + 1}" }

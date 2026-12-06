@@ -51,6 +51,10 @@ import com.example.sip.buildDisplayNameSuggestions
 import com.example.sip.buildServerSuggestions
 import com.example.sip.isValidOutboundProxy
 import com.example.sip.parseSipPort
+import com.example.simbalance.BdSimOperator
+import com.example.simbalance.ParsedSimBalanceInfo
+import com.example.simbalance.SimBalanceParser
+import com.example.simbalance.SimBalancePolicy
 import com.example.telecom.AmrWbAudioEncoder
 import com.example.telecom.LauncherBadgeHelper
 import com.example.telecom.RecordingStorageHelper
@@ -3424,6 +3428,132 @@ class ExampleUnitTest {
         assertFalse(SipManager.shouldPlayLocalRingbackTone(hasEarlyMedia = true, hasRemoteAudio = false))
         assertFalse(SipManager.shouldPlayLocalRingbackTone(hasEarlyMedia = false, hasRemoteAudio = true))
         assertFalse(SipManager.shouldPlayLocalRingbackTone(hasEarlyMedia = true, hasRemoteAudio = true))
+    }
+
+    @Test
+    fun bdSimOperator_detectsAllBangladeshiCarriersAndSeparatesAirtelFromRobi() {
+        // Airtel must NEVER be misclassified as Robi even if carrier string mentions Robi-Airtel
+        assertEquals(BdSimOperator.AIRTEL, BdSimOperator.detect("Airtel", "SIM 1"))
+        assertEquals(BdSimOperator.AIRTEL, BdSimOperator.detect("Robi-Airtel", "Airtel BD"))
+        assertTrue(BdSimOperator.AIRTEL.isUnderDevelopment)
+        assertFalse(BdSimOperator.AIRTEL.isSupportedForCheck)
+
+        val robi = BdSimOperator.detect("Robi", "Robi Axiata")
+        assertEquals(BdSimOperator.ROBI, robi)
+        assertEquals("*222#", robi.balanceUssd)
+        assertFalse(robi.isUnderDevelopment)
+        assertTrue(robi.isSupportedForCheck)
+
+        assertEquals(BdSimOperator.GRAMEENPHONE, BdSimOperator.detect("Grameenphone", "GP"))
+        assertEquals(BdSimOperator.GRAMEENPHONE, BdSimOperator.detect("Skitto", "SIM 2"))
+        assertEquals("*121*1*1*1#", BdSimOperator.GRAMEENPHONE.balanceUssd)
+
+        val bl = BdSimOperator.detect("Banglalink", "BL 4G")
+        assertEquals(BdSimOperator.BANGLALINK, bl)
+        assertEquals("*121*1*1*1#", bl.balanceUssd)
+        assertTrue(bl.usesSmsReply)
+
+        val teletalk = BdSimOperator.detect("Teletalk", "Teletalk 4G")
+        assertEquals(BdSimOperator.TELETALK, teletalk)
+        assertEquals("*152#", teletalk.balanceUssd)
+
+        assertEquals(BdSimOperator.UNSUPPORTED, BdSimOperator.detect("AT&T", "Unknown"))
+    }
+
+    @Test
+    fun simBalanceParser_parsesBangladeshiCarriersAndIgnoresPromoOffers() {
+        val gp = SimBalanceParser.parse("Main Balance 0.15 tk. Valid till 28/07/2026. Recharge 54TK for 2GB.")
+        assertEquals("0.15", gp.balance)
+        assertEquals("28/07/2026", gp.expiry)
+        assertNull(gp.minutes)
+        assertNull(gp.dataPack)
+
+        val robi = SimBalanceParser.parse("Bal:TK 50.14 Val:27/12/2026")
+        assertEquals("50.14", robi.balance)
+        assertEquals("27/12/2026", robi.expiry)
+
+        val teletalkBn = SimBalanceParser.parse("মূল ব্যালান্স ৭১.৯৫ টাকা। মেয়াদ 02/11/2036 06:00:00")
+        assertEquals("71.95", teletalkBn.balance)
+        assertEquals("02/11/2036 06:00:00", teletalkBn.expiry)
+
+        val blSms = SimBalanceParser.parse(
+            "Balance: 10.27 TK EXP:02-11-2026, Bonus: 45 mins & 1.5 GB Internet.",
+            parsePacks = true
+        )
+        assertEquals("10.27", blSms.balance)
+        assertEquals("02-11-2026", blSms.expiry)
+        assertEquals("45", blSms.minutes)
+        assertEquals("1.5 GB", blSms.dataPack)
+
+        // Promo text without balance keyword must not spoof balance
+        val promoOnly = SimBalanceParser.parse("Special Offer! Recharge 54TK to enjoy 2GB bonus")
+        assertNull(promoOnly.balance)
+
+        // Non-destructive merge preserves existing balance when partial SMS pack statement arrives
+        val existing = ParsedSimBalanceInfo(balance = "25.00", expiry = "15/10/2026", rawText = "Bal:TK 25.00")
+        val partialSms = SimBalanceParser.parse("Remaining 30 mins and 500 MB", parsePacks = true)
+        val merged = SimBalanceParser.merge(existing, partialSms, isSmsUpdate = true)
+        assertEquals("25.00", merged.balance)
+        assertEquals("15/10/2026", merged.expiry)
+        assertEquals("30", merged.minutes)
+        assertEquals("500 MB", merged.dataPack)
+
+        // Strict Banglalink sender matching
+        assertTrue(SimBalanceParser.isBanglalinkSender("Banglalink"))
+        assertTrue(SimBalanceParser.isBanglalinkSender("BL"))
+        assertTrue(SimBalanceParser.isBanglalinkSender("121"))
+        assertFalse(SimBalanceParser.isBanglalinkSender("BlockedCaller"))
+        assertFalse(SimBalanceParser.isBanglalinkSender("Grameenphone"))
+    }
+
+    @Test
+    fun simBalancePolicy_respectsAirtelActiveCallsAndCooldown() {
+        val now = 1_000_000L
+        assertFalse(
+            SimBalancePolicy.canAutoRefreshPostCall(
+                enabled = true,
+                operator = BdSimOperator.AIRTEL,
+                lastAutoRefreshMillis = 0L,
+                nowMillis = now,
+                hasActiveCall = false
+            )
+        )
+        assertFalse(
+            SimBalancePolicy.canAutoRefreshPostCall(
+                enabled = false,
+                operator = BdSimOperator.GRAMEENPHONE,
+                lastAutoRefreshMillis = 0L,
+                nowMillis = now,
+                hasActiveCall = false
+            )
+        )
+        assertFalse(
+            SimBalancePolicy.canAutoRefreshPostCall(
+                enabled = true,
+                operator = BdSimOperator.ROBI,
+                lastAutoRefreshMillis = 0L,
+                nowMillis = now,
+                hasActiveCall = true
+            )
+        )
+        assertFalse(
+            SimBalancePolicy.canAutoRefreshPostCall(
+                enabled = true,
+                operator = BdSimOperator.BANGLALINK,
+                lastAutoRefreshMillis = now - 30_000L,
+                nowMillis = now,
+                hasActiveCall = false
+            )
+        )
+        assertTrue(
+            SimBalancePolicy.canAutoRefreshPostCall(
+                enabled = true,
+                operator = BdSimOperator.TELETALK,
+                lastAutoRefreshMillis = now - SimBalancePolicy.AUTO_REFRESH_COOLDOWN_MS,
+                nowMillis = now,
+                hasActiveCall = false
+            )
+        )
     }
 }
 

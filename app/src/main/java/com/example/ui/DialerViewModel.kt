@@ -31,6 +31,17 @@ import com.example.data.local.CallDirection
 import com.example.data.local.CallLogEntity
 import com.example.data.local.CallRecordingEntity
 import com.example.security.ScreenPrivacyController
+import com.example.simbalance.BdSimOperator
+import com.example.simbalance.CachedSimBalanceSnapshot
+import com.example.simbalance.ParsedSimBalanceInfo
+import com.example.simbalance.SimBalanceConsent
+import com.example.simbalance.SimBalanceParser
+import com.example.simbalance.SimBalancePolicy
+import com.example.simbalance.SimBalanceSetupStep
+import com.example.simbalance.SimBalanceStatus
+import com.example.simbalance.SimBalanceUiState
+import com.example.simbalance.SimBalanceUssdClient
+import com.example.simbalance.SimUssdOutcome
 import com.example.sip.AppCallingMode
 import com.example.sip.CallOverlayController
 import com.example.sip.CallOverlayPresentationPolicy
@@ -258,6 +269,24 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
 
     private val _activeSims = MutableStateFlow<List<TelecomSimInfo>>(emptyList())
     val activeSims: StateFlow<List<TelecomSimInfo>> = _activeSims.asStateFlow()
+
+    // Bangladeshi SIM Card Balance state (Default Dialer + SIP mode only, isolated from SIP billing)
+    private val simUssdClient = SimBalanceUssdClient(application)
+    private val _simBalanceEnabled = MutableStateFlow(
+        sessionStore.getSimBalanceConsent() == SimBalanceConsent.ENABLED
+    )
+    val simBalanceEnabled: StateFlow<Boolean> = _simBalanceEnabled.asStateFlow()
+    private val _simBalanceStates = MutableStateFlow<List<SimBalanceUiState>>(emptyList())
+    val simBalanceStates: StateFlow<List<SimBalanceUiState>> = _simBalanceStates.asStateFlow()
+    private val _simBalanceSetupStep = MutableStateFlow(SimBalanceSetupStep.NONE)
+    val simBalanceSetupStep: StateFlow<SimBalanceSetupStep> = _simBalanceSetupStep.asStateFlow()
+    private val _simOperatorDrafts = MutableStateFlow<Map<String, BdSimOperator>>(emptyMap())
+    val simOperatorDrafts: StateFlow<Map<String, BdSimOperator>> = _simOperatorDrafts.asStateFlow()
+    private val _simBalanceDetailKey = MutableStateFlow<String?>(null)
+    val simBalanceDetailKey: StateFlow<String?> = _simBalanceDetailKey.asStateFlow()
+    private val simSmsWaitJobs = mutableMapOf<String, Job>()
+    private var simPostCallBalanceJob: Job? = null
+    private var simUssdBatchJob: Job? = null
 
     val callLogs: StateFlow<List<CallLogEntity>> = repository.callLogs.stateIn(
         scope = viewModelScope,
@@ -503,8 +532,9 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
             }
         }
         viewModelScope.launch {
-            SimCallBridge.simCallEndedEvents.collect {
+            SimCallBridge.simCallEndedEvents.collect { endedEvent ->
                 schedulePostSimCallLogSync()
+                schedulePostSimCallBalanceRefresh(endedEvent.accountSlot)
                 delay(150L)
                 refreshFeatureSuggestion()
             }
@@ -596,6 +626,10 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
         }
         callLogObserverRefreshJob?.cancel()
         postSimCallRefreshJob?.cancel()
+        simPostCallBalanceJob?.cancel()
+        simUssdBatchJob?.cancel()
+        simSmsWaitJobs.values.forEach { it.cancel() }
+        simSmsWaitJobs.clear()
         unregisterSystemCallLogObserver()
         recordingPlayer.release()
         super.onCleared()
@@ -719,6 +753,7 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
         if (!isSimMode) {
             unregisterSystemCallLogObserver()
             _activeSims.value = emptyList()
+            syncSimBalanceStatesWithActiveSims(emptyList())
             _uiState.update {
                 it.copy(
                     isDefaultDialer = false,
@@ -736,6 +771,7 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
         val showRestoreBanner = computeDefaultDialerBannerVisible(currentMode, isDefault)
         val sims = TelecomHelper.getActiveSims(appContext)
         _activeSims.value = sims
+        syncSimBalanceStatesWithActiveSims(sims)
         _uiState.update {
             it.copy(
                 isDefaultDialer = isDefault,
@@ -876,6 +912,10 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
         TelecomHelper.setInCallServiceEnabled(appContext, false)
         SimCallBridge.clearForSipOnlyMode()
         _activeSims.value = emptyList()
+        cancelAllSimBalanceWork()
+        _simBalanceStates.value = emptyList()
+        _simBalanceSetupStep.value = SimBalanceSetupStep.NONE
+        _simBalanceDetailKey.value = null
         sipManager.setSipFeatureEnabled(true, _configuredAccounts.value)
 
         val hasSipAccounts = _configuredAccounts.value.isNotEmpty()
@@ -4052,6 +4092,503 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
                 inFlightMizuBalanceIds.remove(account.id)
             }
         }
+    }
+
+    // ============================================================================================
+    // Bangladeshi SIM Card Balance Checker (Default Dialer + SIP Mode Only)
+    // ============================================================================================
+
+    fun maybePromptSimBalanceOptInOnDefaultModeReady() {
+        val state = _uiState.value
+        if (state.callingMode != AppCallingMode.DEFAULT_DIALER_PLUS_SIP) return
+        if (!state.isLoggedIn) return
+        if (state.showOverlayPermissionDialog || state.pendingSetupOverlayCheck || pendingFirstOpenOverlayPrompt) return
+        if (_simBalanceSetupStep.value != SimBalanceSetupStep.NONE) return
+        if (sessionStore.getSimBalanceConsent() != SimBalanceConsent.UNASKED) return
+        _simBalanceSetupStep.value = SimBalanceSetupStep.OPT_IN
+    }
+
+    fun declineSimBalanceOptIn() {
+        sessionStore.setSimBalanceConsent(SimBalanceConsent.DECLINED)
+        _simBalanceEnabled.value = false
+        _simBalanceSetupStep.value = SimBalanceSetupStep.NONE
+        cancelAllSimBalanceWork()
+        syncSimBalanceStatesWithActiveSims(_activeSims.value)
+    }
+
+    fun openSimBalanceCarrierPicker() {
+        if (_uiState.value.callingMode != AppCallingMode.DEFAULT_DIALER_PLUS_SIP) return
+        refreshTelecomEnvironment()
+        val sims = _activeSims.value
+        val saved = sessionStore.getSimOperatorSelections()
+        val initialDrafts = LinkedHashMap<String, BdSimOperator>()
+        sims.forEach { sim ->
+            val key = SimBalancePolicy.storageKey(sim)
+            val resolved = saved[key] ?: BdSimOperator.detect(sim.carrierName, sim.displayName)
+            initialDrafts[key] = resolved
+        }
+        _simOperatorDrafts.value = initialDrafts
+        _simBalanceSetupStep.value = SimBalanceSetupStep.CARRIER_PICKER
+    }
+
+    fun updateDraftSimOperator(storageKey: String, operator: BdSimOperator) {
+        _simOperatorDrafts.update { current ->
+            current + (storageKey to operator)
+        }
+    }
+
+    fun dismissSimBalanceSetupDialog() {
+        if (_simBalanceSetupStep.value == SimBalanceSetupStep.OPT_IN &&
+            sessionStore.getSimBalanceConsent() == SimBalanceConsent.UNASKED
+        ) {
+            sessionStore.setSimBalanceConsent(SimBalanceConsent.DECLINED)
+            _simBalanceEnabled.value = false
+        }
+        _simBalanceSetupStep.value = SimBalanceSetupStep.NONE
+    }
+
+    fun confirmSimOperatorSelections() {
+        val sims = _activeSims.value
+        val existingSaved = sessionStore.getSimOperatorSelections().toMutableMap()
+        val drafts = _simOperatorDrafts.value
+        sims.forEach { sim ->
+            val key = SimBalancePolicy.storageKey(sim)
+            val chosen = drafts[key] ?: existingSaved[key] ?: BdSimOperator.detect(sim.carrierName, sim.displayName)
+            existingSaved[key] = chosen
+        }
+        sessionStore.saveSimOperatorSelections(existingSaved)
+        sessionStore.setSimBalanceConsent(SimBalanceConsent.ENABLED)
+        _simBalanceEnabled.value = true
+        syncSimBalanceStatesWithActiveSims(sims)
+
+        val hasBanglalinkSelected = sims.any { sim ->
+            val key = SimBalancePolicy.storageKey(sim)
+            existingSaved[key] == BdSimOperator.BANGLALINK
+        }
+        if (hasBanglalinkSelected && !simUssdClient.hasReceiveSmsPermission()) {
+            _simBalanceSetupStep.value = SimBalanceSetupStep.BANGLALINK_SMS_CONSENT
+        } else {
+            _simBalanceSetupStep.value = SimBalanceSetupStep.NONE
+            refreshAllSupportedSimBalances()
+        }
+    }
+
+    fun onBanglalinkSmsPermissionResult(granted: Boolean) {
+        sessionStore.setBanglalinkSmsConsentDeclined(!granted)
+        _simBalanceSetupStep.value = SimBalanceSetupStep.NONE
+        viewModelScope.launch {
+            _messages.emit(
+                if (granted) {
+                    "Banglalink SMS balance reading enabled"
+                } else {
+                    "Continuing without SMS permission — check Messages app for Banglalink SMS"
+                }
+            )
+        }
+        refreshAllSupportedSimBalances()
+    }
+
+    fun declineBanglalinkSmsForNow() {
+        sessionStore.setBanglalinkSmsConsentDeclined(true)
+        _simBalanceSetupStep.value = SimBalanceSetupStep.NONE
+        refreshAllSupportedSimBalances()
+    }
+
+    fun requestBanglalinkSmsConsentDialog() {
+        if (_uiState.value.callingMode != AppCallingMode.DEFAULT_DIALER_PLUS_SIP) return
+        _simBalanceSetupStep.value = SimBalanceSetupStep.BANGLALINK_SMS_CONSENT
+    }
+
+    fun setSimBalanceEnabled(enabled: Boolean) {
+        if (_uiState.value.callingMode != AppCallingMode.DEFAULT_DIALER_PLUS_SIP) return
+        if (!enabled) {
+            sessionStore.setSimBalanceConsent(SimBalanceConsent.DECLINED)
+            _simBalanceEnabled.value = false
+            _simBalanceSetupStep.value = SimBalanceSetupStep.NONE
+            _simBalanceDetailKey.value = null
+            cancelAllSimBalanceWork()
+            syncSimBalanceStatesWithActiveSims(_activeSims.value)
+            viewModelScope.launch { _messages.emit("SIM card balance turned off") }
+            return
+        }
+
+        val sims = _activeSims.value
+        val savedOps = sessionStore.getSimOperatorSelections()
+        val hasSavedForCurrentSims = sims.isNotEmpty() && sims.all { sim ->
+            savedOps.containsKey(SimBalancePolicy.storageKey(sim))
+        }
+        if (!hasSavedForCurrentSims) {
+            openSimBalanceCarrierPicker()
+            return
+        }
+
+        sessionStore.setSimBalanceConsent(SimBalanceConsent.ENABLED)
+        _simBalanceEnabled.value = true
+        syncSimBalanceStatesWithActiveSims(sims)
+
+        val hasBanglalinkSelected = sims.any { sim ->
+            savedOps[SimBalancePolicy.storageKey(sim)] == BdSimOperator.BANGLALINK
+        }
+        if (hasBanglalinkSelected &&
+            !simUssdClient.hasReceiveSmsPermission() &&
+            !sessionStore.isBanglalinkSmsConsentDeclined()
+        ) {
+            _simBalanceSetupStep.value = SimBalanceSetupStep.BANGLALINK_SMS_CONSENT
+        } else {
+            viewModelScope.launch { _messages.emit("SIM card balance turned on") }
+        }
+    }
+
+    fun updateSingleSimOperator(storageKey: String, operator: BdSimOperator) {
+        val currentMap = sessionStore.getSimOperatorSelections().toMutableMap()
+        currentMap[storageKey] = operator
+        sessionStore.saveSimOperatorSelections(currentMap)
+        syncSimBalanceStatesWithActiveSims(_activeSims.value)
+        if (operator == BdSimOperator.BANGLALINK &&
+            _simBalanceEnabled.value &&
+            !simUssdClient.hasReceiveSmsPermission() &&
+            !sessionStore.isBanglalinkSmsConsentDeclined()
+        ) {
+            _simBalanceSetupStep.value = SimBalanceSetupStep.BANGLALINK_SMS_CONSENT
+        } else if (_simBalanceEnabled.value && operator.isSupportedForCheck && !operator.isUnderDevelopment) {
+            refreshSimBalance(storageKey, isManual = true)
+        }
+    }
+
+    fun openSimBalanceDetail(storageKey: String) {
+        _simBalanceDetailKey.value = storageKey
+    }
+
+    fun dismissSimBalanceDetail() {
+        _simBalanceDetailKey.value = null
+    }
+
+    fun hasUssdPermissionsForSimBalance(): Boolean = simUssdClient.hasRequiredUssdPermissions()
+
+    fun hasSmsPermissionForBanglalink(): Boolean = simUssdClient.hasReceiveSmsPermission()
+
+    fun refreshAllSupportedSimBalances() {
+        if (_uiState.value.callingMode != AppCallingMode.DEFAULT_DIALER_PLUS_SIP) return
+        if (!_simBalanceEnabled.value) return
+        if (hasActiveCall()) return
+        val targets = _simBalanceStates.value.filter {
+            it.operator.isSupportedForCheck && !it.operator.isUnderDevelopment && it.subscriptionId > 0
+        }
+        if (targets.isEmpty()) return
+        simUssdBatchJob?.cancel()
+        simUssdBatchJob = viewModelScope.launch {
+            for (target in targets) {
+                if (!_simBalanceEnabled.value || hasActiveCall()) break
+                executeSimUssdCheck(target.storageKey, isAutoPostCall = false)
+            }
+        }
+    }
+
+    fun refreshSimBalance(storageKey: String, isManual: Boolean = true) {
+        if (_uiState.value.callingMode != AppCallingMode.DEFAULT_DIALER_PLUS_SIP) return
+        if (!_simBalanceEnabled.value) return
+        val item = _simBalanceStates.value.firstOrNull { it.storageKey == storageKey } ?: return
+        if (item.operator.isUnderDevelopment || !item.operator.isSupportedForCheck) return
+        if (hasActiveCall()) {
+            if (isManual) {
+                viewModelScope.launch { _messages.emit("Finish active call before checking SIM balance") }
+            }
+            return
+        }
+        if (item.subscriptionId <= 0) {
+            _simBalanceStates.update { list ->
+                list.map {
+                    if (it.storageKey == storageKey) {
+                        it.copy(
+                            status = SimBalanceStatus.ERROR,
+                            errorMessage = "SIM subscription unavailable"
+                        )
+                    } else it
+                }
+            }
+            return
+        }
+        val now = System.currentTimeMillis()
+        if (isManual &&
+            item.status == SimBalanceStatus.CHECKING &&
+            item.lastUpdatedMillis > 0L &&
+            (now - item.lastUpdatedMillis) < SimBalancePolicy.MANUAL_DEBOUNCE_MS
+        ) {
+            return
+        }
+        viewModelScope.launch {
+            executeSimUssdCheck(storageKey, isAutoPostCall = !isManual)
+        }
+    }
+
+    private suspend fun executeSimUssdCheck(storageKey: String, isAutoPostCall: Boolean) {
+        val current = _simBalanceStates.value.firstOrNull { it.storageKey == storageKey } ?: return
+        if (!current.operator.isSupportedForCheck || current.operator.isUnderDevelopment) return
+        if (current.subscriptionId <= 0) return
+
+        _simBalanceStates.update { list ->
+            list.map {
+                if (it.storageKey == storageKey) {
+                    it.copy(status = SimBalanceStatus.CHECKING, errorMessage = null)
+                } else it
+            }
+        }
+
+        val outcome = withContext(Dispatchers.IO) {
+            simUssdClient.sendUssd(current.operator.balanceUssd, current.subscriptionId)
+        }
+
+        when (outcome) {
+            is SimUssdOutcome.Success -> {
+                val now = System.currentTimeMillis()
+                val parsed = SimBalanceParser.parse(outcome.responseText, parsePacks = false)
+                val existingSnapshot = sessionStore.getCachedSimBalance(storageKey)
+                val existingParsed = existingSnapshot?.let {
+                    ParsedSimBalanceInfo(
+                        balance = it.balance,
+                        expiry = it.expiry,
+                        minutes = it.minutes,
+                        dataPack = it.dataPack,
+                        rawText = it.rawText
+                    )
+                }
+                val merged = SimBalanceParser.merge(existingParsed, parsed, isSmsUpdate = false)
+
+                if (current.operator.usesSmsReply && parsed.balance == null) {
+                    // Banglalink replies via SMS shortly after USSD *121*1*1*1#
+                    val snapshot = CachedSimBalanceSnapshot(
+                        operator = current.operator,
+                        balance = merged.balance,
+                        expiry = merged.expiry,
+                        minutes = merged.minutes,
+                        dataPack = merged.dataPack,
+                        rawText = outcome.responseText,
+                        updatedAtMillis = existingSnapshot?.updatedAtMillis ?: now,
+                        lastAutoRefreshMillis = if (isAutoPostCall) now else (existingSnapshot?.lastAutoRefreshMillis ?: 0L)
+                    )
+                    sessionStore.setCachedSimBalance(storageKey, snapshot)
+                    _simBalanceStates.update { list ->
+                        list.map {
+                            if (it.storageKey == storageKey) {
+                                it.copy(
+                                    balanceAmount = merged.balance,
+                                    expiryDate = merged.expiry,
+                                    minutes = merged.minutes,
+                                    dataPack = merged.dataPack,
+                                    rawResponse = outcome.responseText,
+                                    status = SimBalanceStatus.WAITING_FOR_SMS,
+                                    errorMessage = null,
+                                    lastAutoRefreshMillis = snapshot.lastAutoRefreshMillis
+                                )
+                            } else it
+                        }
+                    }
+                    scheduleBanglalinkSmsTimeout(storageKey)
+                } else {
+                    val snapshot = CachedSimBalanceSnapshot(
+                        operator = current.operator,
+                        balance = merged.balance,
+                        expiry = merged.expiry,
+                        minutes = merged.minutes,
+                        dataPack = merged.dataPack,
+                        rawText = outcome.responseText,
+                        updatedAtMillis = now,
+                        lastAutoRefreshMillis = if (isAutoPostCall) now else (existingSnapshot?.lastAutoRefreshMillis ?: 0L)
+                    )
+                    sessionStore.setCachedSimBalance(storageKey, snapshot)
+                    _simBalanceStates.update { list ->
+                        list.map {
+                            if (it.storageKey == storageKey) {
+                                it.copy(
+                                    balanceAmount = merged.balance,
+                                    expiryDate = merged.expiry,
+                                    minutes = merged.minutes,
+                                    dataPack = merged.dataPack,
+                                    rawResponse = outcome.responseText,
+                                    status = if (merged.balance != null) SimBalanceStatus.READY else SimBalanceStatus.ERROR,
+                                    errorMessage = if (merged.balance == null) "Could not parse balance from carrier reply" else null,
+                                    lastUpdatedMillis = now,
+                                    lastAutoRefreshMillis = snapshot.lastAutoRefreshMillis
+                                )
+                            } else it
+                        }
+                    }
+                }
+            }
+
+            is SimUssdOutcome.Failure -> {
+                _simBalanceStates.update { list ->
+                    list.map {
+                        if (it.storageKey == storageKey) {
+                            it.copy(
+                                status = if (outcome.missingPermissions) {
+                                    SimBalanceStatus.PERMISSION_REQUIRED
+                                } else {
+                                    SimBalanceStatus.ERROR
+                                },
+                                errorMessage = outcome.reason
+                            )
+                        } else it
+                    }
+                }
+            }
+        }
+    }
+
+    private fun scheduleBanglalinkSmsTimeout(storageKey: String) {
+        simSmsWaitJobs[storageKey]?.cancel()
+        simSmsWaitJobs[storageKey] = viewModelScope.launch {
+            delay(SimBalancePolicy.SMS_WAIT_TIMEOUT_MS)
+            _simBalanceStates.update { list ->
+                list.map {
+                    if (it.storageKey == storageKey && it.status == SimBalanceStatus.WAITING_FOR_SMS) {
+                        val fallbackStatus = if (it.hasBalance) SimBalanceStatus.READY else SimBalanceStatus.IDLE
+                        val fallbackMsg = if (!simUssdClient.hasReceiveSmsPermission()) {
+                            "Check Messages app for Banglalink SMS"
+                        } else {
+                            "Banglalink SMS not received yet"
+                        }
+                        it.copy(
+                            status = fallbackStatus,
+                            errorMessage = if (fallbackStatus == SimBalanceStatus.IDLE) fallbackMsg else null
+                        )
+                    } else it
+                }
+            }
+        }
+    }
+
+    fun onBanglalinkSmsReceived(
+        sender: String,
+        body: String,
+        parsed: ParsedSimBalanceInfo,
+        subscriptionId: Int?
+    ) {
+        if (_uiState.value.callingMode != AppCallingMode.DEFAULT_DIALER_PLUS_SIP) return
+        if (!_simBalanceEnabled.value) return
+        val currentList = _simBalanceStates.value
+        val target = currentList.firstOrNull {
+            subscriptionId != null && it.subscriptionId == subscriptionId && it.operator == BdSimOperator.BANGLALINK
+        } ?: currentList.firstOrNull {
+            it.operator == BdSimOperator.BANGLALINK && it.status == SimBalanceStatus.WAITING_FOR_SMS
+        } ?: currentList.firstOrNull {
+            it.operator == BdSimOperator.BANGLALINK
+        } ?: return
+
+        simSmsWaitJobs.remove(target.storageKey)?.cancel()
+        val existingParsed = ParsedSimBalanceInfo(
+            balance = target.balanceAmount,
+            expiry = target.expiryDate,
+            minutes = target.minutes,
+            dataPack = target.dataPack,
+            rawText = target.rawResponse
+        )
+        val merged = SimBalanceParser.merge(existingParsed, parsed, isSmsUpdate = true)
+        val now = System.currentTimeMillis()
+        val formattedRaw = "SMS ($sender):\n$body"
+        val snapshot = CachedSimBalanceSnapshot(
+            operator = target.operator,
+            balance = merged.balance,
+            expiry = merged.expiry,
+            minutes = merged.minutes,
+            dataPack = merged.dataPack,
+            rawText = formattedRaw,
+            updatedAtMillis = now,
+            lastAutoRefreshMillis = target.lastAutoRefreshMillis
+        )
+        sessionStore.setCachedSimBalance(target.storageKey, snapshot)
+
+        _simBalanceStates.update { list ->
+            list.map {
+                if (it.storageKey == target.storageKey) {
+                    it.copy(
+                        balanceAmount = merged.balance,
+                        expiryDate = merged.expiry,
+                        minutes = merged.minutes,
+                        dataPack = merged.dataPack,
+                        rawResponse = formattedRaw,
+                        status = SimBalanceStatus.READY,
+                        errorMessage = null,
+                        lastUpdatedMillis = now
+                    )
+                } else it
+            }
+        }
+    }
+
+    private fun schedulePostSimCallBalanceRefresh(accountSlot: Int) {
+        if (_uiState.value.callingMode != AppCallingMode.DEFAULT_DIALER_PLUS_SIP) return
+        if (!_simBalanceEnabled.value) return
+        simPostCallBalanceJob?.cancel()
+        simPostCallBalanceJob = viewModelScope.launch {
+            delay(SimBalancePolicy.POST_CALL_DELAY_MS)
+            if (_uiState.value.callingMode != AppCallingMode.DEFAULT_DIALER_PLUS_SIP) return@launch
+            if (!_simBalanceEnabled.value || hasActiveCall()) return@launch
+            val states = _simBalanceStates.value
+            val target = states.firstOrNull { it.slotIndex == accountSlot }
+                ?: states.singleOrNull()
+                ?: return@launch
+            val now = System.currentTimeMillis()
+            if (SimBalancePolicy.canAutoRefreshPostCall(
+                    enabled = _simBalanceEnabled.value,
+                    operator = target.operator,
+                    lastAutoRefreshMillis = target.lastAutoRefreshMillis,
+                    nowMillis = now,
+                    hasActiveCall = hasActiveCall()
+                )
+            ) {
+                executeSimUssdCheck(target.storageKey, isAutoPostCall = true)
+            }
+        }
+    }
+
+    private fun syncSimBalanceStatesWithActiveSims(sims: List<TelecomSimInfo>) {
+        if (_uiState.value.callingMode != AppCallingMode.DEFAULT_DIALER_PLUS_SIP ||
+            !_simBalanceEnabled.value ||
+            sims.isEmpty()
+        ) {
+            _simBalanceStates.value = emptyList()
+            return
+        }
+        val savedOperators = sessionStore.getSimOperatorSelections()
+        val prevByKey = _simBalanceStates.value.associateBy { it.storageKey }
+        val next = sims.map { sim ->
+            val key = SimBalancePolicy.storageKey(sim)
+            val operator = savedOperators[key] ?: BdSimOperator.detect(sim.carrierName, sim.displayName)
+            val cached = sessionStore.getCachedSimBalance(key)?.takeIf { it.operator == operator }
+            val prev = prevByKey[key]?.takeIf { it.operator == operator }
+            val initialStatus = when {
+                operator.isUnderDevelopment -> SimBalanceStatus.UNDER_DEVELOPMENT
+                !operator.isSupportedForCheck -> SimBalanceStatus.IDLE
+                prev?.status == SimBalanceStatus.CHECKING || prev?.status == SimBalanceStatus.WAITING_FOR_SMS -> prev.status
+                cached?.balance != null || prev?.balanceAmount != null -> SimBalanceStatus.READY
+                else -> prev?.status ?: SimBalanceStatus.IDLE
+            }
+            SimBalanceUiState(
+                storageKey = key,
+                subscriptionId = sim.subscriptionId,
+                slotIndex = sim.slotIndex,
+                carrierLabel = sim.carrierName.ifBlank { sim.displayName }.ifBlank { "SIM ${sim.slotIndex}" },
+                operator = operator,
+                balanceAmount = prev?.balanceAmount ?: cached?.balance,
+                expiryDate = prev?.expiryDate ?: cached?.expiry,
+                minutes = prev?.minutes ?: cached?.minutes,
+                dataPack = prev?.dataPack ?: cached?.dataPack,
+                rawResponse = prev?.rawResponse?.ifBlank { cached?.rawText.orEmpty() } ?: cached?.rawText.orEmpty(),
+                status = initialStatus,
+                errorMessage = if (operator.isUnderDevelopment) null else prev?.errorMessage,
+                lastUpdatedMillis = maxOf(prev?.lastUpdatedMillis ?: 0L, cached?.updatedAtMillis ?: 0L),
+                lastAutoRefreshMillis = maxOf(prev?.lastAutoRefreshMillis ?: 0L, cached?.lastAutoRefreshMillis ?: 0L)
+            )
+        }
+        _simBalanceStates.value = next
+    }
+
+    private fun cancelAllSimBalanceWork() {
+        simPostCallBalanceJob?.cancel()
+        simUssdBatchJob?.cancel()
+        simSmsWaitJobs.values.forEach { it.cancel() }
+        simSmsWaitJobs.clear()
     }
 
     fun notifyMessage(text: String) {

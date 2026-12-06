@@ -25,6 +25,8 @@
     <uses-permission android:name="android.permission.READ_PHONE_STATE" />
     <uses-permission android:name="android.permission.READ_CALL_LOG" />
     <uses-permission android:name="android.permission.WRITE_CALL_LOG" />
+    <!-- Requested conditionally ONLY when user enables SIM balance and confirms a Banglalink SIM -->
+    <uses-permission android:name="android.permission.RECEIVE_SMS" />
 
     <!-- Optional non-dangerous OEM launcher badge permissions for missed call count badges -->
     <uses-permission android:name="com.sec.android.provider.badge.permission.READ" />

@@ -363,7 +363,7 @@ class SipManager private constructor(context: Context) {
             val parsed = MizuBalanceEngine.extractFromHeaders(
                 headerLookup = { name -> call.remoteParams?.getCustomHeader(name) },
                 source = MizuBalanceSource.SIP_HEADER
-            ) ?: call.errorInfo?.warnings?.takeIf { it.isNotBlank() }?.let { warnings ->
+            ) ?: call.errorInfo.warnings?.takeIf { it.isNotBlank() }?.let { warnings ->
                 MizuBalanceEngine.parseBalanceFromMessageText(warnings, MizuBalanceSource.SIP_HEADER)
             } ?: return
 
@@ -472,7 +472,7 @@ class SipManager private constructor(context: Context) {
                 ) ?: MizuBalanceEngine.parseBalanceFromMessageText(
                     raw = message,
                     source = MizuBalanceSource.SIP_HEADER
-                ) ?: runCatching { account.errorInfo?.warnings }.getOrNull()?.let { warnings ->
+                ) ?: runCatching { account.errorInfo.warnings }.getOrNull()?.let { warnings ->
                     MizuBalanceEngine.parseBalanceFromMessageText(warnings, MizuBalanceSource.SIP_HEADER)
                 } ?: runCatching { account.contactAddress?.asString() }.getOrNull()?.let { contact ->
                     if (contact.contains("balance", ignoreCase = true) || contact.contains("credit", ignoreCase = true)) {

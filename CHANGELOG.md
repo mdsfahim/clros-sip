@@ -3,19 +3,26 @@
 All notable changes to **CLros Phone** are documented in this file.
 The GitHub Release workflow automatically pulls the matching version section below as Release Highlights and appends the git commit changelog.
 
+## [1.1.8.5]
+
+### Highlights
+- **SIM Card Balance Checker (Default Dialer + SIP Mode):** Added built-in SIM card balance checking via silent USSD requests and optional SMS statement parsing, with an "Under development" status badge for carriers pending full support.
+- **Guided Setup & Per-SIM Carrier Selection:** Prompts in **Default Dialer + SIP** mode whether to show SIM balances, lets you choose the carrier for each active SIM slot (`SIM 1`–`SIM 3`) first, and requests SMS permission with an explicit consent dialog only when a carrier requiring SMS balance replies is selected.
+- **Quick Surfaces & Smart Refresh:** Displays SIM balances in the dialer header quick popup, **Calling Accounts**, and **Settings**, supporting manual refresh and cooldown-protected automatic updates after SIM calls.
+
 ## [1.1.8.3]
 
 ### Highlights
-- ** SIP Server Auto-Suggestion:** Entering a Network (`096..`) username in the SIP login or add-account screen now automatically suggests `00.00.00.00` (UDP `5060`) for one-tap server setup.
-- **Network SIP Balance Parsing:** Expanded the Universal SIP Balance parser to recognize MizuDroid-compatible  `Credit-Limit=` / `Total-Limit=` / `Currency=` registration messages, `Server` headers, quoted SIP `From`/`To` display names, and currency-prefixed numeric balance tokens, with improved multi-account matching and targeted live refresh.
-- **Smooth Outgoing SIP Ringback Audio:** Fixed the choppy/glitchy outgoing `"tuttut"` ringback tone on KS Network and similar trunks by guarding local ringback against early media, using a continuous native ringback tone, and caching noise-cancellation DSP configuration so mid-call audio stays clean.
+- **SIP Server Auto-Suggestion:** Entering matching SIP account usernames in the login or add-account screen now automatically suggests the corresponding server configuration for one-tap setup.
+- **Expanded SIP Balance Parsing:** Improved the Universal SIP Balance parser to recognize `Credit-Limit=` / `Total-Limit=` / `Currency=` registration messages, `Server` headers, quoted SIP `From`/`To` display names, and currency-prefixed numeric balance tokens, with better multi-account matching and live refresh.
+- **Smooth Outgoing SIP Ringback Audio:** Fixed choppy outgoing ringback tone glitches by guarding local ringback against early media, using a continuous native ringback tone, and caching noise-cancellation DSP configuration so mid-call audio stays clean.
 
 ## [1.1.8.2]
 
 ### Highlights
-- **Universal SIP Balance for Third-Party Providers (MizuDroid-Style):** Added an isolated Universal SIP Balance module for third-party SIP providers (such as KS Network and other standard VoIP softswitches) while keeping existing billing untouched and separate. Displays balances right inside the SIP accounts popup and Calling Accounts balance pills, with an on/off toggle in **Settings**.
-- **Automatic SIP Balance Detection (`REGISTER`, `MESSAGE`, `NOTIFY`, `INFO`, Calls):** Enabled incoming server-pushed SIP `MESSAGE` handling and added silent, in-memory SIP packet inspection (with Android logcat disabled so credentials and packets are never logged) to automatically detect proprietary balance headers, `200 OK` reason phrases, `Warning`/`Contact` fields, and text/JSON/XML balance pushes without requiring a manual portal URL.
-- **Optional HTTPS Balance API URL & Instant SIP Refresh:** Supports optional MizuDroid-style `https://` Balance API URLs with automatic `USERNAME`, `PASSWORD`, `AUTHUSER`, `DOMAIN`, and `MD5CHECKSUM` placeholder expansion, strict SSRF/private-network protection, encrypted caching, and an always-available **Refresh** button to trigger a live SIP re-registration balance check anytime.
+- **Universal SIP Balance Support:** Added an isolated Universal SIP Balance module for standard SIP providers while keeping existing billing separate. Displays account balances in the dialer quick popup and Calling Accounts, with an on/off toggle in **Settings**.
+- **Automatic SIP Balance Detection (`REGISTER`, `MESSAGE`, `NOTIFY`, `INFO`, Calls):** Enabled incoming server-pushed SIP `MESSAGE` handling and silent in-memory SIP packet inspection (with Android logcat disabled so credentials and packets are never logged) to automatically detect balance headers, `200 OK` reason phrases, `Warning`/`Contact` fields, and text/JSON/XML balance pushes without requiring a manual URL.
+- **Optional HTTPS Balance API URL & Instant SIP Refresh:** Supports optional `https://` Balance API URLs with automatic `USERNAME`, `PASSWORD`, `AUTHUSER`, `DOMAIN`, and `MD5CHECKSUM` placeholder expansion, strict private-network protection, encrypted caching, and an always-available **Refresh** button to trigger a live balance check anytime.
 - **Landscape Floating Call Overlay Sizing (55% Width):** Refined the floating call overlay window so landscape orientation uses a compact `55%` screen width instead of spanning full width, while portrait orientation remains full width.
 
 ## [1.1.6.3]

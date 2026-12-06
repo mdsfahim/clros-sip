@@ -118,6 +118,8 @@ import com.example.data.WeeklyCallUsageSummary
 import com.example.ui.AccountPickerTarget
 import com.example.ui.components.DialerHeightConfig
 import com.example.sip.MizuBalanceUiState
+import com.example.simbalance.SimBalanceUiState
+import com.example.ui.components.CallingAccountsSimBalanceSection
 import com.example.ui.components.DialpadCallButtonMode
 import com.example.ui.components.MizuBalanceBadgePill
 import com.example.ui.components.SipBalanceBadgePill
@@ -166,6 +168,9 @@ fun SettingsScreen(
     onOpenCallRecording: () -> Unit,
     onToggleNoiseCancellation: (Boolean) -> Unit = {},
     onToggleUniversalSipBalance: (Boolean) -> Unit = {},
+    simBalanceEnabled: Boolean = false,
+    onToggleSimBalance: (Boolean) -> Unit = {},
+    onOpenSimOperatorPicker: () -> Unit = {},
     onOpenFloatingOverlay: () -> Unit,
     onOpenBlocklist: () -> Unit,
     onOpenAdditionalSettings: () -> Unit,
@@ -561,6 +566,100 @@ fun SettingsScreen(
                                 modifier = Modifier.testTag("settings_universal_sip_balance_switch")
                             )
                         }
+                    }
+                }
+
+                // 2d. Bangladeshi SIM Card Balance (Default Dialer + SIP mode only)
+                if (isDefaultMode) {
+                    Surface(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(cardRadius))
+                            .pressScale()
+                            .toggleable(
+                                value = simBalanceEnabled,
+                                role = Role.Switch,
+                                onValueChange = onToggleSimBalance
+                            )
+                            .testTag("settings_sim_balance_row"),
+                        shape = RoundedCornerShape(cardRadius),
+                        color = c.surface,
+                        border = BorderStroke(1.dp, c.outline)
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 64.dp)
+                                .padding(
+                                    horizontal = metrics.cardPaddingHorizontal,
+                                    vertical = metrics.cardPaddingVertical
+                                ),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(40.dp)
+                                    .clip(RoundedCornerShape(nestedIconRadius))
+                                    .background(if (simBalanceEnabled) c.mintSoft else c.surfaceMuted),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = PhosphorIcons.SimCard,
+                                    contentDescription = null,
+                                    tint = if (simBalanceEnabled) c.mintOnSoft else c.inkSecondary,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                            Spacer(modifier = Modifier.width(AppSpacing.s100))
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(2.dp)
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.settings_sim_balance_title),
+                                    style = t.body3,
+                                    color = c.inkPrimary
+                                )
+                                Text(
+                                    text = stringResource(R.string.settings_sim_balance_desc),
+                                    style = t.caption5,
+                                    color = c.inkSecondary
+                                )
+                            }
+                            Spacer(modifier = Modifier.width(AppSpacing.s75))
+                            Switch(
+                                checked = simBalanceEnabled,
+                                onCheckedChange = null,
+                                colors = SwitchDefaults.colors(
+                                    checkedThumbColor = c.onAccent,
+                                    checkedTrackColor = c.mint,
+                                    uncheckedThumbColor = c.inkSecondary,
+                                    uncheckedTrackColor = c.surfaceMuted,
+                                    uncheckedBorderColor = c.outline
+                                ),
+                                modifier = Modifier.testTag("settings_sim_balance_switch")
+                            )
+                        }
+                    }
+
+                    AnimatedVisibility(visible = simBalanceEnabled) {
+                        SettingsRowCard(
+                            icon = PhosphorIcons.SlidersHorizontal,
+                            iconBg = c.mintSoft,
+                            iconTint = c.mintOnSoft,
+                            title = stringResource(R.string.sim_operator_picker_title),
+                            subtitle = stringResource(R.string.sim_operator_picker_subtitle),
+                            onClick = onOpenSimOperatorPicker,
+                            testTag = "settings_sim_operator_picker_row",
+                            trailing = {
+                                Icon(
+                                    imageVector = PhosphorIcons.CaretRight,
+                                    contentDescription = null,
+                                    tint = c.inkTertiary,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        )
                     }
                 }
 
@@ -1688,6 +1787,11 @@ fun CallingAccountsScreen(
     universalSipBalanceEnabled: Boolean = false,
     mizuBalanceStates: Map<String, MizuBalanceUiState> = emptyMap(),
     onOpenMizuBalanceDialog: (String) -> Unit = {},
+    simBalanceEnabled: Boolean = false,
+    simBalanceStates: List<SimBalanceUiState> = emptyList(),
+    onConfigureSimOperators: () -> Unit = {},
+    onRefreshSimBalance: (String) -> Unit = {},
+    onOpenSimBalanceDetail: (String) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     BackHandler(onBack = onBack)
@@ -1882,6 +1986,15 @@ fun CallingAccountsScreen(
                     .padding(horizontal = metrics.horizontalGutter, vertical = AppSpacing.s50),
                 verticalArrangement = Arrangement.spacedBy(AppSpacing.s75)
             ) {
+                if (isSipToggleAvailable && simBalanceEnabled && simBalanceStates.isNotEmpty()) {
+                    CallingAccountsSimBalanceSection(
+                        simStates = simBalanceStates,
+                        onConfigureOperators = onConfigureSimOperators,
+                        onRefreshSim = onRefreshSimBalance,
+                        onOpenSimDetail = onOpenSimBalanceDetail
+                    )
+                }
+
                 // Master SIP feature switch when running in Default Phone mode
                 if (isSipToggleAvailable) {
                     Surface(

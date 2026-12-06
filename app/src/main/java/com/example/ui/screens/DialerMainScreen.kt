@@ -138,7 +138,10 @@ import com.example.ui.components.SipBalanceBadgePill
 import com.example.ui.components.SipBalanceErrorTopBanner
 import com.example.ui.components.SipBalanceOptInDialog
 import com.example.sip.MizuBalanceUiState
+import com.example.simbalance.SimBalanceStatus
+import com.example.simbalance.SimBalanceUiState
 import com.example.ui.components.MizuBalanceBadgePill
+import com.example.ui.components.SimBalanceBadgePill
 import com.example.ui.components.SipBalanceOptInTopBanner
 import com.example.ui.components.SipBalanceUnavailableDialog
 import com.example.ui.components.SipBillingPasswordDialog
@@ -171,6 +174,10 @@ fun DialerMainScreen(
     universalSipBalanceEnabled: Boolean = false,
     mizuBalanceStates: Map<String, MizuBalanceUiState> = emptyMap(),
     onOpenMizuBalanceDialog: (String) -> Unit = {},
+    simBalanceEnabled: Boolean = false,
+    simBalanceStates: List<SimBalanceUiState> = emptyList(),
+    onRefreshSimBalance: (String) -> Unit = {},
+    onOpenSimBalanceDetail: (String) -> Unit = {},
     activeSims: List<TelecomSimInfo>,
     callLogs: List<CallLogEntity>,
     filteredCallLogs: List<CallLogEntity> = callLogs,
@@ -241,8 +248,13 @@ fun DialerMainScreen(
     var rootOriginInRoot by remember { mutableStateOf(Offset.Zero) }
     var rootSizePx by remember { mutableStateOf(IntSize.Zero) }
 
-    LaunchedEffect(uiState.effectiveSipEnabled) {
-        if (!uiState.effectiveSipEnabled) {
+    val hasSimBalanceSection = uiState.callingMode == AppCallingMode.DEFAULT_DIALER_PLUS_SIP &&
+        simBalanceEnabled &&
+        simBalanceStates.isNotEmpty()
+    val showSipSectionInPopup = uiState.effectiveSipEnabled && accounts.isNotEmpty()
+
+    LaunchedEffect(uiState.effectiveSipEnabled, hasSimBalanceSection) {
+        if (!uiState.effectiveSipEnabled && !hasSimBalanceSection) {
             accountPopupExpanded = false
         }
     }
@@ -345,125 +357,143 @@ fun DialerMainScreen(
                         horizontalArrangement = Arrangement.spacedBy(AppSpacing.s50)
                     ) {
                         if (uiState.effectiveSipEnabled) {
-                        if (accounts.isEmpty() && uiState.callingMode == AppCallingMode.DEFAULT_DIALER_PLUS_SIP) {
-                            Surface(
-                                modifier = Modifier
-                                    .pressScale()
-                                    .clip(CircleShape)
-                                    .clickable(onClick = onOpenCallingAccounts)
-                                    .testTag("header_add_sip_pill"),
-                                shape = CircleShape,
-                                color = c.mintSoft,
-                                border = BorderStroke(1.dp, c.mint.copy(alpha = 0.35f))
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = AppSpacing.s100, vertical = AppSpacing.s75),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(AppSpacing.s50)
+                            if (accounts.isEmpty() && uiState.callingMode == AppCallingMode.DEFAULT_DIALER_PLUS_SIP) {
+                                Surface(
+                                    modifier = Modifier
+                                        .pressScale()
+                                        .clip(CircleShape)
+                                        .clickable(onClick = onOpenCallingAccounts)
+                                        .testTag("header_add_sip_pill"),
+                                    shape = CircleShape,
+                                    color = c.mintSoft,
+                                    border = BorderStroke(1.dp, c.mint.copy(alpha = 0.35f))
                                 ) {
-                                    Icon(
-                                        imageVector = PhosphorIcons.Plus,
-                                        contentDescription = null,
-                                        tint = c.mintOnSoft,
-                                        modifier = Modifier.size(14.dp)
-                                    )
-                                    Text(
-                                        text = stringResource(R.string.status_add_sip),
-                                        style = t.caption3,
-                                        color = c.mintOnSoft
-                                    )
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = AppSpacing.s100, vertical = AppSpacing.s75),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(AppSpacing.s50)
+                                    ) {
+                                        Icon(
+                                            imageVector = PhosphorIcons.Plus,
+                                            contentDescription = null,
+                                            tint = c.mintOnSoft,
+                                            modifier = Modifier.size(14.dp)
+                                        )
+                                        Text(
+                                            text = stringResource(R.string.status_add_sip),
+                                            style = t.caption3,
+                                            color = c.mintOnSoft
+                                        )
+                                    }
                                 }
+                            } else {
+                                SipStatusPill(
+                                    accountStatus = accountStatus,
+                                    accountStates = accountStates,
+                                    onClick = { accountPopupExpanded = true }
+                                )
                             }
-                        } else {
-                            SipStatusPill(
-                                accountStatus = accountStatus,
-                                accountStates = accountStates,
+                        }
+
+                        if (hasSimBalanceSection && (!uiState.effectiveSipEnabled || accounts.isEmpty())) {
+                            SimQuickStatusPill(
+                                simStates = simBalanceStates,
                                 onClick = { accountPopupExpanded = true }
                             )
+                        }
 
-                            if (accountPopupExpanded) {
-                                val runtimeById = remember(accountStates) {
-                                    accountStates.associateBy { it.id }
-                                }
-                                Dialog(
-                                    onDismissRequest = { accountPopupExpanded = false },
-                                    properties = DialogProperties(usePlatformDefaultWidth = false)
-                                ) {
-                                    val dialogWindow = (LocalView.current.parent as? DialogWindowProvider)?.window
-                                    SideEffect {
-                                        dialogWindow?.apply {
-                                            setGravity(Gravity.TOP or Gravity.CENTER_HORIZONTAL)
-                                            setDimAmount(0.24f)
-                                        }
+                        if (accountPopupExpanded && (showSipSectionInPopup || hasSimBalanceSection)) {
+                            val runtimeById = remember(accountStates) {
+                                accountStates.associateBy { it.id }
+                            }
+                            Dialog(
+                                onDismissRequest = { accountPopupExpanded = false },
+                                properties = DialogProperties(usePlatformDefaultWidth = false)
+                            ) {
+                                val dialogWindow = (LocalView.current.parent as? DialogWindowProvider)?.window
+                                SideEffect {
+                                    dialogWindow?.apply {
+                                        setGravity(Gravity.TOP or Gravity.CENTER_HORIZONTAL)
+                                        setDimAmount(0.24f)
                                     }
-                                    Surface(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .padding(
-                                                top = 56.dp,
-                                                start = AppSpacing.s200,
-                                                end = AppSpacing.s200
+                                }
+                                Surface(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(
+                                            top = 56.dp,
+                                            start = AppSpacing.s200,
+                                            end = AppSpacing.s200
+                                        )
+                                        .widthIn(max = 368.dp)
+                                        .testTag("sip_status_dialog"),
+                                    shape = RoundedCornerShape(AppRadius.xxl),
+                                    color = c.surface,
+                                    border = BorderStroke(1.dp, c.outline)
+                                ) {
+                                    Column(modifier = Modifier.fillMaxWidth()) {
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(
+                                                    start = AppSpacing.s200,
+                                                    end = AppSpacing.s75,
+                                                    top = AppSpacing.s100,
+                                                    bottom = AppSpacing.s100
+                                                ),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(AppSpacing.s75)
+                                        ) {
+                                            Text(
+                                                text = if (showSipSectionInPopup) {
+                                                    "SIP accounts"
+                                                } else {
+                                                    stringResource(R.string.sim_balance_section_title)
+                                                },
+                                                style = t.heading6,
+                                                color = c.inkPrimary,
+                                                modifier = Modifier.weight(1f),
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
                                             )
-                                            .widthIn(max = 368.dp)
-                                            .testTag("sip_status_dialog"),
-                                        shape = RoundedCornerShape(AppRadius.xxl),
-                                        color = c.surface,
-                                        border = BorderStroke(1.dp, c.outline)
-                                    ) {
-                                        Column(modifier = Modifier.fillMaxWidth()) {
-                                            Row(
-                                                modifier = Modifier
-                                                    .fillMaxWidth()
-                                                    .padding(
-                                                        start = AppSpacing.s200,
-                                                        end = AppSpacing.s75,
-                                                        top = AppSpacing.s100,
-                                                        bottom = AppSpacing.s100
-                                                    ),
-                                                verticalAlignment = Alignment.CenterVertically,
-                                                horizontalArrangement = Arrangement.spacedBy(AppSpacing.s75)
+                                            Surface(
+                                                shape = CircleShape,
+                                                color = c.surfaceMuted,
+                                                border = BorderStroke(1.dp, c.outline)
                                             ) {
                                                 Text(
-                                                    text = "SIP accounts",
-                                                    style = t.heading6,
-                                                    color = c.inkPrimary,
-                                                    modifier = Modifier.weight(1f),
-                                                    maxLines = 1,
-                                                    overflow = TextOverflow.Ellipsis
+                                                    text = if (showSipSectionInPopup) {
+                                                        "${accountStatus.registeredCount}/${accounts.size} online"
+                                                    } else {
+                                                        "${simBalanceStates.size} SIM"
+                                                    },
+                                                    style = t.monoCaption,
+                                                    color = c.inkSecondary,
+                                                    modifier = Modifier.padding(
+                                                        horizontal = AppSpacing.s75,
+                                                        vertical = AppSpacing.s25
+                                                    )
                                                 )
-                                                Surface(
-                                                    shape = CircleShape,
-                                                    color = c.surfaceMuted,
-                                                    border = BorderStroke(1.dp, c.outline)
-                                                ) {
-                                                    Text(
-                                                        text = "${accountStatus.registeredCount}/${accounts.size} online",
-                                                        style = t.monoCaption,
-                                                        color = c.inkSecondary,
-                                                        modifier = Modifier.padding(
-                                                            horizontal = AppSpacing.s75,
-                                                            vertical = AppSpacing.s25
-                                                        )
-                                                    )
-                                                }
-                                                IconButton(
-                                                    onClick = { accountPopupExpanded = false },
-                                                    modifier = Modifier
-                                                        .size(48.dp)
-                                                        .pressScale()
-                                                        .testTag("sip_status_dialog_close")
-                                                ) {
-                                                    Icon(
-                                                        imageVector = PhosphorIcons.X,
-                                                        contentDescription = "Close SIP accounts popup",
-                                                        tint = c.inkSecondary,
-                                                        modifier = Modifier.size(18.dp)
-                                                    )
-                                                }
                                             }
+                                            IconButton(
+                                                onClick = { accountPopupExpanded = false },
+                                                modifier = Modifier
+                                                    .size(48.dp)
+                                                    .pressScale()
+                                                    .testTag("sip_status_dialog_close")
+                                            ) {
+                                                Icon(
+                                                    imageVector = PhosphorIcons.X,
+                                                    contentDescription = stringResource(R.string.action_close),
+                                                    tint = c.inkSecondary,
+                                                    modifier = Modifier.size(18.dp)
+                                                )
+                                            }
+                                        }
 
-                                            HorizontalDivider(color = c.outline)
+                                        HorizontalDivider(color = c.outline)
 
+                                        if (showSipSectionInPopup) {
                                             Column(
                                                 modifier = Modifier
                                                     .fillMaxWidth()
@@ -600,66 +630,167 @@ fun DialerMainScreen(
                                                     }
                                                 }
                                             }
+                                        }
 
-                                            HorizontalDivider(color = c.outline)
-
-                                            Row(
-                                                modifier = Modifier
-                                                    .fillMaxWidth()
-                                                    .heightIn(min = 52.dp)
-                                                    .pressScale()
-                                                    .clickable {
-                                                        accountPopupExpanded = false
-                                                        onOpenCallingAccounts()
-                                                    }
-                                                    .padding(
-                                                        horizontal = AppSpacing.s200,
-                                                        vertical = AppSpacing.s100
-                                                    )
-                                                    .testTag("popup_account_settings"),
-                                                verticalAlignment = Alignment.CenterVertically,
-                                                horizontalArrangement = Arrangement.spacedBy(AppSpacing.s100)
-                                            ) {
-                                                Icon(
-                                                    imageVector = PhosphorIcons.UserGear,
-                                                    contentDescription = null,
-                                                    tint = c.inkPrimary,
-                                                    modifier = Modifier.size(20.dp)
-                                                )
+                                        if (hasSimBalanceSection) {
+                                            if (showSipSectionInPopup) {
+                                                HorizontalDivider(color = c.outline)
                                                 Text(
-                                                    text = stringResource(R.string.popup_account_settings),
-                                                    style = t.body5,
-                                                    color = c.inkPrimary,
-                                                    modifier = Modifier.weight(1f),
-                                                    maxLines = 1,
-                                                    overflow = TextOverflow.Ellipsis
-                                                )
-                                                Surface(
-                                                    shape = CircleShape,
-                                                    color = c.mintSoft
-                                                ) {
-                                                    Text(
-                                                        text = "${accounts.size}/$MAX_SIP_ACCOUNTS",
-                                                        style = t.monoCaption,
-                                                        color = c.mintOnSoft,
-                                                        modifier = Modifier.padding(
-                                                            horizontal = AppSpacing.s75,
-                                                            vertical = AppSpacing.s25
-                                                        )
+                                                    text = stringResource(R.string.sim_balance_section_title),
+                                                    style = t.caption3,
+                                                    color = c.inkSecondary,
+                                                    modifier = Modifier.padding(
+                                                        start = AppSpacing.s200,
+                                                        end = AppSpacing.s200,
+                                                        top = AppSpacing.s75
                                                     )
-                                                }
-                                                Icon(
-                                                    imageVector = PhosphorIcons.CaretRight,
-                                                    contentDescription = null,
-                                                    tint = c.inkTertiary,
-                                                    modifier = Modifier.size(16.dp)
                                                 )
                                             }
+                                            Column(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .padding(vertical = AppSpacing.s50)
+                                                    .testTag("popup_sim_balance_section")
+                                            ) {
+                                                simBalanceStates.forEach { simState ->
+                                                    val simDotColor = when {
+                                                        simState.operator.isUnderDevelopment -> c.warning
+                                                        simState.status == SimBalanceStatus.ERROR ||
+                                                            simState.status == SimBalanceStatus.PERMISSION_REQUIRED -> c.destructive
+                                                        else -> c.mint
+                                                    }
+                                                    val simSubtitle = when {
+                                                        simState.operator.isUnderDevelopment -> stringResource(R.string.sim_balance_airtel_badge)
+                                                        !simState.expiryDate.isNullOrBlank() -> stringResource(R.string.sim_balance_expiry_format, simState.expiryDate)
+                                                        !simState.errorMessage.isNullOrBlank() -> simState.errorMessage
+                                                        else -> simState.carrierLabel
+                                                    }
+                                                    Row(
+                                                        modifier = Modifier
+                                                            .fillMaxWidth()
+                                                            .clickable {
+                                                                accountPopupExpanded = false
+                                                                onOpenSimBalanceDetail(simState.storageKey)
+                                                            }
+                                                            .padding(
+                                                                start = AppSpacing.s200,
+                                                                end = AppSpacing.s75,
+                                                                top = AppSpacing.s25,
+                                                                bottom = AppSpacing.s25
+                                                            )
+                                                            .testTag("popup_sim_balance_row_${simState.slotIndex}"),
+                                                        verticalAlignment = Alignment.CenterVertically,
+                                                        horizontalArrangement = Arrangement.spacedBy(AppSpacing.s75)
+                                                    ) {
+                                                        Box(
+                                                            modifier = Modifier
+                                                                .size(9.dp)
+                                                                .clip(CircleShape)
+                                                                .background(simDotColor)
+                                                        )
+                                                        Column(modifier = Modifier.weight(1f)) {
+                                                            Text(
+                                                                text = "SIM ${simState.slotIndex} · ${simState.operator.shortLabel}",
+                                                                style = t.body3,
+                                                                color = c.inkPrimary,
+                                                                maxLines = 1,
+                                                                overflow = TextOverflow.Ellipsis
+                                                            )
+                                                            Text(
+                                                                text = simSubtitle,
+                                                                style = t.monoCaption,
+                                                                color = c.inkSecondary,
+                                                                maxLines = 1,
+                                                                overflow = TextOverflow.Ellipsis
+                                                            )
+                                                        }
+                                                        SimBalanceBadgePill(
+                                                            state = simState,
+                                                            onClick = {
+                                                                accountPopupExpanded = false
+                                                                onOpenSimBalanceDetail(simState.storageKey)
+                                                            },
+                                                            testTag = "popup_sim_balance_pill_${simState.slotIndex}"
+                                                        )
+                                                        if (simState.operator.isSupportedForCheck && !simState.operator.isUnderDevelopment) {
+                                                            IconButton(
+                                                                onClick = { onRefreshSimBalance(simState.storageKey) },
+                                                                enabled = simState.status != SimBalanceStatus.CHECKING,
+                                                                modifier = Modifier
+                                                                    .size(48.dp)
+                                                                    .pressScale()
+                                                                    .testTag("popup_sim_refresh_${simState.slotIndex}")
+                                                            ) {
+                                                                Icon(
+                                                                    imageVector = PhosphorIcons.ArrowsClockwise,
+                                                                    contentDescription = stringResource(R.string.sim_balance_refresh),
+                                                                    tint = c.mintOnSoft,
+                                                                    modifier = Modifier.size(16.dp)
+                                                                )
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+
+                                        HorizontalDivider(color = c.outline)
+
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .heightIn(min = 52.dp)
+                                                .pressScale()
+                                                .clickable {
+                                                    accountPopupExpanded = false
+                                                    onOpenCallingAccounts()
+                                                }
+                                                .padding(
+                                                    horizontal = AppSpacing.s200,
+                                                    vertical = AppSpacing.s100
+                                                )
+                                                .testTag("popup_account_settings"),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(AppSpacing.s100)
+                                        ) {
+                                            Icon(
+                                                imageVector = PhosphorIcons.UserGear,
+                                                contentDescription = null,
+                                                tint = c.inkPrimary,
+                                                modifier = Modifier.size(20.dp)
+                                            )
+                                            Text(
+                                                text = stringResource(R.string.popup_account_settings),
+                                                style = t.body5,
+                                                color = c.inkPrimary,
+                                                modifier = Modifier.weight(1f),
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                            Surface(
+                                                shape = CircleShape,
+                                                color = c.mintSoft
+                                            ) {
+                                                Text(
+                                                    text = "${accounts.size}/$MAX_SIP_ACCOUNTS",
+                                                    style = t.monoCaption,
+                                                    color = c.mintOnSoft,
+                                                    modifier = Modifier.padding(
+                                                        horizontal = AppSpacing.s75,
+                                                        vertical = AppSpacing.s25
+                                                    )
+                                                )
+                                            }
+                                            Icon(
+                                                imageVector = PhosphorIcons.CaretRight,
+                                                contentDescription = null,
+                                                tint = c.inkTertiary,
+                                                modifier = Modifier.size(16.dp)
+                                            )
                                         }
                                     }
                                 }
                             }
-                        }
                         }
 
                         IconButton(
@@ -1123,6 +1254,49 @@ fun DialerMainScreen(
                     onDismiss = onDismissBillingPasswordPrompt
                 )
             }
+        }
+    }
+}
+
+@Composable
+private fun SimQuickStatusPill(
+    simStates: List<SimBalanceUiState>,
+    onClick: () -> Unit
+) {
+    val c = LocalAppColors.current
+    val t = LocalAppTextStyles.current
+    val hasChecking = simStates.any { it.status == SimBalanceStatus.CHECKING }
+    val hasAirtelOnly = simStates.isNotEmpty() && simStates.all { it.operator.isUnderDevelopment }
+    val bgColor = if (hasAirtelOnly) c.warningSoft else c.mintSoft
+    val fgColor = if (hasAirtelOnly) c.warning else c.mintOnSoft
+    val borderAccent = if (hasAirtelOnly) c.warning else c.mint
+
+    Surface(
+        modifier = Modifier
+            .pressScale()
+            .clip(CircleShape)
+            .clickable(onClick = onClick)
+            .testTag("sim_status_pill"),
+        shape = CircleShape,
+        color = bgColor,
+        border = BorderStroke(1.dp, borderAccent.copy(alpha = 0.38f))
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = AppSpacing.s100, vertical = AppSpacing.s75),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Icon(
+                imageVector = PhosphorIcons.SimCard,
+                contentDescription = null,
+                tint = fgColor,
+                modifier = Modifier.size(14.dp)
+            )
+            Text(
+                text = if (hasChecking) "SIM…" else "SIM",
+                style = t.caption3,
+                color = fgColor
+            )
         }
     }
 }
