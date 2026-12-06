@@ -40,6 +40,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.disabled
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.R
@@ -54,6 +56,7 @@ import com.example.ui.theme.LocalAppDisplayMetrics
 import com.example.ui.theme.LocalAppTextStyles
 import com.example.ui.theme.PhosphorIcons
 import com.example.ui.theme.pressScale
+import com.example.util.DeviceCapabilities
 
 /**
  * Dedicated Overlay Style gallery screen opened from the "Change style" button in Floating Call
@@ -76,6 +79,12 @@ fun FloatingOverlayStyleScreen(
     val metrics = LocalAppDisplayMetrics.current
     val context = LocalContext.current
     val reducedMotion = remember(context) { AppMotion.isReducedMotion(context) }
+    val supportsSystemDarkTheme = DeviceCapabilities.supportsSystemDarkTheme()
+    val effectiveThemeMode = if (!supportsSystemDarkTheme && selectedThemeMode == FloatingOverlayThemeMode.SYSTEM) {
+        FloatingOverlayThemeMode.LIGHT
+    } else {
+        selectedThemeMode
+    }
 
     var previewIncoming by remember { mutableStateOf(true) }
 
@@ -157,14 +166,19 @@ fun FloatingOverlayStyleScreen(
                                 horizontalArrangement = Arrangement.spacedBy(4.dp)
                             ) {
                                 FloatingOverlayThemeMode.entries.forEach { mode ->
-                                    val active = mode == selectedThemeMode
+                                    val optionEnabled = mode != FloatingOverlayThemeMode.SYSTEM || supportsSystemDarkTheme
+                                    val active = optionEnabled && mode == effectiveThemeMode
                                     val pillBg by animateColorAsState(
                                         targetValue = if (active) c.mint else Color.Transparent,
                                         animationSpec = AppMotion.stateSpec(),
                                         label = "overlay_mode_bg_${mode.name}"
                                     )
                                     val pillFg by animateColorAsState(
-                                        targetValue = if (active) c.onAccent else c.inkSecondary,
+                                        targetValue = when {
+                                            active -> c.onAccent
+                                            !optionEnabled -> c.inkTertiary.copy(alpha = 0.55f)
+                                            else -> c.inkSecondary
+                                        },
                                         animationSpec = AppMotion.stateSpec(),
                                         label = "overlay_mode_fg_${mode.name}"
                                     )
@@ -174,7 +188,14 @@ fun FloatingOverlayStyleScreen(
                                             .heightIn(min = 40.dp)
                                             .clip(CircleShape)
                                             .background(pillBg)
-                                            .clickable { onSelectThemeMode(mode) }
+                                            .then(
+                                                if (optionEnabled) {
+                                                    Modifier.clickable { onSelectThemeMode(mode) }
+                                                } else {
+                                                    Modifier
+                                                }
+                                            )
+                                            .semantics { if (!optionEnabled) disabled() }
                                             .testTag("floating_overlay_theme_mode_${mode.name.lowercase()}"),
                                         contentAlignment = Alignment.Center
                                     ) {
@@ -186,6 +207,14 @@ fun FloatingOverlayStyleScreen(
                                         )
                                     }
                                 }
+                            }
+                            if (!supportsSystemDarkTheme) {
+                                Text(
+                                    text = stringResource(R.string.theme_brightness_system_unavailable),
+                                    style = t.caption5,
+                                    color = c.inkTertiary,
+                                    modifier = Modifier.testTag("floating_overlay_system_theme_unavailable_note")
+                                )
                             }
 
                             Spacer(modifier = Modifier.height(2.dp))
@@ -243,7 +272,7 @@ fun FloatingOverlayStyleScreen(
                 ) { style ->
                     val isSelected = style == selectedStyle
                     val effectiveDark = style.resolveEffectiveDarkMode(
-                        themeMode = selectedThemeMode,
+                        themeMode = effectiveThemeMode,
                         systemIsDark = c.isDark
                     )
                     val borderColor by animateColorAsState(

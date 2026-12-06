@@ -38,9 +38,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.disabled
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.example.R
@@ -53,6 +57,7 @@ import com.example.ui.theme.LocalAppDisplayMetrics
 import com.example.ui.theme.LocalAppTextStyles
 import com.example.ui.theme.PhosphorIcons
 import com.example.ui.theme.pressScale
+import com.example.util.DeviceCapabilities
 
 /**
  * First-launch Calling Mode selector using flat non-pure surfaces, Manrope typography,
@@ -64,16 +69,18 @@ fun CallingModeScreen(
     onContinue: (AppCallingMode) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    var selectedMode by remember {
+    val context = LocalContext.current
+    val hasTelephony = remember(context) { DeviceCapabilities.hasCellularTelephony(context) }
+    var selectedMode by remember(hasTelephony) {
         mutableStateOf(
-            if (initialSelection == AppCallingMode.ONLY_SIP) {
+            if (!hasTelephony || initialSelection == AppCallingMode.ONLY_SIP) {
                 AppCallingMode.ONLY_SIP
             } else {
                 AppCallingMode.DEFAULT_DIALER_PLUS_SIP
             }
         )
     }
-    val isDefaultSelected = selectedMode == AppCallingMode.DEFAULT_DIALER_PLUS_SIP
+    val isDefaultSelected = hasTelephony && selectedMode == AppCallingMode.DEFAULT_DIALER_PLUS_SIP
     val c = LocalAppColors.current
     val t = LocalAppTextStyles.current
     val metrics = LocalAppDisplayMetrics.current
@@ -137,9 +144,14 @@ fun CallingModeScreen(
             ) {
                 CallingModeOptionCard(
                     title = stringResource(R.string.calling_mode_default_title),
-                    subtitle = stringResource(R.string.calling_mode_default_desc),
+                    subtitle = if (hasTelephony) {
+                        stringResource(R.string.calling_mode_default_desc)
+                    } else {
+                        stringResource(R.string.device_feature_requires_telephony)
+                    },
                     icon = PhosphorIcons.Phone,
                     selected = isDefaultSelected,
+                    enabled = hasTelephony,
                     onClick = { selectedMode = AppCallingMode.DEFAULT_DIALER_PLUS_SIP },
                     testTag = "mode_option_default_plus_sip"
                 )
@@ -204,24 +216,38 @@ fun CallingModeOptionCard(
     icon: ImageVector,
     selected: Boolean,
     onClick: () -> Unit,
-    testTag: String
+    testTag: String,
+    enabled: Boolean = true
 ) {
     val c = LocalAppColors.current
     val t = LocalAppTextStyles.current
     val innerIconRadius = AppRadius.nested(AppRadius.xxl, AppSpacing.s200)
+    val effectiveSelected = selected && enabled
 
     val borderColor by animateColorAsState(
-        targetValue = if (selected) c.mint else c.outline,
+        targetValue = when {
+            effectiveSelected -> c.mint
+            !enabled -> c.outline.copy(alpha = 0.6f)
+            else -> c.outline
+        },
         animationSpec = AppMotion.stateSpec(),
         label = "mode_card_border"
     )
     val iconContainerColor by animateColorAsState(
-        targetValue = if (selected) c.mintSoft else c.surfaceMuted,
+        targetValue = when {
+            effectiveSelected -> c.mintSoft
+            !enabled -> c.surfaceMuted.copy(alpha = 0.7f)
+            else -> c.surfaceMuted
+        },
         animationSpec = AppMotion.stateSpec(),
         label = "mode_icon_bg"
     )
     val iconTint by animateColorAsState(
-        targetValue = if (selected) c.mintOnSoft else c.inkSecondary,
+        targetValue = when {
+            effectiveSelected -> c.mintOnSoft
+            !enabled -> c.inkTertiary.copy(alpha = 0.6f)
+            else -> c.inkSecondary
+        },
         animationSpec = AppMotion.stateSpec(),
         label = "mode_icon_tint"
     )
@@ -229,13 +255,21 @@ fun CallingModeOptionCard(
     Surface(
         modifier = Modifier
             .fillMaxWidth()
-            .pressScale()
             .clip(RoundedCornerShape(AppRadius.xxl))
-            .clickable(onClick = onClick)
+            .then(
+                if (enabled) {
+                    Modifier
+                        .pressScale()
+                        .clickable(onClick = onClick)
+                } else {
+                    Modifier
+                }
+            )
+            .semantics { if (!enabled) disabled() }
             .testTag(testTag),
         shape = RoundedCornerShape(AppRadius.xxl),
-        color = c.surface,
-        border = BorderStroke(if (selected) 1.5.dp else 1.dp, borderColor)
+        color = if (enabled) c.surface else c.surfaceMuted.copy(alpha = 0.65f),
+        border = BorderStroke(if (effectiveSelected) 1.5.dp else 1.dp, borderColor)
     ) {
         Row(
             modifier = Modifier
@@ -264,13 +298,13 @@ fun CallingModeOptionCard(
                 Text(
                     text = title,
                     style = t.body1,
-                    color = c.inkPrimary
+                    color = if (enabled) c.inkPrimary else c.inkTertiary
                 )
                 Spacer(modifier = Modifier.height(AppSpacing.s25))
                 Text(
                     text = subtitle,
                     style = t.caption5,
-                    color = c.inkSecondary
+                    color = if (enabled) c.inkSecondary else c.inkTertiary
                 )
             }
 
@@ -280,15 +314,19 @@ fun CallingModeOptionCard(
                 modifier = Modifier
                     .size(22.dp)
                     .clip(CircleShape)
-                    .background(if (selected) c.mint else c.surface)
+                    .background(if (effectiveSelected) c.mint else Color.Transparent)
                     .border(
                         width = 1.5.dp,
-                        color = if (selected) c.mint else c.outline,
+                        color = when {
+                            effectiveSelected -> c.mint
+                            !enabled -> c.outline.copy(alpha = 0.5f)
+                            else -> c.outline
+                        },
                         shape = CircleShape
                     ),
                 contentAlignment = Alignment.Center
             ) {
-                if (selected) {
+                if (effectiveSelected) {
                     Icon(
                         imageVector = PhosphorIcons.Check,
                         contentDescription = "Selected",

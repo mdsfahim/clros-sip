@@ -57,7 +57,7 @@
         android:name="android.permission.ACCESS_WIFI_STATE"
         tools:node="remove" />
 
-    <!-- Audio-only VoIP & Telephony hardware declarations for broad Android 10+ device compatibility -->
+    <!-- Audio-only VoIP & Telephony hardware declarations for broad Android 8.0+ device compatibility -->
     <uses-feature
         android:name="android.hardware.microphone"
         android:required="true" />

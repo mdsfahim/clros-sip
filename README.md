@@ -21,7 +21,7 @@
 [![GPL-3.0 License](https://img.shields.io/badge/license-GPL--3.0-25C16F?style=flat&labelColor=0F172A)](LICENSE)
 
 <p>
-  <img src="https://img.shields.io/badge/Android-10%20%E2%80%93%2017%20(API%2029%2B)-0F172A?style=flat&logo=android&logoColor=25C16F" alt="Android 10 to 17">
+  <img src="https://img.shields.io/badge/Android-8.0%2B%20(API%2026%2B)-0F172A?style=flat&logo=android&logoColor=25C16F" alt="Android 8.0 and newer">
   <img src="https://img.shields.io/badge/Kotlin-2.x-0F172A?style=flat&logo=kotlin&logoColor=7F52FF" alt="Kotlin">
   <img src="https://img.shields.io/badge/Jetpack%20Compose-Material%203-0F172A?style=flat&logo=jetpackcompose&logoColor=4285F4" alt="Jetpack Compose">
   <img src="https://img.shields.io/badge/SIP%20Engine-Linphone%205.5%20%2B%20bcg729-0F172A?style=flat&logoColor=white" alt="Linphone SDK and G.729">
@@ -54,7 +54,7 @@
 <br>
 
 - **Package ID:** `mdsfahim.app.clrosphone`
-- **Minimum Requirements:** Android 10+ (`minSdk 29`, `targetSdk 36`, tested for Android 10–17 on Snapdragon & MediaTek devices)
+- **Minimum Requirements:** Android 8.0+ (`minSdk 26`, `targetSdk 36`, tested on Snapdragon & MediaTek devices)
 - **All Builds & Checksums:** [GitHub Releases](https://github.com/mdsfahim/clros-sip/releases) · Latest Downloads: [![Latest downloads](https://img.shields.io/github/downloads/mdsfahim/clros-sip/latest/total?style=flat&color=25C16F&labelColor=0F172A&label=&cacheSeconds=3600)](https://github.com/mdsfahim/clros-sip/releases/latest)
 
 ### Choose the Right APK

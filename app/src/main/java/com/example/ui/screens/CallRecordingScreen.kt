@@ -242,6 +242,7 @@ fun CallRecordingScreen(
 
                             HorizontalDivider(color = c.outline)
 
+                            val supportsPublicFolder = RecordingStorageHelper.isPublicScopedStorageSupported()
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 verticalAlignment = Alignment.CenterVertically,
@@ -255,22 +256,30 @@ fun CallRecordingScreen(
                                     Icon(
                                         imageVector = PhosphorIcons.FolderOpen,
                                         contentDescription = null,
-                                        tint = c.mintOnSoft,
+                                        tint = if (supportsPublicFolder) c.mintOnSoft else c.inkTertiary,
                                         modifier = Modifier.size(18.dp)
                                     )
                                     Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
                                         Text(
-                                            text = "${RecordingStorageHelper.PUBLIC_DISPLAY_FOLDER} • .awb",
+                                            text = if (supportsPublicFolder) {
+                                                "${RecordingStorageHelper.PUBLIC_DISPLAY_FOLDER} • .awb"
+                                            } else {
+                                                stringResource(R.string.call_recording_legacy_storage_label)
+                                            },
                                             style = t.body5,
-                                            color = c.inkPrimary,
+                                            color = if (supportsPublicFolder) c.inkPrimary else c.inkSecondary,
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis
                                         )
                                         Text(
-                                            text = "HD voice • Accessible anytime",
+                                            text = if (supportsPublicFolder) {
+                                                "HD voice • Accessible anytime"
+                                            } else {
+                                                stringResource(R.string.call_recording_public_folder_unavailable)
+                                            },
                                             style = t.caption5,
-                                            color = c.inkSecondary,
-                                            maxLines = 1,
+                                            color = if (supportsPublicFolder) c.inkSecondary else c.inkTertiary,
+                                            maxLines = 2,
                                             overflow = TextOverflow.Ellipsis
                                         )
                                     }

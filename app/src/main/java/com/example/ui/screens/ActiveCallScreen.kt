@@ -10,6 +10,7 @@ import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
 import android.net.Uri
+import android.os.Build
 import android.telephony.TelephonyManager
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
@@ -1641,7 +1642,11 @@ private fun readCurrentNetworkStatus(context: Context): LiveDeviceNetworkStatus 
         else -> "Network"
     }
 
-    val wifiSignalLevel = if (caps != null && caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)) {
+    val wifiSignalLevel = if (
+        Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q &&
+        caps != null &&
+        caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)
+    ) {
         val rssi = caps.signalStrength
         if (rssi != NetworkCapabilities.SIGNAL_STRENGTH_UNSPECIFIED && rssi < 0) {
             when {
@@ -1658,9 +1663,13 @@ private fun readCurrentNetworkStatus(context: Context): LiveDeviceNetworkStatus 
     }
 
     val tm = context.getSystemService(Context.TELEPHONY_SERVICE) as? TelephonyManager
-    val cellularSignalLevel = runCatching {
-        tm?.signalStrength?.level?.coerceIn(0, 4)
-    }.getOrNull()
+    val cellularSignalLevel = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+        runCatching {
+            tm?.signalStrength?.level?.coerceIn(0, 4)
+        }.getOrNull()
+    } else {
+        null
+    }
 
     val cellTech = runCatching {
         val hasPhoneState = ContextCompat.checkSelfPermission(

@@ -5,6 +5,7 @@ import android.content.Context
 import android.media.MediaMetadataRetriever
 import android.media.MediaPlayer
 import android.net.Uri
+import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
 import android.util.Log
@@ -22,8 +23,9 @@ data class PublishedRecording(
 
 /**
  * Publishes completed `.awb` call recordings into Android's public `Music/Call Records` folder via
- * Android 10–17 Scoped Storage ([MediaStore.Audio.Media]) requiring zero storage permissions, and
- * provides unified `content://` + legacy file-path helpers for playback, duration metadata, and deletion.
+ * Android 10+ Scoped Storage ([MediaStore.Audio.Media]) requiring zero storage permissions, falls
+ * back to zero-permission app-managed storage on Android 8–9, and provides unified `content://` +
+ * file-path helpers for playback, duration metadata, and deletion.
  */
 object RecordingStorageHelper {
 
@@ -32,6 +34,9 @@ object RecordingStorageHelper {
     const val PUBLIC_SUBFOLDER = "Call Records"
     val PUBLIC_RELATIVE_PATH: String = "${Environment.DIRECTORY_MUSIC}/$PUBLIC_SUBFOLDER"
     const val PUBLIC_DISPLAY_FOLDER: String = "Music/Call Records"
+    const val LEGACY_DISPLAY_FOLDER: String = "App storage / Call Records"
+
+    fun isPublicScopedStorageSupported(): Boolean = Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q
 
     fun isContentUri(storedPath: String): Boolean {
         return storedPath.startsWith("content://", ignoreCase = true)
@@ -85,9 +90,8 @@ object RecordingStorageHelper {
 
     /**
      * Copies [sourceFile] into the public `Music/Call Records` folder via Scoped Storage
-     * [MediaStore.Audio.Media] and deletes the temporary [sourceFile] on success.
-     *
-     * Falls back cleanly to keeping [sourceFile] in app storage if an OEM blocks MediaStore insert.
+     * [MediaStore.Audio.Media] on Android 10+ (API 29+), or into zero-permission app-managed
+     * storage on Android 8–9 (API 26–28), and deletes the temporary [sourceFile] on success.
      */
     fun publishRecordingToPublicFolder(
         context: Context,
@@ -106,7 +110,6 @@ object RecordingStorageHelper {
         }
 
         val appContext = context.applicationContext
-        val resolver = appContext.contentResolver
         val ext = sourceFile.extension.ifBlank { "awb" }
         val displayName = buildPublicFileName(
             callerName = callerName,
@@ -115,6 +118,12 @@ object RecordingStorageHelper {
             extension = ext,
             timestampMillis = timestampMillis
         )
+
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
+            return saveToAppManagedDirectory(appContext, sourceFile, displayName)
+        }
+
+        val resolver = appContext.contentResolver
         val mimeType = mimeTypeForExtension(ext)
         val collection = MediaStore.Audio.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
 
@@ -169,6 +178,42 @@ object RecordingStorageHelper {
         } catch (err: Exception) {
             Log.w(TAG, "Failed publishing recording to $PUBLIC_DISPLAY_FOLDER; keeping local copy", err)
             insertedUri?.let { uri -> runCatching { resolver.delete(uri, null, null) } }
+            PublishedRecording(
+                storedPath = sourceFile.absolutePath,
+                sizeBytes = sourceFile.length(),
+                isPublicMediaStore = false
+            )
+        }
+    }
+
+    private fun saveToAppManagedDirectory(
+        appContext: Context,
+        sourceFile: File,
+        displayName: String
+    ): PublishedRecording {
+        val baseDir = appContext.getExternalFilesDir(Environment.DIRECTORY_MUSIC) ?: appContext.filesDir
+        val targetDir = File(baseDir, PUBLIC_SUBFOLDER).apply { mkdirs() }
+        val targetFile = File(targetDir, displayName)
+        return try {
+            sourceFile.copyTo(targetFile, overwrite = true)
+            if (targetFile.exists() && targetFile.length() > 0L) {
+                if (sourceFile.absolutePath != targetFile.absolutePath) {
+                    runCatching { sourceFile.delete() }
+                }
+                PublishedRecording(
+                    storedPath = targetFile.absolutePath,
+                    sizeBytes = targetFile.length(),
+                    isPublicMediaStore = false
+                )
+            } else {
+                PublishedRecording(
+                    storedPath = sourceFile.absolutePath,
+                    sizeBytes = sourceFile.length(),
+                    isPublicMediaStore = false
+                )
+            }
+        } catch (err: Exception) {
+            Log.w(TAG, "Unable to copy recording to app-managed folder; keeping local copy", err)
             PublishedRecording(
                 storedPath = sourceFile.absolutePath,
                 sizeBytes = sourceFile.length(),

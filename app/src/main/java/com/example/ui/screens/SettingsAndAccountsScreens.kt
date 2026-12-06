@@ -86,6 +86,8 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.disabled
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -138,6 +140,7 @@ import com.example.ui.theme.LocalAppDisplayMetrics
 import com.example.ui.theme.LocalAppTextStyles
 import com.example.ui.theme.PhosphorIcons
 import com.example.ui.theme.pressScale
+import com.example.util.DeviceCapabilities
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
@@ -200,6 +203,11 @@ fun SettingsScreen(
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
+    val hasTelephony = remember(context) { DeviceCapabilities.hasCellularTelephony(context) }
+    val supportsOverlay = remember(context, hasOverlayPermission) {
+        DeviceCapabilities.supportsFloatingOverlay(context)
+    }
+    val supportsBlocklist = remember(context) { DeviceCapabilities.supportsSystemBlocklist(context) }
     val cardRadius = AppRadius.xxl
     val nestedIconRadius = AppRadius.nested(cardRadius, metrics.cardPaddingHorizontal)
 
@@ -547,8 +555,9 @@ fun SettingsScreen(
                 )
 
                 // 3. Floating call overlay -> opens dedicated Floating Overlay section
-                val overlayActive = hasOverlayPermission && isFloatingOverlayEnabled
+                val overlayActive = supportsOverlay && hasOverlayPermission && isFloatingOverlayEnabled
                 val overlayBadgeLabel = when {
+                    !supportsOverlay -> stringResource(R.string.device_feature_unavailable_badge)
                     !hasOverlayPermission -> "Permission"
                     overlayActive -> "On"
                     else -> "Off"
@@ -559,10 +568,12 @@ fun SettingsScreen(
                     iconTint = if (overlayActive) c.mintOnSoft else c.inkSecondary,
                     title = stringResource(R.string.settings_overlay_title),
                     subtitle = when {
+                        !supportsOverlay -> stringResource(R.string.device_feature_overlay_unsupported)
                         !hasOverlayPermission -> "Permission check & interactive preview"
                         overlayActive -> "Active • Top floating call pill"
                         else -> "Off • Tap to enable or preview"
                     },
+                    enabled = supportsOverlay,
                     onClick = onOpenFloatingOverlay,
                     testTag = "settings_overlay_row",
                     trailing = {
@@ -570,6 +581,7 @@ fun SettingsScreen(
                             Surface(
                                 shape = CircleShape,
                                 color = when {
+                                    !supportsOverlay -> c.surfaceMuted
                                     overlayActive -> c.mintSoft
                                     !hasOverlayPermission -> c.warningSoft
                                     else -> c.surfaceMuted
@@ -579,6 +591,7 @@ fun SettingsScreen(
                                     text = overlayBadgeLabel,
                                     style = t.caption3,
                                     color = when {
+                                        !supportsOverlay -> c.inkTertiary
                                         overlayActive -> c.mintOnSoft
                                         !hasOverlayPermission -> c.warning
                                         else -> c.inkSecondary
@@ -586,13 +599,15 @@ fun SettingsScreen(
                                     modifier = Modifier.padding(horizontal = AppSpacing.s75, vertical = AppSpacing.s50)
                                 )
                             }
-                            Spacer(modifier = Modifier.width(AppSpacing.s75))
-                            Icon(
-                                imageVector = PhosphorIcons.CaretRight,
-                                contentDescription = null,
-                                tint = c.inkTertiary,
-                                modifier = Modifier.size(18.dp)
-                            )
+                            if (supportsOverlay) {
+                                Spacer(modifier = Modifier.width(AppSpacing.s75))
+                                Icon(
+                                    imageVector = PhosphorIcons.CaretRight,
+                                    contentDescription = null,
+                                    tint = c.inkTertiary,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
                         }
                     }
                 )
@@ -654,38 +669,70 @@ fun SettingsScreen(
                 // 4. Blocklist (redirects to Android system blocked numbers manager)
                 SettingsRowCard(
                     icon = PhosphorIcons.Prohibit,
-                    iconBg = c.destructiveSoft,
-                    iconTint = c.destructive,
+                    iconBg = if (supportsBlocklist) c.destructiveSoft else c.surfaceMuted,
+                    iconTint = if (supportsBlocklist) c.destructive else c.inkTertiary,
                     title = stringResource(R.string.settings_blocklist),
-                    subtitle = stringResource(R.string.settings_blocklist_desc),
+                    subtitle = when {
+                        supportsBlocklist -> stringResource(R.string.settings_blocklist_desc)
+                        !hasTelephony -> stringResource(R.string.device_feature_requires_telephony)
+                        else -> stringResource(R.string.device_feature_blocklist_unavailable)
+                    },
+                    enabled = supportsBlocklist,
                     onClick = onOpenBlocklist,
                     testTag = "settings_blocklist_row",
                     trailing = {
-                        Icon(
-                            imageVector = PhosphorIcons.CaretRight,
-                            contentDescription = null,
-                            tint = c.inkTertiary,
-                            modifier = Modifier.size(18.dp)
-                        )
+                        if (supportsBlocklist) {
+                            Icon(
+                                imageVector = PhosphorIcons.CaretRight,
+                                contentDescription = null,
+                                tint = c.inkTertiary,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        } else {
+                            Surface(shape = CircleShape, color = c.surfaceMuted) {
+                                Text(
+                                    text = stringResource(R.string.device_feature_unavailable_badge),
+                                    style = t.caption3,
+                                    color = c.inkTertiary,
+                                    modifier = Modifier.padding(horizontal = AppSpacing.s75, vertical = AppSpacing.s50)
+                                )
+                            }
+                        }
                     }
                 )
 
                 // 5. Additional settings (redirects to Android Calling Accounts / System Call Settings)
                 SettingsRowCard(
                     icon = PhosphorIcons.SlidersHorizontal,
-                    iconBg = c.mintSoft,
-                    iconTint = c.mintOnSoft,
+                    iconBg = if (hasTelephony) c.mintSoft else c.surfaceMuted,
+                    iconTint = if (hasTelephony) c.mintOnSoft else c.inkTertiary,
                     title = stringResource(R.string.settings_additional_settings),
-                    subtitle = stringResource(R.string.settings_additional_settings_desc),
+                    subtitle = if (hasTelephony) {
+                        stringResource(R.string.settings_additional_settings_desc)
+                    } else {
+                        stringResource(R.string.device_feature_requires_telephony)
+                    },
+                    enabled = hasTelephony,
                     onClick = onOpenAdditionalSettings,
                     testTag = "settings_additional_settings_row",
                     trailing = {
-                        Icon(
-                            imageVector = PhosphorIcons.CaretRight,
-                            contentDescription = null,
-                            tint = c.inkTertiary,
-                            modifier = Modifier.size(18.dp)
-                        )
+                        if (hasTelephony) {
+                            Icon(
+                                imageVector = PhosphorIcons.CaretRight,
+                                contentDescription = null,
+                                tint = c.inkTertiary,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        } else {
+                            Surface(shape = CircleShape, color = c.surfaceMuted) {
+                                Text(
+                                    text = stringResource(R.string.device_feature_unavailable_badge),
+                                    style = t.caption3,
+                                    color = c.inkTertiary,
+                                    modifier = Modifier.padding(horizontal = AppSpacing.s75, vertical = AppSpacing.s50)
+                                )
+                            }
+                        }
                     }
                 )
 
@@ -903,9 +950,14 @@ fun SettingsScreen(
 
                 CallingModeOptionCard(
                     title = stringResource(R.string.calling_mode_default_title),
-                    subtitle = stringResource(R.string.calling_mode_default_desc),
+                    subtitle = if (hasTelephony) {
+                        stringResource(R.string.calling_mode_default_desc)
+                    } else {
+                        stringResource(R.string.device_feature_requires_telephony)
+                    },
                     icon = PhosphorIcons.Phone,
-                    selected = callingMode == AppCallingMode.DEFAULT_DIALER_PLUS_SIP,
+                    selected = hasTelephony && callingMode == AppCallingMode.DEFAULT_DIALER_PLUS_SIP,
+                    enabled = hasTelephony,
                     onClick = {
                         showModeSwitcherSheet = false
                         onSelectCallingMode(AppCallingMode.DEFAULT_DIALER_PLUS_SIP)
@@ -1550,6 +1602,7 @@ internal fun SettingsRowCard(
     subtitle: String,
     onClick: () -> Unit,
     testTag: String,
+    enabled: Boolean = true,
     trailing: @Composable () -> Unit
 ) {
     val c = LocalAppColors.current
@@ -1563,12 +1616,20 @@ internal fun SettingsRowCard(
             .fillMaxWidth()
             .heightIn(min = 72.dp)
             .clip(RoundedCornerShape(cardRadius))
-            .pressScale()
-            .clickable(onClick = onClick)
+            .then(
+                if (enabled) {
+                    Modifier
+                        .pressScale()
+                        .clickable(onClick = onClick)
+                } else {
+                    Modifier
+                }
+            )
+            .semantics { if (!enabled) disabled() }
             .testTag(testTag),
         shape = RoundedCornerShape(cardRadius),
-        color = c.surface,
-        border = BorderStroke(1.dp, c.outline)
+        color = if (enabled) c.surface else c.surfaceMuted.copy(alpha = 0.65f),
+        border = BorderStroke(1.dp, if (enabled) c.outline else c.outline.copy(alpha = 0.6f))
     ) {
         Row(
             modifier = Modifier
@@ -1581,13 +1642,13 @@ internal fun SettingsRowCard(
                 modifier = Modifier
                     .size(38.dp)
                     .clip(RoundedCornerShape(nestedIconRadius.coerceAtLeast(AppRadius.md)))
-                    .background(iconBg),
+                    .background(if (enabled) iconBg else c.surfaceMuted.copy(alpha = 0.7f)),
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
                     imageVector = icon,
                     contentDescription = null,
-                    tint = iconTint,
+                    tint = if (enabled) iconTint else c.inkTertiary.copy(alpha = 0.6f),
                     modifier = Modifier.size(20.dp)
                 )
             }
@@ -1596,7 +1657,7 @@ internal fun SettingsRowCard(
                 Text(
                     text = title,
                     style = t.body2,
-                    color = c.inkPrimary,
+                    color = if (enabled) c.inkPrimary else c.inkTertiary,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
@@ -1604,8 +1665,8 @@ internal fun SettingsRowCard(
                 Text(
                     text = subtitle,
                     style = t.caption5,
-                    color = c.inkSecondary,
-                    maxLines = 1,
+                    color = if (enabled) c.inkSecondary else c.inkTertiary,
+                    maxLines = if (enabled) 1 else 2,
                     overflow = TextOverflow.Ellipsis
                 )
             }

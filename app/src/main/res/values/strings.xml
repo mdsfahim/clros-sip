@@ -449,4 +449,11 @@
     <string name="sim_balance_raw_output_title">Carrier response</string>
     <string name="sim_balance_change_operator">Change operator</string>
     <string name="sim_balance_header_pill">SIM</string>
+    <string name="theme_brightness_system_unavailable">System dark theme requires Android 10 or newer</string>
+    <string name="call_recording_public_folder_unavailable">Public Music/Call Records folder requires Android 10 or newer</string>
+    <string name="call_recording_legacy_storage_label">Saved in app storage • .awb</string>
+    <string name="device_feature_requires_telephony">Requires a SIM-capable phone</string>
+    <string name="device_feature_overlay_unsupported">Not supported on Android Go or restricted devices</string>
+    <string name="device_feature_blocklist_unavailable">Unavailable on this device</string>
+    <string name="device_feature_unavailable_badge">Unavailable</string>
 </resources>

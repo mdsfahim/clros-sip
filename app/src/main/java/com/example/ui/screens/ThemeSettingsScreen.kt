@@ -44,6 +44,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.disabled
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
@@ -59,6 +60,7 @@ import com.example.ui.theme.LocalAppDisplayMetrics
 import com.example.ui.theme.LocalAppTextStyles
 import com.example.ui.theme.PhosphorIcons
 import com.example.ui.theme.pressScale
+import com.example.util.DeviceCapabilities
 
 @Composable
 fun ThemeSettingsScreen(
@@ -76,7 +78,13 @@ fun ThemeSettingsScreen(
     val t = LocalAppTextStyles.current
     val metrics = LocalAppDisplayMetrics.current
     val cardRadius = AppRadius.xxl
-    val supportsSystemDynamic = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+    val supportsSystemDynamic = DeviceCapabilities.supportsSystemDynamicColor()
+    val supportsSystemDarkTheme = DeviceCapabilities.supportsSystemDarkTheme()
+    val effectiveThemeMode = if (!supportsSystemDarkTheme && themeMode == AppThemeMode.SYSTEM) {
+        AppThemeMode.LIGHT
+    } else {
+        themeMode
+    }
 
     Box(
         modifier = modifier
@@ -129,7 +137,7 @@ fun ThemeSettingsScreen(
             ) {
                 // Live mini preview card reflecting active brightness + color source immediately
                 ThemeLivePreviewCard(
-                    themeMode = themeMode,
+                    themeMode = effectiveThemeMode,
                     colorSource = colorSource,
                     customColorShade = customColorShade
                 )
@@ -155,51 +163,89 @@ fun ThemeSettingsScreen(
                             Triple(AppThemeMode.LIGHT, stringResource(R.string.settings_theme_light), PhosphorIcons.Sun),
                             Triple(AppThemeMode.DARK, stringResource(R.string.settings_theme_dark), PhosphorIcons.Moon)
                         )
-                        Row(
+                        Column(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .padding(AppSpacing.s75),
-                            horizontalArrangement = Arrangement.spacedBy(AppSpacing.s75)
+                            verticalArrangement = Arrangement.spacedBy(AppSpacing.s75)
                         ) {
-                            brightnessOptions.forEach { (mode, label, icon) ->
-                                val isSelected = themeMode == mode
-                                Surface(
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .heightIn(min = 48.dp)
-                                        .clip(RoundedCornerShape(AppRadius.lg))
-                                        .pressScale()
-                                        .clickable(role = Role.RadioButton) { onSelectThemeMode(mode) }
-                                        .semantics { selected = isSelected }
-                                        .testTag("settings_theme_option_${mode.name.lowercase()}"),
-                                    shape = RoundedCornerShape(AppRadius.lg),
-                                    color = if (isSelected) c.mintSoft else c.surfaceMuted,
-                                    border = if (isSelected) BorderStroke(1.5.dp, c.mint) else null
-                                ) {
-                                    Row(
-                                        modifier = Modifier.padding(
-                                            horizontal = AppSpacing.s75,
-                                            vertical = AppSpacing.s100
-                                        ),
-                                        horizontalArrangement = Arrangement.Center,
-                                        verticalAlignment = Alignment.CenterVertically
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(AppSpacing.s75)
+                            ) {
+                                brightnessOptions.forEach { (mode, label, icon) ->
+                                    val optionEnabled = mode != AppThemeMode.SYSTEM || supportsSystemDarkTheme
+                                    val isSelected = optionEnabled && effectiveThemeMode == mode
+                                    Surface(
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .heightIn(min = 48.dp)
+                                            .clip(RoundedCornerShape(AppRadius.lg))
+                                            .then(
+                                                if (optionEnabled) {
+                                                    Modifier
+                                                        .pressScale()
+                                                        .clickable(role = Role.RadioButton) { onSelectThemeMode(mode) }
+                                                } else {
+                                                    Modifier
+                                                }
+                                            )
+                                            .semantics {
+                                                selected = isSelected
+                                                if (!optionEnabled) disabled()
+                                            }
+                                            .testTag("settings_theme_option_${mode.name.lowercase()}"),
+                                        shape = RoundedCornerShape(AppRadius.lg),
+                                        color = when {
+                                            isSelected -> c.mintSoft
+                                            !optionEnabled -> c.surfaceMuted.copy(alpha = 0.55f)
+                                            else -> c.surfaceMuted
+                                        },
+                                        border = if (isSelected) BorderStroke(1.5.dp, c.mint) else null
                                     ) {
-                                        Icon(
-                                            imageVector = icon,
-                                            contentDescription = null,
-                                            tint = if (isSelected) c.mintOnSoft else c.inkSecondary,
-                                            modifier = Modifier.size(16.dp)
-                                        )
-                                        Spacer(modifier = Modifier.width(AppSpacing.s50))
-                                        Text(
-                                            text = label,
-                                            style = if (isSelected) t.caption2 else t.caption4,
-                                            color = if (isSelected) c.mintOnSoft else c.inkSecondary,
-                                            maxLines = 1,
-                                            softWrap = false
-                                        )
+                                        Row(
+                                            modifier = Modifier.padding(
+                                                horizontal = AppSpacing.s75,
+                                                vertical = AppSpacing.s100
+                                            ),
+                                            horizontalArrangement = Arrangement.Center,
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Icon(
+                                                imageVector = icon,
+                                                contentDescription = null,
+                                                tint = when {
+                                                    isSelected -> c.mintOnSoft
+                                                    !optionEnabled -> c.inkTertiary.copy(alpha = 0.55f)
+                                                    else -> c.inkSecondary
+                                                },
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                            Spacer(modifier = Modifier.width(AppSpacing.s50))
+                                            Text(
+                                                text = label,
+                                                style = if (isSelected) t.caption2 else t.caption4,
+                                                color = when {
+                                                    isSelected -> c.mintOnSoft
+                                                    !optionEnabled -> c.inkTertiary.copy(alpha = 0.65f)
+                                                    else -> c.inkSecondary
+                                                },
+                                                maxLines = 1,
+                                                softWrap = false
+                                            )
+                                        }
                                     }
                                 }
+                            }
+                            if (!supportsSystemDarkTheme) {
+                                Text(
+                                    text = stringResource(R.string.theme_brightness_system_unavailable),
+                                    style = t.caption5,
+                                    color = c.inkTertiary,
+                                    modifier = Modifier
+                                        .padding(horizontal = AppSpacing.s50, vertical = 2.dp)
+                                        .testTag("theme_brightness_system_unavailable_note")
+                                )
                             }
                         }
                     }
@@ -464,13 +510,16 @@ private fun ColorSourceOptionCard(
                     Modifier
                 }
             )
-            .semantics { this.selected = selected }
+            .semantics {
+                this.selected = selected
+                if (!enabled) disabled()
+            }
             .testTag(testTag),
         shape = RoundedCornerShape(cardRadius),
-        color = c.surface,
+        color = if (enabled) c.surface else c.surfaceMuted.copy(alpha = 0.65f),
         border = BorderStroke(
-            width = if (selected) 1.5.dp else 1.dp,
-            color = if (selected) c.mint else c.outline
+            width = if (selected && enabled) 1.5.dp else 1.dp,
+            color = if (selected && enabled) c.mint else c.outline.copy(alpha = if (enabled) 1f else 0.6f)
         )
     ) {
         Row(
@@ -484,13 +533,23 @@ private fun ColorSourceOptionCard(
                 modifier = Modifier
                     .size(38.dp)
                     .clip(RoundedCornerShape(AppRadius.md))
-                    .background(if (selected) c.mintSoft else c.surfaceMuted),
+                    .background(
+                        when {
+                            selected && enabled -> c.mintSoft
+                            !enabled -> c.surfaceMuted.copy(alpha = 0.7f)
+                            else -> c.surfaceMuted
+                        }
+                    ),
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
                     imageVector = icon,
                     contentDescription = null,
-                    tint = if (selected) c.mintOnSoft else c.inkSecondary,
+                    tint = when {
+                        selected && enabled -> c.mintOnSoft
+                        !enabled -> c.inkTertiary.copy(alpha = 0.6f)
+                        else -> c.inkSecondary
+                    },
                     modifier = Modifier.size(20.dp)
                 )
             }
@@ -515,7 +574,8 @@ private fun ColorSourceOptionCard(
             Spacer(modifier = Modifier.width(AppSpacing.s100))
             SelectionRadioDot(
                 swatchColor = swatchColor,
-                selected = selected
+                selected = selected && enabled,
+                enabled = enabled
             )
         }
     }
@@ -524,22 +584,27 @@ private fun ColorSourceOptionCard(
 @Composable
 private fun SelectionRadioDot(
     swatchColor: Color,
-    selected: Boolean
+    selected: Boolean,
+    enabled: Boolean = true
 ) {
     val c = LocalAppColors.current
     Box(
         modifier = Modifier
             .size(24.dp)
             .clip(CircleShape)
-            .background(if (selected) swatchColor else Color.Transparent)
+            .background(if (selected && enabled) swatchColor else Color.Transparent)
             .border(
                 width = 2.dp,
-                color = if (selected) swatchColor else c.outline,
+                color = when {
+                    selected && enabled -> swatchColor
+                    !enabled -> c.outline.copy(alpha = 0.5f)
+                    else -> c.outline
+                },
                 shape = CircleShape
             ),
         contentAlignment = Alignment.Center
     ) {
-        if (selected) {
+        if (selected && enabled) {
             Icon(
                 imageVector = PhosphorIcons.Check,
                 contentDescription = null,

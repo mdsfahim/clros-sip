@@ -57,7 +57,7 @@ object ThemePreferenceController {
 fun resolveDarkTheme(mode: AppThemeMode): Boolean {
     val systemDark = isSystemInDarkTheme()
     return when (mode) {
-        AppThemeMode.SYSTEM -> systemDark
+        AppThemeMode.SYSTEM -> if (com.example.util.DeviceCapabilities.supportsSystemDarkTheme()) systemDark else false
         AppThemeMode.LIGHT -> false
         AppThemeMode.DARK -> true
     }

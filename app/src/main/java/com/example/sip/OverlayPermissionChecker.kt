@@ -174,11 +174,20 @@ object OverlayPermissionChecker {
         return try {
             val appOps = appContext.getSystemService(Context.APP_OPS_SERVICE) as? AppOpsManager
                 ?: return OverlayAppOpsStatus.UNAVAILABLE
-            val mode = appOps.unsafeCheckOpNoThrow(
-                AppOpsManager.OPSTR_SYSTEM_ALERT_WINDOW,
-                Process.myUid(),
-                appContext.packageName
-            )
+            val mode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                appOps.unsafeCheckOpNoThrow(
+                    AppOpsManager.OPSTR_SYSTEM_ALERT_WINDOW,
+                    Process.myUid(),
+                    appContext.packageName
+                )
+            } else {
+                @Suppress("DEPRECATION")
+                appOps.checkOpNoThrow(
+                    AppOpsManager.OPSTR_SYSTEM_ALERT_WINDOW,
+                    Process.myUid(),
+                    appContext.packageName
+                )
+            }
             mapAppOpsMode(mode)
         } catch (t: Throwable) {
             Log.w(TAG, "Unable to read AppOps OPSTR_SYSTEM_ALERT_WINDOW", t)

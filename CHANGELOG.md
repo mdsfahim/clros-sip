@@ -3,6 +3,13 @@
 All notable changes to **CLros Phone** are documented in this file.
 The GitHub Release workflow automatically pulls the matching version section below as Release Highlights and appends the git commit changelog.
 
+## [1.1.8.8a8]
+
+### Highlights
+- **Android 8.0+ (API 26) Compatibility:** Lowered minimum SDK to Android 8.0 (API 26) with safe API-level fallbacks for default dialer requests, lock-screen call display, overlay permission checks, and app-managed call recording storage on Android 8–9.
+- **Device-Aware Feature Availability:** Greyed out features unsupported by the installed Android version or device hardware—such as System Dynamic Colors (Android 12+), System dark theme and public recording folder (Android 10+), floating overlay on restricted Android Go devices, and SIM/dialer options on non-telephony devices—with clear explanations.
+- **Unified Balance Settings:** Grouped Universal SIP Balance and SIM Card Balance controls into a dedicated **Balance** section inside **Settings**.
+
 ## [1.1.8.6]
 
 ### Highlights

@@ -68,9 +68,11 @@ object TelecomHelper {
     }
 
     fun isDefaultDialer(context: Context): Boolean {
-        val roleManager = context.getSystemService(RoleManager::class.java)
-        if (roleManager != null && roleManager.isRoleAvailable(RoleManager.ROLE_DIALER)) {
-            if (roleManager.isRoleHeld(RoleManager.ROLE_DIALER)) return true
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            val roleManager = context.getSystemService(RoleManager::class.java)
+            if (roleManager != null && roleManager.isRoleAvailable(RoleManager.ROLE_DIALER)) {
+                if (roleManager.isRoleHeld(RoleManager.ROLE_DIALER)) return true
+            }
         }
         val telecomManager = context.getSystemService(TelecomManager::class.java)
         return telecomManager?.defaultDialerPackage == context.packageName
@@ -78,9 +80,11 @@ object TelecomHelper {
 
     fun createDefaultDialerIntent(context: Context): Intent? {
         setInCallServiceEnabled(context, true)
-        val roleManager = context.getSystemService(RoleManager::class.java)
-        if (roleManager != null && roleManager.isRoleAvailable(RoleManager.ROLE_DIALER)) {
-            return roleManager.createRequestRoleIntent(RoleManager.ROLE_DIALER)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            val roleManager = context.getSystemService(RoleManager::class.java)
+            if (roleManager != null && roleManager.isRoleAvailable(RoleManager.ROLE_DIALER)) {
+                return roleManager.createRequestRoleIntent(RoleManager.ROLE_DIALER)
+            }
         }
         @Suppress("DEPRECATION")
         return Intent(TelecomManager.ACTION_CHANGE_DEFAULT_DIALER).apply {
@@ -88,12 +92,21 @@ object TelecomHelper {
         }
     }
 
+    private fun isValidSubId(subId: Int): Boolean {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            SubscriptionManager.isValidSubscriptionId(subId)
+        } else {
+            subId != SubscriptionManager.INVALID_SUBSCRIPTION_ID && subId >= 0
+        }
+    }
+
     /**
      * Authoritatively resolves the Android telephony subscription ID backing a [PhoneAccountHandle]
      * using `TelephonyManager.getSubscriptionId(handle)` (API 30+) or
-     * `TelephonyManager.createForPhoneAccountHandle(handle)` (API 26+).
+     * `TelephonyManager.createForPhoneAccountHandle(handle).subscriptionId` (API 30+).
      *
-     * This avoids relying on `SubscriptionInfo.iccId`, which Android 10+ redacts for Dialer apps.
+     * On Android 8–10 (API 26–29), callers fall back cleanly to ICCID, subscription token, label,
+     * and slot-index matching.
      */
     @SuppressLint("MissingPermission")
     fun resolveSubscriptionIdForHandle(
@@ -104,13 +117,14 @@ object TelecomHelper {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             val subId = runCatching { telephonyManager.getSubscriptionId(handle) }
                 .getOrDefault(SubscriptionManager.INVALID_SUBSCRIPTION_ID)
-            if (SubscriptionManager.isValidSubscriptionId(subId)) return subId
+            if (isValidSubId(subId)) return subId
+            val scopedSubId = runCatching {
+                telephonyManager.createForPhoneAccountHandle(handle)?.subscriptionId
+                    ?: SubscriptionManager.INVALID_SUBSCRIPTION_ID
+            }.getOrDefault(SubscriptionManager.INVALID_SUBSCRIPTION_ID)
+            return scopedSubId.takeIf { isValidSubId(it) }
         }
-        val scopedSubId = runCatching {
-            telephonyManager.createForPhoneAccountHandle(handle)?.subscriptionId
-                ?: SubscriptionManager.INVALID_SUBSCRIPTION_ID
-        }.getOrDefault(SubscriptionManager.INVALID_SUBSCRIPTION_ID)
-        return scopedSubId.takeIf { SubscriptionManager.isValidSubscriptionId(it) }
+        return null
     }
 
     @SuppressLint("MissingPermission")

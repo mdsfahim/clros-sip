@@ -1027,9 +1027,11 @@ object SimCallBridge {
             stopTimer()
         }
 
-        val isIncomingDirection = phase == CallPhase.INCOMING_RINGING || runCatching {
-            call.details?.callDirection == Call.Details.DIRECTION_INCOMING
-        }.getOrDefault(false)
+        val isIncomingDirection = phase == CallPhase.INCOMING_RINGING ||
+            (!isFreshCall && current.isIncoming) ||
+            (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && runCatching {
+                call.details?.callDirection == Call.Details.DIRECTION_INCOMING
+            }.getOrDefault(false))
 
         val pendingHint = if (isIncomingDirection) {
             null
