@@ -190,7 +190,8 @@ internal class SipCallConnection(
             SipTelecomBridge.onTelecomAudioStateChanged(
                 token = token,
                 isMuted = state.isMuted,
-                isSpeaker = state.route == CallAudioState.ROUTE_SPEAKER
+                isSpeaker = state.route == CallAudioState.ROUTE_SPEAKER,
+                isExternalAudioRoute = com.example.telecom.CallProximityPolicy.isExternalTelecomRoute(state.route)
             )
         }
     }
@@ -207,7 +208,11 @@ object SipTelecomBridge {
         fun onTelecomRejectOrDisconnectRequested()
         fun onTelecomHoldRequested(hold: Boolean)
         fun onTelecomSilenceRingerRequested()
-        fun onTelecomAudioStateChanged(isMuted: Boolean, isSpeaker: Boolean)
+        fun onTelecomAudioStateChanged(
+            isMuted: Boolean,
+            isSpeaker: Boolean,
+            isExternalAudioRoute: Boolean
+        )
     }
 
     private const val TAG = "SipTelecomBridge"
@@ -481,8 +486,17 @@ object SipTelecomBridge {
         callback?.onTelecomSilenceRingerRequested()
     }
 
-    internal fun onTelecomAudioStateChanged(token: String, isMuted: Boolean, isSpeaker: Boolean) {
+    internal fun onTelecomAudioStateChanged(
+        token: String,
+        isMuted: Boolean,
+        isSpeaker: Boolean,
+        isExternalAudioRoute: Boolean
+    ) {
         if (activeToken != token) return
-        callback?.onTelecomAudioStateChanged(isMuted = isMuted, isSpeaker = isSpeaker)
+        callback?.onTelecomAudioStateChanged(
+            isMuted = isMuted,
+            isSpeaker = isSpeaker,
+            isExternalAudioRoute = isExternalAudioRoute
+        )
     }
 }

@@ -1,0 +1,430 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="light">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>404 — Page Not Found · CLros Phone</title>
+<meta name="description" content="The page you requested on CLros Phone could not be found. Return to the home page or download the latest Android APK.">
+<meta name="robots" content="noindex">
+<meta property="og:title" content="404 — Page Not Found · CLros Phone">
+<meta property="og:description" content="Return to the CLros Phone website or download the latest Android APK.">
+<meta property="og:type" content="website">
+<meta property="og:image" content="/app/src/main/res/mipmap-xxxhdpi/ic_launcher.png">
+<link rel="icon" type="image/png" sizes="192x192" href="/app/src/main/res/mipmap-xxxhdpi/ic_launcher_round.png">
+<link rel="shortcut icon" type="image/png" href="/app/src/main/res/mipmap-xxxhdpi/ic_launcher_round.png">
+<link rel="apple-touch-icon" sizes="192x192" href="/app/src/main/res/mipmap-xxxhdpi/ic_launcher.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Sora:wght@500;600;700;800&display=swap" rel="stylesheet">
+<style>
+  :root{
+    --mint:#139A55;
+    --mint-bright:#25C16F;
+    --mint-soft:#0E7C44;
+
+    --bg:#F3FAF6;
+    --bg-2:#E9F6EF;
+    --surface:#FFFFFF;
+    --surface-2:#F1F9F4;
+    --border:rgba(18,130,76,0.13);
+    --border-strong:rgba(18,130,76,0.28);
+    --divider:rgba(18,130,76,0.08);
+    --text:#0A1E16;
+    --muted:#4A6858;
+    --muted-2:#7C9789;
+    --radius:16px;
+
+    --nav-bg:rgba(243,250,246,0.85);
+    --nav-border:rgba(18,130,76,0.10);
+    --hero-glow:rgba(37,193,111,0.16);
+    --grid-line:rgba(18,130,76,0.05);
+    --card-bg:linear-gradient(165deg,#FFFFFF,#F7FCF9);
+    --card-shadow:0 24px 54px -26px rgba(10,60,35,0.22);
+    --ghost-bg:rgba(18,130,76,0.06);
+    --ghost-hover:rgba(18,130,76,0.12);
+    --footer-bg:linear-gradient(180deg,transparent,rgba(37,193,111,0.05));
+    --footer-border:rgba(18,130,76,0.10);
+    --grad:linear-gradient(100deg,#129E56,#0C7A42 60%,#0A6B5E);
+    --tag-bg:rgba(37,193,111,0.12);
+    --tag-border:rgba(37,193,111,0.30);
+    --code-bg:rgba(18,130,76,0.07);
+  }
+
+  [data-theme="dark"]{
+    --mint:#25C16F;
+    --mint-bright:#3DE58F;
+    --mint-soft:#6EE7B7;
+
+    --bg:#06120E;
+    --bg-2:#0A1A14;
+    --surface:#0D211A;
+    --surface-2:#112A21;
+    --border:rgba(110,231,183,0.14);
+    --border-strong:rgba(110,231,183,0.28);
+    --divider:rgba(110,231,183,0.06);
+    --text:#E6F4EC;
+    --muted:#8FAEA1;
+    --muted-2:#5F7D70;
+
+    --nav-bg:rgba(6,18,14,0.75);
+    --nav-border:rgba(110,231,183,0.08);
+    --hero-glow:rgba(37,193,111,0.16);
+    --grid-line:rgba(110,231,183,0.04);
+    --card-bg:linear-gradient(165deg,rgba(17,42,33,0.78),rgba(10,26,20,0.62));
+    --card-shadow:0 24px 60px -28px rgba(0,0,0,0.92);
+    --ghost-bg:rgba(110,231,183,0.05);
+    --ghost-hover:rgba(110,231,183,0.10);
+    --footer-bg:linear-gradient(180deg,transparent,rgba(37,193,111,0.035));
+    --footer-border:rgba(110,231,183,0.09);
+    --grad:linear-gradient(100deg,#6EE7B7,#25C16F 55%,#12b8a0);
+    --tag-bg:rgba(37,193,111,0.15);
+    --tag-border:rgba(37,193,111,0.30);
+    --code-bg:rgba(110,231,183,0.08);
+  }
+
+  *{margin:0;padding:0;box-sizing:border-box}
+  html{scroll-behavior:smooth;height:100%}
+  body{
+    min-height:100%;
+    display:flex;
+    flex-direction:column;
+    font-family:'Inter',system-ui,-apple-system,sans-serif;
+    background:var(--bg);
+    color:var(--text);
+    line-height:1.55;
+    -webkit-font-smoothing:antialiased;
+    overflow-x:hidden;
+    transition:background-color .3s ease, color .3s ease;
+    font-size:14.5px;
+  }
+  ::selection{background:rgba(37,193,111,.35);color:var(--text)}
+  h1,h2,h3,.brand span,.error-code{font-family:'Sora',sans-serif;letter-spacing:-0.02em}
+
+  .container{max-width:1120px;margin:0 auto;padding:0 20px}
+
+  /* ---------- NAV ---------- */
+  nav.site-nav{
+    position:sticky;top:0;z-index:50;
+    backdrop-filter:blur(16px) saturate(160%);
+    -webkit-backdrop-filter:blur(16px) saturate(160%);
+    background:var(--nav-bg);
+    border-bottom:1px solid var(--nav-border);
+    transition:background-color .3s ease, border-color .3s ease;
+  }
+  .nav-inner{
+    max-width:1120px;margin:0 auto;padding:10px 20px;
+    display:flex;align-items:center;justify-content:space-between;gap:16px;
+  }
+  .brand{display:flex;align-items:center;gap:9px;text-decoration:none;color:var(--text);flex:0 0 auto}
+  .logo{
+    width:32px;height:32px;border-radius:9px;
+    overflow:hidden;display:block;
+    box-shadow:0 5px 14px -5px rgba(37,193,111,.55);
+    flex:0 0 auto;
+  }
+  .logo img{width:100%;height:100%;display:block;object-fit:cover}
+  .brand span{font-size:15px;font-weight:700}
+  .brand span b{color:var(--mint)}
+  .nav-links{display:flex;gap:22px;align-items:center;flex:1;justify-content:center}
+  .nav-links a{
+    color:var(--muted);text-decoration:none;font-size:13px;font-weight:500;
+    transition:color .2s;
+  }
+  .nav-links a:hover{color:var(--mint-soft)}
+  .nav-right{display:flex;align-items:center;gap:9px;flex:0 0 auto}
+
+  .theme-toggle{
+    width:34px;height:34px;border-radius:9px;
+    display:grid;place-items:center;
+    background:var(--ghost-bg);
+    border:1px solid var(--border-strong);
+    color:var(--text);
+    cursor:pointer;
+    transition:background .2s, border-color .2s, transform .15s;
+    flex:0 0 auto;
+    -webkit-appearance:none;appearance:none;
+  }
+  .theme-toggle:hover{background:var(--ghost-hover);border-color:var(--mint);transform:translateY(-1px)}
+  .theme-toggle svg{
+    width:16px;height:16px;
+    stroke:currentColor;fill:none;
+    stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round;
+  }
+  .theme-toggle .icon-sun{display:none}
+  .theme-toggle .icon-moon{display:block}
+  [data-theme="dark"] .theme-toggle .icon-sun{display:block}
+  [data-theme="dark"] .theme-toggle .icon-moon{display:none}
+
+  .btn{
+    display:inline-flex;align-items:center;justify-content:center;gap:7px;
+    padding:10px 18px;border-radius:10px;
+    font-size:13.5px;font-weight:600;text-decoration:none;
+    border:1px solid transparent;cursor:pointer;
+    transition:transform .16s ease, box-shadow .22s ease, background .2s, border-color .2s;
+    white-space:nowrap;
+    -webkit-appearance:none;appearance:none;
+  }
+  .btn-primary{
+    background:linear-gradient(145deg,#2ee083,#1aa85c);
+    color:#03170e;
+    box-shadow:0 8px 22px -8px rgba(37,193,111,.8), inset 0 1px 0 rgba(255,255,255,.3);
+  }
+  .btn-primary:hover{transform:translateY(-1px);box-shadow:0 12px 28px -8px rgba(37,193,111,.9), inset 0 1px 0 rgba(255,255,255,.35)}
+  .btn-ghost{
+    background:var(--ghost-bg);
+    color:var(--text);
+    border-color:var(--border-strong);
+  }
+  .btn-ghost:hover{background:var(--ghost-hover);border-color:var(--mint);transform:translateY(-1px)}
+  .btn svg{width:15px;height:15px;flex:0 0 auto}
+  .nav-right .btn{padding:9px 16px;font-size:13px}
+
+  /* ---------- 404 MAIN ---------- */
+  main.error-stage{
+    position:relative;
+    flex:1;
+    display:flex;
+    align-items:center;
+    justify-content:center;
+    padding:56px 20px 64px;
+    overflow:hidden;
+  }
+  main.error-stage::before{
+    content:"";position:absolute;top:-300px;left:50%;transform:translateX(-50%);
+    width:820px;height:820px;
+    background:radial-gradient(circle,var(--hero-glow),rgba(37,193,111,.04) 44%,transparent 65%);
+    pointer-events:none;
+  }
+  main.error-stage::after{
+    content:"";position:absolute;inset:0;
+    background-image:linear-gradient(var(--grid-line) 1px,transparent 1px),
+                     linear-gradient(90deg,var(--grid-line) 1px,transparent 1px);
+    background-size:56px 56px;
+    mask-image:radial-gradient(ellipse 68% 60% at 50% 42%,#000 20%,transparent 78%);
+    -webkit-mask-image:radial-gradient(ellipse 68% 60% at 50% 42%,#000 20%,transparent 78%);
+    pointer-events:none;
+  }
+
+  .error-card{
+    position:relative;z-index:2;
+    width:100%;max-width:580px;
+    background:var(--card-bg);
+    border:1px solid var(--border);
+    border-radius:22px;
+    padding:42px 34px 36px;
+    box-shadow:var(--card-shadow);
+    text-align:center;
+    transition:background .3s ease, border-color .3s ease, box-shadow .3s ease;
+  }
+
+  .pill{
+    display:inline-flex;align-items:center;gap:7px;
+    padding:5px 12px;border-radius:100px;
+    background:var(--tag-bg);
+    border:1px solid var(--tag-border);
+    color:var(--mint-soft);font-size:11.5px;font-weight:600;letter-spacing:.02em;
+    margin-bottom:20px;
+  }
+  .pill .dot{
+    width:6px;height:6px;border-radius:50%;
+    background:var(--mint-bright);
+    box-shadow:0 0 8px var(--mint-bright);
+  }
+
+  .error-code{
+    font-size:clamp(54px,11vw,84px);
+    line-height:0.95;
+    font-weight:800;
+    background:var(--grad);
+    -webkit-background-clip:text;
+    background-clip:text;
+    color:transparent;
+    margin-bottom:14px;
+  }
+
+  .error-card h1{
+    font-size:clamp(22px,3.5vw,28px);
+    font-weight:700;
+    line-height:1.2;
+    margin-bottom:12px;
+  }
+
+  .error-card p{
+    font-size:14.5px;
+    color:var(--muted);
+    max-width:440px;
+    margin:0 auto 18px;
+    line-height:1.6;
+  }
+
+  .path-badge{
+    display:inline-flex;align-items:center;gap:6px;
+    max-width:100%;
+    padding:6px 12px;
+    border-radius:9px;
+    background:var(--code-bg);
+    border:1px solid var(--border);
+    color:var(--muted);
+    font-family:ui-monospace,SFMono-Regular,Menlo,Monaco,Consolas,monospace;
+    font-size:12px;
+    margin-bottom:26px;
+    overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
+  }
+
+  .cta-row{
+    display:flex;
+    gap:10px;
+    flex-wrap:wrap;
+    justify-content:center;
+    margin-bottom:24px;
+  }
+
+  .quick-links{
+    padding-top:18px;
+    border-top:1px solid var(--divider);
+    display:flex;
+    gap:18px;
+    flex-wrap:wrap;
+    justify-content:center;
+    font-size:12.5px;
+  }
+  .quick-links a{
+    color:var(--muted);
+    text-decoration:none;
+    font-weight:500;
+    transition:color .2s;
+  }
+  .quick-links a:hover{color:var(--mint-soft)}
+
+  /* ---------- FOOTER ---------- */
+  footer{
+    border-top:1px solid var(--footer-border);
+    padding:22px 0;
+    background:var(--footer-bg);
+    transition:background .3s ease, border-color .3s ease;
+  }
+  .foot-bottom{
+    display:flex;justify-content:space-between;gap:16px;flex-wrap:wrap;
+    font-size:11.5px;color:var(--muted-2);
+  }
+  .foot-bottom a{color:var(--muted);text-decoration:none}
+  .foot-bottom a:hover{color:var(--mint-soft)}
+
+  @media (max-width:860px){
+    .nav-links{display:none}
+  }
+  @media (max-width:480px){
+    .error-card{padding:32px 20px 28px;border-radius:18px}
+    .cta-row .btn{width:100%}
+    .foot-bottom{justify-content:center;text-align:center}
+  }
+  @media (prefers-reduced-motion:reduce){
+    *,*::before,*::after{
+      animation-duration:.01ms !important;
+      animation-iteration-count:1 !important;
+      transition-duration:.01ms !important;
+    }
+  }
+</style>
+</head>
+<body>
+
+<!-- ============ NAV ============ -->
+<nav class="site-nav">
+  <div class="nav-inner">
+    <a class="brand" href="/">
+      <div class="logo">
+        <img src="/app/src/main/res/mipmap-xxxhdpi/ic_launcher.png" alt="CLros Phone logo" width="32" height="32">
+      </div>
+      <span>CLros <b>Phone</b></span>
+    </a>
+    <div class="nav-links">
+      <a href="/#features">Features</a>
+      <a href="/#codecs">Codecs</a>
+      <a href="/#download">Download</a>
+      <a href="/#stack">Tech Stack</a>
+    </div>
+    <div class="nav-right">
+      <button class="theme-toggle" id="themeToggle" type="button" aria-label="Toggle color theme" title="Toggle light / dark theme">
+        <svg class="icon-moon" viewBox="0 0 24 24"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg>
+        <svg class="icon-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4.2"/><path d="M12 2.2v2.2M12 19.6v2.2M4.4 4.4l1.6 1.6M18 18l1.6 1.6M2.2 12h2.2M19.6 12h2.2M4.4 19.6l1.6-1.6M18 6l1.6-1.6"/></svg>
+      </button>
+      <a class="btn btn-primary" href="/#download">
+        <svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 3v10.6l3.3-3.3 1.4 1.4L12 17.4l-4.7-4.7 1.4-1.4L12 13.6V3h0zM5 19h14v2H5z"/></svg>
+        Download APK
+      </a>
+    </div>
+  </div>
+</nav>
+
+<!-- ============ 404 HERO CARD ============ -->
+<main class="error-stage">
+  <div class="error-card">
+    <div class="pill"><span class="dot"></span> Error 404 · Not found</div>
+    <div class="error-code">404</div>
+    <h1>This page isn&rsquo;t on the dial</h1>
+    <p>The link you followed may have moved or no longer exists. Head back to the main CLros Phone page or grab the latest Android APK directly.</p>
+    <div class="path-badge" id="requestedPath">/</div>
+
+    <div class="cta-row">
+      <a class="btn btn-primary" href="/">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m3 9 9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><polyline points="9 22 9 12 15 12 15 22"/></svg>
+        Back to Home
+      </a>
+      <a class="btn btn-ghost" href="/#download">
+        <svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 3v10.6l3.3-3.3 1.4 1.4L12 17.4l-4.7-4.7 1.4-1.4L12 13.6V3h0zM5 19h14v2H5z"/></svg>
+        Download APK
+      </a>
+    </div>
+
+    <div class="quick-links">
+      <a href="/#features">Features</a>
+      <a href="/#codecs">Audio Codecs</a>
+      <a href="https://github.com/mdsfahim/clros-sip/releases/latest" target="_blank" rel="noopener">GitHub Releases</a>
+      <a href="https://github.com/mdsfahim/clros-sip/issues/new" target="_blank" rel="noopener">Report an Issue</a>
+    </div>
+  </div>
+</main>
+
+<!-- ============ FOOTER ============ -->
+<footer>
+  <div class="container">
+    <div class="foot-bottom">
+      <div>&copy; <span id="year"></span> CLros Phone &middot; Maintained by <a href="https://github.com/mdsfahim" target="_blank" rel="noopener">MD SHAMSUZZAMAN FAHIM</a></div>
+      <div>Open source &middot; GPL-3.0</div>
+    </div>
+  </div>
+</footer>
+
+<script>
+  const root = document.documentElement;
+
+  (function initTheme(){
+    let stored = null;
+    try { stored = localStorage.getItem('clros-theme'); } catch(e) {}
+    if (stored === 'dark' || stored === 'light') {
+      root.setAttribute('data-theme', stored);
+    } else {
+      root.setAttribute('data-theme', 'light');
+    }
+  })();
+
+  const themeToggle = document.getElementById('themeToggle');
+  if (themeToggle) {
+    themeToggle.addEventListener('click', () => {
+      const next = root.getAttribute('data-theme') === 'dark' ? 'light' : 'dark';
+      root.setAttribute('data-theme', next);
+      try { localStorage.setItem('clros-theme', next); } catch(e) {}
+    });
+  }
+
+  document.getElementById('year').textContent = new Date().getFullYear();
+
+  const pathEl = document.getElementById('requestedPath');
+  if (pathEl) {
+    pathEl.textContent = window.location.pathname || '/';
+  }
+</script>
+
+</body>
+</html>

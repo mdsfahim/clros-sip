@@ -56,6 +56,7 @@ import com.example.simbalance.ParsedSimBalanceInfo
 import com.example.simbalance.SimBalanceParser
 import com.example.simbalance.SimBalancePolicy
 import com.example.telecom.AmrWbAudioEncoder
+import com.example.telecom.CallProximityPolicy
 import com.example.telecom.LauncherBadgeHelper
 import com.example.telecom.RecordingStorageHelper
 import com.example.telecom.TelecomHelper
@@ -3562,6 +3563,37 @@ class ExampleUnitTest {
                 hasActiveCall = false
             )
         )
+    }
+
+    @Test
+    fun callProximityPolicy_enablesForSipAndSimEarpieceCallsOnly() {
+        val outgoingSip = CallUiState(phase = CallPhase.OUTGOING_CALLING, isSimCall = false)
+        val connectedSim = CallUiState(phase = CallPhase.CONNECTED, isSimCall = true)
+        val heldSim = CallUiState(phase = CallPhase.ON_HOLD, isSimCall = true)
+        val ringingSim = CallUiState(phase = CallPhase.INCOMING_RINGING, isSimCall = true)
+        val idle = CallUiState(phase = CallPhase.IDLE)
+
+        assertTrue(CallProximityPolicy.shouldEnableProximity(true, outgoingSip, false))
+        assertTrue(CallProximityPolicy.shouldEnableProximity(true, connectedSim, false))
+        assertTrue(CallProximityPolicy.shouldEnableProximity(true, heldSim, false))
+
+        assertFalse(CallProximityPolicy.shouldEnableProximity(true, ringingSim, false))
+        assertFalse(CallProximityPolicy.shouldEnableProximity(true, idle, false))
+        assertFalse(CallProximityPolicy.shouldEnableProximity(false, connectedSim, false))
+        assertFalse(CallProximityPolicy.shouldEnableProximity(true, connectedSim.copy(isMinimized = true), false))
+        assertFalse(CallProximityPolicy.shouldEnableProximity(true, connectedSim.copy(isSpeakerOn = true), false))
+        assertFalse(CallProximityPolicy.shouldEnableProximity(true, connectedSim.copy(isExternalAudioRoute = true), false))
+        assertFalse(CallProximityPolicy.shouldEnableProximity(true, outgoingSip, true))
+    }
+
+    @Test
+    fun callProximityPolicy_thresholdClampsAndHandlesFarDistance() {
+        assertTrue(CallProximityPolicy.isNearDistance(distanceCm = 0f, maximumRangeCm = 8f))
+        assertTrue(CallProximityPolicy.isNearDistance(distanceCm = 4.9f, maximumRangeCm = 10f))
+        assertFalse(CallProximityPolicy.isNearDistance(distanceCm = 5f, maximumRangeCm = 10f))
+        assertFalse(CallProximityPolicy.isNearDistance(distanceCm = 8f, maximumRangeCm = 8f))
+        assertTrue(CallProximityPolicy.isNearDistance(distanceCm = 0f, maximumRangeCm = 1f))
+        assertFalse(CallProximityPolicy.isNearDistance(distanceCm = 1f, maximumRangeCm = 1f))
     }
 }
 

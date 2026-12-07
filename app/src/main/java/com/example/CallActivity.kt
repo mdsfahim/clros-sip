@@ -11,6 +11,7 @@ import android.media.AudioManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.PowerManager
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.BackHandler
@@ -43,6 +44,7 @@ import com.example.sip.CallOverlayPresentationPolicy
 import com.example.sip.CallPhase
 import com.example.sip.CallUiState
 import com.example.sip.SipManager
+import com.example.telecom.CallProximityController
 import com.example.telecom.OemRecordingHelper
 import com.example.telecom.SimCallBridge
 import com.example.ui.components.AppBottomSnackbarHost
@@ -71,22 +73,20 @@ private enum class PendingCallScreenMicAction {
  */
 class CallActivity : ComponentActivity() {
 
+    private var proximityController: CallProximityController? = null
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
-            setShowWhenLocked(true)
-            setTurnScreenOn(true)
-        } else {
-            @Suppress("DEPRECATION")
-            window.addFlags(
-                android.view.WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED or
-                    android.view.WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON
-            )
-        }
+        ensureLockScreenVisibility()
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
             navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
         )
+
+        val proximity = CallProximityController(this).also {
+            proximityController = it
+            it.attach()
+        }
 
         expandActiveCallState()
 
@@ -105,9 +105,14 @@ class CallActivity : ComponentActivity() {
                 colorSource = colorSource,
                 customColorShade = customColorShade
             ) {
+                val isNearEar by proximity.isNearEar.collectAsState()
                 StandaloneCallScreenHost(
                     sipManager = sipManager,
                     isAppDark = isDark,
+                    isNearEar = isNearEar,
+                    onCallStateChanged = { callState ->
+                        proximity.updateCallState(callState)
+                    },
                     onUpdateSystemBars = { useDarkBars ->
                         val barStyle = if (useDarkBars) {
                             SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
@@ -170,14 +175,19 @@ class CallActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
+        ensureLockScreenVisibility()
         expandActiveCallState()
     }
 
     override fun onStop() {
         super.onStop()
-        // If user leaves CallActivity via Home/Recents (without tapping Minimize pill), keep call
-        // running in the background with NO floating overlay; notification + in-app bar remain active.
-        if (!isChangingConfigurations && !isFinishing) {
+        // Only auto-minimize when the user leaves CallActivity while the display is awake
+        // (Home/Recents). When the screen turns off near the ear or via the power button,
+        // keep CallActivity foregrounded so it wakes straight back up on the active call screen.
+        val isScreenInteractive = runCatching {
+            (getSystemService(Context.POWER_SERVICE) as? PowerManager)?.isInteractive != false
+        }.getOrDefault(true)
+        if (isScreenInteractive && !isChangingConfigurations && !isFinishing) {
             val flags = CallOverlayPresentationPolicy.onNavigateBackFromCallScreen()
             if (SimCallBridge.callState.value.isActive) {
                 SimCallBridge.setMinimized(
@@ -192,6 +202,25 @@ class CallActivity : ComponentActivity() {
                     showFloatingOverlay = flags.showFloatingOverlay
                 )
             }
+        }
+    }
+
+    override fun onDestroy() {
+        proximityController?.detach()
+        proximityController = null
+        super.onDestroy()
+    }
+
+    private fun ensureLockScreenVisibility() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
+            setShowWhenLocked(true)
+            setTurnScreenOn(true)
+        } else {
+            @Suppress("DEPRECATION")
+            window.addFlags(
+                android.view.WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED or
+                    android.view.WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON
+            )
         }
     }
 
@@ -256,6 +285,8 @@ class CallActivity : ComponentActivity() {
 private fun StandaloneCallScreenHost(
     sipManager: SipManager,
     isAppDark: Boolean,
+    isNearEar: Boolean,
+    onCallStateChanged: (CallUiState) -> Unit,
     onUpdateSystemBars: (useDarkBars: Boolean) -> Unit,
     onBackWithoutOverlayAndFinish: (isSimCall: Boolean) -> Unit,
     onMinimizeToOverlayAndFinish: (isSimCall: Boolean) -> Unit,
@@ -280,6 +311,10 @@ private fun StandaloneCallScreenHost(
     val useDarkBars = isAppDark
     SideEffect {
         onUpdateSystemBars(useDarkBars)
+    }
+
+    LaunchedEffect(callState) {
+        onCallStateChanged(callState)
     }
 
     LaunchedEffect(callState.phase) {
@@ -381,6 +416,7 @@ private fun StandaloneCallScreenHost(
         } else {
             ActiveCallScreen(
                 state = callState,
+                isNearEar = isNearEar,
                 onToggleMute = {
                     if (callState.isSimCall) SimCallBridge.toggleMute() else sipManager.toggleMute()
                 },

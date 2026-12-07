@@ -166,7 +166,8 @@ class CLrosInCallService : InCallService() {
         if (audioState != null) {
             SimCallBridge.onAudioStateChanged(
                 isMuted = audioState.isMuted,
-                isSpeaker = audioState.route == CallAudioState.ROUTE_SPEAKER
+                isSpeaker = audioState.route == CallAudioState.ROUTE_SPEAKER,
+                isExternalAudioRoute = CallProximityPolicy.isExternalTelecomRoute(audioState.route)
             )
         }
     }
@@ -599,9 +600,21 @@ object SimCallBridge {
         _callState.value = CallUiState()
     }
 
-    fun onAudioStateChanged(isMuted: Boolean, isSpeaker: Boolean) {
+    fun onAudioStateChanged(
+        isMuted: Boolean,
+        isSpeaker: Boolean,
+        isExternalAudioRoute: Boolean = false
+    ) {
         _callState.update { state ->
-            if (!state.isActive) state else state.copy(isMuted = isMuted, isSpeakerOn = isSpeaker)
+            if (!state.isActive) {
+                state
+            } else {
+                state.copy(
+                    isMuted = isMuted,
+                    isSpeakerOn = isSpeaker,
+                    isExternalAudioRoute = isExternalAudioRoute
+                )
+            }
         }
     }
 
@@ -657,7 +670,11 @@ object SimCallBridge {
         val nextSpeaker = !_callState.value.isSpeakerOn
         runCatching {
             serviceRef?.setAudioRoute(
-                if (nextSpeaker) CallAudioState.ROUTE_SPEAKER else CallAudioState.ROUTE_EARPIECE
+                if (nextSpeaker) {
+                    CallAudioState.ROUTE_SPEAKER
+                } else {
+                    CallAudioState.ROUTE_WIRED_OR_EARPIECE
+                }
             )
         }
         _callState.update { if (it.isActive) it.copy(isSpeakerOn = nextSpeaker) else it }

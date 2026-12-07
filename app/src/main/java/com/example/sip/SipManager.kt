@@ -158,12 +158,25 @@ class SipManager private constructor(context: Context) {
             silenceIncomingRinger()
         }
 
-        override fun onTelecomAudioStateChanged(isMuted: Boolean, isSpeaker: Boolean) {
+        override fun onTelecomAudioStateChanged(
+            isMuted: Boolean,
+            isSpeaker: Boolean,
+            isExternalAudioRoute: Boolean
+        ) {
             runOnMain {
                 val current = _callState.value
                 if (!current.isActive || current.phase == CallPhase.INCOMING_RINGING) return@runOnMain
-                if (current.isMuted != isMuted || current.isSpeakerOn != isSpeaker) {
-                    _callState.update { it.copy(isMuted = isMuted, isSpeakerOn = isSpeaker) }
+                if (current.isMuted != isMuted ||
+                    current.isSpeakerOn != isSpeaker ||
+                    current.isExternalAudioRoute != isExternalAudioRoute
+                ) {
+                    _callState.update {
+                        it.copy(
+                            isMuted = isMuted,
+                            isSpeakerOn = isSpeaker,
+                            isExternalAudioRoute = isExternalAudioRoute
+                        )
+                    }
                     audioRouter.applyRoute(core, activeCall, isSpeaker, isMuted)
                 }
             }

@@ -456,4 +456,5 @@
     <string name="device_feature_overlay_unsupported">Not supported on Android Go or restricted devices</string>
     <string name="device_feature_blocklist_unavailable">Unavailable on this device</string>
     <string name="device_feature_unavailable_badge">Unavailable</string>
+    <string name="active_call_proximity_shield_cd">Screen protected while phone is near your ear</string>
 </resources>

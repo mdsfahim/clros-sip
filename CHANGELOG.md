@@ -3,6 +3,13 @@
 All notable changes to **CLros Phone** are documented in this file.
 The GitHub Release workflow automatically pulls the matching version section below as Release Highlights and appends the git commit changelog.
 
+## [1.1.8.9]
+
+### Highlights
+- **Reliable Near-Ear Screen-Off (SIP & SIM):** Added a unified `CallProximityController` combining `PROXIMITY_SCREEN_OFF_WAKE_LOCK`, debounced `TYPE_PROXIMITY` anti-cheek-tap protection, and immediate release on call end or pause so the screen reliably turns off near the ear and wakes back up without getting stuck dark.
+- **Smart Audio-Route & Lock-Screen Handling:** Keeps the screen awake whenever Speakerphone, Bluetooth, or wired/USB headsets are active, preserves lock-screen visibility across new call intents, and avoids falsely minimizing the call screen when the display powers off.
+- **Website 404 Page:** Added a Mint Emerald Light/Dark theme-matched `404.html` page at the repository root with direct **Back to Home** and **Download APK** actions.
+
 ## [1.1.8.8a8]
 
 ### Highlights

@@ -170,6 +170,7 @@ data class CallUiState(
     val isMuted: Boolean = false,
     val isOnHold: Boolean = false,
     val isSpeakerOn: Boolean = false,
+    val isExternalAudioRoute: Boolean = false,
     val isNoiseCancellationEnabled: Boolean = true,
     val isRecording: Boolean = false,
     val recordingSeconds: Int = 0,

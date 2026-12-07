@@ -75,11 +75,15 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -231,7 +235,8 @@ fun ActiveCallScreen(
     onSendDtmf: (Char) -> Unit,
     onMinimize: () -> Unit,
     onHangup: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    isNearEar: Boolean = false
 ) {
     val context = LocalContext.current
     val c = LocalAppColors.current
@@ -269,14 +274,14 @@ fun ActiveCallScreen(
     Box(
         modifier = modifier
             .fillMaxSize()
-            .background(c.background)
-            .statusBarsPadding()
-            .navigationBarsPadding(),
+            .background(c.background),
         contentAlignment = Alignment.TopCenter
     ) {
         Column(
             modifier = Modifier
                 .fillMaxSize()
+                .statusBarsPadding()
+                .navigationBarsPadding()
                 .widthIn(max = 500.dp)
                 .padding(horizontal = AppSpacing.s200, vertical = AppSpacing.s75),
             horizontalAlignment = Alignment.CenterHorizontally,
@@ -897,6 +902,25 @@ fun ActiveCallScreen(
                     testTag = "call_keypad_button"
                 )
             }
+        }
+
+        if (isNearEar) {
+            val shieldCd = stringResource(R.string.active_call_proximity_shield_cd)
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color.Black)
+                    .semantics { contentDescription = shieldCd }
+                    .pointerInput(Unit) {
+                        awaitPointerEventScope {
+                            while (true) {
+                                val event = awaitPointerEvent(PointerEventPass.Initial)
+                                event.changes.forEach { it.consume() }
+                            }
+                        }
+                    }
+                    .testTag("active_call_proximity_shield")
+            )
         }
     }
 
