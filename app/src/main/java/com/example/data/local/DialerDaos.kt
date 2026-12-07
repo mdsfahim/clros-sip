@@ -80,3 +80,42 @@ interface CallRecordingDao {
     @Query("DELETE FROM call_recordings")
     suspend fun clearAll()
 }
+
+@Dao
+interface CallNoteDao {
+    @Query("SELECT * FROM call_notes ORDER BY updatedAtMillis DESC")
+    fun observeAllNotes(): Flow<List<CallNoteEntity>>
+
+    @Query("SELECT * FROM call_notes ORDER BY updatedAtMillis DESC")
+    suspend fun getAllNotesOnce(): List<CallNoteEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertOrUpdateNote(note: CallNoteEntity): Long
+
+    @Query("DELETE FROM call_notes WHERE id = :id")
+    suspend fun deleteById(id: Long)
+
+    @Query("DELETE FROM call_notes")
+    suspend fun clearAll()
+}
+
+@Dao
+interface ScheduledCallDao {
+    @Query("SELECT * FROM scheduled_calls ORDER BY isCompleted ASC, scheduledAtMillis ASC")
+    fun observeAllScheduledCalls(): Flow<List<ScheduledCallEntity>>
+
+    @Query("SELECT * FROM scheduled_calls ORDER BY scheduledAtMillis ASC")
+    suspend fun getAllScheduledCallsOnce(): List<ScheduledCallEntity>
+
+    @Query("SELECT * FROM scheduled_calls WHERE id = :id LIMIT 1")
+    suspend fun getById(id: Long): ScheduledCallEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertOrUpdate(item: ScheduledCallEntity): Long
+
+    @Query("UPDATE scheduled_calls SET isCompleted = :completed WHERE id = :id")
+    suspend fun setCompleted(id: Long, completed: Boolean)
+
+    @Query("DELETE FROM scheduled_calls WHERE id = :id")
+    suspend fun deleteById(id: Long)
+}

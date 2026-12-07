@@ -8,14 +8,22 @@ import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
 
 @Database(
-    entities = [CallLogEntity::class, LocalContactEntity::class, CallRecordingEntity::class],
-    version = 3,
+    entities = [
+        CallLogEntity::class,
+        LocalContactEntity::class,
+        CallRecordingEntity::class,
+        CallNoteEntity::class,
+        ScheduledCallEntity::class
+    ],
+    version = 4,
     exportSchema = false
 )
 abstract class AppDatabase : RoomDatabase() {
     abstract fun callLogDao(): CallLogDao
     abstract fun localContactDao(): LocalContactDao
     abstract fun callRecordingDao(): CallRecordingDao
+    abstract fun callNoteDao(): CallNoteDao
+    abstract fun scheduledCallDao(): ScheduledCallDao
 
     companion object {
         @Volatile
@@ -50,6 +58,39 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        private val MIGRATION_3_4 = object : Migration(3, 4) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `call_notes` (
+                        `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        `callLogId` INTEGER,
+                        `number` TEXT NOT NULL,
+                        `displayName` TEXT,
+                        `noteText` TEXT NOT NULL,
+                        `callTimestampMillis` INTEGER NOT NULL,
+                        `direction` TEXT NOT NULL,
+                        `updatedAtMillis` INTEGER NOT NULL
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `scheduled_calls` (
+                        `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        `number` TEXT NOT NULL,
+                        `displayName` TEXT,
+                        `note` TEXT NOT NULL,
+                        `scheduledAtMillis` INTEGER NOT NULL,
+                        `reminderOffsetsCsv` TEXT NOT NULL,
+                        `isCompleted` INTEGER NOT NULL,
+                        `createdAtMillis` INTEGER NOT NULL
+                    )
+                    """.trimIndent()
+                )
+            }
+        }
+
         fun getInstance(context: Context): AppDatabase {
             return INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
@@ -57,7 +98,7 @@ abstract class AppDatabase : RoomDatabase() {
                     AppDatabase::class.java,
                     "clros_sip_dialer.db"
                 )
-                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
                     .build()
                     .also { INSTANCE = it }
             }

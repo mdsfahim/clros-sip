@@ -135,7 +135,8 @@ fun SimBalanceBadgePill(
     state: SimBalanceUiState,
     onClick: (() -> Unit)? = null,
     testTag: String,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    compactInRow: Boolean = false
 ) {
     val c = LocalAppColors.current
     val t = LocalAppTextStyles.current
@@ -247,16 +248,26 @@ fun SimBalanceBadgePill(
     }
 
     if (onClick != null) {
-        Box(
-            modifier = modifier
-                .heightIn(min = 48.dp)
-                .clip(CircleShape)
-                .pressScale()
-                .clickable(onClick = onClick)
-                .testTag(testTag),
-            contentAlignment = Alignment.Center
-        ) {
-            pillContent(Modifier)
+        if (compactInRow) {
+            pillContent(
+                modifier
+                    .clip(CircleShape)
+                    .pressScale()
+                    .clickable(onClick = onClick)
+                    .testTag(testTag)
+            )
+        } else {
+            Box(
+                modifier = modifier
+                    .heightIn(min = 48.dp)
+                    .clip(CircleShape)
+                    .pressScale()
+                    .clickable(onClick = onClick)
+                    .testTag(testTag),
+                contentAlignment = Alignment.Center
+            ) {
+                pillContent(Modifier)
+            }
         }
     } else {
         pillContent(modifier.testTag(testTag))
@@ -725,9 +736,10 @@ fun CallingAccountsSimBalanceSection(
                                     overflow = TextOverflow.Ellipsis
                                 )
                             }
+                            val resolvedExp = sim.compactExpiryDate
                             val subtitle = when {
                                 sim.operator.isUnderDevelopment -> stringResource(R.string.sim_balance_airtel_badge)
-                                !sim.expiryDate.isNullOrBlank() -> stringResource(R.string.sim_balance_expiry_format, sim.expiryDate)
+                                !resolvedExp.isNullOrBlank() -> stringResource(R.string.sim_balance_expiry_format, resolvedExp)
                                 !sim.errorMessage.isNullOrBlank() -> sim.errorMessage
                                 else -> sim.carrierLabel
                             }
@@ -938,7 +950,7 @@ fun SimBalanceDetailDialog(
                                         color = c.inkPrimary
                                     )
                                     val subLine = buildList {
-                                        state.expiryDate?.takeIf { it.isNotBlank() }?.let {
+                                        state.resolvedExpiryDate?.takeIf { it.isNotBlank() }?.let {
                                             add(stringResource(R.string.sim_balance_expiry_format, it))
                                         }
                                         formattedTime?.let { add("Updated $it") }

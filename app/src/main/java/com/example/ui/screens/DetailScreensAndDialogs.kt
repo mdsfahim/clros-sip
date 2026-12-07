@@ -109,9 +109,12 @@ import com.example.data.DialerRepository
 import com.example.data.RecordingPlaybackState
 import com.example.data.local.CallDirection
 import com.example.data.local.CallLogEntity
+import com.example.data.local.CallNoteEntity
 import com.example.data.local.CallRecordingEntity
+import com.example.data.local.ScheduledCallEntity
 import com.example.sip.AppCallingMode
 import com.example.sip.SipAccountConfig
+import com.example.telecom.TelecomHelper
 import com.example.telecom.TelecomSimInfo
 import com.example.ui.components.CallerAvatarResolver
 import com.example.ui.components.CallerWaveAvatar
@@ -133,7 +136,8 @@ import kotlin.math.roundToInt
 
 private enum class ContactNumberPickerMode {
     CALL,
-    MESSAGE
+    MESSAGE,
+    SCHEDULE
 }
 
 @Composable
@@ -142,6 +146,8 @@ fun CallDetailsScreen(
     displayName: String?,
     logsForNumber: List<CallLogEntity>,
     recordingsForNumber: List<CallRecordingEntity>,
+    notesForNumber: List<CallNoteEntity> = emptyList(),
+    scheduledCallsForNumber: List<ScheduledCallEntity> = emptyList(),
     playbackState: RecordingPlaybackState,
     spamNumbers: Set<String> = emptySet(),
     allCallLogs: List<CallLogEntity> = logsForNumber,
@@ -149,6 +155,10 @@ fun CallDetailsScreen(
     onCall: (String, String?) -> Unit,
     onSaveContact: (String) -> Unit,
     onToggleSpam: (String, String?) -> Unit = { _, _ -> },
+    onUpdateNote: (CallNoteEntity, String) -> Unit = { _, _ -> },
+    onDeleteNote: (CallNoteEntity) -> Unit = {},
+    onSaveScheduledCall: (number: String, displayName: String?, scheduledAtMillis: Long, note: String, offsets: Set<Int>, editingId: Long?) -> Unit = { _, _, _, _, _, _ -> },
+    onDeleteScheduledCall: (ScheduledCallEntity) -> Unit = {},
     onTogglePlayRecording: (CallRecordingEntity) -> Unit,
     onSeekRecording: (Int) -> Unit,
     onDismissReceiverTip: () -> Unit,
@@ -165,6 +175,9 @@ fun CallDetailsScreen(
 
     var moreMenuExpanded by remember { mutableStateOf(false) }
     var showAllLogs by remember { mutableStateOf(false) }
+    var editingNote by remember { mutableStateOf<CallNoteEntity?>(null) }
+    var showScheduleSheet by remember { mutableStateOf(false) }
+    var editingSchedule by remember { mutableStateOf<ScheduledCallEntity?>(null) }
 
     val carrierBadge = remember(number) { BangladeshNumberUtils.detectFullOperatorBadge(number) }
     val canonicalKey = remember(number) { BangladeshNumberUtils.canonicalKey(number).ifBlank { number.trim() } }
@@ -182,6 +195,15 @@ fun CallDetailsScreen(
 
     val (recordingByLogId, unmatchedRecordings) = remember(logsForNumber, recordingsForNumber) {
         pairRecordingsWithLogs(logsForNumber, recordingsForNumber)
+    }
+    val noteByLogId = remember(logsForNumber, notesForNumber) {
+        DialerRepository.pairNotesWithLogs(logsForNumber, notesForNumber)
+    }
+    val upcomingSchedules = remember(scheduledCallsForNumber) {
+        val now = System.currentTimeMillis()
+        scheduledCallsForNumber
+            .filter { !it.isCompleted && it.scheduledAtMillis >= now - 60_000L }
+            .sortedBy { it.scheduledAtMillis }
     }
 
     val displayedLogs = remember(logsForNumber, showAllLogs) {
@@ -400,7 +422,7 @@ fun CallDetailsScreen(
                         Spacer(modifier = Modifier.height(14.dp))
 
                         Row(
-                            horizontalArrangement = Arrangement.spacedBy(32.dp),
+                            horizontalArrangement = Arrangement.spacedBy(24.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             DetailActionCircle(
@@ -419,6 +441,17 @@ fun CallDetailsScreen(
                                 onClick = { launchNativeSms(context, number, onNotify) },
                                 testTag = "detail_action_message"
                             )
+                            DetailActionCircle(
+                                icon = PhosphorIcons.CalendarClock,
+                                label = stringResource(R.string.action_schedule),
+                                enabled = true,
+                                circleSize = 48.dp,
+                                onClick = {
+                                    editingSchedule = null
+                                    showScheduleSheet = true
+                                },
+                                testTag = "detail_action_schedule"
+                            )
                         }
                     }
 
@@ -427,7 +460,51 @@ fun CallDetailsScreen(
                         color = c.outline,
                         modifier = Modifier.padding(horizontal = AppSpacing.s200)
                     )
+                }
 
+                if (upcomingSchedules.isNotEmpty()) {
+                    item(key = "call_detail_scheduled_header") {
+                        Text(
+                            text = stringResource(R.string.schedule_call_section_upcoming),
+                            style = t.caption1,
+                            color = c.inkSecondary,
+                            modifier = Modifier.padding(
+                                start = metrics.horizontalGutter,
+                                end = metrics.horizontalGutter,
+                                top = AppSpacing.s100,
+                                bottom = AppSpacing.s50
+                            )
+                        )
+                    }
+                    items(upcomingSchedules, key = { "cdsched_${it.id}" }) { sched ->
+                        Box(
+                            modifier = Modifier.padding(
+                                horizontal = metrics.horizontalGutter,
+                                vertical = 4.dp
+                            )
+                        ) {
+                            ScheduledCallCardRow(
+                                item = sched,
+                                showCallerHeader = false,
+                                onCallNow = { onCall(sched.number, sched.displayName) },
+                                onEdit = {
+                                    editingSchedule = sched
+                                    showScheduleSheet = true
+                                },
+                                onDelete = { onDeleteScheduledCall(sched) }
+                            )
+                        }
+                    }
+                    item(key = "call_detail_scheduled_divider") {
+                        Spacer(modifier = Modifier.height(6.dp))
+                        HorizontalDivider(
+                            color = c.outline,
+                            modifier = Modifier.padding(horizontal = AppSpacing.s200)
+                        )
+                    }
+                }
+
+                item(key = "call_detail_logs_header") {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -470,11 +547,13 @@ fun CallDetailsScreen(
                         ContactCallLogRow(
                             log = log,
                             recording = recordingByLogId[log.id],
+                            note = noteByLogId[log.id],
                             playbackState = playbackState,
                             dateFormatter = dateFormatter,
                             horizontalGutter = metrics.horizontalGutter,
                             onTogglePlayRecording = onTogglePlayRecording,
-                            onSeekRecording = onSeekRecording
+                            onSeekRecording = onSeekRecording,
+                            onClickNote = { clickedNote -> editingNote = clickedNote }
                         )
                     }
                 }
@@ -529,6 +608,45 @@ fun CallDetailsScreen(
             ReceiverModeTipBanner(onDismiss = onDismissReceiverTip)
         }
     }
+
+    editingNote?.let { targetNote ->
+        CallNoteEditorDialog(
+            note = targetNote,
+            onDismiss = { editingNote = null },
+            onSave = { updatedText ->
+                onUpdateNote(targetNote, updatedText)
+                editingNote = null
+            },
+            onDelete = {
+                onDeleteNote(targetNote)
+                editingNote = null
+            }
+        )
+    }
+
+    if (showScheduleSheet) {
+        ScheduleCallModalSheet(
+            number = number,
+            displayName = displayName,
+            editingSchedule = editingSchedule,
+            onDismiss = {
+                showScheduleSheet = false
+                editingSchedule = null
+            },
+            onSave = { scheduledAtMillis, note, offsets ->
+                onSaveScheduledCall(
+                    number,
+                    displayName,
+                    scheduledAtMillis,
+                    note,
+                    offsets,
+                    editingSchedule?.id
+                )
+                showScheduleSheet = false
+                editingSchedule = null
+            }
+        )
+    }
 }
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
@@ -537,6 +655,8 @@ fun ContactDetailsScreen(
     contact: ContactItem,
     callLogsForContact: List<CallLogEntity>,
     recordingsForContact: List<CallRecordingEntity>,
+    notesForContact: List<CallNoteEntity> = emptyList(),
+    scheduledCallsForContact: List<ScheduledCallEntity> = emptyList(),
     playbackState: RecordingPlaybackState,
     onBack: () -> Unit,
     onCall: (String, String?) -> Unit,
@@ -546,6 +666,10 @@ fun ContactDetailsScreen(
     onShareContact: (ContactItem) -> Unit,
     onAddToBlocklist: (ContactItem) -> Unit,
     onDeleteContact: (ContactItem) -> Unit,
+    onUpdateNote: (CallNoteEntity, String) -> Unit = { _, _ -> },
+    onDeleteNote: (CallNoteEntity) -> Unit = {},
+    onSaveScheduledCall: (number: String, displayName: String?, scheduledAtMillis: Long, note: String, offsets: Set<Int>, editingId: Long?) -> Unit = { _, _, _, _, _, _ -> },
+    onDeleteScheduledCall: (ScheduledCallEntity) -> Unit = {},
     onTogglePlayRecording: (CallRecordingEntity) -> Unit,
     onSeekRecording: (Int) -> Unit,
     onDismissReceiverTip: () -> Unit,
@@ -568,6 +692,19 @@ fun ContactDetailsScreen(
     var nameCopyMenuExpanded by remember { mutableStateOf(false) }
     var numberPickerMode by remember { mutableStateOf<ContactNumberPickerMode?>(null) }
     var showAllLogs by remember { mutableStateOf(false) }
+    var editingNote by remember { mutableStateOf<CallNoteEntity?>(null) }
+    var scheduleTargetNumber by remember { mutableStateOf<String?>(null) }
+    var editingSchedule by remember { mutableStateOf<ScheduledCallEntity?>(null) }
+
+    val noteByLogId = remember(callLogsForContact, notesForContact) {
+        DialerRepository.pairNotesWithLogs(callLogsForContact, notesForContact)
+    }
+    val upcomingSchedules = remember(scheduledCallsForContact) {
+        val now = System.currentTimeMillis()
+        scheduledCallsForContact
+            .filter { !it.isCompleted && it.scheduledAtMillis >= now - 60_000L }
+            .sortedBy { it.scheduledAtMillis }
+    }
 
     val contactPhotoBitmap by produceState<ImageBitmap?>(
         initialValue = null,
@@ -901,7 +1038,7 @@ fun ContactDetailsScreen(
                         Spacer(modifier = Modifier.height(14.dp))
 
                         Row(
-                            horizontalArrangement = Arrangement.spacedBy(32.dp),
+                            horizontalArrangement = Arrangement.spacedBy(24.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             DetailActionCircle(
@@ -931,6 +1068,21 @@ fun ContactDetailsScreen(
                                     }
                                 },
                                 testTag = "contact_action_message"
+                            )
+                            DetailActionCircle(
+                                icon = PhosphorIcons.CalendarClock,
+                                label = stringResource(R.string.action_schedule),
+                                enabled = true,
+                                circleSize = 48.dp,
+                                onClick = {
+                                    editingSchedule = null
+                                    if (allNumbers.size > 1) {
+                                        numberPickerMode = ContactNumberPickerMode.SCHEDULE
+                                    } else {
+                                        scheduleTargetNumber = allNumbers.first().number
+                                    }
+                                },
+                                testTag = "contact_action_schedule"
                             )
                         }
                     }
@@ -1146,6 +1298,48 @@ fun ContactDetailsScreen(
                     )
                 }
 
+                if (upcomingSchedules.isNotEmpty()) {
+                    item(key = "contact_scheduled_header") {
+                        Text(
+                            text = stringResource(R.string.schedule_call_section_upcoming),
+                            style = t.caption1,
+                            color = c.inkSecondary,
+                            modifier = Modifier.padding(
+                                start = metrics.horizontalGutter,
+                                end = metrics.horizontalGutter,
+                                top = AppSpacing.s100,
+                                bottom = AppSpacing.s50
+                            )
+                        )
+                    }
+                    items(upcomingSchedules, key = { "csched_${it.id}" }) { sched ->
+                        Box(
+                            modifier = Modifier.padding(
+                                horizontal = metrics.horizontalGutter,
+                                vertical = 4.dp
+                            )
+                        ) {
+                            ScheduledCallCardRow(
+                                item = sched,
+                                showCallerHeader = false,
+                                onCallNow = { onCall(sched.number, sched.displayName ?: contact.name) },
+                                onEdit = {
+                                    editingSchedule = sched
+                                    scheduleTargetNumber = sched.number
+                                },
+                                onDelete = { onDeleteScheduledCall(sched) }
+                            )
+                        }
+                    }
+                    item(key = "contact_scheduled_divider") {
+                        Spacer(modifier = Modifier.height(6.dp))
+                        HorizontalDivider(
+                            color = c.outline,
+                            modifier = Modifier.padding(horizontal = AppSpacing.s200)
+                        )
+                    }
+                }
+
                 // Call logs & inline recording player section
                 item(key = "call_logs_header") {
                     Row(
@@ -1190,11 +1384,13 @@ fun ContactDetailsScreen(
                         ContactCallLogRow(
                             log = log,
                             recording = recordingByLogId[log.id],
+                            note = noteByLogId[log.id],
                             playbackState = playbackState,
                             dateFormatter = dateFormatter,
                             horizontalGutter = metrics.horizontalGutter,
                             onTogglePlayRecording = onTogglePlayRecording,
-                            onSeekRecording = onSeekRecording
+                            onSeekRecording = onSeekRecording,
+                            onClickNote = { clickedNote -> editingNote = clickedNote }
                         )
                     }
 
@@ -1283,6 +1479,10 @@ fun ContactDetailsScreen(
                                 when (activePickerMode) {
                                     ContactNumberPickerMode.CALL -> triggerCallForNumber(entry.number)
                                     ContactNumberPickerMode.MESSAGE -> launchNativeSms(context, entry.number, onNotify)
+                                    ContactNumberPickerMode.SCHEDULE -> {
+                                        editingSchedule = null
+                                        scheduleTargetNumber = entry.number
+                                    }
                                 }
                             }
                             .padding(horizontal = AppSpacing.s200, vertical = AppSpacing.s200)
@@ -1322,6 +1522,45 @@ fun ContactDetailsScreen(
             }
         }
     }
+
+    editingNote?.let { targetNote ->
+        CallNoteEditorDialog(
+            note = targetNote,
+            onDismiss = { editingNote = null },
+            onSave = { updatedText ->
+                onUpdateNote(targetNote, updatedText)
+                editingNote = null
+            },
+            onDelete = {
+                onDeleteNote(targetNote)
+                editingNote = null
+            }
+        )
+    }
+
+    scheduleTargetNumber?.let { targetNum ->
+        ScheduleCallModalSheet(
+            number = targetNum,
+            displayName = contact.name,
+            editingSchedule = editingSchedule,
+            onDismiss = {
+                scheduleTargetNumber = null
+                editingSchedule = null
+            },
+            onSave = { scheduledAtMillis, note, offsets ->
+                onSaveScheduledCall(
+                    targetNum,
+                    contact.name,
+                    scheduledAtMillis,
+                    note,
+                    offsets,
+                    editingSchedule?.id
+                )
+                scheduleTargetNumber = null
+                editingSchedule = null
+            }
+        )
+    }
 }
 
 private fun pairRecordingsWithLogs(
@@ -1349,11 +1588,13 @@ private fun pairRecordingsWithLogs(
 private fun ContactCallLogRow(
     log: CallLogEntity,
     recording: CallRecordingEntity?,
+    note: CallNoteEntity? = null,
     playbackState: RecordingPlaybackState,
     dateFormatter: SimpleDateFormat,
     horizontalGutter: Dp,
     onTogglePlayRecording: (CallRecordingEntity) -> Unit,
-    onSeekRecording: (Int) -> Unit
+    onSeekRecording: (Int) -> Unit,
+    onClickNote: (CallNoteEntity) -> Unit = {}
 ) {
     val c = LocalAppColors.current
     val t = LocalAppTextStyles.current
@@ -1361,7 +1602,7 @@ private fun ContactCallLogRow(
     val statusDisplay = remember(log) { BangladeshNumberUtils.displayStatusLabel(log) }
     val isDeclined = log.statusLabel.contains("declined", ignoreCase = true) ||
         log.statusLabel.contains("rejected", ignoreCase = true)
-    val isSimLog = log.id < 0L
+    val isSimLog = log.id < 0L && !TelecomHelper.isTaggedDeviceSipLog(log)
     val dirIcon = when (log.callDirection) {
         CallDirection.OUTGOING -> PhosphorIcons.PhoneOutgoing
         CallDirection.INCOMING -> PhosphorIcons.PhoneIncoming
@@ -1440,64 +1681,105 @@ private fun ContactCallLogRow(
         Spacer(modifier = Modifier.height(AppSpacing.s25))
 
         // Meta row: direction / declined circle slash + mini SIM/SIP slot box + tape icon + number
+        // Right side (directly below call status text): clickable "Note" pill when a note exists
         Row(
+            modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(AppSpacing.s75)
+            horizontalArrangement = Arrangement.SpaceBetween
         ) {
-            if (isDeclined) {
-                DeclinedCircleSlashIcon(tint = if (isMissed) c.destructive else c.inkTertiary)
-            } else {
-                Icon(
-                    imageVector = dirIcon,
-                    contentDescription = log.callDirection.name,
-                    tint = if (isMissed) c.destructive else c.inkTertiary,
-                    modifier = Modifier.size(14.dp)
-                )
-            }
-
-            Box(
-                modifier = Modifier
-                    .widthIn(min = if (isSimLog) 18.dp else 24.dp)
-                    .heightIn(min = 17.dp)
-                    .border(
-                        width = 1.dp,
-                        color = if (isSimLog) c.outline else c.mint.copy(alpha = 0.6f),
-                        shape = RoundedCornerShape(AppRadius.sm)
-                    )
-                    .padding(horizontal = 4.dp, vertical = 1.dp),
-                contentAlignment = Alignment.Center
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(AppSpacing.s75),
+                modifier = Modifier.weight(1f)
             ) {
-                Text(
-                    text = if (isSimLog) "${log.accountSlot}" else "S${log.accountSlot}",
-                    style = t.monoCaption,
-                    color = if (isSimLog) c.inkSecondary else c.mintOnSoft
-                )
-            }
+                if (isDeclined) {
+                    DeclinedCircleSlashIcon(tint = if (isMissed) c.destructive else c.inkTertiary)
+                } else {
+                    Icon(
+                        imageVector = dirIcon,
+                        contentDescription = log.callDirection.name,
+                        tint = if (isMissed) c.destructive else c.inkTertiary,
+                        modifier = Modifier.size(14.dp)
+                    )
+                }
 
-            if (recording != null) {
                 Box(
                     modifier = Modifier
-                        .widthIn(min = 18.dp)
-                        .heightIn(min = 15.dp)
-                        .border(1.dp, c.outline, RoundedCornerShape(AppRadius.sm))
-                        .padding(horizontal = 3.dp, vertical = 1.dp),
+                        .widthIn(min = if (isSimLog) 18.dp else 24.dp)
+                        .heightIn(min = 17.dp)
+                        .border(
+                            width = 1.dp,
+                            color = if (isSimLog) c.outline else c.mint.copy(alpha = 0.6f),
+                            shape = RoundedCornerShape(AppRadius.sm)
+                        )
+                        .padding(horizontal = 4.dp, vertical = 1.dp),
                     contentAlignment = Alignment.Center
                 ) {
                     Text(
-                        text = "∞",
+                        text = if (isSimLog) "${log.accountSlot}" else "S${log.accountSlot}",
                         style = t.monoCaption,
-                        color = c.inkSecondary
+                        color = if (isSimLog) c.inkSecondary else c.mintOnSoft
                     )
                 }
+
+                if (recording != null) {
+                    Box(
+                        modifier = Modifier
+                            .widthIn(min = 18.dp)
+                            .heightIn(min = 15.dp)
+                            .border(1.dp, c.outline, RoundedCornerShape(AppRadius.sm))
+                            .padding(horizontal = 3.dp, vertical = 1.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = "∞",
+                            style = t.monoCaption,
+                            color = c.inkSecondary
+                        )
+                    }
+                }
+
+                Text(
+                    text = log.number,
+                    style = t.monoCaption,
+                    color = c.inkTertiary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false)
+                )
             }
 
-            Text(
-                text = log.number,
-                style = t.monoCaption,
-                color = c.inkTertiary,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
+            if (note != null) {
+                Spacer(modifier = Modifier.width(AppSpacing.s75))
+                Surface(
+                    onClick = { onClickNote(note) },
+                    shape = CircleShape,
+                    color = c.mintSoft,
+                    border = BorderStroke(1.dp, c.mint.copy(alpha = 0.45f)),
+                    modifier = Modifier
+                        .pressScale()
+                        .testTag("call_log_note_pill_${log.id}")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Icon(
+                            imageVector = PhosphorIcons.Note,
+                            contentDescription = null,
+                            tint = c.mintOnSoft,
+                            modifier = Modifier.size(12.dp)
+                        )
+                        Text(
+                            text = stringResource(R.string.call_note_pill_label),
+                            style = t.caption5,
+                            color = c.mintOnSoft,
+                            maxLines = 1
+                        )
+                    }
+                }
+            }
         }
 
         // Inline expandable audio player bar

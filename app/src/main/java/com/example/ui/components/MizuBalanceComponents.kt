@@ -71,7 +71,8 @@ fun MizuBalanceBadgePill(
     compactForTightChip: Boolean = true,
     onClick: (() -> Unit)? = null,
     testTag: String,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    compactInRow: Boolean = false
 ) {
     val c = LocalAppColors.current
     val t = LocalAppTextStyles.current
@@ -169,16 +170,26 @@ fun MizuBalanceBadgePill(
     }
 
     if (onClick != null) {
-        Box(
-            modifier = modifier
-                .heightIn(min = 48.dp)
-                .clip(RoundedCornerShape(AppRadius.md))
-                .pressScale()
-                .clickable(onClick = onClick)
-                .testTag(testTag),
-            contentAlignment = Alignment.Center
-        ) {
-            pillContent(Modifier)
+        if (compactInRow) {
+            pillContent(
+                modifier
+                    .clip(CircleShape)
+                    .pressScale()
+                    .clickable(onClick = onClick)
+                    .testTag(testTag)
+            )
+        } else {
+            Box(
+                modifier = modifier
+                    .heightIn(min = 48.dp)
+                    .clip(RoundedCornerShape(AppRadius.md))
+                    .pressScale()
+                    .clickable(onClick = onClick)
+                    .testTag(testTag),
+                contentAlignment = Alignment.Center
+            ) {
+                pillContent(Modifier)
+            }
         }
     } else {
         pillContent(modifier.testTag(testTag))

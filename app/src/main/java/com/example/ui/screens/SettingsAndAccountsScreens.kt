@@ -174,6 +174,8 @@ fun SettingsScreen(
     onToggleNoiseCancellation: (Boolean) -> Unit = {},
     simBalanceEnabled: Boolean = false,
     onOpenBalanceSettings: () -> Unit = {},
+    upcomingScheduledCallsCount: Int = 0,
+    onOpenScheduledCalls: () -> Unit = {},
     onOpenFloatingOverlay: () -> Unit,
     onOpenBlocklist: () -> Unit,
     onOpenAdditionalSettings: () -> Unit,
@@ -544,6 +546,38 @@ fun SettingsScreen(
                                 )
                             }
                             Spacer(modifier = Modifier.width(AppSpacing.s75))
+                            Icon(
+                                imageVector = PhosphorIcons.CaretRight,
+                                contentDescription = null,
+                                tint = c.inkTertiary,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    }
+                )
+
+                // 2d. Scheduled calls -> opens upcoming & past scheduled call reminders
+                SettingsRowCard(
+                    icon = PhosphorIcons.CalendarClock,
+                    iconBg = if (upcomingScheduledCallsCount > 0) c.mintSoft else c.surfaceMuted,
+                    iconTint = if (upcomingScheduledCallsCount > 0) c.mintOnSoft else c.inkSecondary,
+                    title = stringResource(R.string.settings_scheduled_calls_title),
+                    subtitle = stringResource(R.string.settings_scheduled_calls_desc),
+                    onClick = onOpenScheduledCalls,
+                    testTag = "settings_scheduled_calls_row",
+                    trailing = {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            if (upcomingScheduledCallsCount > 0) {
+                                Surface(shape = CircleShape, color = c.mintSoft) {
+                                    Text(
+                                        text = "$upcomingScheduledCallsCount",
+                                        style = t.monoCaption,
+                                        color = c.mintOnSoft,
+                                        modifier = Modifier.padding(horizontal = AppSpacing.s100, vertical = AppSpacing.s50)
+                                    )
+                                }
+                                Spacer(modifier = Modifier.width(AppSpacing.s75))
+                            }
                             Icon(
                                 imageVector = PhosphorIcons.CaretRight,
                                 contentDescription = null,
@@ -3066,7 +3100,7 @@ fun AccountPickerBottomSheet(
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
                                     verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
                                 ) {
                                     Text(
                                         text = "CALL WITH \"${sim.displayName.uppercase()}\"",
@@ -3079,6 +3113,7 @@ fun AccountPickerBottomSheet(
                                     if (simState != null) {
                                         SimBalanceBadgePill(
                                             state = simState,
+                                            compactInRow = true,
                                             onClick = {
                                                 onDismiss()
                                                 onSimBalancePillClick(simState.storageKey)
@@ -3091,7 +3126,7 @@ fun AccountPickerBottomSheet(
                                     append("SIM ${sim.slotIndex} • ")
                                     if (simState != null) {
                                         append(simState.operator.shortLabel)
-                                        val exp = simState.expiryDate
+                                        val exp = simState.compactExpiryDate
                                         if (!simState.operator.isUnderDevelopment && !exp.isNullOrBlank()) {
                                             append(" • Exp ")
                                             append(exp)
@@ -3190,6 +3225,7 @@ fun AccountPickerBottomSheet(
                                         state = mizuState,
                                         isAccountOnline = runtimeState == SipConnectionState.REGISTERED,
                                         compactForTightChip = true,
+                                        compactInRow = true,
                                         onClick = {
                                             onDismiss()
                                             onMizuBalancePillClick(acc.id)

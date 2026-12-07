@@ -38,6 +38,40 @@ data class TelecomSimInfo(
 object TelecomHelper {
 
     private const val DELETE_BATCH_SIZE = 200
+    const val CLROS_SIP_ACCOUNT_ID_PREFIX = "clros_sip_slot_"
+    const val DEVICE_SIP_LOG_MARKER_PREFIX = "device_sip_slot_"
+
+    fun isTaggedDeviceSipAccountId(phoneAccId: String?): Boolean {
+        return phoneAccId?.trim()?.startsWith(CLROS_SIP_ACCOUNT_ID_PREFIX, ignoreCase = true) == true
+    }
+
+    fun parseTaggedDeviceSipSlot(phoneAccId: String?): Int? {
+        val trimmed = phoneAccId?.trim().orEmpty()
+        if (!trimmed.startsWith(CLROS_SIP_ACCOUNT_ID_PREFIX, ignoreCase = true)) return null
+        return trimmed.substring(CLROS_SIP_ACCOUNT_ID_PREFIX.length).toIntOrNull()?.coerceIn(1, 5)
+    }
+
+    fun isTaggedDeviceSipLog(log: CallLogEntity): Boolean {
+        return log.cdrUuid?.startsWith(DEVICE_SIP_LOG_MARKER_PREFIX) == true
+    }
+
+    fun buildDeviceSipAccountId(accountSlot: Int): String {
+        return "$CLROS_SIP_ACCOUNT_ID_PREFIX${accountSlot.coerceIn(1, 5)}"
+    }
+
+    fun hasWriteCallLogPermission(context: Context): Boolean {
+        return ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.WRITE_CALL_LOG
+        ) == PackageManager.PERMISSION_GRANTED
+    }
+
+    fun hasReadCallLogPermission(context: Context): Boolean {
+        return ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.READ_CALL_LOG
+        ) == PackageManager.PERMISSION_GRANTED
+    }
 
     fun isSimCallingEnabled(context: Context): Boolean {
         return SecureSessionStore(context.applicationContext).getCallingMode() ==
@@ -383,9 +417,12 @@ object TelecomHelper {
                         wasConnected = durationSec > 0
                     )
 
-                    val slot = resolveSimSlotForPhoneAccountId(phoneAccId, activeSims)
+                    val taggedSipSlot = parseTaggedDeviceSipSlot(phoneAccId)
+                    val slot = taggedSipSlot ?: resolveSimSlotForPhoneAccountId(phoneAccId, activeSims)
 
-                    // Negative IDs distinguish system SIM call logs from Room SIP call logs
+                    // Negative IDs distinguish system Android CallLog rows from Room rows.
+                    // Rows written by CLros Sip carry DEVICE_SIP_LOG_MARKER_PREFIX so the
+                    // repository merges them with Room SIP logs cleanly without duplicates.
                     result.add(
                         CallLogEntity(
                             id = -1_000_000L - sysId,
@@ -395,7 +432,8 @@ object TelecomHelper {
                             durationSeconds = durationSec,
                             statusLabel = statusLabel,
                             timestampMillis = dateMs,
-                            accountSlot = slot
+                            accountSlot = slot,
+                            cdrUuid = taggedSipSlot?.let { "$DEVICE_SIP_LOG_MARKER_PREFIX$it" }
                         )
                     )
                     count++
@@ -403,6 +441,135 @@ object TelecomHelper {
             }
         }
         return result
+    }
+
+    /**
+     * Writes a single SIP call log entry into Android's native device call log ([CallLog.Calls])
+     * when Default Dialer + SIP mode is active and [Manifest.permission.WRITE_CALL_LOG] is granted.
+     * Deduplicates against existing device call log entries before inserting.
+     */
+    @SuppressLint("MissingPermission")
+    fun writeSipCallLogToDevice(
+        context: Context,
+        number: String,
+        displayName: String?,
+        direction: CallDirection,
+        durationSeconds: Int,
+        timestampMillis: Long,
+        accountSlot: Int
+    ): Boolean {
+        if (!isSimCallingEnabled(context)) return false
+        if (!hasWriteCallLogPermission(context)) return false
+        val cleaned = number.trim()
+        if (cleaned.isEmpty()) return false
+
+        val existing = if (hasReadCallLogPermission(context)) {
+            readDeviceCallLogs(context, limit = 500)
+        } else {
+            emptyList()
+        }
+        val candidate = CallLogEntity(
+            number = cleaned,
+            displayName = displayName,
+            direction = direction.name,
+            durationSeconds = durationSeconds.coerceAtLeast(0),
+            statusLabel = "",
+            timestampMillis = timestampMillis,
+            accountSlot = accountSlot.coerceIn(1, 5)
+        )
+        if (existing.any { isDuplicateDeviceCallEntry(candidate, it) }) {
+            return false
+        }
+        return insertSingleSipCallLogRow(context, candidate)
+    }
+
+    /**
+     * Backfills past in-app SIP call logs into Android's device [CallLog.Calls] provider without
+     * duplicates (used when switching from Only SIP mode to Default Dialer + SIP mode or on sync).
+     * Returns the number of newly inserted device call log rows.
+     */
+    @SuppressLint("MissingPermission")
+    fun backfillSipLogsToDevice(
+        context: Context,
+        sipLogs: List<CallLogEntity>
+    ): Int {
+        if (sipLogs.isEmpty()) return 0
+        if (!isSimCallingEnabled(context)) return 0
+        if (!hasWriteCallLogPermission(context)) return 0
+
+        val existing = if (hasReadCallLogPermission(context)) {
+            readDeviceCallLogs(context).toMutableList()
+        } else {
+            mutableListOf()
+        }
+
+        var insertedCount = 0
+        for (log in sipLogs.sortedBy { it.timestampMillis }) {
+            if (log.number.isBlank()) continue
+            if (existing.any { isDuplicateDeviceCallEntry(log, it) }) continue
+            if (insertSingleSipCallLogRow(context, log)) {
+                insertedCount++
+                existing.add(
+                    log.copy(
+                        id = -2_000_000L - insertedCount,
+                        cdrUuid = "$DEVICE_SIP_LOG_MARKER_PREFIX${log.accountSlot.coerceIn(1, 5)}"
+                    )
+                )
+            }
+        }
+        return insertedCount
+    }
+
+    /**
+     * Deletes device [CallLog.Calls] entries that were written by CLros Sip matching any of the
+     * deleted Room SIP [sipLogs] so deleted SIP calls do not reappear from the system call log.
+     */
+    @SuppressLint("MissingPermission")
+    fun deleteMatchingDeviceSipCallLogs(
+        context: Context,
+        sipLogs: List<CallLogEntity>
+    ): Int {
+        if (sipLogs.isEmpty() || !hasWriteCallLogPermission(context) || !hasReadCallLogPermission(context)) {
+            return 0
+        }
+        val deviceTaggedSipRows = readDeviceCallLogs(context).filter { isTaggedDeviceSipLog(it) }
+        if (deviceTaggedSipRows.isEmpty()) return 0
+        val idsToDelete = deviceTaggedSipRows
+            .filter { devRow -> sipLogs.any { local -> isDuplicateDeviceCallEntry(local, devRow) } }
+            .map { it.id }
+        return if (idsToDelete.isNotEmpty()) deleteDeviceCallLogs(context, idsToDelete) else 0
+    }
+
+    internal fun isDuplicateDeviceCallEntry(a: CallLogEntity, b: CallLogEntity): Boolean {
+        val keyA = BangladeshNumberUtils.canonicalKey(a.number)
+        val keyB = BangladeshNumberUtils.canonicalKey(b.number)
+        if (keyA.isEmpty() || keyA != keyB) return false
+        val timeDelta = abs(a.timestampMillis - b.timestampMillis)
+        val durationDelta = abs(a.durationSeconds - b.durationSeconds)
+        return timeDelta <= 30_000L && durationDelta <= 8
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun insertSingleSipCallLogRow(context: Context, log: CallLogEntity): Boolean {
+        val callType = when (runCatching { CallDirection.valueOf(log.direction) }.getOrDefault(CallDirection.OUTGOING)) {
+            CallDirection.INCOMING -> CallLog.Calls.INCOMING_TYPE
+            CallDirection.MISSED -> CallLog.Calls.MISSED_TYPE
+            CallDirection.OUTGOING -> CallLog.Calls.OUTGOING_TYPE
+        }
+        val values = ContentValues().apply {
+            put(CallLog.Calls.NUMBER, log.number.trim())
+            if (!log.displayName.isNullOrBlank()) {
+                put(CallLog.Calls.CACHED_NAME, log.displayName.trim())
+            }
+            put(CallLog.Calls.TYPE, callType)
+            put(CallLog.Calls.DATE, log.timestampMillis)
+            put(CallLog.Calls.DURATION, log.durationSeconds.coerceAtLeast(0))
+            put(CallLog.Calls.NEW, 0)
+            put(CallLog.Calls.PHONE_ACCOUNT_ID, buildDeviceSipAccountId(log.accountSlot))
+        }
+        return runCatching {
+            context.contentResolver.insert(CallLog.Calls.CONTENT_URI, values) != null
+        }.getOrDefault(false)
     }
 
     /**

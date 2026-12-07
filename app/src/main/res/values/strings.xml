@@ -457,4 +457,53 @@
     <string name="device_feature_blocklist_unavailable">Unavailable on this device</string>
     <string name="device_feature_unavailable_badge">Unavailable</string>
     <string name="active_call_proximity_shield_cd">Screen protected while phone is near your ear</string>
+
+    <!-- Call Notes -->
+    <string name="action_note">Note</string>
+    <string name="action_save">Save</string>
+    <string name="call_note_sheet_title">Call note</string>
+    <string name="call_note_placeholder">Write a note for this call…</string>
+    <string name="call_note_autosave_hint">Auto-saves as you type</string>
+    <string name="call_note_saving_status">Saving…</string>
+    <string name="call_note_saved_status">Saved</string>
+    <string name="call_note_pill_label">Note</string>
+    <string name="call_note_popup_title">Call note</string>
+    <string name="call_note_deleted_undo">Note deleted</string>
+    <string name="call_note_updated_toast">Note saved</string>
+    <string name="call_note_clear">Clear</string>
+
+    <!-- Scheduled Calls -->
+    <string name="action_schedule">Schedule</string>
+    <string name="schedule_call_sheet_title">Schedule call</string>
+    <string name="schedule_call_edit_title">Edit scheduled call</string>
+    <string name="schedule_call_date_label">Date</string>
+    <string name="schedule_call_time_label">Time</string>
+    <string name="schedule_call_note_label">Note (why calling)</string>
+    <string name="schedule_call_note_placeholder">e.g. Follow up on invoice or meeting</string>
+    <string name="schedule_call_notify_before_label">Notify before</string>
+    <string name="schedule_call_notify_hint">Select one, multiple, or all • Also notifies at exact time</string>
+    <string name="schedule_call_reminder_1h">1 hour</string>
+    <string name="schedule_call_reminder_30m">30 min</string>
+    <string name="schedule_call_reminder_10m">10 min</string>
+    <string name="schedule_call_reminder_5m">5 min</string>
+    <string name="schedule_call_save_cta">Schedule call</string>
+    <string name="schedule_call_update_cta">Update schedule</string>
+    <string name="schedule_call_saved_toast">Call scheduled</string>
+    <string name="schedule_call_updated_toast">Scheduled call updated</string>
+    <string name="schedule_call_deleted_toast">Scheduled call canceled</string>
+    <string name="schedule_call_past_time_error">Choose a future date and time</string>
+    <string name="schedule_call_section_upcoming">Upcoming scheduled calls</string>
+    <string name="schedule_call_section_past">Past &amp; completed</string>
+    <string name="settings_scheduled_calls_title">Scheduled calls</string>
+    <string name="settings_scheduled_calls_desc">View, edit, or cancel scheduled call reminders</string>
+    <string name="scheduled_calls_empty_title">No scheduled calls</string>
+    <string name="scheduled_calls_empty_subtitle">Open any contact or call details and tap Schedule to set a reminder with Call Now alerts.</string>
+    <string name="notification_channel_scheduled_calls_name">Scheduled call reminders</string>
+    <string name="notification_channel_scheduled_calls_desc">Reminders before and at the exact time of your scheduled calls with quick Call Now action.</string>
+    <string name="scheduled_call_notif_action_call_now">Call now</string>
+    <string name="scheduled_call_notif_in_1h">Scheduled call in 1 hour</string>
+    <string name="scheduled_call_notif_in_30m">Scheduled call in 30 minutes</string>
+    <string name="scheduled_call_notif_in_10m">Scheduled call in 10 minutes</string>
+    <string name="scheduled_call_notif_in_5m">Scheduled call in 5 minutes</string>
+    <string name="scheduled_call_notif_due_now">Time to call</string>
 </resources>

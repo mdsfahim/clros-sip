@@ -56,3 +56,41 @@ data class CallRecordingEntity(
         get() = CallDirection.entries.firstOrNull { it.name == direction }
             ?: CallDirection.OUTGOING
 }
+
+@Entity(tableName = "call_notes")
+data class CallNoteEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0L,
+    val callLogId: Long? = null,
+    val number: String,
+    val displayName: String? = null,
+    val noteText: String,
+    val callTimestampMillis: Long = System.currentTimeMillis(),
+    val direction: String = CallDirection.OUTGOING.name,
+    val updatedAtMillis: Long = System.currentTimeMillis()
+)
+
+@Entity(tableName = "scheduled_calls")
+data class ScheduledCallEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0L,
+    val number: String,
+    val displayName: String? = null,
+    val note: String = "",
+    val scheduledAtMillis: Long,
+    val reminderOffsetsCsv: String = "10",
+    val isCompleted: Boolean = false,
+    val createdAtMillis: Long = System.currentTimeMillis()
+) {
+    val reminderOffsetsMinutes: Set<Int>
+        get() = reminderOffsetsCsv
+            .split(',')
+            .mapNotNull { it.trim().toIntOrNull() }
+            .filter { it in SUPPORTED_OFFSETS_MINUTES }
+            .toSet()
+
+    val title: String
+        get() = displayName?.takeIf { it.isNotBlank() } ?: number.ifBlank { "Unknown" }
+
+    companion object {
+        val SUPPORTED_OFFSETS_MINUTES: List<Int> = listOf(60, 30, 10, 5)
+    }
+}

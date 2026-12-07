@@ -11,11 +11,15 @@ import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import com.example.data.BangladeshNumberUtils
+import com.example.data.CallUsageStatsCalculator
 import com.example.data.ContactItem
+import com.example.data.DialerRepository
 import com.example.data.DualSimCallButtonStyle
 import com.example.data.T9SearchEngine
 import com.example.data.local.CallDirection
 import com.example.data.local.CallLogEntity
+import com.example.data.local.CallNoteEntity
+import com.example.data.local.ScheduledCallEntity
 import com.example.sip.AppCallingMode
 import com.example.sip.CallAudioRouter
 import com.example.sip.CallNotificationBuilder
@@ -59,6 +63,7 @@ import com.example.telecom.AmrWbAudioEncoder
 import com.example.telecom.CallProximityPolicy
 import com.example.telecom.LauncherBadgeHelper
 import com.example.telecom.RecordingStorageHelper
+import com.example.telecom.ScheduledCallReminderManager
 import com.example.telecom.TelecomHelper
 import com.example.telecom.TelecomSimInfo
 import com.example.ui.DialerTab
@@ -3594,6 +3599,140 @@ class ExampleUnitTest {
         assertFalse(CallProximityPolicy.isNearDistance(distanceCm = 8f, maximumRangeCm = 8f))
         assertTrue(CallProximityPolicy.isNearDistance(distanceCm = 0f, maximumRangeCm = 1f))
         assertFalse(CallProximityPolicy.isNearDistance(distanceCm = 1f, maximumRangeCm = 1f))
+    }
+
+    @Test
+    fun mergeSipAndDeviceCallLogs_deduplicatesTaggedDeviceSipLogsAndPreservesSimLogs() {
+        val baseTime = 1_750_000_000_000L
+        val roomSip = CallLogEntity(
+            id = 42L,
+            number = "01712345678",
+            displayName = "Alice",
+            direction = CallDirection.OUTGOING.name,
+            durationSeconds = 95,
+            statusLabel = "Outgoing",
+            timestampMillis = baseTime,
+            accountSlot = 1
+        )
+        val mirroredDeviceSip = CallLogEntity(
+            id = -1_000_101L,
+            number = "+8801712345678",
+            displayName = "Alice",
+            direction = CallDirection.OUTGOING.name,
+            durationSeconds = 95,
+            statusLabel = "Outgoing",
+            timestampMillis = baseTime + 2_000L,
+            accountSlot = 1,
+            cdrUuid = "${TelecomHelper.DEVICE_SIP_LOG_MARKER_PREFIX}1"
+        )
+        val untrackedDeviceSip = CallLogEntity(
+            id = -1_000_102L,
+            number = "01811112222",
+            displayName = "Bob",
+            direction = CallDirection.INCOMING.name,
+            durationSeconds = 40,
+            statusLabel = "Incoming",
+            timestampMillis = baseTime - 60_000L,
+            accountSlot = 2,
+            cdrUuid = "${TelecomHelper.DEVICE_SIP_LOG_MARKER_PREFIX}2"
+        )
+        val realSimLog = CallLogEntity(
+            id = -1_000_103L,
+            number = "01933334444",
+            displayName = "Carrier",
+            direction = CallDirection.INCOMING.name,
+            durationSeconds = 120,
+            statusLabel = "Incoming",
+            timestampMillis = baseTime + 30_000L,
+            accountSlot = 1,
+            cdrUuid = null
+        )
+
+        val merged = DialerRepository.mergeSipAndDeviceCallLogs(
+            sipLogs = listOf(roomSip),
+            deviceLogs = listOf(mirroredDeviceSip, untrackedDeviceSip, realSimLog)
+        )
+        assertEquals(listOf(-1_000_103L, 42L, -1_000_102L), merged.map { it.id })
+
+        // Usage stats classifier treats tagged device SIP copies as SIP, not SIM
+        assertFalse(CallUsageStatsCalculator.isSimCallLog(roomSip))
+        assertFalse(CallUsageStatsCalculator.isSimCallLog(mirroredDeviceSip))
+        assertFalse(CallUsageStatsCalculator.isSimCallLog(untrackedDeviceSip))
+        assertTrue(CallUsageStatsCalculator.isSimCallLog(realSimLog))
+        assertEquals(2, TelecomHelper.parseTaggedDeviceSipSlot("${TelecomHelper.CLROS_SIP_ACCOUNT_ID_PREFIX}2"))
+        assertNull(TelecomHelper.parseTaggedDeviceSipSlot("sim_slot_1"))
+    }
+
+    @Test
+    fun pairNotesWithLogs_matchesExactIdFirstAndFallsBackWithoutDoublePairing() {
+        val baseTime = 1_750_000_000_000L
+        val sipLog = CallLogEntity(
+            id = 10L,
+            number = "01712345678",
+            direction = CallDirection.OUTGOING.name,
+            durationSeconds = 60,
+            statusLabel = "Outgoing",
+            timestampMillis = baseTime
+        )
+        val simLogSameNumberLater = CallLogEntity(
+            id = -1_000_500L,
+            number = "+8801712345678",
+            direction = CallDirection.INCOMING.name,
+            durationSeconds = 300,
+            statusLabel = "Incoming",
+            timestampMillis = baseTime + 600_000L
+        )
+        val exactNote = CallNoteEntity(
+            id = 1L,
+            callLogId = 10L,
+            number = "01712345678",
+            noteText = "Exact SIP note",
+            callTimestampMillis = baseTime
+        )
+        val simNoteWrittenMidCall = CallNoteEntity(
+            id = 2L,
+            callLogId = null,
+            number = "01712345678",
+            noteText = "During SIM call",
+            callTimestampMillis = baseTime + 720_000L
+        )
+        val blankNote = CallNoteEntity(
+            id = 3L,
+            callLogId = -1_000_500L,
+            number = "01712345678",
+            noteText = "   ",
+            callTimestampMillis = baseTime + 600_000L
+        )
+
+        val paired = DialerRepository.pairNotesWithLogs(
+            logs = listOf(simLogSameNumberLater, sipLog),
+            notes = listOf(exactNote, simNoteWrittenMidCall, blankNote)
+        )
+        assertEquals(2, paired.size)
+        assertEquals(1L, paired[10L]?.id)
+        assertEquals(2L, paired[-1_000_500L]?.id)
+    }
+
+    @Test
+    fun scheduledCallReminderManager_computesChosenOffsetsPlusExactTimeAndSkipsPast() {
+        val now = 1_800_000_000_000L
+        val futureCall = ScheduledCallEntity(
+            id = 5L,
+            number = "01712345678",
+            displayName = "Client",
+            note = "Project follow-up",
+            scheduledAtMillis = now + 20 * 60_000L, // 20 min from now
+            reminderOffsetsCsv = "60,30,10,5"
+        )
+        val triggers = ScheduledCallReminderManager.computeTriggerTimestamps(futureCall, nowMillis = now)
+        // 60m and 30m are in the past; 10m, 5m, and 0m (exact time) remain in descending offset order
+        assertEquals(listOf(10, 5, 0), triggers.map { it.first })
+        assertEquals(now + 10 * 60_000L, triggers[0].second)
+        assertEquals(now + 15 * 60_000L, triggers[1].second)
+        assertEquals(now + 20 * 60_000L, triggers[2].second)
+
+        val completedCall = futureCall.copy(isCompleted = true)
+        assertTrue(ScheduledCallReminderManager.computeTriggerTimestamps(completedCall, nowMillis = now).isEmpty())
     }
 }
 

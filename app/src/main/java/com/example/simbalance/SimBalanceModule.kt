@@ -13,6 +13,7 @@ import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeoutOrNull
+import java.text.Normalizer
 import kotlin.coroutines.resume
 
 /**
@@ -181,7 +182,14 @@ data class SimBalanceUiState(
         get() = !balanceAmount.isNullOrBlank()
 
     val formattedBalance: String?
-        get() = balanceAmount?.takeIf { it.isNotBlank() }?.let { "৳ $it" }
+        get() = balanceAmount?.takeIf { it.isNotBlank() }?.let { "৳$it" }
+
+    val resolvedExpiryDate: String?
+        get() = expiryDate?.takeIf { it.isNotBlank() }
+            ?: rawResponse.takeIf { it.isNotBlank() }?.let { SimBalanceParser.parse(it).expiry }
+
+    val compactExpiryDate: String?
+        get() = resolvedExpiryDate?.substringBefore(' ')?.trim()?.takeIf { it.isNotEmpty() }
 }
 
 /**
@@ -204,12 +212,16 @@ object SimBalanceParser {
     )
 
     // Matches:
-    // - Teletalk:   "মেয়াদ 02/11/2036 06:00:00"
+    // - Teletalk:   "মেয়াদ 02/11/2036 06:00:00তারিখে শেষ হয়ে যাবে।" (both NFC য় and NFD য+়)
     // - Robi:       "Val:27/12/2026"
     // - GP / BL:    "Valid till 28/07/2026" / "Validity 28/07/2026" / "EXP:02-11-2026"
     private val expiryRegex = Regex(
-        """(?:মেয়াদ|Valid(?:\s+till)?|Validity|Val:|Exp:)\s*:?\s*([\d০-৯]{2}[/-][\d০-৯]{2}[/-][\d০-৯]{4}(?:\s+[\d০-৯]{2}:[\d০-৯]{2}:[\d০-৯]{2})?)""",
+        """(?:মে(?:য়|য\u09BC?)াদ|Valid(?:\s*(?:till|until|up\s*to))?|Validity|Val|Exp(?:iry)?)\s*[:\-]?\s*([\d০-৯]{1,2}[/-][\d০-৯]{1,2}[/-][\d০-৯]{2,4}(?:\s+[\d০-৯]{1,2}\s*:\s*[\d০-৯]{2}(?:\s*:\s*[\d০-৯]{2})?)?)""",
         RegexOption.IGNORE_CASE
+    )
+
+    private val fallbackDateRegex = Regex(
+        """([\d০-৯]{2}[/-][\d০-৯]{2}[/-][\d০-৯]{4})"""
     )
 
     private val minutesRegex = Regex(
@@ -225,14 +237,18 @@ object SimBalanceParser {
     fun parse(rawText: String, parsePacks: Boolean = false): ParsedSimBalanceInfo {
         val raw = rawText.trim()
         if (raw.isEmpty()) return ParsedSimBalanceInfo(rawText = raw)
+        val normalized = Normalizer.normalize(raw, Normalizer.Form.NFC)
 
-        val matchedBalance = balanceRegex.find(raw)?.groupValues?.getOrNull(1)
+        val matchedBalance = balanceRegex.find(normalized)?.groupValues?.getOrNull(1)
             ?.let(::normalizeNumericToken)
             ?.trimEnd('.')
             ?.takeIf { it.any(Char::isDigit) }
 
-        val matchedExpiry = expiryRegex.find(raw)?.groupValues?.getOrNull(1)
+        val matchedExpiry = (expiryRegex.find(normalized)?.groupValues?.getOrNull(1)
+            ?: if (matchedBalance != null) fallbackDateRegex.find(normalized)?.groupValues?.getOrNull(1) else null)
             ?.let(::normalizeBengaliDigits)
+            ?.replace(Regex("""\s*:\s*"""), ":")
+            ?.replace(Regex("""\s+"""), " ")
             ?.trim()
             ?.takeIf { it.isNotEmpty() }
 

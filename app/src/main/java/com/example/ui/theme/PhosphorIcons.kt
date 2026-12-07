@@ -1086,4 +1086,53 @@ object PhosphorIcons {
             close()
         }
     }
+
+    val Note: ImageVector by lazy {
+        stroked("PhNote") {
+            // Rounded square note sheet with folded bottom-right corner & text lines
+            moveTo(5.5f, 3.75f)
+            lineTo(18.5f, 3.75f)
+            curveTo(19.47f, 3.75f, 20.25f, 4.53f, 20.25f, 5.5f)
+            lineTo(20.25f, 14.75f)
+            lineTo(14.75f, 20.25f)
+            lineTo(5.5f, 20.25f)
+            curveTo(4.53f, 20.25f, 3.75f, 19.47f, 3.75f, 18.5f)
+            lineTo(3.75f, 5.5f)
+            curveTo(3.75f, 4.53f, 4.53f, 3.75f, 5.5f, 3.75f)
+            close()
+            moveTo(14.75f, 20.25f)
+            lineTo(14.75f, 14.75f)
+            lineTo(20.25f, 14.75f)
+            moveTo(7.75f, 8.75f)
+            lineTo(16.25f, 8.75f)
+            moveTo(7.75f, 12.25f)
+            lineTo(13.25f, 12.25f)
+        }
+    }
+
+    val CalendarClock: ImageVector by lazy {
+        stroked("PhCalendarClock") {
+            // Calendar top frame with pins + small clock hands inside
+            moveTo(5.5f, 5.25f)
+            lineTo(18.5f, 5.25f)
+            curveTo(19.47f, 5.25f, 20.25f, 6.03f, 20.25f, 7f)
+            lineTo(20.25f, 18.5f)
+            curveTo(20.25f, 19.47f, 19.47f, 20.25f, 18.5f, 20.25f)
+            lineTo(5.5f, 20.25f)
+            curveTo(4.53f, 20.25f, 3.75f, 19.47f, 3.75f, 18.5f)
+            lineTo(3.75f, 7f)
+            curveTo(3.75f, 6.03f, 4.53f, 5.25f, 5.5f, 5.25f)
+            close()
+            moveTo(8f, 3.25f)
+            lineTo(8f, 6.5f)
+            moveTo(16f, 3.25f)
+            lineTo(16f, 6.5f)
+            moveTo(3.75f, 9.25f)
+            lineTo(20.25f, 9.25f)
+            moveTo(12f, 12.25f)
+            lineTo(12f, 15.25f)
+            lineTo(14.5f, 16.5f)
+        }
+    }
 }
+

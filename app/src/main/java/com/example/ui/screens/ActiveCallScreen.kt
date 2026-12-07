@@ -55,13 +55,17 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
@@ -90,6 +94,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import com.example.R
+import com.example.data.ActiveCallNoteStore
 import com.example.data.BangladeshNumberUtils
 import com.example.data.SecureSessionStore
 import com.example.sip.CallNetworkQuality
@@ -246,6 +251,14 @@ fun ActiveCallScreen(
 
     var showNetworkQualitySheet by remember { mutableStateOf(false) }
     var showAddCallSheet by remember { mutableStateOf(false) }
+    var showNoteSheet by remember { mutableStateOf(false) }
+    val noteDraft by ActiveCallNoteStore.draft.collectAsState()
+
+    LaunchedEffect(state.isActive, state.remoteNumber, state.displayName, state.isSimCall, state.accountSlot) {
+        if (state.isActive && state.remoteNumber.isNotBlank()) {
+            ActiveCallNoteStore.bindToCall(state)
+        }
+    }
 
     val liveNetwork = rememberLiveDeviceNetworkStatus(context)
 
@@ -814,7 +827,21 @@ fun ActiveCallScreen(
                                 testTag = "call_noise_cancel_button",
                                 modifier = Modifier.weight(1f)
                             )
-                            Spacer(modifier = Modifier.weight(1f))
+                            val hasSavedNote = noteDraft.text.isNotBlank()
+                            MinimalCallControlItem(
+                                icon = PhosphorIcons.Note,
+                                label = stringResource(R.string.action_note),
+                                active = hasSavedNote || showNoteSheet,
+                                activeBg = c.mintSoft,
+                                activeTint = c.mintOnSoft,
+                                onClick = {
+                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    ActiveCallNoteStore.bindToCall(state)
+                                    showNoteSheet = true
+                                },
+                                testTag = "call_note_button",
+                                modifier = Modifier.weight(1f)
+                            )
                         }
                         }
                     }
@@ -961,6 +988,165 @@ fun ActiveCallScreen(
                 onAddCall(targetNumber)
             }
         )
+    }
+
+    if (showNoteSheet) {
+        ActiveCallNoteModalSheet(
+            callerTitle = state.title,
+            noteText = noteDraft.text,
+            isSaving = noteDraft.isSaving,
+            isSaved = noteDraft.isSaved,
+            onNoteChange = { updated ->
+                ActiveCallNoteStore.updateNoteText(context, state, updated)
+            },
+            onDismiss = {
+                ActiveCallNoteStore.flushSave(context)
+                showNoteSheet = false
+            }
+        )
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun ActiveCallNoteModalSheet(
+    callerTitle: String,
+    noteText: String,
+    isSaving: Boolean,
+    isSaved: Boolean,
+    onNoteChange: (String) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val c = LocalAppColors.current
+    val t = LocalAppTextStyles.current
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = c.surface,
+        contentColor = c.inkPrimary,
+        shape = RoundedCornerShape(topStart = AppRadius.xxl, topEnd = AppRadius.xxl),
+        dragHandle = {
+            Box(
+                modifier = Modifier
+                    .padding(top = AppSpacing.s100, bottom = AppSpacing.s50)
+                    .size(width = 36.dp, height = 4.dp)
+                    .clip(CircleShape)
+                    .background(c.outline)
+            )
+        }
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .padding(horizontal = AppSpacing.s200)
+                .padding(bottom = AppSpacing.s200),
+            verticalArrangement = Arrangement.spacedBy(AppSpacing.s100)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = stringResource(R.string.call_note_sheet_title),
+                        style = t.title2,
+                        color = c.inkPrimary
+                    )
+                    Text(
+                        text = callerTitle,
+                        style = t.caption4,
+                        color = c.inkSecondary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+
+                val statusText = when {
+                    isSaving -> stringResource(R.string.call_note_saving_status)
+                    isSaved && noteText.isNotBlank() -> stringResource(R.string.call_note_saved_status)
+                    else -> stringResource(R.string.call_note_autosave_hint)
+                }
+                val isPositiveStatus = isSaved && noteText.isNotBlank() && !isSaving
+                Surface(
+                    shape = CircleShape,
+                    color = if (isPositiveStatus) c.mintSoft else c.surfaceMuted,
+                    border = BorderStroke(1.dp, if (isPositiveStatus) c.mint.copy(alpha = 0.35f) else c.outline)
+                ) {
+                    Text(
+                        text = statusText,
+                        style = t.caption5,
+                        color = if (isPositiveStatus) c.mintOnSoft else c.inkSecondary,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                    )
+                }
+            }
+
+            OutlinedTextField(
+                value = noteText,
+                onValueChange = onNoteChange,
+                placeholder = {
+                    Text(
+                        text = stringResource(R.string.call_note_placeholder),
+                        style = t.body5,
+                        color = c.inkTertiary
+                    )
+                },
+                textStyle = t.body5.copy(color = c.inkPrimary),
+                minLines = 4,
+                maxLines = 8,
+                shape = RoundedCornerShape(AppRadius.xl),
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedBorderColor = c.mint,
+                    unfocusedBorderColor = c.outline,
+                    focusedContainerColor = c.surfaceMuted,
+                    unfocusedContainerColor = c.surfaceMuted,
+                    cursorColor = c.mint
+                ),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("active_call_note_input")
+            )
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                if (noteText.isNotBlank()) {
+                    TextButton(
+                        onClick = { onNoteChange("") },
+                        modifier = Modifier.testTag("active_call_note_clear_button")
+                    ) {
+                        Text(
+                            text = stringResource(R.string.call_note_clear),
+                            style = t.buttonSm,
+                            color = c.destructive
+                        )
+                    }
+                } else {
+                    Spacer(modifier = Modifier.width(1.dp))
+                }
+
+                Button(
+                    onClick = onDismiss,
+                    shape = CircleShape,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = c.mint,
+                        contentColor = c.onAccent
+                    ),
+                    modifier = Modifier.testTag("active_call_note_done_button")
+                ) {
+                    Text(
+                        text = stringResource(R.string.action_done),
+                        style = t.buttonSm
+                    )
+                }
+            }
+        }
     }
 }
 

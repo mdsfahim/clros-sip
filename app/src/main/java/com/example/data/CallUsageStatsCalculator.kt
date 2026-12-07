@@ -61,9 +61,11 @@ object CallUsageStatsCalculator {
 
     /**
      * System Android SIM call logs carry negative synthetic IDs (`id < 0L`), while SIP/CDR logs
-     * persisted in Room carry positive IDs (`id >= 0L`).
+     * persisted in Room carry positive IDs (`id >= 0L`) and CLros SIP copies written into the
+     * Android CallLog carry the `device_sip_slot_` marker.
      */
-    fun isSimCallLog(log: CallLogEntity): Boolean = log.id < 0L
+    fun isSimCallLog(log: CallLogEntity): Boolean =
+        log.id < 0L && !com.example.telecom.TelecomHelper.isTaggedDeviceSipLog(log)
 
     fun computeLast7Days(
         logs: List<CallLogEntity>,

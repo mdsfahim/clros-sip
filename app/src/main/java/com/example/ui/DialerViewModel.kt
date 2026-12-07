@@ -29,7 +29,9 @@ import com.example.data.T9ContactMatch
 import com.example.data.T9SearchEngine
 import com.example.data.local.CallDirection
 import com.example.data.local.CallLogEntity
+import com.example.data.local.CallNoteEntity
 import com.example.data.local.CallRecordingEntity
+import com.example.data.local.ScheduledCallEntity
 import com.example.security.ScreenPrivacyController
 import com.example.simbalance.BdSimOperator
 import com.example.simbalance.CachedSimBalanceSnapshot
@@ -78,6 +80,7 @@ import com.example.sip.parseSipPort
 import com.example.sip.resolveAccountDisplayName
 import com.example.telecom.MissedCallNotifier
 import com.example.telecom.OemRecordingHelper
+import com.example.telecom.ScheduledCallReminderManager
 import com.example.telecom.SimCallBridge
 import com.example.telecom.TelecomHelper
 import com.example.telecom.TelecomSimInfo
@@ -180,6 +183,7 @@ data class DialerUiState(
     val showCallLogImporterScreen: Boolean = false,
     val showCallRecordingScreen: Boolean = false,
     val showBalanceSettingsScreen: Boolean = false,
+    val showScheduledCallsScreen: Boolean = false,
     val showAppInfoScreen: Boolean = false,
     val showOverlayPermissionDialog: Boolean = false,
     val hasOverlayPermission: Boolean = false,
@@ -191,6 +195,7 @@ data class DialerUiState(
     val editingContact: ContactItem? = null,
     val pendingDeleteContact: ContactItem? = null,
     val undoDeleteContact: ContactItem? = null,
+    val undoDeleteNote: CallNoteEntity? = null,
     val hasContactsPermission: Boolean = false,
     val autoRecordCalls: Boolean = false,
     val noiseCancellationEnabled: Boolean = true,
@@ -297,6 +302,9 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
     private val softDeletedContactIds = MutableStateFlow<Set<String>>(emptySet())
     private var undoDeleteJob: Job? = null
     private var pendingUndoContact: ContactItem? = null
+    private val softDeletedNoteIds = MutableStateFlow<Set<Long>>(emptySet())
+    private var undoDeleteNoteJob: Job? = null
+    private var pendingUndoNote: CallNoteEntity? = null
     private var callLogContentObserver: ContentObserver? = null
     private var callLogObserverRefreshJob: Job? = null
     private var postSimCallRefreshJob: Job? = null
@@ -314,6 +322,24 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
     )
 
     val recordings: StateFlow<List<CallRecordingEntity>> = repository.recordings.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5000L),
+        initialValue = emptyList()
+    )
+
+    val callNotes: StateFlow<List<CallNoteEntity>> = combine(
+        repository.callNotes,
+        softDeletedNoteIds
+    ) { allNotes, hiddenIds ->
+        if (hiddenIds.isEmpty()) allNotes
+        else allNotes.filterNot { it.id in hiddenIds }
+    }.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5000L),
+        initialValue = emptyList()
+    )
+
+    val scheduledCalls: StateFlow<List<ScheduledCallEntity>> = repository.scheduledCalls.stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5000L),
         initialValue = emptyList()
@@ -624,6 +650,14 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
                 performPermanentContactDelete(pending)
             }
         }
+        val pendingNote = pendingUndoNote
+        if (pendingNote != null) {
+            undoDeleteNoteJob?.cancel()
+            pendingUndoNote = null
+            CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
+                repository.deleteCallNoteById(pendingNote.id)
+            }
+        }
         callLogObserverRefreshJob?.cancel()
         postSimCallRefreshJob?.cancel()
         simPostCallBalanceJob?.cancel()
@@ -777,7 +811,7 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
             )
         }
         viewModelScope.launch {
-            repository.refreshDeviceCallLogs(includeSystemSimLogs = true)
+            repository.syncLocalSipLogsToDeviceIfDefaultMode()
         }
     }
 
@@ -895,6 +929,7 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
         refreshDeviceContacts()
 
         viewModelScope.launch {
+            repository.syncLocalSipLogsToDeviceIfDefaultMode()
             val statusText = when {
                 isDefault && sipEnabled -> "CLros Phone set as Default Phone Dialer (SIM + SIP)"
                 isDefault -> "CLros Phone set as Default Phone Dialer"
@@ -1042,6 +1077,7 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
                 showAudioCodecsScreen = false,
                 showCallRecordingScreen = false,
                 showBalanceSettingsScreen = false,
+                showScheduledCallsScreen = false,
                 callDetailNumber = null,
                 contactDetailId = null
             )
@@ -1346,6 +1382,16 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun logout() {
+        val pendingNote = pendingUndoNote
+        if (pendingNote != null) {
+            undoDeleteNoteJob?.cancel()
+            undoDeleteNoteJob = null
+            pendingUndoNote = null
+            softDeletedNoteIds.update { it - pendingNote.id }
+            CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
+                repository.deleteCallNoteById(pendingNote.id)
+            }
+        }
         recordingPlayer.stop()
         sessionStore.clearSession()
         sipManager.logout()
@@ -1430,6 +1476,7 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
                 showAudioCodecsScreen = false,
                 showCallRecordingScreen = false,
                 showBalanceSettingsScreen = false,
+                showScheduledCallsScreen = false,
                 showAppInfoScreen = false,
                 isDialpadOpen = false
             )
@@ -1449,6 +1496,7 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
                 showCallLogImporterScreen = false,
                 showCallRecordingScreen = false,
                 showBalanceSettingsScreen = false,
+                showScheduledCallsScreen = false,
                 showAppInfoScreen = false
             )
         }
@@ -1467,6 +1515,7 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
                 showAudioCodecsScreen = false,
                 showCallLogImporterScreen = false,
                 showCallRecordingScreen = false,
+                showScheduledCallsScreen = false,
                 showAppInfoScreen = false,
                 isDialpadOpen = false
             )
@@ -1475,6 +1524,32 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
 
     fun closeBalanceSettingsScreen() {
         _uiState.update { it.copy(showBalanceSettingsScreen = false) }
+        clearMissedCallBadgesIfViewingRecents()
+    }
+
+    fun openScheduledCallsScreen(openSettingsShell: Boolean = true) {
+        _uiState.update {
+            it.copy(
+                showSettingsScreen = openSettingsShell || it.showSettingsScreen,
+                showScheduledCallsScreen = true,
+                showBalanceSettingsScreen = false,
+                showThemeSettingsScreen = false,
+                showFloatingOverlayScreen = false,
+                showFloatingOverlayStyleScreen = false,
+                showCallingAccountsScreen = false,
+                showAudioCodecsScreen = false,
+                showCallLogImporterScreen = false,
+                showCallRecordingScreen = false,
+                showAppInfoScreen = false,
+                callDetailNumber = if (!openSettingsShell) null else it.callDetailNumber,
+                contactDetailId = if (!openSettingsShell) null else it.contactDetailId,
+                isDialpadOpen = false
+            )
+        }
+    }
+
+    fun closeScheduledCallsScreen() {
+        _uiState.update { it.copy(showScheduledCallsScreen = false) }
         clearMissedCallBadgesIfViewingRecents()
     }
 
@@ -1491,6 +1566,7 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
                 showCallLogImporterScreen = false,
                 showCallRecordingScreen = false,
                 showBalanceSettingsScreen = false,
+                showScheduledCallsScreen = false,
                 isDialpadOpen = false
             )
         }
@@ -2390,6 +2466,7 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
                 !state.showCallLogImporterScreen &&
                 !state.showCallRecordingScreen &&
                 !state.showBalanceSettingsScreen &&
+                !state.showScheduledCallsScreen &&
                 !state.showAppInfoScreen &&
                 state.callDetailNumber == null &&
                 state.contactDetailId == null &&
@@ -2997,6 +3074,123 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
     fun requestDeleteLocalContact(contact: ContactItem) {
         if (contact.isDeviceContact || contact.localId == null) return
         _uiState.update { it.copy(pendingDeleteContact = contact) }
+    }
+
+    // --- Call Notes (Update + 5-second Undoable Delete) ---
+
+    fun saveOrUpdateCallNote(note: CallNoteEntity, newText: String) {
+        val trimmed = newText.trim()
+        if (trimmed.isEmpty()) {
+            // If all text is removed and user clicks Save, delete and show 5s Undo identically to Delete
+            startUndoableDeleteCallNote(note)
+            return
+        }
+        viewModelScope.launch {
+            repository.upsertCallNote(note.copy(noteText = trimmed))
+            _messages.emit(appContext.getString(R.string.call_note_updated_toast))
+        }
+    }
+
+    fun startUndoableDeleteCallNote(note: CallNoteEntity) {
+        val previous = pendingUndoNote
+        if (previous != null && previous.id != note.id) {
+            undoDeleteNoteJob?.cancel()
+            undoDeleteNoteJob = null
+            pendingUndoNote = null
+            viewModelScope.launch {
+                commitNoteDeletion(previous)
+            }
+        } else if (previous != null && previous.id == note.id) {
+            return
+        }
+
+        pendingUndoNote = note
+        softDeletedNoteIds.update { it + note.id }
+        _uiState.update { it.copy(undoDeleteNote = note) }
+
+        undoDeleteNoteJob = viewModelScope.launch {
+            delay(5_000L)
+            commitNoteDeletion(note)
+        }
+    }
+
+    fun undoPendingDeleteCallNote() {
+        val target = pendingUndoNote ?: _uiState.value.undoDeleteNote ?: return
+        undoDeleteNoteJob?.cancel()
+        undoDeleteNoteJob = null
+        pendingUndoNote = null
+        softDeletedNoteIds.update { it - target.id }
+        _uiState.update { it.copy(undoDeleteNote = null) }
+    }
+
+    private suspend fun commitNoteDeletion(note: CallNoteEntity) {
+        if (pendingUndoNote?.id == note.id) {
+            pendingUndoNote = null
+        }
+        _uiState.update { state ->
+            if (state.undoDeleteNote?.id == note.id) {
+                state.copy(undoDeleteNote = null)
+            } else {
+                state
+            }
+        }
+        repository.deleteCallNoteById(note.id)
+        softDeletedNoteIds.update { it - note.id }
+    }
+
+    // --- Scheduled Calls & Reminder Alarms ---
+
+    fun saveScheduledCall(
+        number: String,
+        displayName: String?,
+        scheduledAtMillis: Long,
+        note: String,
+        reminderOffsetsMinutes: Set<Int>,
+        editingId: Long? = null
+    ) {
+        val cleanedNumber = number.trim()
+        if (cleanedNumber.isEmpty()) return
+        val csv = reminderOffsetsMinutes
+            .filter { it in ScheduledCallEntity.SUPPORTED_OFFSETS_MINUTES }
+            .sortedDescending()
+            .joinToString(",")
+        viewModelScope.launch {
+            val savedItem = ScheduledCallEntity(
+                id = editingId ?: 0L,
+                number = cleanedNumber,
+                displayName = displayName?.trim()?.takeIf { it.isNotBlank() },
+                note = note.trim(),
+                scheduledAtMillis = scheduledAtMillis,
+                reminderOffsetsCsv = csv,
+                isCompleted = false,
+                createdAtMillis = System.currentTimeMillis()
+            )
+            val savedId = repository.upsertScheduledCall(savedItem)
+            val persisted = savedItem.copy(id = savedId)
+            ScheduledCallReminderManager.scheduleAlarmsForItem(appContext, persisted)
+            _messages.emit(
+                appContext.getString(
+                    if (editingId != null) R.string.schedule_call_updated_toast
+                    else R.string.schedule_call_saved_toast
+                )
+            )
+        }
+    }
+
+    fun deleteScheduledCall(item: ScheduledCallEntity) {
+        ScheduledCallReminderManager.cancelAlarmsForItem(appContext, item.id)
+        viewModelScope.launch {
+            repository.deleteScheduledCallById(item.id)
+            _messages.emit(appContext.getString(R.string.schedule_call_deleted_toast))
+        }
+    }
+
+    fun markScheduledCallCompleted(scheduleId: Long) {
+        if (scheduleId <= 0L) return
+        ScheduledCallReminderManager.cancelAlarmsForItem(appContext, scheduleId)
+        viewModelScope.launch {
+            repository.markScheduledCallCompleted(scheduleId, true)
+        }
     }
 
     fun dismissDeleteLocalContact() {
@@ -4474,6 +4668,7 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
                 !state.showCallLogImporterScreen &&
                 !state.showCallRecordingScreen &&
                 !state.showBalanceSettingsScreen &&
+                !state.showScheduledCallsScreen &&
                 !state.showAppInfoScreen &&
                 state.callDetailNumber == null &&
                 state.contactDetailId == null

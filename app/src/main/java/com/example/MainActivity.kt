@@ -79,6 +79,7 @@ import com.example.sip.AppCallingMode
 import com.example.sip.SipForegroundService
 import com.example.sip.SipManager
 import com.example.telecom.MissedCallNotifier
+import com.example.telecom.ScheduledCallReminderManager
 import com.example.telecom.SimCallBridge
 import com.example.telecom.TelecomHelper
 import com.example.telecom.TelecomSimInfo
@@ -113,6 +114,7 @@ import com.example.ui.screens.LaunchSplashScreen
 import com.example.ui.screens.LoginScreen
 import com.example.ui.screens.NewContactBottomSheet
 import com.example.ui.screens.OverlayPermissionDialog
+import com.example.ui.screens.ScheduledCallsSettingsScreen
 import com.example.ui.screens.SettingsScreen
 import com.example.ui.screens.SipAccountDialDialog
 import com.example.ui.screens.ThemeSettingsScreen
@@ -139,6 +141,9 @@ class MainActivity : ComponentActivity() {
 
     private val _pendingMissedAction = MutableStateFlow<PendingMissedNotificationAction?>(null)
     private val pendingMissedAction = _pendingMissedAction.asStateFlow()
+
+    private val _pendingScheduledAction = MutableStateFlow<PendingScheduledNotificationAction?>(null)
+    private val pendingScheduledAction = _pendingScheduledAction.asStateFlow()
 
     private val _showLaunchSplash = MutableStateFlow(false)
     private val showLaunchSplash = _showLaunchSplash.asStateFlow()
@@ -189,6 +194,7 @@ class MainActivity : ComponentActivity() {
             ) {
                 val pendingDial by incomingDialNumber.collectAsStateWithLifecycle()
                 val missedAction by pendingMissedAction.collectAsStateWithLifecycle()
+                val scheduledAction by pendingScheduledAction.collectAsStateWithLifecycle()
                 val splashVisible by showLaunchSplash.collectAsStateWithLifecycle()
                 val clipboardEvent by clipboardFocusEvent.collectAsStateWithLifecycle()
                 Box(modifier = Modifier.fillMaxSize()) {
@@ -197,6 +203,8 @@ class MainActivity : ComponentActivity() {
                         onConsumedDialIntent = { _incomingDialNumber.value = null },
                         pendingMissedAction = missedAction,
                         onConsumedMissedAction = { _pendingMissedAction.value = null },
+                        pendingScheduledAction = scheduledAction,
+                        onConsumedScheduledAction = { _pendingScheduledAction.value = null },
                         clipboardFocusEvent = clipboardEvent
                     )
                     AnimatedVisibility(
@@ -242,6 +250,8 @@ class MainActivity : ComponentActivity() {
         if (intent.getBooleanExtra(SipForegroundService.EXTRA_OPEN_CALL_UI, false)) return true
         if (intent.getBooleanExtra(MissedCallNotifier.EXTRA_OPEN_MISSED_CALLS, false)) return true
         if (!intent.getStringExtra(MissedCallNotifier.EXTRA_MISSED_ACTION).isNullOrBlank()) return true
+        if (!intent.getStringExtra(ScheduledCallReminderManager.EXTRA_CALL_NOW_NUMBER).isNullOrBlank()) return true
+        if (intent.getBooleanExtra(ScheduledCallReminderManager.EXTRA_OPEN_SCHEDULED_CALLS, false)) return true
         val action = intent.action
         if ((action == Intent.ACTION_DIAL || action == Intent.ACTION_VIEW) &&
             intent.data?.scheme.equals("tel", ignoreCase = true)
@@ -320,6 +330,27 @@ class MainActivity : ComponentActivity() {
             return
         }
 
+        val callNowNumber = intent.getStringExtra(ScheduledCallReminderManager.EXTRA_CALL_NOW_NUMBER)?.trim().orEmpty()
+        val callNowName = intent.getStringExtra(ScheduledCallReminderManager.EXTRA_CALL_NOW_NAME)?.trim()?.takeIf { it.isNotBlank() }
+        val openScheduled = intent.getBooleanExtra(ScheduledCallReminderManager.EXTRA_OPEN_SCHEDULED_CALLS, false)
+        val scheduleId = intent.getLongExtra(ScheduledCallReminderManager.EXTRA_SCHEDULE_ID, -1L)
+        if (callNowNumber.isNotEmpty() || openScheduled) {
+            intent.removeExtra(ScheduledCallReminderManager.EXTRA_CALL_NOW_NUMBER)
+            intent.removeExtra(ScheduledCallReminderManager.EXTRA_CALL_NOW_NAME)
+            intent.removeExtra(ScheduledCallReminderManager.EXTRA_OPEN_SCHEDULED_CALLS)
+            intent.removeExtra(ScheduledCallReminderManager.EXTRA_SCHEDULE_ID)
+            _pendingScheduledAction.value = if (callNowNumber.isNotEmpty()) {
+                PendingScheduledNotificationAction.CallNow(
+                    number = callNowNumber,
+                    displayName = callNowName,
+                    scheduleId = scheduleId
+                )
+            } else {
+                PendingScheduledNotificationAction.OpenScheduledList
+            }
+            return
+        }
+
         val action = intent.action
         if (action == Intent.ACTION_DIAL || action == Intent.ACTION_VIEW) {
             val data = intent.data
@@ -362,6 +393,15 @@ private sealed interface PendingMissedNotificationAction {
     data class MessageSim(val number: String) : PendingMissedNotificationAction
 }
 
+private sealed interface PendingScheduledNotificationAction {
+    data object OpenScheduledList : PendingScheduledNotificationAction
+    data class CallNow(
+        val number: String,
+        val displayName: String?,
+        val scheduleId: Long
+    ) : PendingScheduledNotificationAction
+}
+
 private sealed interface PendingCallAction {
     data class SmartCall(val number: String, val displayName: String?) : PendingCallAction
     data class DialpadSipCall(val accountIndex: Int) : PendingCallAction
@@ -393,6 +433,8 @@ private fun CLrosSipApp(
     onConsumedDialIntent: () -> Unit,
     pendingMissedAction: PendingMissedNotificationAction?,
     onConsumedMissedAction: () -> Unit,
+    pendingScheduledAction: PendingScheduledNotificationAction?,
+    onConsumedScheduledAction: () -> Unit,
     clipboardFocusEvent: Pair<Long, String?>?,
     viewModel: DialerViewModel = viewModel()
 ) {
@@ -424,6 +466,8 @@ private fun CLrosSipApp(
     val contacts by viewModel.contacts.collectAsStateWithLifecycle()
     val t9Matches by viewModel.t9Matches.collectAsStateWithLifecycle()
     val recordings by viewModel.recordings.collectAsStateWithLifecycle()
+    val callNotes by viewModel.callNotes.collectAsStateWithLifecycle()
+    val scheduledCalls by viewModel.scheduledCalls.collectAsStateWithLifecycle()
     val playbackState by viewModel.playbackState.collectAsStateWithLifecycle()
     val callState by viewModel.callState.collectAsStateWithLifecycle()
 
@@ -643,7 +687,10 @@ private fun CLrosSipApp(
 
     fun deleteCallLogsWithPermission(ids: Set<Long>, exitEditMode: Boolean = false) {
         if (ids.isEmpty()) return
-        val needsSystemWrite = ids.any { it < 0L }
+        val needsSystemWrite = ids.any { it < 0L } ||
+            (uiState.callingMode == AppCallingMode.DEFAULT_DIALER_PLUS_SIP &&
+                TelecomHelper.hasReadCallLogPermission(context) &&
+                ids.any { it > 0L })
         val hasWriteCallLog = ContextCompat.checkSelfPermission(
             context,
             Manifest.permission.WRITE_CALL_LOG
@@ -1088,6 +1135,27 @@ private fun CLrosSipApp(
         }
     }
 
+    // Handle taps and "Call now" actions from Scheduled Call reminder notifications
+    LaunchedEffect(pendingScheduledAction) {
+        val action = pendingScheduledAction ?: return@LaunchedEffect
+        onConsumedScheduledAction()
+        when (action) {
+            PendingScheduledNotificationAction.OpenScheduledList -> {
+                viewModel.openScheduledCallsScreen(openSettingsShell = false)
+            }
+            is PendingScheduledNotificationAction.CallNow -> {
+                if (action.scheduleId > 0L) {
+                    viewModel.markScheduledCallCompleted(action.scheduleId)
+                }
+                if (uiState.callingMode == AppCallingMode.DEFAULT_DIALER_PLUS_SIP) {
+                    viewModel.initiateSmartCall(action.number, action.displayName)
+                } else {
+                    runWithSipMicPermission(PendingCallAction.SmartCall(action.number, action.displayName))
+                }
+            }
+        }
+    }
+
     // Request mic, notification, and contacts permissions ONLY after saving the SIP account in ONLY_SIP mode;
     // floating overlay check waits until postLoginPermissionsDispatched && !isRequestingRuntimePermissions.
     LaunchedEffect(uiState.isLoggedIn, uiState.callingMode) {
@@ -1132,6 +1200,7 @@ private fun CLrosSipApp(
         !uiState.showCallLogImporterScreen &&
         !uiState.showCallRecordingScreen &&
         !uiState.showBalanceSettingsScreen &&
+        !uiState.showScheduledCallsScreen &&
         !uiState.showAppInfoScreen &&
         uiState.callDetailNumber == null &&
         uiState.contactDetailId == null
@@ -1157,6 +1226,14 @@ private fun CLrosSipApp(
         val target = uiState.callDetailNumber ?: return@remember emptyList()
         recordings.filter { DialerRepository.numbersMatch(it.callerNumber, target) }
     }
+    val callDetailNotes = remember(callNotes, uiState.callDetailNumber) {
+        val target = uiState.callDetailNumber ?: return@remember emptyList()
+        callNotes.filter { DialerRepository.numbersMatch(it.number, target) }
+    }
+    val callDetailScheduledCalls = remember(scheduledCalls, uiState.callDetailNumber) {
+        val target = uiState.callDetailNumber ?: return@remember emptyList()
+        scheduledCalls.filter { DialerRepository.numbersMatch(it.number, target) }
+    }
     val callDetailName = remember(callDetailLogs, contacts, uiState.callDetailNumber) {
         val target = uiState.callDetailNumber ?: return@remember null
         callDetailLogs.firstOrNull { !it.displayName.isNullOrBlank() }?.displayName
@@ -1179,6 +1256,22 @@ private fun CLrosSipApp(
         recordings.filter { rec ->
             c.phoneNumbers.any { entry -> DialerRepository.numbersMatch(entry.number, rec.callerNumber) }
         }
+    }
+    val selectedContactNotes = remember(callNotes, selectedContact) {
+        val c = selectedContact ?: return@remember emptyList()
+        callNotes.filter { note ->
+            c.phoneNumbers.any { entry -> DialerRepository.numbersMatch(entry.number, note.number) }
+        }
+    }
+    val selectedContactScheduledCalls = remember(scheduledCalls, selectedContact) {
+        val c = selectedContact ?: return@remember emptyList()
+        scheduledCalls.filter { sched ->
+            c.phoneNumbers.any { entry -> DialerRepository.numbersMatch(entry.number, sched.number) }
+        }
+    }
+    val upcomingScheduledCallsCount = remember(scheduledCalls) {
+        val now = System.currentTimeMillis()
+        scheduledCalls.count { !it.isCompleted && it.scheduledAtMillis >= now - 60_000L }
     }
 
     Scaffold(
@@ -1360,6 +1453,8 @@ private fun CLrosSipApp(
                             displayName = callDetailName,
                             logsForNumber = callDetailLogs,
                             recordingsForNumber = callDetailRecordings,
+                            notesForNumber = callDetailNotes,
+                            scheduledCallsForNumber = callDetailScheduledCalls,
                             playbackState = playbackState,
                             spamNumbers = uiState.spamNumbers,
                             allCallLogs = callLogs,
@@ -1373,6 +1468,10 @@ private fun CLrosSipApp(
                             },
                             onSaveContact = viewModel::openAddContactDialog,
                             onToggleSpam = viewModel::toggleNumberSpam,
+                            onUpdateNote = viewModel::saveOrUpdateCallNote,
+                            onDeleteNote = viewModel::startUndoableDeleteCallNote,
+                            onSaveScheduledCall = viewModel::saveScheduledCall,
+                            onDeleteScheduledCall = viewModel::deleteScheduledCall,
                             onTogglePlayRecording = viewModel::togglePlayRecording,
                             onSeekRecording = viewModel::seekRecording,
                             onDismissReceiverTip = viewModel::dismissReceiverModeTip,
@@ -1392,6 +1491,8 @@ private fun CLrosSipApp(
                             contact = contact,
                             callLogsForContact = selectedContactLogs,
                             recordingsForContact = selectedContactRecordings,
+                            notesForContact = selectedContactNotes,
+                            scheduledCallsForContact = selectedContactScheduledCalls,
                             playbackState = playbackState,
                             onBack = viewModel::closeContactDetails,
                             onCall = { number, name ->
@@ -1410,6 +1511,10 @@ private fun CLrosSipApp(
                                 viewModel.addNumbersToBlocklist(nums, target.name)
                             },
                             onDeleteContact = ::deleteContactWithUndoPermission,
+                            onUpdateNote = viewModel::saveOrUpdateCallNote,
+                            onDeleteNote = viewModel::startUndoableDeleteCallNote,
+                            onSaveScheduledCall = viewModel::saveScheduledCall,
+                            onDeleteScheduledCall = viewModel::deleteScheduledCall,
                             onTogglePlayRecording = viewModel::togglePlayRecording,
                             onSeekRecording = viewModel::seekRecording,
                             onDismissReceiverTip = viewModel::dismissReceiverModeTip,
@@ -1466,12 +1571,45 @@ private fun CLrosSipApp(
                         onToggleNoiseCancellation = viewModel::setNoiseCancellationEnabled,
                         simBalanceEnabled = simBalanceEnabled,
                         onOpenBalanceSettings = viewModel::openBalanceSettingsScreen,
+                        upcomingScheduledCallsCount = upcomingScheduledCallsCount,
+                        onOpenScheduledCalls = { viewModel.openScheduledCallsScreen(openSettingsShell = true) },
                         onOpenFloatingOverlay = viewModel::openFloatingOverlayScreen,
                         onOpenBlocklist = ::openSystemBlocklist,
                         onOpenAdditionalSettings = ::openSystemCallSettings,
                         onOpenAppInfo = viewModel::openAppInfoScreen,
                         onToggleScreenPrivacyLock = viewModel::setScreenPrivacyLockEnabled,
                         onNotify = viewModel::notifyMessage
+                    )
+                }
+
+                // Scheduled Calls Sub-Screen
+                AnimatedVisibility(
+                    visible = uiState.showScheduledCallsScreen,
+                    enter = AppMotion.screenEnter(reducedMotion),
+                    exit = AppMotion.screenExit(reducedMotion)
+                ) {
+                    ScheduledCallsSettingsScreen(
+                        scheduledCalls = scheduledCalls,
+                        onBack = viewModel::closeScheduledCallsScreen,
+                        onCallNow = { item ->
+                            viewModel.markScheduledCallCompleted(item.id)
+                            if (uiState.callingMode == AppCallingMode.DEFAULT_DIALER_PLUS_SIP) {
+                                viewModel.initiateSmartCall(item.number, item.displayName)
+                            } else {
+                                runWithSipMicPermission(PendingCallAction.SmartCall(item.number, item.displayName))
+                            }
+                        },
+                        onUpdateSchedule = { existing, scheduledAtMillis, note, offsets ->
+                            viewModel.saveScheduledCall(
+                                number = existing.number,
+                                displayName = existing.displayName,
+                                scheduledAtMillis = scheduledAtMillis,
+                                note = note,
+                                reminderOffsetsMinutes = offsets,
+                                editingId = existing.id
+                            )
+                        },
+                        onDeleteSchedule = viewModel::deleteScheduledCall
                     )
                 }
 
@@ -1930,6 +2068,64 @@ private fun CLrosSipApp(
             }
         }
 
+        // 5-second Bottom Undo Delete Call Note Bar
+        AnimatedVisibility(
+            visible = uiState.undoDeleteNote != null,
+            enter = AppMotion.bannerEnter(reducedMotion),
+            exit = AppMotion.bannerExit(reducedMotion),
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .navigationBarsPadding()
+                .padding(
+                    start = AppSpacing.s200,
+                    end = AppSpacing.s200,
+                    bottom = if (uiState.undoDeleteContact != null) 80.dp else AppSpacing.s200
+                )
+        ) {
+            uiState.undoDeleteNote?.let {
+                val c = LocalAppColors.current
+                val t = LocalAppTextStyles.current
+                TranslucentBottomBannerSurface(
+                    modifier = Modifier.testTag("undo_delete_note_bar")
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(
+                                start = AppSpacing.s200,
+                                end = AppSpacing.s75,
+                                top = AppSpacing.s50,
+                                bottom = AppSpacing.s50
+                            ),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            text = stringResource(R.string.call_note_deleted_undo),
+                            style = t.body4,
+                            color = c.bannerText,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
+                        )
+                        TextButton(
+                            onClick = viewModel::undoPendingDeleteCallNote,
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .pressScale()
+                                .testTag("undo_delete_note_button")
+                        ) {
+                            Text(
+                                text = stringResource(R.string.action_undo),
+                                style = t.buttonMd,
+                                color = c.mint
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
         // One-time Floating Feature Suggestion Banner (Setup on restriction / Auto-Record / Floating Overlay)
         val canShowSuggestionBanner = uiState.activeFeatureSuggestion != null &&
             uiState.callingMode != AppCallingMode.UNSET &&
@@ -1944,12 +2140,14 @@ private fun CLrosSipApp(
             !uiState.showCallLogImporterScreen &&
             !uiState.showCallRecordingScreen &&
             !uiState.showBalanceSettingsScreen &&
+            !uiState.showScheduledCallsScreen &&
             !uiState.showAppInfoScreen &&
             uiState.callDetailNumber == null &&
             uiState.contactDetailId == null &&
             !uiState.isDialpadOpen &&
             !uiState.isEditMode &&
             uiState.undoDeleteContact == null &&
+            uiState.undoDeleteNote == null &&
             !callState.isActive
         AnimatedVisibility(
             visible = canShowSuggestionBanner,
@@ -1970,12 +2168,13 @@ private fun CLrosSipApp(
         }
 
         // Translucent Rounded Snackbar Host
+        val anyUndoVisible = uiState.undoDeleteContact != null || uiState.undoDeleteNote != null
         AppBottomSnackbarHost(
             hostState = snackbarHostState,
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .navigationBarsPadding()
-                .padding(bottom = if (uiState.undoDeleteContact != null) 76.dp else 12.dp)
+                .padding(bottom = if (anyUndoVisible) 76.dp else 12.dp)
         )
         }
     }

@@ -5,6 +5,7 @@ import android.app.NotificationManager
 import androidx.lifecycle.DefaultLifecycleObserver
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.ProcessLifecycleOwner
+import com.example.data.ActiveCallNoteStore
 import com.example.data.BangladeshNumberUtils
 import com.example.data.DialerRepository
 import com.example.data.SecureSessionStore
@@ -48,6 +49,7 @@ class CLrosSipApplication : Application() {
         val repository = DialerRepository(applicationContext)
         appScope.launch {
             repository.encryptLegacyPlaintextRowsIfNeeded()
+            com.example.telecom.ScheduledCallReminderManager.rescheduleAllUpcomingBlocking(applicationContext)
         }
         val sipManager = SipManager.getInstance(applicationContext)
 
@@ -83,13 +85,23 @@ class CLrosSipApplication : Application() {
                         wasConnected = event.wasConnected
                     )
                 }
-                repository.logCall(
+                val callTimestamp = System.currentTimeMillis()
+                val insertedLogId = repository.logCall(
                     number = event.number,
                     displayName = event.displayName,
                     direction = direction,
                     durationSeconds = event.durationSeconds,
                     statusLabel = statusLabel,
-                    accountSlot = event.accountSlot
+                    accountSlot = event.accountSlot,
+                    timestampMillis = callTimestamp
+                )
+                ActiveCallNoteStore.onSipCallCompleted(
+                    context = applicationContext,
+                    number = event.number,
+                    displayName = event.displayName,
+                    callLogId = insertedLogId,
+                    callTimestampMillis = callTimestamp,
+                    direction = direction
                 )
                 if (event.wasConnected) {
                     sessionStore.incrementCompletedCallCount()
@@ -229,9 +241,10 @@ class CLrosSipApplication : Application() {
             }
         }
 
-        // Track completed connected SIM calls for usage & one-time feature suggestions
+        // Track completed connected SIM calls for usage & finalize any live call note draft
         appScope.launch {
             SimCallBridge.simCallEndedEvents.collect {
+                ActiveCallNoteStore.onSimCallEnded(applicationContext)
                 sessionStore.incrementCompletedCallCount()
             }
         }

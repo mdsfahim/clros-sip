@@ -659,9 +659,10 @@ fun DialerMainScreen(
                                                             simState.status == SimBalanceStatus.PERMISSION_REQUIRED -> c.destructive
                                                         else -> c.mint
                                                     }
+                                                    val resolvedSimExp = simState.compactExpiryDate
                                                     val simSubtitle = when {
                                                         simState.operator.isUnderDevelopment -> stringResource(R.string.sim_balance_airtel_badge)
-                                                        !simState.expiryDate.isNullOrBlank() -> stringResource(R.string.sim_balance_expiry_format, simState.expiryDate)
+                                                        !resolvedSimExp.isNullOrBlank() -> stringResource(R.string.sim_balance_expiry_format, resolvedSimExp)
                                                         !simState.errorMessage.isNullOrBlank() -> simState.errorMessage
                                                         else -> simState.carrierLabel
                                                     }
@@ -2178,7 +2179,7 @@ private fun RecentCallLogRowContent(
                         .testTag("call_log_direction_icon_${log.id}")
                 )
 
-                val isSimLog = log.id < 0L
+                val isSimLog = log.id < 0L && !com.example.telecom.TelecomHelper.isTaggedDeviceSipLog(log)
                 Surface(
                     shape = CircleShape,
                     color = if (isSimLog) c.surfaceMuted else c.mintSoft

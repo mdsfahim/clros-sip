@@ -11,8 +11,10 @@ import androidx.core.content.ContextCompat
 import com.example.data.local.AppDatabase
 import com.example.data.local.CallDirection
 import com.example.data.local.CallLogEntity
+import com.example.data.local.CallNoteEntity
 import com.example.data.local.CallRecordingEntity
 import com.example.data.local.LocalContactEntity
+import com.example.data.local.ScheduledCallEntity
 import com.example.security.AppCryptoVault
 import com.example.sip.CdrCallLogDraft
 import com.example.sip.MAX_SIP_ACCOUNTS
@@ -67,9 +69,21 @@ class DialerRepository(context: Context) {
     private val callLogDao = database.callLogDao()
     private val localContactDao = database.localContactDao()
     private val callRecordingDao = database.callRecordingDao()
+    private val callNoteDao = database.callNoteDao()
+    private val scheduledCallDao = database.scheduledCallDao()
 
     private val deviceContactsFlow = MutableStateFlow<List<ContactItem>>(emptyList())
     private val deviceCallLogsFlow = MutableStateFlow<List<CallLogEntity>>(emptyList())
+
+    val callNotes: Flow<List<CallNoteEntity>> =
+        callNoteDao.observeAllNotes().map { rows ->
+            rows.map(::decryptCallNoteEntity)
+        }.flowOn(Dispatchers.Default)
+
+    val scheduledCalls: Flow<List<ScheduledCallEntity>> =
+        scheduledCallDao.observeAllScheduledCalls().map { rows ->
+            rows.map(::decryptScheduledCallEntity)
+        }.flowOn(Dispatchers.Default)
 
     val contacts: Flow<List<ContactItem>> = combine(
         localContactDao.observeAllContacts(),
@@ -120,8 +134,7 @@ class DialerRepository(context: Context) {
             }
         }
 
-        (sipLogs + simLogs)
-            .sortedByDescending { it.timestampMillis }
+        mergeSipAndDeviceCallLogs(sipLogs, simLogs)
             .map { log ->
                 val logKey = canonicalNumberKey(log.number)
                 val resolvedName = if (logKey.isNotEmpty()) {
@@ -140,10 +153,59 @@ class DialerRepository(context: Context) {
 
     suspend fun refreshDeviceCallLogs(includeSystemSimLogs: Boolean) = withContext(Dispatchers.IO) {
         if (!includeSystemSimLogs) {
+            // Before clearing device logs when switching Default + SIP -> Only SIP, preserve any
+            // CLros-tagged SIP logs that existed only in Android CallLog inside Room.
+            val currentDeviceLogs = deviceCallLogsFlow.value
+            if (currentDeviceLogs.isNotEmpty()) {
+                importUntrackedDeviceSipLogsToRoom(currentDeviceLogs)
+            }
             deviceCallLogsFlow.value = emptyList()
             return@withContext
         }
-        deviceCallLogsFlow.value = TelecomHelper.readDeviceCallLogs(appContext)
+        val deviceLogs = TelecomHelper.readDeviceCallLogs(appContext)
+        importUntrackedDeviceSipLogsToRoom(deviceLogs)
+        deviceCallLogsFlow.value = deviceLogs
+    }
+
+    /**
+     * When Default Dialer + SIP mode is active, backfills any past in-app SIP logs into Android's
+     * device [android.provider.CallLog.Calls] provider without duplicates and refreshes the merged
+     * view. Safe to call repeatedly (idempotent).
+     */
+    suspend fun syncLocalSipLogsToDeviceIfDefaultMode(): Int = withContext(Dispatchers.IO) {
+        if (!TelecomHelper.isSimCallingEnabled(appContext)) return@withContext 0
+        val localSipLogs = callLogDao.getAllCallLogsOnce().map(::decryptCallLogEntity)
+        val inserted = TelecomHelper.backfillSipLogsToDevice(appContext, localSipLogs)
+        val refreshedDevice = TelecomHelper.readDeviceCallLogs(appContext)
+        importUntrackedDeviceSipLogsToRoom(refreshedDevice)
+        deviceCallLogsFlow.value = refreshedDevice
+        inserted
+    }
+
+    private suspend fun importUntrackedDeviceSipLogsToRoom(deviceLogs: List<CallLogEntity>) {
+        val taggedDeviceSip = deviceLogs.filter { TelecomHelper.isTaggedDeviceSipLog(it) }
+        if (taggedDeviceSip.isEmpty()) return
+        val existingRoom = callLogDao.getAllCallLogsOnce().map(::decryptCallLogEntity)
+        val missing = taggedDeviceSip.filter { dev ->
+            existingRoom.none { room -> TelecomHelper.isDuplicateDeviceCallEntry(room, dev) }
+        }
+        if (missing.isEmpty()) return
+        val toInsert = missing.map { dev ->
+            encryptCallLogEntity(
+                CallLogEntity(
+                    number = dev.number,
+                    displayName = dev.displayName,
+                    direction = dev.direction,
+                    durationSeconds = dev.durationSeconds,
+                    statusLabel = dev.statusLabel,
+                    timestampMillis = dev.timestampMillis,
+                    accountSlot = dev.accountSlot.coerceIn(1, MAX_SIP_ACCOUNTS),
+                    isCdrImported = false,
+                    cdrUuid = null
+                )
+            )
+        }
+        callLogDao.insertCallLogs(toInsert)
     }
 
     suspend fun refreshDeviceContacts(): Boolean = withContext(Dispatchers.IO) {
@@ -279,8 +341,9 @@ class DialerRepository(context: Context) {
         timestampMillis: Long = System.currentTimeMillis(),
         isCdrImported: Boolean = false,
         cdrUuid: String? = null
-    ) {
-        callLogDao.insertCallLog(
+    ): Long = withContext(Dispatchers.IO) {
+        val safeSlot = accountSlot.coerceIn(1, MAX_SIP_ACCOUNTS)
+        val insertedId = callLogDao.insertCallLog(
             encryptCallLogEntity(
                 CallLogEntity(
                     number = number,
@@ -289,12 +352,29 @@ class DialerRepository(context: Context) {
                     durationSeconds = durationSeconds,
                     statusLabel = statusLabel,
                     timestampMillis = timestampMillis,
-                    accountSlot = accountSlot.coerceIn(1, MAX_SIP_ACCOUNTS),
+                    accountSlot = safeSlot,
                     isCdrImported = isCdrImported,
                     cdrUuid = cdrUuid
                 )
             )
         )
+        // In Default Dialer + SIP mode, mirror every SIP call into Android's device CallLog
+        // just as native SIM calls are stored.
+        if (TelecomHelper.isSimCallingEnabled(appContext)) {
+            val wroteToDevice = TelecomHelper.writeSipCallLogToDevice(
+                context = appContext,
+                number = number,
+                displayName = displayName,
+                direction = direction,
+                durationSeconds = durationSeconds,
+                timestampMillis = timestampMillis,
+                accountSlot = safeSlot
+            )
+            if (wroteToDevice) {
+                deviceCallLogsFlow.value = TelecomHelper.readDeviceCallLogs(appContext)
+            }
+        }
+        insertedId
     }
 
     /**
@@ -336,6 +416,25 @@ class DialerRepository(context: Context) {
             )
         }
         callLogDao.insertCallLogs(toInsert)
+        if (TelecomHelper.isSimCallingEnabled(appContext)) {
+            val decryptedInserted = nonDuplicateDrafts.map { draft ->
+                CallLogEntity(
+                    number = draft.number,
+                    displayName = null,
+                    direction = draft.direction.name,
+                    durationSeconds = draft.durationSeconds,
+                    statusLabel = draft.statusLabel,
+                    timestampMillis = draft.timestampMillis,
+                    accountSlot = draft.accountSlot.coerceIn(1, MAX_SIP_ACCOUNTS),
+                    isCdrImported = true,
+                    cdrUuid = draft.cdrUuid
+                )
+            }
+            val wrote = TelecomHelper.backfillSipLogsToDevice(appContext, decryptedInserted)
+            if (wrote > 0) {
+                deviceCallLogsFlow.value = TelecomHelper.readDeviceCallLogs(appContext)
+            }
+        }
         toInsert.size
     }
 
@@ -377,13 +476,45 @@ class DialerRepository(context: Context) {
                     callRecordingDao.insertRecording(encryptRecordingEntity(dec))
                 }
             }
+            val rawNotes = callNoteDao.getAllNotesOnce()
+            rawNotes.forEach { note ->
+                val needsEncrypt = (note.number.isNotEmpty() && !AppCryptoVault.isEncrypted(note.number)) ||
+                    (!note.displayName.isNullOrEmpty() && !AppCryptoVault.isEncrypted(note.displayName)) ||
+                    (note.noteText.isNotEmpty() && !AppCryptoVault.isEncrypted(note.noteText))
+                if (needsEncrypt) {
+                    callNoteDao.insertOrUpdateNote(encryptCallNoteEntity(decryptCallNoteEntity(note)))
+                }
+            }
+
+            val rawScheduled = scheduledCallDao.getAllScheduledCallsOnce()
+            rawScheduled.forEach { item ->
+                val needsEncrypt = (item.number.isNotEmpty() && !AppCryptoVault.isEncrypted(item.number)) ||
+                    (!item.displayName.isNullOrEmpty() && !AppCryptoVault.isEncrypted(item.displayName)) ||
+                    (item.note.isNotEmpty() && !AppCryptoVault.isEncrypted(item.note))
+                if (needsEncrypt) {
+                    scheduledCallDao.insertOrUpdate(encryptScheduledCallEntity(decryptScheduledCallEntity(item)))
+                }
+            }
         }
     }
 
-    suspend fun deleteCallLogs(ids: List<Long>) {
+    suspend fun deleteCallLogs(ids: List<Long>) = withContext(Dispatchers.IO) {
         val localIds = ids.filter { it > 0L }
         if (localIds.isNotEmpty()) {
+            val deletedSipCopies = if (TelecomHelper.isSimCallingEnabled(appContext)) {
+                callLogDao.getAllCallLogsOnce()
+                    .filter { it.id in localIds }
+                    .map(::decryptCallLogEntity)
+            } else {
+                emptyList()
+            }
             callLogDao.deleteByIds(localIds)
+            if (deletedSipCopies.isNotEmpty()) {
+                val removedDevice = TelecomHelper.deleteMatchingDeviceSipCallLogs(appContext, deletedSipCopies)
+                if (removedDevice > 0) {
+                    deviceCallLogsFlow.value = TelecomHelper.readDeviceCallLogs(appContext)
+                }
+            }
         }
         val sysIds = ids.filter { it < 0L }.toSet()
         if (sysIds.isNotEmpty()) {
@@ -393,6 +524,59 @@ class DialerRepository(context: Context) {
 
     suspend fun clearAllCallLogs() {
         callLogDao.clearAll()
+    }
+
+    // ── Call Notes CRUD ──────────────────────────────────────────────────────────
+
+    suspend fun upsertCallNote(note: CallNoteEntity): Long = withContext(Dispatchers.IO) {
+        callNoteDao.insertOrUpdateNote(
+            encryptCallNoteEntity(
+                note.copy(
+                    noteText = note.noteText.trim(),
+                    updatedAtMillis = System.currentTimeMillis()
+                )
+            )
+        )
+    }
+
+    suspend fun deleteCallNoteById(id: Long) = withContext(Dispatchers.IO) {
+        if (id > 0L) {
+            callNoteDao.deleteById(id)
+        }
+    }
+
+    // ── Scheduled Calls CRUD ─────────────────────────────────────────────────────
+
+    suspend fun upsertScheduledCall(item: ScheduledCallEntity): Long = withContext(Dispatchers.IO) {
+        scheduledCallDao.insertOrUpdate(
+            encryptScheduledCallEntity(
+                item.copy(
+                    number = item.number.trim(),
+                    displayName = item.displayName?.trim()?.takeIf { it.isNotBlank() },
+                    note = item.note.trim()
+                )
+            )
+        )
+    }
+
+    suspend fun getScheduledCallById(id: Long): ScheduledCallEntity? = withContext(Dispatchers.IO) {
+        scheduledCallDao.getById(id)?.let(::decryptScheduledCallEntity)
+    }
+
+    suspend fun getAllScheduledCallsOnce(): List<ScheduledCallEntity> = withContext(Dispatchers.IO) {
+        scheduledCallDao.getAllScheduledCallsOnce().map(::decryptScheduledCallEntity)
+    }
+
+    suspend fun markScheduledCallCompleted(id: Long, completed: Boolean = true) = withContext(Dispatchers.IO) {
+        if (id > 0L) {
+            scheduledCallDao.setCompleted(id, completed)
+        }
+    }
+
+    suspend fun deleteScheduledCallById(id: Long) = withContext(Dispatchers.IO) {
+        if (id > 0L) {
+            scheduledCallDao.deleteById(id)
+        }
     }
 
     suspend fun saveRecording(
@@ -580,6 +764,30 @@ class DialerRepository(context: Context) {
         accountLabel = AppCryptoVault.decrypt(entity.accountLabel)
     )
 
+    private fun encryptCallNoteEntity(entity: CallNoteEntity): CallNoteEntity = entity.copy(
+        number = AppCryptoVault.encrypt(entity.number),
+        displayName = AppCryptoVault.encryptNullable(entity.displayName),
+        noteText = AppCryptoVault.encrypt(entity.noteText)
+    )
+
+    private fun decryptCallNoteEntity(entity: CallNoteEntity): CallNoteEntity = entity.copy(
+        number = AppCryptoVault.decrypt(entity.number),
+        displayName = AppCryptoVault.decryptNullable(entity.displayName),
+        noteText = AppCryptoVault.decrypt(entity.noteText)
+    )
+
+    private fun encryptScheduledCallEntity(entity: ScheduledCallEntity): ScheduledCallEntity = entity.copy(
+        number = AppCryptoVault.encrypt(entity.number),
+        displayName = AppCryptoVault.encryptNullable(entity.displayName),
+        note = AppCryptoVault.encrypt(entity.note)
+    )
+
+    private fun decryptScheduledCallEntity(entity: ScheduledCallEntity): ScheduledCallEntity = entity.copy(
+        number = AppCryptoVault.decrypt(entity.number),
+        displayName = AppCryptoVault.decryptNullable(entity.displayName),
+        note = AppCryptoVault.decrypt(entity.note)
+    )
+
     suspend fun toggleLocalFavorite(localId: Long, newFavorite: Boolean) {
         localContactDao.setFavorite(localId, newFavorite)
     }
@@ -678,6 +886,85 @@ class DialerRepository(context: Context) {
                 }
                 if (alreadyRecorded) continue
                 result.add(draft)
+            }
+            return result
+        }
+
+        /**
+         * Merges Room SIP call logs with Android device CallLog rows in descending timestamp order.
+         * Any device CallLog entry that was written by CLros Sip (`device_sip_slot_` marker) and
+         * already exists in Room [sipLogs] is skipped so SIP calls never appear twice while Room
+         * keeps authoritative SIP metadata (`id > 0L`, `statusLabel`, and note links).
+         */
+        internal fun mergeSipAndDeviceCallLogs(
+            sipLogs: List<CallLogEntity>,
+            deviceLogs: List<CallLogEntity>
+        ): List<CallLogEntity> {
+            if (deviceLogs.isEmpty()) return sipLogs.sortedByDescending { it.timestampMillis }
+            if (sipLogs.isEmpty()) return deviceLogs.sortedByDescending { it.timestampMillis }
+            val filteredDevice = deviceLogs.filter { dev ->
+                if (!TelecomHelper.isTaggedDeviceSipLog(dev)) return@filter true
+                sipLogs.none { room -> TelecomHelper.isDuplicateDeviceCallEntry(room, dev) }
+            }
+            return (sipLogs + filteredDevice).sortedByDescending { it.timestampMillis }
+        }
+
+        /**
+         * Pairs each [CallLogEntity] with at most one saved [CallNoteEntity] (returning a map of
+         * `callLog.id -> CallNoteEntity`). Matches exact `callLogId` first, then closest timestamp
+         * within a 3-minute window for the same canonical phone number.
+         */
+        fun pairNotesWithLogs(
+            logs: List<CallLogEntity>,
+            notes: List<CallNoteEntity>
+        ): Map<Long, CallNoteEntity> {
+            val activeNotes = notes.filter { it.noteText.isNotBlank() }
+            if (logs.isEmpty() || activeNotes.isEmpty()) return emptyMap()
+
+            val result = LinkedHashMap<Long, CallNoteEntity>()
+            val usedNoteIds = HashSet<Long>()
+
+            // Pass 1: exact callLogId link
+            val notesByLogId = activeNotes
+                .filter { it.callLogId != null }
+                .associateBy { it.callLogId!! }
+            for (log in logs) {
+                val exact = notesByLogId[log.id]
+                if (exact != null && usedNoteIds.add(exact.id)) {
+                    result[log.id] = exact
+                }
+            }
+
+            // Pass 2: match remaining logs by canonical number + closest timestamp within 10 minutes
+            // (covers SIM calls whose system CallLog ID is assigned after hangup and long SIP calls
+            // where the note was started early in the call).
+            val remainingNotes = activeNotes.filter { it.id !in usedNoteIds }
+            if (remainingNotes.isEmpty()) return result
+
+            for (log in logs) {
+                if (result.containsKey(log.id)) continue
+                val logKey = canonicalNumberKey(log.number)
+                if (logKey.isEmpty()) continue
+                val callEndMillis = log.timestampMillis + (log.durationSeconds.coerceAtLeast(0) * 1000L)
+                val best = remainingNotes
+                    .filter { note ->
+                        note.id !in usedNoteIds &&
+                            canonicalNumberKey(note.number) == logKey
+                    }
+                    .mapNotNull { note ->
+                        // Note can be written at any point between call start and slightly after call end
+                        val deltaStart = abs(note.callTimestampMillis - log.timestampMillis)
+                        val deltaEnd = abs(note.callTimestampMillis - callEndMillis)
+                        val insideCallSpan = note.callTimestampMillis in
+                            (log.timestampMillis - 120_000L)..(callEndMillis + 180_000L)
+                        val distance = minOf(deltaStart, deltaEnd)
+                        if (insideCallSpan || distance <= 180_000L) note to distance else null
+                    }
+                    .minByOrNull { it.second }
+                    ?.first
+                if (best != null && usedNoteIds.add(best.id)) {
+                    result[log.id] = best
+                }
             }
             return result
         }
