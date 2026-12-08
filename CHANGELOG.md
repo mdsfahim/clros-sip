@@ -1,7 +1,14 @@
 # Changelog
 
 All notable changes to **CLros Phone** are documented in this file.
-The GitHub Release workflow automatically pulls the matching version section below as Release Highlights and appends the git commit changelog.
+The GitHub Release workflow automatically pulls the matching version section below for minimal release notes.
+
+## [1.1.9.2]
+
+### Highlights
+- **Scheduled Call Reminders & Quick Access:** Added scheduled call reminders with customizable alerts and Call Now action, plus a fixed Recents filter-bar Schedule button with an active count badge.
+- **Call Notes Fixes:** Fixed session tracking so call notes attach strictly to the exact call, and tightened Note pill row spacing.
+- **Cleaner Account Picker Labels:** Replaced "Call with" labels in the Select calling account popup with `SIM1`, `SIM2`, `SIP1`, `SIP2` prefixes.
 
 ## [1.1.8.9]
 

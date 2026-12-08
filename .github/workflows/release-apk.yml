@@ -278,7 +278,7 @@ jobs:
           echo "univ_sha256=${PHONE_UNIV_SHA256}" >> "$GITHUB_OUTPUT"
           echo "univ_size=${PHONE_UNIV_SIZE}" >> "$GITHUB_OUTPUT"
 
-      - name: Generate Release Notes (Highlights + Commit Changelog)
+      - name: Generate Release Notes (Minimal Highlights & Downloads)
         env:
           RELEASE_TAG: ${{ steps.version.outputs.release_tag }}
           APP_VERSION: ${{ steps.version.outputs.app_version }}
@@ -305,13 +305,15 @@ jobs:
             echo ""
           } > "$NOTES_FILE"
 
-          # Section 1: Release Highlights (manual override or matching CHANGELOG.md section)
+          # Section 1: Minimal Release Highlights (manual override or matching CHANGELOG.md section)
+          HIGHLIGHTS_WRITTEN=false
           if [ -n "$CUSTOM_HIGHLIGHTS" ]; then
             {
               echo "### Highlights"
               printf '%s\n' "$CUSTOM_HIGHLIGHTS"
               echo ""
             } >> "$NOTES_FILE"
+            HIGHLIGHTS_WRITTEN=true
           elif [ -f "CHANGELOG.md" ]; then
             SECTION="$(awk -v ver="$APP_VERSION" '
               index($0, "## [" ver "]") == 1 { found=1; next }
@@ -323,45 +325,36 @@ jobs:
                 printf '%s\n' "$SECTION"
                 echo ""
               } >> "$NOTES_FILE"
+              HIGHLIGHTS_WRITTEN=true
             fi
           fi
 
-          # Section 2: Automatic Commit Changelog
+          if [ "$HIGHLIGHTS_WRITTEN" != "true" ]; then
+            {
+              echo "- Updates and improvements for v${APP_VERSION}."
+              echo ""
+            } >> "$NOTES_FILE"
+          fi
+
+          # Section 2: APK Downloads & SHA-256 Verification
           {
-            echo "### What's Changed"
             if [ -n "$PREV_TAG" ]; then
-              COMMITS="$(git log "${PREV_TAG}..HEAD" --no-merges --pretty=format:'- %s (`%h`) — %an')"
-            else
-              COMMITS="$(git log -n 30 --no-merges --pretty=format:'- %s (`%h`) — %an')"
-            fi
-
-            if [ -n "$COMMITS" ]; then
-              printf '%s\n' "$COMMITS"
-            else
-              echo "- Maintenance and release packaging updates for v${APP_VERSION}."
-            fi
-            echo ""
-
-            if [ -n "$PREV_TAG" ]; then
-              echo "**Full Changelog**: https://github.com/${REPO_SLUG}/compare/${PREV_TAG}...${RELEASE_TAG}"
+              echo "**Compare:** https://github.com/${REPO_SLUG}/compare/${PREV_TAG}...${RELEASE_TAG}"
               echo ""
             fi
 
-            # Section 3: APK Metadata & Verification
-            echo "### Downloads & SHA-256 Verification"
-            echo "- **Version:** \`${APP_VERSION}\`"
-            echo "- **Package ID:** \`mdsfahim.app.clrosphone\`"
-            echo "- **Android Support:** Android 10–17 (API 29+) • Snapdragon & MediaTek"
+            echo "### Downloads"
+            echo "**Version:** \`${APP_VERSION}\` • **Package:** \`mdsfahim.app.clrosphone\` • **Android:** 8.0+ (API 26+)"
             echo ""
             echo "| Variant | Recommended For | Size | SHA-256 |"
             echo "| --- | --- | --- | --- |"
-            echo "| \`${PHONE_ARM64_NAME}\` | **Primary** — Modern 64-bit Snapdragon & MediaTek (16 KB aligned) | ${PHONE_ARM64_SIZE} | \`${PHONE_ARM64_SHA256}\` |"
-            echo "| \`${PHONE_ARM32_NAME}\` | Legacy 32-bit ARM devices | ${PHONE_ARM32_SIZE} | \`${PHONE_ARM32_SHA256}\` |"
-            echo "| \`${PHONE_UNIV_NAME}\` | Combined fallback for any ARM device | ${PHONE_UNIV_SIZE} | \`${PHONE_UNIV_SHA256}\` |"
+            echo "| \`${PHONE_ARM64_NAME}\` | **Primary** — 64-bit ARM (16 KB aligned) | ${PHONE_ARM64_SIZE} | \`${PHONE_ARM64_SHA256}\` |"
+            echo "| \`${PHONE_ARM32_NAME}\` | 32-bit ARM devices | ${PHONE_ARM32_SIZE} | \`${PHONE_ARM32_SHA256}\` |"
+            echo "| \`${PHONE_UNIV_NAME}\` | Universal fallback | ${PHONE_UNIV_SIZE} | \`${PHONE_UNIV_SHA256}\` |"
 
             if [ "$SIGNING_MODE" != "production" ]; then
               echo ""
-              echo "> **Note:** These APKs were signed with an ephemeral CI key because repository signing secrets (\`RELEASE_KEYSTORE_BASE64\`, \`STORE_PASSWORD\`, \`KEY_PASSWORD\`) were not configured yet."
+              echo "> **Note:** Signed with an ephemeral CI key because repository signing secrets were not configured."
             fi
           } >> "$NOTES_FILE"
 

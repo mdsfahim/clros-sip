@@ -3103,7 +3103,7 @@ fun AccountPickerBottomSheet(
                                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                                 ) {
                                     Text(
-                                        text = "CALL WITH \"${sim.displayName.uppercase()}\"",
+                                        text = "SIM${sim.slotIndex} \"${sim.displayName.uppercase()}\"",
                                         style = t.buttonSm,
                                         color = c.inkPrimary,
                                         maxLines = 1,
@@ -3208,7 +3208,7 @@ fun AccountPickerBottomSheet(
                                 horizontalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
                                 Text(
-                                    text = "CALL WITH \"${acc.displayName.uppercase()}\" ($last3)",
+                                    text = "SIP${idx + 1} \"${acc.displayName.uppercase()}\" ($last3)",
                                     style = t.buttonSm,
                                     color = c.inkPrimary,
                                     maxLines = 1,
