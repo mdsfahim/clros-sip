@@ -3734,6 +3734,78 @@ class ExampleUnitTest {
         val completedCall = futureCall.copy(isCompleted = true)
         assertTrue(ScheduledCallReminderManager.computeTriggerTimestamps(completedCall, nowMillis = now).isEmpty())
     }
+
+    @Test
+    fun pairNotesWithLogs_backToBackCalls_pairsStrictlyWithExactCallAndNeverStealsFromEarlierCall() {
+        val baseTime = 1_750_000_000_000L // e.g., 9:33:00
+        val firstCall = CallLogEntity(
+            id = -1_000_001L,
+            number = "542544243",
+            direction = CallDirection.OUTGOING.name,
+            durationSeconds = 17,
+            statusLabel = "Outgoing",
+            timestampMillis = baseTime
+        )
+        val secondCall = CallLogEntity(
+            id = -1_000_002L,
+            number = "542544243",
+            direction = CallDirection.OUTGOING.name,
+            durationSeconds = 2,
+            statusLabel = "Outgoing",
+            timestampMillis = baseTime + 25_000L
+        )
+        val thirdCall = CallLogEntity(
+            id = -1_000_003L,
+            number = "542544243",
+            direction = CallDirection.OUTGOING.name,
+            durationSeconds = 3,
+            statusLabel = "Outgoing",
+            timestampMillis = baseTime + 45_000L
+        )
+        val fourthCallTwoMinLater = CallLogEntity(
+            id = -1_000_004L,
+            number = "542544243",
+            direction = CallDirection.OUTGOING.name,
+            durationSeconds = 9,
+            statusLabel = "Outgoing",
+            timestampMillis = baseTime + 120_000L // 9:35:00
+        )
+
+        // Single note recorded during the first call (9:33:00)
+        val noteOnFirstCall = CallNoteEntity(
+            id = 99L,
+            callLogId = null,
+            number = "542544243",
+            noteText = "Note on first call",
+            callTimestampMillis = baseTime + 1_000L
+        )
+
+        val pairedFirst = DialerRepository.pairNotesWithLogs(
+            logs = listOf(fourthCallTwoMinLater, thirdCall, secondCall, firstCall),
+            notes = listOf(noteOnFirstCall)
+        )
+        assertEquals(1, pairedFirst.size)
+        assertEquals(99L, pairedFirst[firstCall.id]?.id)
+        assertNull(pairedFirst[secondCall.id])
+        assertNull(pairedFirst[thirdCall.id])
+        assertNull(pairedFirst[fourthCallTwoMinLater.id])
+
+        // Single note recorded during the 3rd call (9:33:45) must NEVER jump to 9:35:00 call
+        val noteOnThirdCall = CallNoteEntity(
+            id = 100L,
+            callLogId = null,
+            number = "542544243",
+            noteText = "Note on third call",
+            callTimestampMillis = baseTime + 45_200L
+        )
+        val pairedThird = DialerRepository.pairNotesWithLogs(
+            logs = listOf(fourthCallTwoMinLater, thirdCall, secondCall, firstCall),
+            notes = listOf(noteOnThirdCall)
+        )
+        assertEquals(1, pairedThird.size)
+        assertEquals(100L, pairedThird[thirdCall.id]?.id)
+        assertNull(pairedThird[fourthCallTwoMinLater.id])
+    }
 }
 
 

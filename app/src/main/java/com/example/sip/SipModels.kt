@@ -156,8 +156,15 @@ data class CallNetworkQuality(
     val encryptionLabel: String = ""
 )
 
+object CallSessionIdGenerator {
+    private val counter = java.util.concurrent.atomic.AtomicLong(1L)
+    fun next(): Long = counter.getAndIncrement()
+}
+
 data class CallUiState(
     val phase: CallPhase = CallPhase.IDLE,
+    val callSessionId: Long = 0L,
+    val callStartedAtMillis: Long = 0L,
     val remoteNumber: String = "",
     val displayName: String = "",
     val photoUri: String? = null,

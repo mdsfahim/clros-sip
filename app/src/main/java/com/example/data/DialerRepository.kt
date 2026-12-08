@@ -911,8 +911,9 @@ class DialerRepository(context: Context) {
 
         /**
          * Pairs each [CallLogEntity] with at most one saved [CallNoteEntity] (returning a map of
-         * `callLog.id -> CallNoteEntity`). Matches exact `callLogId` first, then closest timestamp
-         * within a 3-minute window for the same canonical phone number.
+         * `callLog.id -> CallNoteEntity`). Matches exact `callLogId` first, then performs global
+         * minimum-distance 1-to-1 matching within the call span (`[start - 15s, end + 25s]`) so a
+         * note from an earlier call never attaches to a subsequent call to the same number.
          */
         fun pairNotesWithLogs(
             logs: List<CallLogEntity>,
@@ -927,6 +928,7 @@ class DialerRepository(context: Context) {
             // Pass 1: exact callLogId link
             val notesByLogId = activeNotes
                 .filter { it.callLogId != null }
+                .sortedByDescending { it.updatedAtMillis }
                 .associateBy { it.callLogId!! }
             for (log in logs) {
                 val exact = notesByLogId[log.id]
@@ -935,36 +937,51 @@ class DialerRepository(context: Context) {
                 }
             }
 
-            // Pass 2: match remaining logs by canonical number + closest timestamp within 10 minutes
-            // (covers SIM calls whose system CallLog ID is assigned after hangup and long SIP calls
-            // where the note was started early in the call).
-            val remainingNotes = activeNotes.filter { it.id !in usedNoteIds }
-            if (remainingNotes.isEmpty()) return result
+            // Pass 2: global minimum-distance 1-to-1 matching by canonical number & call span
+            val remainingNotes = activeNotes.filter { it.id !in usedNoteIds && it.callLogId == null }
+            val remainingLogs = logs.filter { !result.containsKey(it.id) }
+            if (remainingNotes.isEmpty() || remainingLogs.isEmpty()) return result
 
-            for (log in logs) {
-                if (result.containsKey(log.id)) continue
+            data class CandidatePair(
+                val logId: Long,
+                val note: CallNoteEntity,
+                val startDistanceMillis: Long,
+                val endDistanceMillis: Long
+            )
+
+            val candidates = ArrayList<CandidatePair>()
+            for (log in remainingLogs) {
                 val logKey = canonicalNumberKey(log.number)
                 if (logKey.isEmpty()) continue
                 val callEndMillis = log.timestampMillis + (log.durationSeconds.coerceAtLeast(0) * 1000L)
-                val best = remainingNotes
-                    .filter { note ->
-                        note.id !in usedNoteIds &&
-                            canonicalNumberKey(note.number) == logKey
+                val windowStart = log.timestampMillis - 15_000L
+                val windowEnd = callEndMillis + 25_000L
+                for (note in remainingNotes) {
+                    if (canonicalNumberKey(note.number) != logKey) continue
+                    if (note.callTimestampMillis in windowStart..windowEnd) {
+                        candidates.add(
+                            CandidatePair(
+                                logId = log.id,
+                                note = note,
+                                startDistanceMillis = abs(note.callTimestampMillis - log.timestampMillis),
+                                endDistanceMillis = abs(note.callTimestampMillis - callEndMillis)
+                            )
+                        )
                     }
-                    .mapNotNull { note ->
-                        // Note can be written at any point between call start and slightly after call end
-                        val deltaStart = abs(note.callTimestampMillis - log.timestampMillis)
-                        val deltaEnd = abs(note.callTimestampMillis - callEndMillis)
-                        val insideCallSpan = note.callTimestampMillis in
-                            (log.timestampMillis - 120_000L)..(callEndMillis + 180_000L)
-                        val distance = minOf(deltaStart, deltaEnd)
-                        if (insideCallSpan || distance <= 180_000L) note to distance else null
-                    }
-                    .minByOrNull { it.second }
-                    ?.first
-                if (best != null && usedNoteIds.add(best.id)) {
-                    result[log.id] = best
                 }
+            }
+
+            val sortedCandidates = candidates.sortedWith(
+                compareBy<CandidatePair>(
+                    { it.startDistanceMillis },
+                    { it.endDistanceMillis },
+                    { -it.note.updatedAtMillis }
+                )
+            )
+            for (candidate in sortedCandidates) {
+                if (result.containsKey(candidate.logId)) continue
+                if (!usedNoteIds.add(candidate.note.id)) continue
+                result[candidate.logId] = candidate.note
             }
             return result
         }

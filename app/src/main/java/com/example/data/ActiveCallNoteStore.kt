@@ -13,6 +13,9 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import java.util.concurrent.ConcurrentHashMap
 
 data class ActiveCallNoteDraft(
     val callSessionKey: String = "",
@@ -29,14 +32,15 @@ data class ActiveCallNoteDraft(
 /**
  * Process-wide auto-saving note draft store for live calls (both SIP and SIM).
  *
- * Works seamlessly whether the user is viewing [com.example.CallActivity] or the in-app
- * [com.example.ui.screens.ActiveCallScreen] inside [com.example.MainActivity]. Every text edit
- * auto-saves to Room (`call_notes`) via [DialerRepository] with a short debounce, and when the
- * call completes the persisted note is linked to the newly inserted `callLogId`.
+ * Uses a per-call `callSessionId` in [callSessionKey] and serializes all Room mutations with a
+ * [Mutex] (`sessionNoteIds`) so concurrent typing debounces, Done-flushes, and call-end events can
+ * never insert duplicate notes or leak a draft from one call into a subsequent call to the same number.
  */
 object ActiveCallNoteStore {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val persistMutex = Mutex()
+    private val sessionNoteIds = ConcurrentHashMap<String, Long>()
     private var saveJob: Job? = null
 
     private val _draft = MutableStateFlow(ActiveCallNoteDraft())
@@ -44,36 +48,55 @@ object ActiveCallNoteStore {
 
     /**
      * Ensures the draft is bound to the currently active [callState]. If a different call starts,
-     * resets the draft cleanly without discarding any already-saved note for the previous call.
+     * finalizes any pending text for the previous session first, then resets cleanly for the new call.
      */
-    fun bindToCall(callState: CallUiState) {
+    fun bindToCall(callState: CallUiState, appContextForFlush: Context? = null) {
         if (!callState.isActive) return
         val number = callState.remoteNumber.trim()
         if (number.isEmpty()) return
         val sessionKey = buildSessionKey(callState)
         val current = _draft.value
         if (current.callSessionKey == sessionKey) {
-            // Update displayName if it resolved later during the call
             val resolvedName = callState.displayName.trim().takeIf { it.isNotBlank() }
             if (resolvedName != null && current.displayName.isNullOrBlank()) {
                 _draft.value = current.copy(displayName = resolvedName)
             }
+            val exactStart = callState.callStartedAtMillis
+            if (exactStart > 0L && current.callTimestampMillis != exactStart) {
+                _draft.value = _draft.value.copy(callTimestampMillis = exactStart)
+            }
             return
         }
+
+        // Flush previous call draft cleanly if a new call replaced it before end callback ran
+        val ctx = appContextForFlush?.applicationContext
+        if (ctx != null && current.callSessionKey.isNotBlank() && current.number.isNotBlank()) {
+            val staleSnapshot = current
+            scope.launch {
+                finalizeSnapshotLocked(
+                    appContext = ctx,
+                    snapshot = staleSnapshot,
+                    callLogId = null,
+                    numberOverride = staleSnapshot.number,
+                    displayNameOverride = staleSnapshot.displayName,
+                    callTimestampOverride = staleSnapshot.callTimestampMillis,
+                    directionOverride = staleSnapshot.direction
+                )
+            }
+        }
+
         saveJob?.cancel()
         val now = System.currentTimeMillis()
-        val approxStart = if (callState.durationSeconds > 0) {
-            now - (callState.durationSeconds * 1000L)
-        } else {
-            now
-        }
+        val callStart = callState.callStartedAtMillis.takeIf { it > 0L }
+            ?: if (callState.durationSeconds > 0) now - (callState.durationSeconds * 1000L) else now
+
         _draft.value = ActiveCallNoteDraft(
             callSessionKey = sessionKey,
-            noteId = null,
+            noteId = sessionNoteIds[sessionKey],
             number = number,
             displayName = callState.displayName.trim().takeIf { it.isNotBlank() },
             direction = if (callState.isIncoming) CallDirection.INCOMING else CallDirection.OUTGOING,
-            callTimestampMillis = approxStart,
+            callTimestampMillis = callStart,
             text = "",
             isSaving = false,
             isSaved = false
@@ -85,7 +108,7 @@ object ActiveCallNoteStore {
      * Clearing all text removes the persisted note automatically.
      */
     fun updateNoteText(context: Context, callState: CallUiState, newText: String) {
-        bindToCall(callState)
+        bindToCall(callState, appContextForFlush = context)
         val current = _draft.value
         if (current.number.isBlank()) return
 
@@ -120,8 +143,8 @@ object ActiveCallNoteStore {
 
     /**
      * Called when a SIP call finishes and its Room [callLogId] is inserted: flushes any unsaved
-     * text, binds `callLogId` and exact `callTimestampMillis` to the persisted note, then resets
-     * the live draft for the next call.
+     * text, binds `callLogId` and exact `callTimestampMillis` to the single persisted note row,
+     * then resets the live draft for the next call.
      */
     fun onSipCallCompleted(
         context: Context,
@@ -141,99 +164,126 @@ object ActiveCallNoteStore {
         _draft.value = ActiveCallNoteDraft()
 
         scope.launch {
-            val repo = DialerRepository(appCtx)
-            val trimmed = snapshot.text.trim()
-            if (trimmed.isEmpty()) {
-                snapshot.noteId?.let { repo.deleteCallNoteById(it) }
-                return@launch
-            }
-            repo.upsertCallNote(
-                CallNoteEntity(
-                    id = snapshot.noteId ?: 0L,
-                    callLogId = callLogId.takeIf { it > 0L },
-                    number = number.ifBlank { snapshot.number },
-                    displayName = displayName?.takeIf { it.isNotBlank() } ?: snapshot.displayName,
-                    noteText = trimmed,
-                    callTimestampMillis = callTimestampMillis,
-                    direction = direction.name,
-                    updatedAtMillis = System.currentTimeMillis()
-                )
+            finalizeSnapshotLocked(
+                appContext = appCtx,
+                snapshot = snapshot,
+                callLogId = callLogId.takeIf { it > 0L },
+                numberOverride = number.ifBlank { snapshot.number },
+                displayNameOverride = displayName?.takeIf { it.isNotBlank() } ?: snapshot.displayName,
+                callTimestampOverride = callTimestampMillis,
+                directionOverride = direction
             )
         }
     }
 
     /**
-     * Called when a cellular SIM call ends: flushes any pending draft (timestamp-paired with the
-     * Android system CallLog entry) and clears the active draft for the next call.
+     * Called when a cellular SIM call ends (whether connected or not connected): finalizes any
+     * saved or pending note with the call's exact start timestamp and clears the active draft so it
+     * can never bleed into the next SIM call.
      */
-    fun onSimCallEnded(context: Context) {
+    fun onSimCallEnded(context: Context, endedCallState: CallUiState? = null) {
         val current = _draft.value
+        val expectedKey = endedCallState?.takeIf { it.remoteNumber.isNotBlank() }?.let(::buildSessionKey)
         if (current.callSessionKey.isBlank()) return
+        if (expectedKey != null && current.callSessionKey != expectedKey) return
+
         saveJob?.cancel()
         val appCtx = context.applicationContext
         val snapshot = current
         _draft.value = ActiveCallNoteDraft()
 
+        val exactStart = endedCallState?.callStartedAtMillis?.takeIf { it > 0L }
+            ?: snapshot.callTimestampMillis.takeIf { it > 0L }
+            ?: System.currentTimeMillis()
+
         scope.launch {
-            val repo = DialerRepository(appCtx)
-            val trimmed = snapshot.text.trim()
-            if (trimmed.isEmpty()) {
-                snapshot.noteId?.let { repo.deleteCallNoteById(it) }
-                return@launch
-            }
-            repo.upsertCallNote(
-                CallNoteEntity(
-                    id = snapshot.noteId ?: 0L,
-                    callLogId = null,
-                    number = snapshot.number,
-                    displayName = snapshot.displayName,
-                    noteText = trimmed,
-                    callTimestampMillis = snapshot.callTimestampMillis.takeIf { it > 0L }
-                        ?: System.currentTimeMillis(),
-                    direction = snapshot.direction.name,
-                    updatedAtMillis = System.currentTimeMillis()
-                )
+            finalizeSnapshotLocked(
+                appContext = appCtx,
+                snapshot = snapshot,
+                callLogId = null,
+                numberOverride = snapshot.number,
+                displayNameOverride = snapshot.displayName,
+                callTimestampOverride = exactStart,
+                directionOverride = snapshot.direction
             )
         }
     }
 
     private suspend fun persistNow(appContext: Context, expectedSessionKey: String) {
-        val current = _draft.value
-        if (current.callSessionKey != expectedSessionKey || current.number.isBlank()) return
-        val repo = DialerRepository(appContext)
-        val trimmed = current.text.trim()
-        if (trimmed.isEmpty()) {
-            val existingId = current.noteId
-            if (existingId != null) {
-                repo.deleteCallNoteById(existingId)
+        persistMutex.withLock {
+            val current = _draft.value
+            if (current.callSessionKey != expectedSessionKey || current.number.isBlank()) return@withLock
+            val repo = DialerRepository(appContext)
+            val existingId = sessionNoteIds[expectedSessionKey] ?: current.noteId
+            val trimmed = current.text.trim()
+            if (trimmed.isEmpty()) {
+                if (existingId != null) {
+                    repo.deleteCallNoteById(existingId)
+                    sessionNoteIds.remove(expectedSessionKey)
+                }
+                if (_draft.value.callSessionKey == expectedSessionKey) {
+                    _draft.value = _draft.value.copy(
+                        noteId = null,
+                        isSaving = false,
+                        isSaved = false
+                    )
+                }
+                return@withLock
             }
+            val savedId = repo.upsertCallNote(
+                CallNoteEntity(
+                    id = existingId ?: 0L,
+                    callLogId = null,
+                    number = current.number,
+                    displayName = current.displayName,
+                    noteText = trimmed,
+                    callTimestampMillis = current.callTimestampMillis.takeIf { it > 0L }
+                        ?: System.currentTimeMillis(),
+                    direction = current.direction.name,
+                    updatedAtMillis = System.currentTimeMillis()
+                )
+            )
+            sessionNoteIds[expectedSessionKey] = savedId
             if (_draft.value.callSessionKey == expectedSessionKey) {
                 _draft.value = _draft.value.copy(
-                    noteId = null,
+                    noteId = savedId,
                     isSaving = false,
-                    isSaved = false
+                    isSaved = true
                 )
             }
-            return
         }
-        val savedId = repo.upsertCallNote(
-            CallNoteEntity(
-                id = current.noteId ?: 0L,
-                callLogId = null,
-                number = current.number,
-                displayName = current.displayName,
-                noteText = trimmed,
-                callTimestampMillis = current.callTimestampMillis.takeIf { it > 0L }
-                    ?: System.currentTimeMillis(),
-                direction = current.direction.name,
-                updatedAtMillis = System.currentTimeMillis()
-            )
-        )
-        if (_draft.value.callSessionKey == expectedSessionKey) {
-            _draft.value = _draft.value.copy(
-                noteId = savedId,
-                isSaving = false,
-                isSaved = true
+    }
+
+    private suspend fun finalizeSnapshotLocked(
+        appContext: Context,
+        snapshot: ActiveCallNoteDraft,
+        callLogId: Long?,
+        numberOverride: String,
+        displayNameOverride: String?,
+        callTimestampOverride: Long,
+        directionOverride: CallDirection
+    ) {
+        persistMutex.withLock {
+            val repo = DialerRepository(appContext)
+            val existingId = sessionNoteIds.remove(snapshot.callSessionKey) ?: snapshot.noteId
+            val trimmed = snapshot.text.trim()
+            if (trimmed.isEmpty()) {
+                if (existingId != null) {
+                    repo.deleteCallNoteById(existingId)
+                }
+                return@withLock
+            }
+            repo.upsertCallNote(
+                CallNoteEntity(
+                    id = existingId ?: 0L,
+                    callLogId = callLogId,
+                    number = numberOverride,
+                    displayName = displayNameOverride,
+                    noteText = trimmed,
+                    callTimestampMillis = callTimestampOverride,
+                    direction = directionOverride.name,
+                    updatedAtMillis = System.currentTimeMillis()
+                )
             )
         }
     }
@@ -243,6 +293,6 @@ object ActiveCallNoteStore {
         val dir = if (callState.isIncoming) "in" else "out"
         val canonical = DialerRepository.canonicalNumberKey(callState.remoteNumber)
             .ifEmpty { callState.remoteNumber.trim() }
-        return "$kind:$dir:${callState.accountSlot}:$canonical"
+        return "$kind:$dir:${callState.accountSlot}:$canonical:${callState.callSessionId}"
     }
 }

@@ -241,10 +241,9 @@ class CLrosSipApplication : Application() {
             }
         }
 
-        // Track completed connected SIM calls for usage & finalize any live call note draft
+        // Track completed connected SIM calls for usage
         appScope.launch {
             SimCallBridge.simCallEndedEvents.collect {
-                ActiveCallNoteStore.onSimCallEnded(applicationContext)
                 sessionStore.incrementCompletedCallCount()
             }
         }

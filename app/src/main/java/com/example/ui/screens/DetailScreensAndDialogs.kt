@@ -1752,16 +1752,17 @@ private fun ContactCallLogRow(
             if (note != null) {
                 Spacer(modifier = Modifier.width(AppSpacing.s75))
                 Surface(
-                    onClick = { onClickNote(note) },
                     shape = CircleShape,
                     color = c.mintSoft,
                     border = BorderStroke(1.dp, c.mint.copy(alpha = 0.45f)),
                     modifier = Modifier
+                        .clip(CircleShape)
                         .pressScale()
+                        .clickable { onClickNote(note) }
                         .testTag("call_log_note_pill_${log.id}")
                 ) {
                     Row(
-                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp),
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 1.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
@@ -1769,11 +1770,11 @@ private fun ContactCallLogRow(
                             imageVector = PhosphorIcons.Note,
                             contentDescription = null,
                             tint = c.mintOnSoft,
-                            modifier = Modifier.size(12.dp)
+                            modifier = Modifier.size(11.dp)
                         )
                         Text(
                             text = stringResource(R.string.call_note_pill_label),
-                            style = t.caption5,
+                            style = t.caption4,
                             color = c.mintOnSoft,
                             maxLines = 1
                         )

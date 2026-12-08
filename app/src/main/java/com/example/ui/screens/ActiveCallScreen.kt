@@ -254,9 +254,18 @@ fun ActiveCallScreen(
     var showNoteSheet by remember { mutableStateOf(false) }
     val noteDraft by ActiveCallNoteStore.draft.collectAsState()
 
-    LaunchedEffect(state.isActive, state.remoteNumber, state.displayName, state.isSimCall, state.accountSlot) {
+    LaunchedEffect(
+        state.isActive,
+        state.callSessionId,
+        state.remoteNumber,
+        state.displayName,
+        state.isSimCall,
+        state.accountSlot
+    ) {
         if (state.isActive && state.remoteNumber.isNotBlank()) {
-            ActiveCallNoteStore.bindToCall(state)
+            ActiveCallNoteStore.bindToCall(state, appContextForFlush = context)
+        } else {
+            showNoteSheet = false
         }
     }
 
@@ -836,7 +845,7 @@ fun ActiveCallScreen(
                                 activeTint = c.mintOnSoft,
                                 onClick = {
                                     haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    ActiveCallNoteStore.bindToCall(state)
+                                    ActiveCallNoteStore.bindToCall(state, appContextForFlush = context)
                                     showNoteSheet = true
                                 },
                                 testTag = "call_note_button",

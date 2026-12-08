@@ -424,6 +424,7 @@ object SimCallBridge {
     private var incomingRingStartMillis: Long = 0L
     private var simCallWasConnected: Boolean = false
     private var simCallEndedEmittedForCall: Boolean = false
+    private var simNoteFinalizedForCall: Boolean = false
     private var ringRecordedForCall: Boolean = false
     private var pendingOutgoingSim: PendingOutgoingSim? = null
 
@@ -550,6 +551,7 @@ object SimCallBridge {
         incomingRingStartMillis = 0L
         simCallWasConnected = false
         simCallEndedEmittedForCall = false
+        simNoteFinalizedForCall = false
         ringRecordedForCall = false
         call.registerCallback(callCallback)
         appContext?.let { ctx ->
@@ -570,6 +572,7 @@ object SimCallBridge {
             val snapshot = _callState.value
             recordMissedSimRingIfNeeded(snapshot)
             finalizeSimRecordingIfNeeded(snapshot, emitToast = false)
+            finalizeSimNoteIfNeeded(snapshot)
             emitSimCallEndedIfConnected(snapshot)
             call.unregisterCallback(callCallback)
             currentCall = null
@@ -577,6 +580,7 @@ object SimCallBridge {
             incomingRingStartMillis = 0L
             simCallWasConnected = false
             simCallEndedEmittedForCall = false
+            simNoteFinalizedForCall = false
             ringRecordedForCall = false
             stopTimer()
             pendingOutgoingSim = null
@@ -586,13 +590,16 @@ object SimCallBridge {
     }
 
     fun clearForSipOnlyMode() {
-        finalizeSimRecordingIfNeeded(_callState.value, emitToast = false)
+        val snapshot = _callState.value
+        finalizeSimRecordingIfNeeded(snapshot, emitToast = false)
+        finalizeSimNoteIfNeeded(snapshot)
         currentCall?.unregisterCallback(callCallback)
         currentCall = null
         autoRecordTriggeredForCall = false
         incomingRingStartMillis = 0L
         simCallWasConnected = false
         simCallEndedEmittedForCall = false
+        simNoteFinalizedForCall = false
         ringRecordedForCall = false
         pendingOutgoingSim = null
         stopTimer()
@@ -951,6 +958,14 @@ object SimCallBridge {
         }
     }
 
+    private fun finalizeSimNoteIfNeeded(snapshot: CallUiState) {
+        if (simNoteFinalizedForCall || !snapshot.isActive) return
+        simNoteFinalizedForCall = true
+        appContext?.let { ctx ->
+            com.example.data.ActiveCallNoteStore.onSimCallEnded(ctx, snapshot)
+        }
+    }
+
     private fun emitSimCallEndedIfConnected(snapshot: CallUiState) {
         if (!simCallWasConnected || simCallEndedEmittedForCall) return
         simCallEndedEmittedForCall = true
@@ -999,11 +1014,13 @@ object SimCallBridge {
         if (phase == CallPhase.IDLE) {
             recordMissedSimRingIfNeeded(current)
             finalizeSimRecordingIfNeeded(current, emitToast = false)
+            finalizeSimNoteIfNeeded(current)
             emitSimCallEndedIfConnected(current)
             autoRecordTriggeredForCall = false
             incomingRingStartMillis = 0L
             simCallWasConnected = false
             simCallEndedEmittedForCall = false
+            simNoteFinalizedForCall = false
             ringRecordedForCall = false
             pendingOutgoingSim = null
             stopTimer()
@@ -1147,8 +1164,22 @@ object SimCallBridge {
             else -> current.showFloatingOverlay && minimized
         }
 
+        val resolvedSessionId = if (isFreshCall || current.callSessionId == 0L) {
+            com.example.sip.CallSessionIdGenerator.next()
+        } else {
+            current.callSessionId
+        }
+        val resolvedStartMillis = if (isFreshCall || current.callStartedAtMillis <= 0L) {
+            runCatching { call.details?.creationTimeMillis }.getOrNull()?.takeIf { it > 0L }
+                ?: System.currentTimeMillis()
+        } else {
+            current.callStartedAtMillis
+        }
+
         _callState.value = current.copy(
             phase = phase,
+            callSessionId = resolvedSessionId,
+            callStartedAtMillis = resolvedStartMillis,
             remoteNumber = number,
             displayName = displayName,
             photoUri = photoUri,

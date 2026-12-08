@@ -626,6 +626,8 @@ class SipManager private constructor(context: Context) {
                     }
                     _callState.value = CallUiState(
                         phase = CallPhase.INCOMING_RINGING,
+                        callSessionId = if (isSameIncoming && existing.callSessionId != 0L) existing.callSessionId else CallSessionIdGenerator.next(),
+                        callStartedAtMillis = if (isSameIncoming && existing.callStartedAtMillis > 0L) existing.callStartedAtMillis else incomingRingStartMillis,
                         remoteNumber = remoteNum,
                         displayName = remoteDisplay,
                         photoUri = photoUri,
@@ -662,6 +664,8 @@ class SipManager private constructor(context: Context) {
                     _callState.update {
                         it.copy(
                             phase = CallPhase.OUTGOING_CALLING,
+                            callSessionId = if (it.callSessionId != 0L) it.callSessionId else CallSessionIdGenerator.next(),
+                            callStartedAtMillis = if (it.callStartedAtMillis > 0L) it.callStartedAtMillis else System.currentTimeMillis(),
                             remoteNumber = remoteNum,
                             displayName = remoteDisplay,
                             isIncoming = false,
@@ -1761,6 +1765,8 @@ class SipManager private constructor(context: Context) {
             val outgoingFlags = CallOverlayPresentationPolicy.onOutgoingCallStarted()
             _callState.value = CallUiState(
                 phase = CallPhase.OUTGOING_CALLING,
+                callSessionId = CallSessionIdGenerator.next(),
+                callStartedAtMillis = System.currentTimeMillis(),
                 remoteNumber = cleaned,
                 displayName = resolvedName,
                 photoUri = resolvedPhoto,

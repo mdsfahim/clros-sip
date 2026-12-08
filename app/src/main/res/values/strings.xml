@@ -506,4 +506,6 @@
     <string name="scheduled_call_notif_in_10m">Scheduled call in 10 minutes</string>
     <string name="scheduled_call_notif_in_5m">Scheduled call in 5 minutes</string>
     <string name="scheduled_call_notif_due_now">Time to call</string>
+    <string name="recents_schedule_button_cd">Scheduled calls</string>
+    <string name="recents_schedule_button_cd_count">Scheduled calls (%1$d)</string>
 </resources>

@@ -1414,6 +1414,8 @@ private fun CLrosSipApp(
                     onToggleAccountPaused = viewModel::toggleSipAccountPaused,
                     onOpenCallingAccounts = { viewModel.openCallingAccountsScreen(fromSettings = false) },
                     onOpenSettings = viewModel::openSettingsScreen,
+                    upcomingScheduledCallsCount = upcomingScheduledCallsCount,
+                    onOpenScheduledCalls = { viewModel.openScheduledCallsScreen(openSettingsShell = false) },
                     onRequestSetDefaultDialer = { launchDefaultDialerSetup(openDialpadWithHint = false) },
                     onEditBeforeCalling = viewModel::editNumberBeforeCalling,
                     onAddToExistingContact = ::openAddToExistingContact,

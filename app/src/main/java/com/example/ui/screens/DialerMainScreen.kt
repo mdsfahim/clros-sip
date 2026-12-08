@@ -27,6 +27,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -98,6 +99,8 @@ import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.DpOffset
@@ -214,6 +217,8 @@ fun DialerMainScreen(
     onToggleAccountPaused: (String) -> Unit,
     onOpenCallingAccounts: () -> Unit,
     onOpenSettings: () -> Unit,
+    upcomingScheduledCallsCount: Int = 0,
+    onOpenScheduledCalls: () -> Unit = {},
     onRequestSetDefaultDialer: () -> Unit,
     onEditBeforeCalling: (String) -> Unit,
     onAddToExistingContact: (String) -> Unit,
@@ -1032,6 +1037,8 @@ fun DialerMainScreen(
                                         pendingCdrImportCount = pendingCdrCount,
                                         isImportingCdrLogs = uiState.isBannerCdrImporting,
                                         recentlyImportedCdrUuids = uiState.recentlyImportedCdrUuids,
+                                        upcomingScheduledCallsCount = upcomingScheduledCallsCount,
+                                        onOpenScheduledCalls = onOpenScheduledCalls,
                                         onImportPendingCdrLogs = onImportPendingCdrLogs,
                                         onDismissCdrImportBanner = onDismissCdrImportBanner,
                                         onCloseDialpad = onCloseDialpad,
@@ -1599,6 +1606,8 @@ private fun PhoneRecentsTabContent(
     pendingCdrImportCount: Int = 0,
     isImportingCdrLogs: Boolean = false,
     recentlyImportedCdrUuids: Set<String> = emptySet(),
+    upcomingScheduledCallsCount: Int = 0,
+    onOpenScheduledCalls: () -> Unit = {},
     onImportPendingCdrLogs: () -> Unit = {},
     onDismissCdrImportBanner: () -> Unit = {},
     onCloseDialpad: () -> Unit,
@@ -1699,79 +1708,96 @@ private fun PhoneRecentsTabContent(
     }
 
     Column(modifier = Modifier.fillMaxSize()) {
-        // Mini Pill Call History Filter Tabs
-        LazyRow(
+        // Mini Pill Call History Filter Tabs + Fixed Right Schedule Button
+        Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(vertical = AppSpacing.s50),
-            contentPadding = PaddingValues(horizontal = metrics.horizontalGutter),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            items(CallHistoryFilter.entries) { filter ->
-                val selected = filter == activeFilter
-                val label = when (filter) {
-                    CallHistoryFilter.ALL -> stringResource(R.string.filter_all)
-                    CallHistoryFilter.MISSED -> if (missedCount > 0) {
-                        "${stringResource(R.string.filter_missed)} ($missedCount)"
-                    } else {
-                        stringResource(R.string.filter_missed)
+            LazyRow(
+                modifier = Modifier.weight(1f),
+                contentPadding = PaddingValues(
+                    start = metrics.horizontalGutter,
+                    end = AppSpacing.s75
+                ),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                items(CallHistoryFilter.entries) { filter ->
+                    val selected = filter == activeFilter
+                    val label = when (filter) {
+                        CallHistoryFilter.ALL -> stringResource(R.string.filter_all)
+                        CallHistoryFilter.MISSED -> if (missedCount > 0) {
+                            "${stringResource(R.string.filter_missed)} ($missedCount)"
+                        } else {
+                            stringResource(R.string.filter_missed)
+                        }
+                        CallHistoryFilter.INCOMING -> stringResource(R.string.filter_incoming)
+                        CallHistoryFilter.OUTGOING -> stringResource(R.string.filter_outgoing)
                     }
-                    CallHistoryFilter.INCOMING -> stringResource(R.string.filter_incoming)
-                    CallHistoryFilter.OUTGOING -> stringResource(R.string.filter_outgoing)
-                }
-                val chipBg by animateColorAsState(
-                    targetValue = when {
-                        selected && filter == CallHistoryFilter.MISSED -> c.destructiveSoft
-                        selected -> c.mintSoft
-                        else -> c.surfaceMuted
-                    },
-                    animationSpec = AppMotion.stateSpec(),
-                    label = "filter_chip_bg"
-                )
-                val chipBorder by animateColorAsState(
-                    targetValue = when {
-                        selected && filter == CallHistoryFilter.MISSED -> c.destructive.copy(alpha = 0.45f)
-                        selected -> c.mint
-                        else -> c.outline
-                    },
-                    animationSpec = AppMotion.stateSpec(),
-                    label = "filter_chip_border"
-                )
-                val chipText by animateColorAsState(
-                    targetValue = when {
-                        selected && filter == CallHistoryFilter.MISSED -> c.destructive
-                        selected -> c.mintOnSoft
-                        else -> c.inkSecondary
-                    },
-                    animationSpec = AppMotion.stateSpec(),
-                    label = "filter_chip_text"
-                )
-                Surface(
-                    modifier = Modifier
-                        .height(30.dp)
-                        .pressScale()
-                        .clip(CircleShape)
-                        .clickable { onSelectFilter(filter) }
-                        .testTag("history_filter_${filter.name.lowercase()}"),
-                    shape = CircleShape,
-                    color = chipBg,
-                    border = BorderStroke(width = 1.dp, color = chipBorder)
-                ) {
-                    Box(
-                        modifier = Modifier.padding(horizontal = 11.dp),
-                        contentAlignment = Alignment.Center
+                    val chipBg by animateColorAsState(
+                        targetValue = when {
+                            selected && filter == CallHistoryFilter.MISSED -> c.destructiveSoft
+                            selected -> c.mintSoft
+                            else -> c.surfaceMuted
+                        },
+                        animationSpec = AppMotion.stateSpec(),
+                        label = "filter_chip_bg"
+                    )
+                    val chipBorder by animateColorAsState(
+                        targetValue = when {
+                            selected && filter == CallHistoryFilter.MISSED -> c.destructive.copy(alpha = 0.45f)
+                            selected -> c.mint
+                            else -> c.outline
+                        },
+                        animationSpec = AppMotion.stateSpec(),
+                        label = "filter_chip_border"
+                    )
+                    val chipText by animateColorAsState(
+                        targetValue = when {
+                            selected && filter == CallHistoryFilter.MISSED -> c.destructive
+                            selected -> c.mintOnSoft
+                            else -> c.inkSecondary
+                        },
+                        animationSpec = AppMotion.stateSpec(),
+                        label = "filter_chip_text"
+                    )
+                    Surface(
+                        modifier = Modifier
+                            .height(30.dp)
+                            .pressScale()
+                            .clip(CircleShape)
+                            .clickable { onSelectFilter(filter) }
+                            .testTag("history_filter_${filter.name.lowercase()}"),
+                        shape = CircleShape,
+                        color = chipBg,
+                        border = BorderStroke(width = 1.dp, color = chipBorder)
                     ) {
-                        Text(
-                            text = label,
-                            style = if (selected) t.caption4 else t.caption5,
-                            color = chipText,
-                            maxLines = 1,
-                            softWrap = false
-                        )
+                        Box(
+                            modifier = Modifier.padding(horizontal = 11.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = label,
+                                style = if (selected) t.caption4 else t.caption5,
+                                color = chipText,
+                                maxLines = 1,
+                                softWrap = false
+                            )
+                        }
                     }
                 }
             }
+
+            ScheduleFilterIconButton(
+                upcomingCount = upcomingScheduledCallsCount,
+                onClick = onOpenScheduledCalls,
+                modifier = Modifier.padding(
+                    start = AppSpacing.s25,
+                    end = (metrics.horizontalGutter - 3.dp).coerceAtLeast(0.dp)
+                )
+            )
         }
 
         // Edit Mode Bulk Action Bar
@@ -2266,6 +2292,97 @@ private fun RecentCallLogRowContent(
                     tint = c.inkPrimary,
                     modifier = Modifier.size(19.dp)
                 )
+            }
+        }
+    }
+}
+
+@Composable
+internal fun ScheduleFilterIconButton(
+    upcomingCount: Int,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val c = LocalAppColors.current
+    val t = LocalAppTextStyles.current
+    val hasSchedules = upcomingCount > 0
+    val chipBg by animateColorAsState(
+        targetValue = if (hasSchedules) c.mintSoft else c.surfaceMuted,
+        animationSpec = AppMotion.stateSpec(),
+        label = "schedule_filter_bg"
+    )
+    val chipBorder by animateColorAsState(
+        targetValue = if (hasSchedules) c.mint else c.outline,
+        animationSpec = AppMotion.stateSpec(),
+        label = "schedule_filter_border"
+    )
+    val iconTint by animateColorAsState(
+        targetValue = if (hasSchedules) c.mintOnSoft else c.inkSecondary,
+        animationSpec = AppMotion.stateSpec(),
+        label = "schedule_filter_icon_tint"
+    )
+    val contentDesc = if (hasSchedules) {
+        stringResource(R.string.recents_schedule_button_cd_count, upcomingCount)
+    } else {
+        stringResource(R.string.recents_schedule_button_cd)
+    }
+    val badgeText = if (upcomingCount > 99) "99+" else "$upcomingCount"
+
+    Box(
+        modifier = modifier
+            .pressScale()
+            .clip(RoundedCornerShape(AppRadius.lg))
+            .clickable(
+                role = Role.Button,
+                onClickLabel = contentDesc,
+                onClick = onClick
+            )
+            .padding(horizontal = 3.dp, vertical = 2.dp)
+            .testTag("recents_schedule_button"),
+        contentAlignment = Alignment.Center
+    ) {
+        Surface(
+            modifier = Modifier.size(30.dp),
+            shape = CircleShape,
+            color = chipBg,
+            border = BorderStroke(width = 1.dp, color = chipBorder)
+        ) {
+            Box(contentAlignment = Alignment.Center) {
+                Icon(
+                    imageVector = PhosphorIcons.CalendarClock,
+                    contentDescription = contentDesc,
+                    tint = iconTint,
+                    modifier = Modifier.size(16.dp)
+                )
+            }
+        }
+
+        if (hasSchedules) {
+            Surface(
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .defaultMinSize(minWidth = 15.dp, minHeight = 15.dp)
+                    .testTag("recents_schedule_badge"),
+                shape = CircleShape,
+                color = c.mint,
+                border = BorderStroke(width = 1.5.dp, color = c.background)
+            ) {
+                Box(
+                    modifier = Modifier.padding(horizontal = 3.5.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = badgeText,
+                        style = t.monoCaption.copy(
+                            fontSize = 9.5.sp,
+                            lineHeight = 11.sp,
+                            fontWeight = FontWeight.Bold
+                        ),
+                        color = c.onAccent,
+                        maxLines = 1,
+                        softWrap = false
+                    )
+                }
             }
         }
     }
