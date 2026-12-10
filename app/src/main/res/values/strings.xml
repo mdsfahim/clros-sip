@@ -398,6 +398,7 @@
     <string name="return_to_call_bar_tap_hint">Tap to return to call</string>
     <string name="return_to_call_bar_incoming_hint">Incoming call • Tap to open</string>
     <string name="return_to_call_bar_calling_hint">Calling… • Tap to return</string>
+    <string name="return_to_call_bar_ringing_hint">Ringing… • Tap to return</string>
     <string name="return_to_call_bar_hold_hint">On hold • Tap to return</string>
     <string name="notification_action_return_to_call">Return</string>
     <string name="notification_action_hang_up">Hang up</string>

@@ -3,6 +3,11 @@
 All notable changes to **CLros Phone** are documented in this file.
 The GitHub Release workflow automatically pulls the matching version section below for minimal release notes.
 
+## [1.2.1]
+
+### Highlights
+- **Floating Call Overlay Outgoing Status:** Replaced the `00:00` timer on unanswered dialed calls with dynamic **Calling… / Ringing…** status across Avatar Pill, Neo Brutalist, Terminal CLI, all other floating overlay styles, and the in-app return bar, showing the live timer only after pickup.
+
 ## [1.2.0]
 
 ### Highlights

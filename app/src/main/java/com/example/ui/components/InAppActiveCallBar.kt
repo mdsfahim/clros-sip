@@ -89,7 +89,11 @@ fun InAppActiveCallBar(
     val slotBadge = CallOverlayController.formatSlotBadge(callState)
     val subtitleText = when (callState.phase) {
         CallPhase.INCOMING_RINGING -> stringResource(R.string.return_to_call_bar_incoming_hint)
-        CallPhase.OUTGOING_CALLING -> stringResource(R.string.return_to_call_bar_calling_hint)
+        CallPhase.OUTGOING_CALLING -> if (CallOverlayController.isOutgoingRinging(callState)) {
+            stringResource(R.string.return_to_call_bar_ringing_hint)
+        } else {
+            stringResource(R.string.return_to_call_bar_calling_hint)
+        }
         CallPhase.ON_HOLD -> "${callState.formattedDuration()} • ${stringResource(R.string.return_to_call_bar_hold_hint)}"
         CallPhase.CONNECTED -> "${callState.formattedDuration()} • ${stringResource(R.string.return_to_call_bar_tap_hint)}"
         CallPhase.IDLE -> ""

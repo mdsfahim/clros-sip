@@ -316,24 +316,27 @@ internal object CallOverlayStyleViews {
                 val incoming = call.phase == CallPhase.INCOMING_RINGING
                 val slotLabel = CallOverlayController.formatSlotBadge(call)
                 val mini = CallOverlayController.formatMiniNumber(call)
-                avatarTv.text = callerInitial(call.title)
-                slotPillTv.text = slotLabel
+                avatarTv.setTextIfChanged(callerInitial(call.title))
+                slotPillTv.setTextIfChanged(slotLabel)
                 if (incoming) {
-                    topLabelTv.visibility = View.VISIBLE
-                    topLabelTv.text = "Incoming call"
-                    nameTv.text = call.title
-                    midNumberTv.visibility = View.GONE
+                    topLabelTv.setVisibilityIfChanged(View.VISIBLE)
+                    topLabelTv.setTextIfChanged("Incoming call")
+                    nameTv.setTextIfChanged(call.title)
+                    midNumberTv.setVisibilityIfChanged(View.GONE)
                     val incomingMeta = mini ?: CallOverlayController.formatMetaSubtitle(call)
-                    bottomLineTv.text = incomingMeta
-                    bottomLineTv.visibility = if (incomingMeta.isNotBlank()) View.VISIBLE else View.GONE
+                    bottomLineTv.setTextIfChanged(incomingMeta)
+                    bottomLineTv.setVisibilityIfChanged(if (incomingMeta.isNotBlank()) View.VISIBLE else View.GONE)
                 } else {
-                    topLabelTv.visibility = View.GONE
-                    nameTv.text = call.title
-                    midNumberTv.text = mini.orEmpty()
-                    midNumberTv.visibility = if (mini != null) View.VISIBLE else View.GONE
-                    val rec = if (call.isRecording) " • REC" else ""
-                    bottomLineTv.text = "${call.formattedDuration()}$rec"
-                    bottomLineTv.visibility = View.VISIBLE
+                    topLabelTv.setVisibilityIfChanged(View.GONE)
+                    nameTv.setTextIfChanged(call.title)
+                    midNumberTv.setTextIfChanged(mini.orEmpty())
+                    midNumberTv.setVisibilityIfChanged(if (mini != null) View.VISIBLE else View.GONE)
+                    val primaryStatus = CallOverlayController.formatOverlayPrimaryStatus(
+                        call = call,
+                        includeRecordingSuffix = true
+                    )
+                    bottomLineTv.setTextIfChanged(primaryStatus)
+                    bottomLineTv.setVisibilityIfChanged(if (primaryStatus.isNotBlank()) View.VISIBLE else View.GONE)
                 }
 
                 val nextControlState = OverlayButtonRenderState(incoming, call.isSpeakerOn)
@@ -832,13 +835,12 @@ internal object CallOverlayStyleViews {
             override val tapExpandView: View = infoCol
             override fun bind(call: CallUiState) {
                 val incoming = call.phase == CallPhase.INCOMING_RINGING
-                val slot = CallOverlayController.formatSlotBadge(call)
                 val mini = CallOverlayController.formatMiniNumber(call)
-                avatarTv.text = callerInitial(call.title)
-                titleTv.text = call.title
-                numberTv.text = mini.orEmpty()
-                numberTv.visibility = if (mini != null) View.VISIBLE else View.GONE
-                subTv.text = if (incoming) "INCOMING · $slot" else "${call.formattedDuration()} · $slot"
+                avatarTv.setTextIfChanged(callerInitial(call.title))
+                titleTv.setTextIfChanged(call.title)
+                numberTv.setTextIfChanged(mini.orEmpty())
+                numberTv.setVisibilityIfChanged(if (mini != null) View.VISIBLE else View.GONE)
+                subTv.setTextIfChanged(CallOverlayController.formatNeoBrutalistSubtitle(call))
 
                 val nextControlState = OverlayButtonRenderState(incoming, call.isSpeakerOn)
                 if (lastControlState != nextControlState) {
@@ -1138,17 +1140,12 @@ internal object CallOverlayStyleViews {
             override val tapExpandView: View = promptContainer
             override fun bind(call: CallUiState) {
                 val incoming = call.phase == CallPhase.INCOMING_RINGING
-                val slot = CallOverlayController.formatSlotBadge(call)
                 val safeCaller = call.title.replace("\"", "'")
-                numberLineTv.text = CallOverlayController.formatTerminalMetaLine(call)
-                numberLineTv.visibility = View.VISIBLE
-                if (incoming) {
-                    scriptTv.text = "incoming_call.sh"
-                    promptTv.text = buildCliSpan("$ ", "call --from ", "\"$safeCaller\"")
-                } else {
-                    scriptTv.text = "active_call.sh • $slot"
-                    promptTv.text = buildCliSpan("$ ", "active ${call.formattedDuration()} ", "\"$safeCaller\"")
-                }
+                numberLineTv.setTextIfChanged(CallOverlayController.formatTerminalMetaLine(call))
+                numberLineTv.setVisibilityIfChanged(View.VISIBLE)
+                val (scriptName, promptVerb) = CallOverlayController.formatTerminalPromptAction(call)
+                scriptTv.setTextIfChanged(scriptName)
+                promptTv.text = buildCliSpan("$ ", promptVerb, "\"$safeCaller\"")
 
                 val nextControlState = OverlayButtonRenderState(incoming, call.isSpeakerOn)
                 if (lastControlState != nextControlState) {

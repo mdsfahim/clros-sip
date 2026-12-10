@@ -3,6 +3,9 @@ package com.example
 import android.app.Application
 import android.app.NotificationManager
 import android.content.Context
+import android.view.View
+import android.view.ViewGroup
+import android.widget.TextView
 import androidx.compose.foundation.layout.Column
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
@@ -12,6 +15,10 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.test.core.app.ApplicationProvider
+import com.example.sip.CallOverlayStyleViews
+import com.example.sip.CallPhase
+import com.example.sip.CallUiState
+import com.example.sip.FloatingOverlayStyle
 import com.example.telecom.ScheduledCallReminderManager
 import com.example.ui.screens.AppUpdateInfoCard
 import com.example.ui.screens.AppUpdatePopupDialog
@@ -357,4 +364,78 @@ class ExampleRobolectricTest {
     htmlUrl = "https://github.com/mdsfahim/clros-sip/releases/tag/v1.2.5",
     variant = InstalledApkVariant.ARM64_V8A
   )
+
+  @Test
+  fun `avatar pill and neo brutalist overlays show calling and ringing instead of zero timer before pickup`() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    val dialing = CallUiState(
+      phase = CallPhase.OUTGOING_CALLING,
+      displayName = "Fahim",
+      remoteNumber = "01712345678",
+      isIncoming = false,
+      isSimCall = false,
+      accountSlot = 1,
+      durationSeconds = 0,
+      statusDetail = "Calling…"
+    )
+    val ringing = dialing.copy(statusDetail = "Ringing…")
+    val answered = dialing.copy(phase = CallPhase.CONNECTED, durationSeconds = 7)
+
+    // Avatar Pill
+    val avatarBinding = CallOverlayStyleViews.create(
+      context = context,
+      style = FloatingOverlayStyle.DARK_AVATAR_PILL,
+      isDark = true,
+      onAnswer = {},
+      onDeclineOrHangup = {},
+      onToggleSpeaker = {}
+    )
+    avatarBinding.bind(dialing)
+    val avatarDialingTexts = collectVisibleTexts(avatarBinding.outerView)
+    assertTrue("Avatar Pill should show Calling… when dialing", avatarDialingTexts.contains("Calling…"))
+    assertTrue("Avatar Pill must not show 00:00 while dialing", !avatarDialingTexts.contains("00:00"))
+
+    avatarBinding.bind(ringing)
+    assertTrue("Avatar Pill should update to Ringing…", collectVisibleTexts(avatarBinding.outerView).contains("Ringing…"))
+
+    avatarBinding.bind(answered)
+    assertTrue("Avatar Pill should show live timer after pickup", collectVisibleTexts(avatarBinding.outerView).contains("00:07"))
+    avatarBinding.release()
+
+    // Neo Brutalist
+    val brutalBinding = CallOverlayStyleViews.create(
+      context = context,
+      style = FloatingOverlayStyle.NEO_BRUTALIST,
+      isDark = false,
+      onAnswer = {},
+      onDeclineOrHangup = {},
+      onToggleSpeaker = {}
+    )
+    brutalBinding.bind(dialing)
+    val brutalDialingTexts = collectVisibleTexts(brutalBinding.outerView)
+    assertTrue("Neo Brutalist should show CALLING · SIP1", brutalDialingTexts.contains("CALLING · SIP1"))
+    assertTrue("Neo Brutalist must not show 00:00 while dialing", brutalDialingTexts.none { it.contains("00:00") })
+
+    brutalBinding.bind(ringing)
+    assertTrue("Neo Brutalist should update to RINGING · SIP1", collectVisibleTexts(brutalBinding.outerView).contains("RINGING · SIP1"))
+
+    brutalBinding.bind(answered)
+    assertTrue("Neo Brutalist should show live timer after pickup", collectVisibleTexts(brutalBinding.outerView).contains("00:07 · SIP1"))
+    brutalBinding.release()
+  }
+
+  private fun collectVisibleTexts(view: View): List<String> {
+    if (view.visibility != View.VISIBLE) return emptyList()
+    val result = mutableListOf<String>()
+    if (view is TextView) {
+      val text = view.text?.toString().orEmpty()
+      if (text.isNotEmpty()) result.add(text)
+    }
+    if (view is ViewGroup) {
+      for (i in 0 until view.childCount) {
+        result.addAll(collectVisibleTexts(view.getChildAt(i)))
+      }
+    }
+    return result
+  }
 }

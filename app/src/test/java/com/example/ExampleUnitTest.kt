@@ -1176,7 +1176,11 @@ class ExampleUnitTest {
         )
         assertEquals("SIM2", CallOverlayController.formatSlotBadge(unsavedUkCall))
         assertNull(CallOverlayController.formatMiniNumber(unsavedUkCall))
-        assertEquals("United Kingdom", CallOverlayController.formatMetaSubtitle(unsavedUkCall))
+        assertEquals("Calling… • United Kingdom", CallOverlayController.formatMetaSubtitle(unsavedUkCall))
+        assertEquals(
+            "Ringing… • United Kingdom",
+            CallOverlayController.formatMetaSubtitle(unsavedUkCall.copy(statusDetail = "Ringing…"))
+        )
     }
 
     @Test
@@ -3914,6 +3918,45 @@ class ExampleUnitTest {
                 is64BitProcess = false
             )
         )
+    }
+
+    @Test
+    fun callOverlayController_showsDynamicCallingAndRingingStatusInsteadOfZeroTimerOnUnansweredCalls() {
+        val dialingCall = CallUiState(
+            phase = CallPhase.OUTGOING_CALLING,
+            displayName = "Alice",
+            remoteNumber = "01712345678",
+            isIncoming = false,
+            isSimCall = false,
+            accountSlot = 1,
+            durationSeconds = 0,
+            statusDetail = "Calling…"
+        )
+        val ringingCall = dialingCall.copy(statusDetail = "Ringing…")
+        val connectedCall = dialingCall.copy(phase = CallPhase.CONNECTED, durationSeconds = 5, isRecording = true)
+        val heldCall = dialingCall.copy(phase = CallPhase.ON_HOLD, durationSeconds = 42, isOnHold = true)
+
+        // Avatar Pill primary status (never shows 00:00 while unanswered)
+        assertEquals("Calling…", CallOverlayController.formatOverlayPrimaryStatus(dialingCall, includeRecordingSuffix = true))
+        assertEquals("Ringing…", CallOverlayController.formatOverlayPrimaryStatus(ringingCall, includeRecordingSuffix = true))
+        assertEquals("00:05 • REC", CallOverlayController.formatOverlayPrimaryStatus(connectedCall, includeRecordingSuffix = true))
+        assertEquals("Hold 00:42", CallOverlayController.formatOverlayPrimaryStatus(heldCall, includeRecordingSuffix = true))
+
+        // Neo Brutalist subtitle
+        assertEquals("CALLING · SIP1", CallOverlayController.formatNeoBrutalistSubtitle(dialingCall))
+        assertEquals("RINGING · SIP1", CallOverlayController.formatNeoBrutalistSubtitle(ringingCall))
+        assertEquals("00:05 · SIP1", CallOverlayController.formatNeoBrutalistSubtitle(connectedCall))
+        assertEquals("HOLD 00:42 · SIP1", CallOverlayController.formatNeoBrutalistSubtitle(heldCall))
+
+        // Terminal CLI prompt
+        assertEquals("outgoing_call.sh • SIP1" to "calling ", CallOverlayController.formatTerminalPromptAction(dialingCall))
+        assertEquals("outgoing_call.sh • SIP1" to "ringing ", CallOverlayController.formatTerminalPromptAction(ringingCall))
+        assertEquals("active_call.sh • SIP1" to "active 00:05 ", CallOverlayController.formatTerminalPromptAction(connectedCall))
+        assertEquals("active_call.sh • SIP1" to "hold 00:42 ", CallOverlayController.formatTerminalPromptAction(heldCall))
+
+        // Shared 5 styles (Classic Pill, Clean Card, Ticket Stub, Bento Grid, Split Bar)
+        assertEquals("Calling… • Grameenphone • BD", CallOverlayController.formatMetaSubtitle(dialingCall))
+        assertEquals("Ringing… • Grameenphone • BD", CallOverlayController.formatMetaSubtitle(ringingCall))
     }
 }
 

@@ -628,12 +628,63 @@ class CallOverlayController(
             return number
         }
 
+        fun isOutgoingRinging(call: CallUiState): Boolean {
+            if (call.phase != CallPhase.OUTGOING_CALLING) return false
+            return call.statusDetail.contains("ring", ignoreCase = true)
+        }
+
+        fun formatOutgoingStatus(call: CallUiState): String =
+            if (isOutgoingRinging(call)) "Ringing…" else "Calling…"
+
+        fun formatOverlayPrimaryStatus(
+            call: CallUiState,
+            includeRecordingSuffix: Boolean = false
+        ): String = when (call.phase) {
+            CallPhase.OUTGOING_CALLING -> formatOutgoingStatus(call)
+            CallPhase.ON_HOLD -> {
+                val rec = if (includeRecordingSuffix && call.isRecording) " • REC" else ""
+                "Hold ${call.formattedDuration()}$rec"
+            }
+            CallPhase.CONNECTED -> {
+                val rec = if (includeRecordingSuffix && call.isRecording) " • REC" else ""
+                "${call.formattedDuration()}$rec"
+            }
+            CallPhase.INCOMING_RINGING -> "Incoming call"
+            CallPhase.IDLE -> ""
+        }
+
+        fun formatNeoBrutalistSubtitle(call: CallUiState): String {
+            val slot = formatSlotBadge(call)
+            val statusToken = when (call.phase) {
+                CallPhase.INCOMING_RINGING -> "INCOMING"
+                CallPhase.OUTGOING_CALLING -> if (isOutgoingRinging(call)) "RINGING" else "CALLING"
+                CallPhase.ON_HOLD -> "HOLD ${call.formattedDuration()}"
+                CallPhase.CONNECTED -> call.formattedDuration()
+                CallPhase.IDLE -> ""
+            }
+            return if (statusToken.isNotEmpty()) "$statusToken · $slot" else slot
+        }
+
+        fun formatTerminalPromptAction(call: CallUiState): Pair<String, String> {
+            val slot = formatSlotBadge(call)
+            return when (call.phase) {
+                CallPhase.INCOMING_RINGING -> "incoming_call.sh" to "call --from "
+                CallPhase.OUTGOING_CALLING -> {
+                    val verb = if (isOutgoingRinging(call)) "ringing" else "calling"
+                    "outgoing_call.sh • $slot" to "$verb "
+                }
+                CallPhase.ON_HOLD -> "active_call.sh • $slot" to "hold ${call.formattedDuration()} "
+                CallPhase.CONNECTED -> "active_call.sh • $slot" to "active ${call.formattedDuration()} "
+                CallPhase.IDLE -> "call.sh • $slot" to "idle "
+            }
+        }
+
         fun formatMetaSubtitle(call: CallUiState): String {
             val carrierOrCountry = BangladeshNumberUtils.detectFullOperatorBadge(call.remoteNumber)
             val prefix = when (call.phase) {
                 CallPhase.INCOMING_RINGING,
-                CallPhase.OUTGOING_CALLING,
                 CallPhase.IDLE -> ""
+                CallPhase.OUTGOING_CALLING -> formatOutgoingStatus(call)
                 CallPhase.ON_HOLD -> "Hold ${call.formattedDuration()}"
                 CallPhase.CONNECTED -> call.formattedDuration()
             }
