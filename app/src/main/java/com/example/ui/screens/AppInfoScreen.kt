@@ -52,13 +52,21 @@ import com.example.ui.theme.LocalAppDisplayMetrics
 import com.example.ui.theme.LocalAppTextStyles
 import com.example.ui.theme.PhosphorIcons
 import com.example.ui.theme.pressScale
+import com.example.update.AppUpdateUiState
 
 /**
- * Dedicated minimal App Info screen launched from the bottom of Settings.
- * Displays App Name, Version, Developer info, and a Contact button opening Telegram support.
+ * Dedicated App Info screen launched from Settings.
+ * Displays App Name, Version, installed APK architecture, GitHub Release Update controls
+ * (Check, Download, Install, Open in Files), Developer info, and Telegram support contact.
  */
 @Composable
 fun AppInfoScreen(
+    updateState: AppUpdateUiState = AppUpdateUiState(installedVersion = BuildConfig.VERSION_NAME),
+    onCheckForUpdates: () -> Unit = {},
+    onDownloadUpdate: () -> Unit = {},
+    onCancelDownload: () -> Unit = {},
+    onInstallUpdate: () -> Unit = {},
+    onOpenInFiles: () -> Unit = {},
     onBack: () -> Unit,
     onNotify: (String) -> Unit = {},
     modifier: Modifier = Modifier
@@ -123,7 +131,7 @@ fun AppInfoScreen(
                         .padding(horizontal = metrics.horizontalGutter, vertical = AppSpacing.s100),
                     verticalArrangement = Arrangement.spacedBy(AppSpacing.s200)
                 ) {
-                    // App identity hero card (App Icon + App Name + Version)
+                    // App identity hero card (App Icon + App Name + Version + Installed Architecture)
                     Surface(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -169,21 +177,53 @@ fun AppInfoScreen(
                                 modifier = Modifier.testTag("app_info_name_text")
                             )
 
-                            Surface(
-                                shape = CircleShape,
-                                color = c.surfaceMuted,
-                                border = BorderStroke(1.dp, c.outline),
-                                modifier = Modifier.testTag("app_info_version_pill")
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(AppSpacing.s75),
+                                verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Text(
-                                    text = stringResource(R.string.app_info_version_format, BuildConfig.VERSION_NAME),
-                                    style = t.monoCaption,
-                                    color = c.inkSecondary,
-                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp)
-                                )
+                                Surface(
+                                    shape = CircleShape,
+                                    color = c.surfaceMuted,
+                                    border = BorderStroke(1.dp, c.outline),
+                                    modifier = Modifier.testTag("app_info_version_pill")
+                                ) {
+                                    Text(
+                                        text = stringResource(R.string.app_info_version_format, BuildConfig.VERSION_NAME),
+                                        style = t.monoCaption,
+                                        color = c.inkSecondary,
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp)
+                                    )
+                                }
+
+                                Surface(
+                                    shape = CircleShape,
+                                    color = c.surfaceMuted,
+                                    border = BorderStroke(1.dp, c.outline),
+                                    modifier = Modifier.testTag("app_info_variant_pill")
+                                ) {
+                                    Text(
+                                        text = stringResource(
+                                            R.string.app_update_variant_pill,
+                                            updateState.installedVariant.shortLabel
+                                        ),
+                                        style = t.monoCaption,
+                                        color = c.inkSecondary,
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp)
+                                    )
+                                }
                             }
                         }
                     }
+
+                    // GitHub Releases App Update checker, downloader & installer card
+                    AppUpdateInfoCard(
+                        updateState = updateState,
+                        onCheckForUpdates = onCheckForUpdates,
+                        onDownloadUpdate = onDownloadUpdate,
+                        onCancelDownload = onCancelDownload,
+                        onInstallUpdate = onInstallUpdate,
+                        onOpenInFiles = onOpenInFiles
+                    )
 
                     // Developer info & Contact card
                     Surface(

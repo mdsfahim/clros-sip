@@ -1,0 +1,977 @@
+package com.example.update
+
+import android.Manifest
+import android.app.DownloadManager
+import android.content.ContentUris
+import android.content.ContentValues
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.net.Uri
+import android.os.Build
+import android.os.Environment
+import android.provider.DocumentsContract
+import android.provider.MediaStore
+import android.provider.Settings
+import androidx.core.content.ContextCompat
+import androidx.core.content.FileProvider
+import com.example.BuildConfig
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import java.io.File
+import java.io.FileOutputStream
+import java.io.IOException
+import java.net.HttpURLConnection
+import java.net.URI
+import java.net.URL
+import java.security.MessageDigest
+import kotlin.coroutines.coroutineContext
+
+/**
+ * Process-wide singleton managing GitHub Releases update detection, exact-architecture APK
+ * downloading to `Download/Clros`, SHA-256 verification, APK installer launch, and file manager
+ * navigation.
+ */
+object AppUpdateManager {
+
+    private const val PREFS_NAME = "clros_app_update_prefs"
+    private const val KEY_LAST_CHECK_AT = "last_check_at_millis"
+    private const val KEY_CACHED_ETAG = "cached_etag"
+    private const val KEY_CACHED_JSON = "cached_release_json"
+    private const val KEY_NOTIFIED_TAG = "last_notified_tag"
+    private const val KEY_SAVED_VERSION = "saved_apk_version"
+    private const val KEY_SAVED_VARIANT = "saved_apk_variant"
+    private const val KEY_SAVED_FILENAME = "saved_apk_filename"
+    private const val KEY_SAVED_URI = "saved_apk_uri"
+    private const val KEY_SAVED_PATH = "saved_apk_display_path"
+    private const val KEY_SAVED_SIZE = "saved_apk_size"
+
+    private const val LAUNCH_CHECK_COOLDOWN_MS = 15L * 60L * 1000L
+    private const val CONNECT_TIMEOUT_MS = 15_000
+    private const val READ_TIMEOUT_MS = 30_000
+    private const val MAX_REDIRECTS = 5
+
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val checkMutex = Mutex()
+
+    @Volatile
+    private var initialized = false
+
+    @Volatile
+    private var dismissedInSessionTag: String? = null
+
+    @Volatile
+    private var activeDownloadJob: Job? = null
+
+    private val _uiState = MutableStateFlow(
+        AppUpdateUiState(installedVersion = BuildConfig.VERSION_NAME)
+    )
+    val uiState: StateFlow<AppUpdateUiState> = _uiState.asStateFlow()
+
+    /**
+     * Initializes installed variant detection and hydrates any cached release or already-downloaded
+     * APK state synchronously/safely on app startup.
+     */
+    fun init(context: Context) {
+        if (initialized) return
+        val appCtx = context.applicationContext
+        val installedVersion = BuildConfig.VERSION_NAME
+        val variant = InstalledApkVariantDetector.detect(appCtx)
+        val prefs = appCtx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val lastCheckedAt = prefs.getLong(KEY_LAST_CHECK_AT, 0L)
+        val cachedJson = prefs.getString(KEY_CACHED_JSON, null)
+
+        val cachedRelease = cachedJson?.let {
+            AppUpdatePolicy.selectNewestStableRelease(
+                rawJson = it,
+                currentVersion = installedVersion,
+                installedVariant = variant
+            )
+        }
+
+        val initialStatus = if (cachedRelease != null) {
+            val existing = findVerifiedExistingDownload(appCtx, cachedRelease)
+            if (existing != null) {
+                AppUpdateStatus.ReadyToInstall(cachedRelease, existing)
+            } else {
+                AppUpdateStatus.UpdateAvailable(cachedRelease)
+            }
+        } else {
+            // Clear stale download metadata if user already upgraded past cached release
+            clearSavedDownloadPrefs(prefs)
+            if (lastCheckedAt > 0L) AppUpdateStatus.UpToDate else AppUpdateStatus.Idle
+        }
+
+        _uiState.value = AppUpdateUiState(
+            installedVersion = installedVersion,
+            installedVariant = variant,
+            status = initialStatus,
+            lastCheckedAtMillis = lastCheckedAt,
+            showLaunchPopup = false
+        )
+        initialized = true
+    }
+
+    /**
+     * Checks GitHub Releases for a newer stable release matching the installed APK architecture.
+     *
+     * @param force Bypasses the 15-minute launch cooldown (used for manual App Info checks and the
+     * 24-hour background job).
+     */
+    suspend fun checkForUpdates(
+        context: Context,
+        force: Boolean = false,
+        source: UpdateCheckSource = UpdateCheckSource.LAUNCH
+    ): AppUpdateUiState = withContext(Dispatchers.IO) {
+        val appCtx = context.applicationContext
+        init(appCtx)
+
+        checkMutex.withLock {
+            val currentState = _uiState.value
+            // Never clobber an active download or verification pass
+            if (currentState.status is AppUpdateStatus.Downloading ||
+                currentState.status is AppUpdateStatus.Verifying
+            ) {
+                return@withLock currentState
+            }
+
+            val prefs = appCtx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            val now = System.currentTimeMillis()
+            val lastCheck = prefs.getLong(KEY_LAST_CHECK_AT, 0L)
+
+            if (!force && source == UpdateCheckSource.LAUNCH && (now - lastCheck) < LAUNCH_CHECK_COOLDOWN_MS) {
+                val cachedRelease = currentState.activeRelease
+                if (cachedRelease != null) {
+                    val refreshed = resolveReleaseStatus(appCtx, cachedRelease)
+                    val shouldPopup = dismissedInSessionTag != cachedRelease.tagName
+                    _uiState.update {
+                        it.copy(
+                            status = refreshed,
+                            showLaunchPopup = shouldPopup
+                        )
+                    }
+                    maybeNotifyUpdate(appCtx, prefs, cachedRelease)
+                }
+                return@withLock _uiState.value
+            }
+
+            if (source == UpdateCheckSource.MANUAL || currentState.activeRelease == null) {
+                _uiState.update { it.copy(status = AppUpdateStatus.Checking) }
+            }
+
+            val fetchResult = fetchReleasesFromGitHub(
+                cachedEtag = if (force) null else prefs.getString(KEY_CACHED_ETAG, null),
+                cachedJson = prefs.getString(KEY_CACHED_JSON, null)
+            )
+
+            when (fetchResult) {
+                is GitHubFetchOutcome.Success -> {
+                    prefs.edit()
+                        .putLong(KEY_LAST_CHECK_AT, now)
+                        .putString(KEY_CACHED_ETAG, fetchResult.etag)
+                        .putString(KEY_CACHED_JSON, fetchResult.rawJson)
+                        .apply()
+
+                    val installedVersion = _uiState.value.installedVersion
+                    val installedVariant = _uiState.value.installedVariant
+                    val release = AppUpdatePolicy.selectNewestStableRelease(
+                        rawJson = fetchResult.rawJson,
+                        currentVersion = installedVersion,
+                        installedVariant = installedVariant
+                    )
+
+                    if (release != null) {
+                        val nextStatus = resolveReleaseStatus(appCtx, release)
+                        val shouldPopup = source == UpdateCheckSource.LAUNCH &&
+                            dismissedInSessionTag != release.tagName
+                        _uiState.update {
+                            it.copy(
+                                status = nextStatus,
+                                lastCheckedAtMillis = now,
+                                showLaunchPopup = it.showLaunchPopup || shouldPopup
+                            )
+                        }
+                        maybeNotifyUpdate(appCtx, prefs, release)
+                    } else {
+                        clearSavedDownloadPrefs(prefs)
+                        AppUpdateNotifier.cancelUpdateNotification(appCtx)
+                        _uiState.update {
+                            it.copy(
+                                status = AppUpdateStatus.UpToDate,
+                                lastCheckedAtMillis = now,
+                                showLaunchPopup = false
+                            )
+                        }
+                    }
+                }
+
+                is GitHubFetchOutcome.Failure -> {
+                    val preservedRelease = currentState.activeRelease
+                    val nextStatus = if (source == UpdateCheckSource.MANUAL) {
+                        AppUpdateStatus.Error(
+                            message = fetchResult.userMessage,
+                            release = preservedRelease
+                        )
+                    } else if (preservedRelease != null) {
+                        resolveReleaseStatus(appCtx, preservedRelease)
+                    } else {
+                        currentState.status.takeUnless { it is AppUpdateStatus.Checking }
+                            ?: AppUpdateStatus.Idle
+                    }
+                    _uiState.update { it.copy(status = nextStatus) }
+                }
+            }
+
+            _uiState.value
+        }
+    }
+
+    /**
+     * Triggers an asynchronous launch check on the manager's background scope.
+     */
+    fun triggerLaunchCheck(context: Context) {
+        val appCtx = context.applicationContext
+        init(appCtx)
+        scope.launch {
+            checkForUpdates(appCtx, force = false, source = UpdateCheckSource.LAUNCH)
+        }
+    }
+
+    /**
+     * Triggers a forced manual check (used by Settings -> App Info).
+     */
+    fun triggerManualCheck(context: Context) {
+        val appCtx = context.applicationContext
+        init(appCtx)
+        scope.launch {
+            checkForUpdates(appCtx, force = true, source = UpdateCheckSource.MANUAL)
+        }
+    }
+
+    fun dismissLaunchPopup() {
+        val tag = _uiState.value.activeRelease?.tagName
+        if (!tag.isNullOrBlank()) {
+            dismissedInSessionTag = tag
+        }
+        _uiState.update { it.copy(showLaunchPopup = false) }
+    }
+
+    fun revealLaunchPopupIfAvailable() {
+        if (_uiState.value.isUpdateAvailable) {
+            _uiState.update { it.copy(showLaunchPopup = true) }
+        }
+    }
+
+    /**
+     * Downloads the release APK matching the installed app architecture into `Download/Clros`,
+     * verifies its SHA-256 digest when published, and transitions to [AppUpdateStatus.ReadyToInstall].
+     */
+    fun startDownload(context: Context) {
+        val appCtx = context.applicationContext
+        init(appCtx)
+        val release = _uiState.value.activeRelease ?: return
+        if (activeDownloadJob?.isActive == true) return
+
+        // If the exact APK is already downloaded in Download/Clros, surface Install immediately
+        val existing = findVerifiedExistingDownload(appCtx, release)
+        if (existing != null) {
+            _uiState.update {
+                it.copy(status = AppUpdateStatus.ReadyToInstall(release, existing))
+            }
+            return
+        }
+
+        activeDownloadJob = scope.launch {
+            try {
+                _uiState.update {
+                    it.copy(
+                        status = AppUpdateStatus.Downloading(
+                            release = release,
+                            bytesDownloaded = 0L,
+                            totalBytes = release.apkSizeBytes
+                        )
+                    )
+                }
+
+                val expectedSha256 = if (!release.sha256AssetUrl.isNullOrBlank()) {
+                    fetchExpectedSha256(release.sha256AssetUrl)
+                        ?: throw IOException("Could not fetch release SHA-256 checksum. Please try again.")
+                } else {
+                    null
+                }
+
+                val record = downloadAndSaveApk(
+                    context = appCtx,
+                    release = release,
+                    expectedSha256 = expectedSha256
+                )
+
+                val prefs = appCtx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                saveDownloadedRecordPrefs(prefs, record)
+
+                _uiState.update {
+                    it.copy(status = AppUpdateStatus.ReadyToInstall(release, record))
+                }
+            } catch (_: CancellationException) {
+                _uiState.update {
+                    it.copy(status = AppUpdateStatus.UpdateAvailable(release))
+                }
+            } catch (e: Exception) {
+                val message = e.message?.takeIf { it.isNotBlank() }
+                    ?: "Download failed. Please check your connection and try again."
+                _uiState.update {
+                    it.copy(status = AppUpdateStatus.Error(message = message, release = release))
+                }
+            } finally {
+                activeDownloadJob = null
+            }
+        }
+    }
+
+    fun cancelDownload() {
+        val job = activeDownloadJob
+        activeDownloadJob = null
+        job?.cancel()
+        val release = _uiState.value.activeRelease
+        if (release != null && _uiState.value.status is AppUpdateStatus.Downloading) {
+            _uiState.update { it.copy(status = AppUpdateStatus.UpdateAvailable(release)) }
+        }
+    }
+
+    /**
+     * Initiates Android's system package installer for the downloaded APK, checking
+     * `canRequestPackageInstalls()` first on Android 8+.
+     */
+    fun launchInstall(context: Context): InstallLaunchResult {
+        val ready = _uiState.value.status as? AppUpdateStatus.ReadyToInstall
+            ?: return InstallLaunchResult.FileMissing
+
+        if (!context.packageManager.canRequestPackageInstalls()) {
+            return InstallLaunchResult.NeedsUnknownSourcesPermission
+        }
+
+        val apkUri = Uri.parse(ready.downloaded.contentUriString)
+        if (!isUriReadable(context, apkUri)) {
+            clearSavedDownloadPrefs(context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE))
+            _uiState.update { it.copy(status = AppUpdateStatus.UpdateAvailable(ready.release)) }
+            return InstallLaunchResult.FileMissing
+        }
+
+        return runCatching {
+            val installIntent = Intent(Intent.ACTION_VIEW).apply {
+                setDataAndType(apkUri, "application/vnd.android.package-archive")
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            context.startActivity(installIntent)
+            InstallLaunchResult.Launched
+        }.getOrElse { err ->
+            InstallLaunchResult.Failed(
+                err.message?.takeIf { it.isNotBlank() } ?: "Unable to launch package installer."
+            )
+        }
+    }
+
+    fun createUnknownSourcesSettingsIntent(context: Context): Intent =
+        Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES).apply {
+            data = Uri.parse("package:${context.packageName}")
+        }
+
+    /**
+     * Opens the `Download/Clros` directory in the device's file manager with graceful cross-OEM
+     * fallbacks (AOSP Files, ColorOS/OPPO, Samsung My Files, HyperOS/MIUI).
+     */
+    fun openDownloadedFolderInFiles(context: Context): Boolean {
+        val folderDocUri = DocumentsContract.buildDocumentUri(
+            "com.android.externalstorage.documents",
+            "primary:Download/${AppUpdatePolicy.DOWNLOAD_SUBFOLDER_NAME}"
+        )
+
+        val candidates = listOf(
+            // 1. Standard Android DocumentsUI / Files directory intent pointing directly to Download/Clros
+            Intent(Intent.ACTION_VIEW).apply {
+                setDataAndType(folderDocUri, DocumentsContract.Document.MIME_TYPE_DIR)
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            },
+            // 2. Alternate directory MIME used by several OEM file managers
+            Intent(Intent.ACTION_VIEW).apply {
+                setDataAndType(folderDocUri, "resource/folder")
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            },
+            // 3. Direct document URI without forced MIME type
+            Intent(Intent.ACTION_VIEW).apply {
+                data = folderDocUri
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            },
+            // 4. System Downloads UI fallback
+            Intent(DownloadManager.ACTION_VIEW_DOWNLOADS).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+        )
+
+        for (intent in candidates) {
+            val launched = runCatching {
+                if (intent.resolveActivity(context.packageManager) != null) {
+                    context.startActivity(intent)
+                    true
+                } else {
+                    false
+                }
+            }.getOrDefault(false)
+            if (launched) return true
+        }
+
+        // Final best-effort attempt without resolveActivity precheck (Android 11+ package visibility)
+        for (intent in listOf(candidates[0], candidates[3])) {
+            val launched = runCatching {
+                context.startActivity(intent)
+                true
+            }.getOrDefault(false)
+            if (launched) return true
+        }
+        return false
+    }
+
+    private fun resolveReleaseStatus(context: Context, release: GitHubReleaseInfo): AppUpdateStatus {
+        val existing = findVerifiedExistingDownload(context, release)
+        return if (existing != null) {
+            AppUpdateStatus.ReadyToInstall(release, existing)
+        } else {
+            AppUpdateStatus.UpdateAvailable(release)
+        }
+    }
+
+    private fun maybeNotifyUpdate(
+        context: Context,
+        prefs: android.content.SharedPreferences,
+        release: GitHubReleaseInfo
+    ) {
+        val lastNotified = prefs.getString(KEY_NOTIFIED_TAG, null)
+        if (lastNotified == release.tagName) return
+        if (AppUpdateNotifier.showUpdateAvailableNotification(context, release)) {
+            prefs.edit().putString(KEY_NOTIFIED_TAG, release.tagName).apply()
+        }
+    }
+
+    private sealed interface GitHubFetchOutcome {
+        data class Success(val rawJson: String, val etag: String?) : GitHubFetchOutcome
+        data class Failure(val userMessage: String) : GitHubFetchOutcome
+    }
+
+    private fun fetchReleasesFromGitHub(
+        cachedEtag: String?,
+        cachedJson: String?
+    ): GitHubFetchOutcome {
+        val latestOutcome = executeGitHubGet(
+            url = AppUpdatePolicy.LATEST_RELEASE_API_URL,
+            ifNoneMatch = cachedEtag
+        )
+
+        if (latestOutcome is RawHttpOutcome.NotModified && !cachedJson.isNullOrBlank()) {
+            return GitHubFetchOutcome.Success(rawJson = cachedJson, etag = cachedEtag)
+        }
+
+        if (latestOutcome is RawHttpOutcome.Ok) {
+            val installedVersion = _uiState.value.installedVersion
+            val installedVariant = _uiState.value.installedVariant
+            val parsed = AppUpdatePolicy.selectNewestStableRelease(
+                rawJson = latestOutcome.body,
+                currentVersion = installedVersion,
+                installedVariant = installedVariant
+            )
+            // If /releases/latest returned a valid stable release (or is already up to date with a stable tag),
+            // we are done without a second call. Otherwise query /releases to locate the newest stable release.
+            val latestLooksStable = runCatching {
+                val obj = org.json.JSONObject(latestOutcome.body)
+                !obj.optBoolean("draft", false) &&
+                    !obj.optBoolean("prerelease", false) &&
+                    AppUpdatePolicy.isStableVersionTag(obj.optString("tag_name", ""))
+            }.getOrDefault(false)
+
+            if (parsed != null || latestLooksStable) {
+                return GitHubFetchOutcome.Success(rawJson = latestOutcome.body, etag = latestOutcome.etag)
+            }
+        }
+
+        // Fallback to /releases list (e.g., if latest release was a pre-release or 404)
+        val listOutcome = executeGitHubGet(
+            url = AppUpdatePolicy.RELEASES_LIST_API_URL,
+            ifNoneMatch = null
+        )
+        return when (listOutcome) {
+            is RawHttpOutcome.Ok -> GitHubFetchOutcome.Success(listOutcome.body, listOutcome.etag)
+            is RawHttpOutcome.NotModified -> {
+                if (!cachedJson.isNullOrBlank()) {
+                    GitHubFetchOutcome.Success(cachedJson, cachedEtag)
+                } else {
+                    GitHubFetchOutcome.Failure("Could not load GitHub release details.")
+                }
+            }
+            is RawHttpOutcome.Failed -> GitHubFetchOutcome.Failure(listOutcome.message)
+        }
+    }
+
+    private sealed interface RawHttpOutcome {
+        data class Ok(val body: String, val etag: String?) : RawHttpOutcome
+        data object NotModified : RawHttpOutcome
+        data class Failed(val message: String) : RawHttpOutcome
+    }
+
+    private fun executeGitHubGet(url: String, ifNoneMatch: String?): RawHttpOutcome {
+        return runCatching {
+            val conn = openValidatedHttpsConnection(
+                initialUrl = url,
+                acceptHeader = "application/vnd.github+json",
+                ifNoneMatch = ifNoneMatch
+            )
+            try {
+                val code = conn.responseCode
+                when (code) {
+                    HttpURLConnection.HTTP_NOT_MODIFIED -> RawHttpOutcome.NotModified
+                    in 200..299 -> {
+                        val body = conn.inputStream.bufferedReader().use { it.readText() }
+                        val etag = conn.getHeaderField("ETag")?.trim()
+                        RawHttpOutcome.Ok(body = body, etag = etag)
+                    }
+                    403 -> RawHttpOutcome.Failed("GitHub API rate limit reached. Please try again later.")
+                    404 -> RawHttpOutcome.Failed("No published release found yet.")
+                    else -> RawHttpOutcome.Failed("GitHub returned HTTP $code.")
+                }
+            } finally {
+                conn.disconnect()
+            }
+        }.getOrElse {
+            RawHttpOutcome.Failed("Unable to reach GitHub. Check your internet connection.")
+        }
+    }
+
+    private fun fetchExpectedSha256(shaUrl: String): String? {
+        if (!AppUpdatePolicy.isAllowedGitHubUrl(shaUrl)) return null
+        return runCatching {
+            val conn = openValidatedHttpsConnection(
+                initialUrl = shaUrl,
+                acceptHeader = "text/plain, application/octet-stream",
+                ifNoneMatch = null
+            )
+            try {
+                if (conn.responseCode in 200..299) {
+                    val text = conn.inputStream.bufferedReader().use { it.readText() }
+                    AppUpdatePolicy.parseSha256Text(text)
+                } else {
+                    null
+                }
+            } finally {
+                conn.disconnect()
+            }
+        }.getOrNull()
+    }
+
+    /**
+     * Opens an HTTPS connection while strictly validating the initial URL and EVERY HTTP redirect
+     * target against [AppUpdatePolicy.isAllowedGitHubUrl].
+     */
+    private fun openValidatedHttpsConnection(
+        initialUrl: String,
+        acceptHeader: String,
+        ifNoneMatch: String?
+    ): HttpURLConnection {
+        var currentUrl = initialUrl
+        var redirects = 0
+        while (true) {
+            if (!AppUpdatePolicy.isAllowedGitHubUrl(currentUrl)) {
+                throw IOException("Blocked untrusted download host.")
+            }
+            val conn = (URL(currentUrl).openConnection() as HttpURLConnection).apply {
+                instanceFollowRedirects = false
+                requestMethod = "GET"
+                connectTimeout = CONNECT_TIMEOUT_MS
+                readTimeout = READ_TIMEOUT_MS
+                setRequestProperty("User-Agent", "CLrosPhone/${BuildConfig.VERSION_NAME} (Android)")
+                setRequestProperty("Accept", acceptHeader)
+                if (redirects == 0 && !ifNoneMatch.isNullOrBlank()) {
+                    setRequestProperty("If-None-Match", ifNoneMatch)
+                }
+            }
+
+            val code = conn.responseCode
+            if (code == HttpURLConnection.HTTP_MOVED_PERM ||
+                code == HttpURLConnection.HTTP_MOVED_TEMP ||
+                code == HttpURLConnection.HTTP_SEE_OTHER ||
+                code == 307 ||
+                code == 308
+            ) {
+                val location = conn.getHeaderField("Location")?.trim()
+                conn.disconnect()
+                if (location.isNullOrBlank()) {
+                    throw IOException("Invalid redirect response from GitHub.")
+                }
+                redirects++
+                if (redirects > MAX_REDIRECTS) {
+                    throw IOException("Too many redirects while contacting GitHub.")
+                }
+                currentUrl = URI(currentUrl).resolve(location).toString()
+                continue
+            }
+            return conn
+        }
+    }
+
+    private suspend fun downloadAndSaveApk(
+        context: Context,
+        release: GitHubReleaseInfo,
+        expectedSha256: String?
+    ): DownloadedApkRecord {
+        val fileName = AppUpdatePolicy.sanitizeApkFileName(
+            rawName = release.apkAssetName,
+            fallbackVersion = release.versionName,
+            variant = release.variant
+        )
+        val conn = openValidatedHttpsConnection(
+            initialUrl = release.apkDownloadUrl,
+            acceptHeader = "application/octet-stream",
+            ifNoneMatch = null
+        )
+        try {
+            val code = conn.responseCode
+            if (code !in 200..299) {
+                throw IOException("Download failed with HTTP $code.")
+            }
+            val totalBytes = conn.contentLengthLong.takeIf { it > 0L } ?: release.apkSizeBytes
+
+            return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                downloadToMediaStoreDownloadsClros(
+                    context = context,
+                    conn = conn,
+                    release = release,
+                    fileName = fileName,
+                    totalBytes = totalBytes,
+                    expectedSha256 = expectedSha256
+                )
+            } else {
+                downloadToLegacyDownloadsClros(
+                    context = context,
+                    conn = conn,
+                    release = release,
+                    fileName = fileName,
+                    totalBytes = totalBytes,
+                    expectedSha256 = expectedSha256
+                )
+            }
+        } finally {
+            conn.disconnect()
+        }
+    }
+
+    @androidx.annotation.RequiresApi(Build.VERSION_CODES.Q)
+    private suspend fun downloadToMediaStoreDownloadsClros(
+        context: Context,
+        conn: HttpURLConnection,
+        release: GitHubReleaseInfo,
+        fileName: String,
+        totalBytes: Long,
+        expectedSha256: String?
+    ): DownloadedApkRecord {
+        val resolver = context.contentResolver
+        val relativePath = "${Environment.DIRECTORY_DOWNLOADS}/${AppUpdatePolicy.DOWNLOAD_SUBFOLDER_NAME}"
+
+        // Clean up any previous copy with the exact same name owned by this app
+        runCatching {
+            resolver.delete(
+                MediaStore.Downloads.EXTERNAL_CONTENT_URI,
+                "${MediaStore.Downloads.DISPLAY_NAME} = ? AND ${MediaStore.Downloads.RELATIVE_PATH} LIKE ?",
+                arrayOf(fileName, "$relativePath%")
+            )
+        }
+
+        val values = ContentValues().apply {
+            put(MediaStore.Downloads.DISPLAY_NAME, fileName)
+            put(MediaStore.Downloads.MIME_TYPE, "application/vnd.android.package-archive")
+            put(MediaStore.Downloads.RELATIVE_PATH, relativePath)
+            put(MediaStore.Downloads.IS_PENDING, 1)
+        }
+
+        val itemUri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
+            ?: throw IOException("Could not create APK file in ${AppUpdatePolicy.DOWNLOAD_DISPLAY_FOLDER}.")
+
+        var bytesRead = 0L
+        val digest = MessageDigest.getInstance("SHA-256")
+        try {
+            resolver.openOutputStream(itemUri, "w").use { out ->
+                if (out == null) throw IOException("Could not open output stream for APK.")
+                conn.inputStream.use { input ->
+                    val buffer = ByteArray(16 * 1024)
+                    var lastEmitAt = 0L
+                    while (true) {
+                        coroutineContext.ensureActive()
+                        val read = input.read(buffer)
+                        if (read == -1) break
+                        out.write(buffer, 0, read)
+                        digest.update(buffer, 0, read)
+                        bytesRead += read
+                        val now = System.currentTimeMillis()
+                        if (now - lastEmitAt >= 100L || (totalBytes > 0L && bytesRead >= totalBytes)) {
+                            lastEmitAt = now
+                            _uiState.update {
+                                it.copy(
+                                    status = AppUpdateStatus.Downloading(
+                                        release = release,
+                                        bytesDownloaded = bytesRead,
+                                        totalBytes = totalBytes
+                                    )
+                                )
+                            }
+                        }
+                    }
+                    out.flush()
+                }
+            }
+
+            if (bytesRead <= 0L) {
+                throw IOException("Downloaded APK file was empty.")
+            }
+
+            verifyDigestOrThrow(release, expectedSha256, digest)
+
+            val publishValues = ContentValues().apply {
+                put(MediaStore.Downloads.IS_PENDING, 0)
+            }
+            resolver.update(itemUri, publishValues, null, null)
+
+            return DownloadedApkRecord(
+                versionName = release.versionName,
+                variant = release.variant,
+                fileName = fileName,
+                contentUriString = itemUri.toString(),
+                displayPath = "${AppUpdatePolicy.DOWNLOAD_DISPLAY_FOLDER}/$fileName",
+                sizeBytes = bytesRead
+            )
+        } catch (t: Throwable) {
+            runCatching { resolver.delete(itemUri, null, null) }
+            throw t
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    private suspend fun downloadToLegacyDownloadsClros(
+        context: Context,
+        conn: HttpURLConnection,
+        release: GitHubReleaseInfo,
+        fileName: String,
+        totalBytes: Long,
+        expectedSha256: String?
+    ): DownloadedApkRecord {
+        val hasLegacyWrite = ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.WRITE_EXTERNAL_STORAGE
+        ) == PackageManager.PERMISSION_GRANTED
+
+        val publicDir = File(
+            Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS),
+            AppUpdatePolicy.DOWNLOAD_SUBFOLDER_NAME
+        )
+        val targetDir = if (hasLegacyWrite && (publicDir.exists() || publicDir.mkdirs())) {
+            publicDir
+        } else {
+            val appFallback = File(
+                context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS),
+                AppUpdatePolicy.DOWNLOAD_SUBFOLDER_NAME
+            )
+            appFallback.mkdirs()
+            appFallback
+        }
+
+        val targetFile = File(targetDir, fileName)
+        val tempFile = File(targetDir, "$fileName.part")
+        if (tempFile.exists()) tempFile.delete()
+
+        var bytesRead = 0L
+        val digest = MessageDigest.getInstance("SHA-256")
+        try {
+            FileOutputStream(tempFile).use { out ->
+                conn.inputStream.use { input ->
+                    val buffer = ByteArray(16 * 1024)
+                    var lastEmitAt = 0L
+                    while (true) {
+                        coroutineContext.ensureActive()
+                        val read = input.read(buffer)
+                        if (read == -1) break
+                        out.write(buffer, 0, read)
+                        digest.update(buffer, 0, read)
+                        bytesRead += read
+                        val now = System.currentTimeMillis()
+                        if (now - lastEmitAt >= 100L || (totalBytes > 0L && bytesRead >= totalBytes)) {
+                            lastEmitAt = now
+                            _uiState.update {
+                                it.copy(
+                                    status = AppUpdateStatus.Downloading(
+                                        release = release,
+                                        bytesDownloaded = bytesRead,
+                                        totalBytes = totalBytes
+                                    )
+                                )
+                            }
+                        }
+                    }
+                    out.flush()
+                }
+            }
+
+            if (bytesRead <= 0L) {
+                throw IOException("Downloaded APK file was empty.")
+            }
+
+            verifyDigestOrThrow(release, expectedSha256, digest)
+
+            if (targetFile.exists()) targetFile.delete()
+            if (!tempFile.renameTo(targetFile)) {
+                tempFile.copyTo(targetFile, overwrite = true)
+                tempFile.delete()
+            }
+
+            val contentUri = FileProvider.getUriForFile(
+                context,
+                "${context.packageName}.updateprovider",
+                targetFile
+            )
+            val displayPath = if (targetDir == publicDir) {
+                "${AppUpdatePolicy.DOWNLOAD_DISPLAY_FOLDER}/$fileName"
+            } else {
+                "Android/data/${context.packageName}/files/${AppUpdatePolicy.DOWNLOAD_DISPLAY_FOLDER}/$fileName"
+            }
+
+            return DownloadedApkRecord(
+                versionName = release.versionName,
+                variant = release.variant,
+                fileName = fileName,
+                contentUriString = contentUri.toString(),
+                displayPath = displayPath,
+                sizeBytes = bytesRead
+            )
+        } catch (t: Throwable) {
+            runCatching { tempFile.delete() }
+            throw t
+        }
+    }
+
+    private fun verifyDigestOrThrow(
+        release: GitHubReleaseInfo,
+        expectedSha256: String?,
+        digest: MessageDigest
+    ) {
+        if (expectedSha256.isNullOrBlank()) return
+        _uiState.update { it.copy(status = AppUpdateStatus.Verifying(release)) }
+        val actual = digest.digest().joinToString("") { "%02x".format(it) }
+        if (!actual.equals(expectedSha256, ignoreCase = true)) {
+            throw IOException("APK checksum verification failed. Please retry download.")
+        }
+    }
+
+    private fun findVerifiedExistingDownload(
+        context: Context,
+        release: GitHubReleaseInfo
+    ): DownloadedApkRecord? {
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val savedVersion = prefs.getString(KEY_SAVED_VERSION, null)
+        val savedVariant = InstalledApkVariant.fromAssetToken(prefs.getString(KEY_SAVED_VARIANT, null))
+        val savedFileName = prefs.getString(KEY_SAVED_FILENAME, null)
+        val savedUriStr = prefs.getString(KEY_SAVED_URI, null)
+        val savedPath = prefs.getString(KEY_SAVED_PATH, null)
+        val savedSize = prefs.getLong(KEY_SAVED_SIZE, 0L)
+
+        if (savedVersion == release.versionName &&
+            savedVariant == release.variant &&
+            !savedFileName.isNullOrBlank() &&
+            !savedUriStr.isNullOrBlank()
+        ) {
+            val uri = Uri.parse(savedUriStr)
+            if (isUriReadable(context, uri)) {
+                return DownloadedApkRecord(
+                    versionName = savedVersion,
+                    variant = savedVariant,
+                    fileName = savedFileName,
+                    contentUriString = savedUriStr,
+                    displayPath = savedPath ?: "${AppUpdatePolicy.DOWNLOAD_DISPLAY_FOLDER}/$savedFileName",
+                    sizeBytes = savedSize
+                )
+            }
+        }
+
+        // Also probe MediaStore Downloads/Clros for the exact filename on Android 10+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            val relativePath = "${Environment.DIRECTORY_DOWNLOADS}/${AppUpdatePolicy.DOWNLOAD_SUBFOLDER_NAME}"
+            runCatching {
+                context.contentResolver.query(
+                    MediaStore.Downloads.EXTERNAL_CONTENT_URI,
+                    arrayOf(MediaStore.Downloads._ID, MediaStore.Downloads.SIZE),
+                    "${MediaStore.Downloads.DISPLAY_NAME} = ? AND ${MediaStore.Downloads.RELATIVE_PATH} LIKE ? AND ${MediaStore.Downloads.IS_PENDING} = 0",
+                    arrayOf(release.apkAssetName, "$relativePath%"),
+                    "${MediaStore.Downloads.DATE_MODIFIED} DESC"
+                )?.use { cursor ->
+                    if (cursor.moveToFirst()) {
+                        val id = cursor.getLong(0)
+                        val size = cursor.getLong(1)
+                        if (size > 0L) {
+                            val uri = ContentUris.withAppendedId(MediaStore.Downloads.EXTERNAL_CONTENT_URI, id)
+                            if (isUriReadable(context, uri)) {
+                                return DownloadedApkRecord(
+                                    versionName = release.versionName,
+                                    variant = release.variant,
+                                    fileName = release.apkAssetName,
+                                    contentUriString = uri.toString(),
+                                    displayPath = "${AppUpdatePolicy.DOWNLOAD_DISPLAY_FOLDER}/${release.apkAssetName}",
+                                    sizeBytes = size
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        return null
+    }
+
+    private fun isUriReadable(context: Context, uri: Uri): Boolean {
+        return runCatching {
+            context.contentResolver.openAssetFileDescriptor(uri, "r")?.use { afd ->
+                afd.length != 0L
+            } ?: false
+        }.getOrDefault(false)
+    }
+
+    private fun saveDownloadedRecordPrefs(
+        prefs: android.content.SharedPreferences,
+        record: DownloadedApkRecord
+    ) {
+        prefs.edit()
+            .putString(KEY_SAVED_VERSION, record.versionName)
+            .putString(KEY_SAVED_VARIANT, record.variant.assetToken)
+            .putString(KEY_SAVED_FILENAME, record.fileName)
+            .putString(KEY_SAVED_URI, record.contentUriString)
+            .putString(KEY_SAVED_PATH, record.displayPath)
+            .putLong(KEY_SAVED_SIZE, record.sizeBytes)
+            .apply()
+    }
+
+    private fun clearSavedDownloadPrefs(prefs: android.content.SharedPreferences) {
+        prefs.edit()
+            .remove(KEY_SAVED_VERSION)
+            .remove(KEY_SAVED_VARIANT)
+            .remove(KEY_SAVED_FILENAME)
+            .remove(KEY_SAVED_URI)
+            .remove(KEY_SAVED_PATH)
+            .remove(KEY_SAVED_SIZE)
+            .apply()
+    }
+}

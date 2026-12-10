@@ -179,6 +179,7 @@ fun SettingsScreen(
     onOpenFloatingOverlay: () -> Unit,
     onOpenBlocklist: () -> Unit,
     onOpenAdditionalSettings: () -> Unit,
+    appUpdateState: com.example.update.AppUpdateUiState = com.example.update.AppUpdateUiState(),
     onOpenAppInfo: () -> Unit = {},
     onToggleScreenPrivacyLock: (Boolean) -> Unit = {},
     onNotify: (String) -> Unit = {},
@@ -262,6 +263,13 @@ fun SettingsScreen(
                     .padding(horizontal = metrics.horizontalGutter, vertical = AppSpacing.s75),
                 verticalArrangement = Arrangement.spacedBy(AppSpacing.s75)
             ) {
+                if (appUpdateState.isUpdateAvailable) {
+                    SettingsUpdateHighlightCard(
+                        updateState = appUpdateState,
+                        onClick = onOpenAppInfo
+                    )
+                }
+
                 // Theme button row -> opens dedicated Theme section (Default / System / Custom 8 shades + brightness)
                 val themeColorLabel = when (colorSource) {
                     AppColorSource.DEFAULT -> stringResource(R.string.theme_color_default_title)
@@ -943,6 +951,24 @@ fun SettingsScreen(
                             color = c.inkPrimary,
                             modifier = Modifier.weight(1f)
                         )
+                        if (appUpdateState.isUpdateAvailable) {
+                            Surface(
+                                shape = CircleShape,
+                                color = c.mintSoft,
+                                modifier = Modifier.testTag("settings_app_info_update_badge")
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.app_update_badge_short),
+                                    style = t.caption3,
+                                    color = c.mintOnSoft,
+                                    modifier = Modifier.padding(
+                                        horizontal = AppSpacing.s100,
+                                        vertical = AppSpacing.s50
+                                    )
+                                )
+                            }
+                            Spacer(modifier = Modifier.width(AppSpacing.s75))
+                        }
                         Icon(
                             imageVector = PhosphorIcons.CaretRight,
                             contentDescription = null,

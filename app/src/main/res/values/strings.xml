@@ -508,4 +508,42 @@
     <string name="scheduled_call_notif_due_now">Time to call</string>
     <string name="recents_schedule_button_cd">Scheduled calls</string>
     <string name="recents_schedule_button_cd_count">Scheduled calls (%1$d)</string>
+
+    <!-- App Update (GitHub Releases) -->
+    <string name="notification_channel_app_updates_name">App updates</string>
+    <string name="notification_channel_app_updates_desc">Notifies you when a new stable CLros Phone release is published on GitHub.</string>
+    <string name="app_update_notification_title">Update Available</string>
+    <string name="app_update_notification_body">CLros Phone v%1$s (%2$s) is ready to download.</string>
+    <string name="app_update_top_icon_cd">Update available — Open settings</string>
+    <string name="app_update_settings_banner_title">Update Available • v%1$s</string>
+    <string name="app_update_settings_banner_subtitle_available">Tap to view details and download in App info</string>
+    <string name="app_update_settings_banner_subtitle_downloading">Downloading update (%1$d%%)…</string>
+    <string name="app_update_settings_banner_subtitle_ready">Downloaded to Download/Clros • Tap to install</string>
+    <string name="app_update_badge_short">Update</string>
+    <string name="app_update_card_title">App updates</string>
+    <string name="app_update_status_idle">Check GitHub Releases for the latest version</string>
+    <string name="app_update_status_checking">Checking GitHub Releases…</string>
+    <string name="app_update_status_up_to_date">You are on the latest stable version</string>
+    <string name="app_update_status_available">Version %1$s is available</string>
+    <string name="app_update_status_downloading">Downloading %1$s…</string>
+    <string name="app_update_status_verifying">Verifying SHA-256 checksum…</string>
+    <string name="app_update_status_ready">Downloaded and verified</string>
+    <string name="app_update_saved_location">Saved to %1$s</string>
+    <string name="app_update_last_checked">Last checked %1$s</string>
+    <string name="app_update_variant_pill">Build: %1$s</string>
+    <string name="app_update_action_check">Check for updates</string>
+    <string name="app_update_action_download">Download</string>
+    <string name="app_update_action_install">Install</string>
+    <string name="app_update_action_open_files">Open in Files</string>
+    <string name="app_update_action_cancel">Cancel</string>
+    <string name="app_update_action_later">Later</string>
+    <string name="app_update_action_hide">Hide</string>
+    <string name="app_update_action_retry">Retry</string>
+    <string name="app_update_action_view_in_app_info">Open in App info</string>
+    <string name="app_update_popup_title">Update Available</string>
+    <string name="app_update_popup_version_line">CLros Phone v%1$s • %2$s</string>
+    <string name="app_update_unknown_sources_prompt">Allow CLros Phone to install apps in Settings, then tap Install again.</string>
+    <string name="app_update_open_files_fallback_toast">APK saved in Download/Clros</string>
+    <string name="app_update_file_missing_toast">APK file was moved or deleted. Please download again.</string>
+    <string name="app_update_whats_new_label">What’s new</string>
 </resources>

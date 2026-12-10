@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<paths>
+    <external-path
+        name="public_downloads_clros"
+        path="Download/Clros/" />
+    <external-files-path
+        name="app_downloads_clros"
+        path="Download/Clros/" />
+</paths>

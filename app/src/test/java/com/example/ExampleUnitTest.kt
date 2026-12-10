@@ -106,6 +106,9 @@ import com.example.ui.theme.ThemePreferenceController
 import com.example.ui.theme.avatarColorForName
 import com.example.ui.theme.buildCustomAppColors
 import com.example.ui.theme.buildDynamicAppColors
+import com.example.update.AppUpdatePolicy
+import com.example.update.InstalledApkVariant
+import com.example.update.InstalledApkVariantDetector
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -3805,6 +3808,112 @@ class ExampleUnitTest {
         assertEquals(1, pairedThird.size)
         assertEquals(100L, pairedThird[thirdCall.id]?.id)
         assertNull(pairedThird[fourthCallTwoMinLater.id])
+    }
+
+    @Test
+    fun appUpdatePolicy_filtersStableTagsComparesVersionsAndValidatesGitHubHosts() {
+        // Stable tags only
+        assertTrue(AppUpdatePolicy.isStableVersionTag("v1.2.0"))
+        assertTrue(AppUpdatePolicy.isStableVersionTag("1.1.9.2"))
+        assertFalse(AppUpdatePolicy.isStableVersionTag("v1.2.0-beta1"))
+        assertFalse(AppUpdatePolicy.isStableVersionTag("v1.2.0beta"))
+        assertFalse(AppUpdatePolicy.isStableVersionTag("1.1.8.8a8"))
+        assertFalse(AppUpdatePolicy.isStableVersionTag("v1.2.1-rc1"))
+        assertFalse(AppUpdatePolicy.isStableVersionTag(""))
+
+        // Multi-segment version comparisons
+        assertTrue(AppUpdatePolicy.isNewerVersion("v1.2.0", "1.1.9.2"))
+        assertTrue(AppUpdatePolicy.isNewerVersion("1.2.0.1", "1.2.0"))
+        assertTrue(AppUpdatePolicy.isNewerVersion("1.2.0", "1.2.0beta"))
+        assertFalse(AppUpdatePolicy.isNewerVersion("1.2.0", "1.2.0"))
+        assertFalse(AppUpdatePolicy.isNewerVersion("1.1.9.2", "1.2.0"))
+
+        // Strict HTTPS GitHub host allowlist
+        assertTrue(AppUpdatePolicy.isAllowedGitHubUrl("https://api.github.com/repos/mdsfahim/clros-sip/releases/latest"))
+        assertTrue(AppUpdatePolicy.isAllowedGitHubUrl("https://github.com/mdsfahim/clros-sip/releases/download/v1.2.0/app.apk"))
+        assertTrue(AppUpdatePolicy.isAllowedGitHubUrl("https://objects.githubusercontent.com/github-production-release-asset/foo.apk"))
+        assertTrue(AppUpdatePolicy.isAllowedGitHubUrl("https://release-assets.githubusercontent.com/foo.apk"))
+        assertFalse(AppUpdatePolicy.isAllowedGitHubUrl("http://github.com/mdsfahim/clros-sip/releases/download/v1.2.0/app.apk"))
+        assertFalse(AppUpdatePolicy.isAllowedGitHubUrl("https://evil.example.com/github.com/app.apk"))
+        assertFalse(AppUpdatePolicy.isAllowedGitHubUrl("https://github.com.evil.com/app.apk"))
+
+        // Filename sanitization against path traversal
+        assertEquals(
+            "CLros-Phone-v1.2.0-arm64-v8a-release.apk",
+            AppUpdatePolicy.sanitizeApkFileName(
+                rawName = "../../CLros-Phone-v1.2.0-arm64-v8a-release.apk",
+                fallbackVersion = "1.2.0",
+                variant = InstalledApkVariant.ARM64_V8A
+            )
+        )
+        assertEquals(
+            "CLros-Phone-v1.2.0-universal-release.apk",
+            AppUpdatePolicy.sanitizeApkFileName(
+                rawName = "not_an_apk.txt",
+                fallbackVersion = "1.2.0",
+                variant = InstalledApkVariant.UNIVERSAL
+            )
+        )
+
+        // SHA-256 parsing
+        val expectedHash = "a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90"
+        assertEquals(
+            expectedHash,
+            AppUpdatePolicy.parseSha256Text("$expectedHash  CLros-Phone-v1.2.0-arm64-v8a-release.apk\n")
+        )
+        assertNull(AppUpdatePolicy.parseSha256Text("invalid checksum"))
+
+        // Release highlights extraction trims download tables
+        val notes = AppUpdatePolicy.formatReleaseHighlights(
+            """
+            ### Highlights
+            - **In-App Updater:** Automatic GitHub release checks.
+            - **Verified Downloads:** SHA-256 verification.
+
+            ### Downloads
+            | Variant | APK |
+            | --- | --- |
+            """.trimIndent()
+        )
+        assertTrue(notes.contains("• In-App Updater: Automatic GitHub release checks."))
+        assertFalse(notes.contains("| Variant"))
+    }
+
+    @Test
+    fun installedApkVariantDetector_classifies64Bit32BitAndUniversalApksAccurately() {
+        assertEquals(
+            InstalledApkVariant.ARM64_V8A,
+            InstalledApkVariantDetector.classifyFromZipEntries(
+                libEntryNames = listOf("lib/arm64-v8a/liblinphone.so", "lib/arm64-v8a/libmsbcg729.so"),
+                fallbackSupportedAbis = arrayOf("arm64-v8a", "armeabi-v7a"),
+                is64BitProcess = true
+            )
+        )
+        assertEquals(
+            InstalledApkVariant.ARMEABI_V7A,
+            InstalledApkVariantDetector.classifyFromZipEntries(
+                libEntryNames = listOf("lib/armeabi-v7a/liblinphone.so"),
+                fallbackSupportedAbis = arrayOf("arm64-v8a", "armeabi-v7a"),
+                is64BitProcess = false
+            )
+        )
+        assertEquals(
+            InstalledApkVariant.UNIVERSAL,
+            InstalledApkVariantDetector.classifyFromZipEntries(
+                libEntryNames = listOf("lib/arm64-v8a/liblinphone.so", "lib/armeabi-v7a/liblinphone.so"),
+                fallbackSupportedAbis = arrayOf("arm64-v8a", "armeabi-v7a"),
+                is64BitProcess = true
+            )
+        )
+        // Fallback when no native libs are present
+        assertEquals(
+            InstalledApkVariant.ARMEABI_V7A,
+            InstalledApkVariantDetector.classifyFromZipEntries(
+                libEntryNames = emptyList(),
+                fallbackSupportedAbis = arrayOf("armeabi-v7a"),
+                is64BitProcess = false
+            )
+        )
     }
 }
 

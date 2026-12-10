@@ -3,6 +3,13 @@
 All notable changes to **CLros Phone** are documented in this file.
 The GitHub Release workflow automatically pulls the matching version section below for minimal release notes.
 
+## [1.2.0]
+
+### Highlights
+- **In-App GitHub Update Checker & Downloader:** Automatically detects newer stable GitHub releases on launch and every 24 hours in the background, showing an Update Available notification and in-app update popup.
+- **Top Update Indicator & Settings App Info Controls:** Switches the top Settings icon to an Update icon when a release is available, highlights an update card in Settings, and adds Check, Download, Install, and Open in Files controls inside **Settings → App Info**.
+- **Architecture-Matched Verified APK Downloads:** Downloads the exact APK variant matching your installed build (`64-bit`, `32-bit`, or `Universal`) into `Download/Clros` with SHA-256 verification before install.
+
 ## [1.1.9.2]
 
 ### Highlights

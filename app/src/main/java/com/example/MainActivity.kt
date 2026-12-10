@@ -97,6 +97,7 @@ import com.example.ui.components.TranslucentBottomBannerSurface
 import com.example.ui.components.collectDeduplicatedBottomMessages
 import com.example.ui.screens.AccountPickerBottomSheet
 import com.example.ui.screens.AppInfoScreen
+import com.example.ui.screens.AppUpdatePopupDialog
 import com.example.ui.screens.AudioCodecsScreen
 import com.example.ui.screens.BalanceSettingsScreen
 import com.example.ui.screens.CallDetailsScreen
@@ -128,6 +129,9 @@ import com.example.ui.theme.LocalAppTextStyles
 import com.example.ui.theme.ThemePreferenceController
 import com.example.ui.theme.pressScale
 import com.example.ui.theme.resolveDarkTheme
+import com.example.update.AppUpdateManager
+import com.example.update.AppUpdateNotifier
+import com.example.update.InstallLaunchResult
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -144,6 +148,9 @@ class MainActivity : ComponentActivity() {
 
     private val _pendingScheduledAction = MutableStateFlow<PendingScheduledNotificationAction?>(null)
     private val pendingScheduledAction = _pendingScheduledAction.asStateFlow()
+
+    private val _pendingOpenAppUpdate = MutableStateFlow(false)
+    private val pendingOpenAppUpdate = _pendingOpenAppUpdate.asStateFlow()
 
     private val _showLaunchSplash = MutableStateFlow(false)
     private val showLaunchSplash = _showLaunchSplash.asStateFlow()
@@ -195,6 +202,7 @@ class MainActivity : ComponentActivity() {
                 val pendingDial by incomingDialNumber.collectAsStateWithLifecycle()
                 val missedAction by pendingMissedAction.collectAsStateWithLifecycle()
                 val scheduledAction by pendingScheduledAction.collectAsStateWithLifecycle()
+                val openAppUpdate by pendingOpenAppUpdate.collectAsStateWithLifecycle()
                 val splashVisible by showLaunchSplash.collectAsStateWithLifecycle()
                 val clipboardEvent by clipboardFocusEvent.collectAsStateWithLifecycle()
                 Box(modifier = Modifier.fillMaxSize()) {
@@ -205,6 +213,8 @@ class MainActivity : ComponentActivity() {
                         onConsumedMissedAction = { _pendingMissedAction.value = null },
                         pendingScheduledAction = scheduledAction,
                         onConsumedScheduledAction = { _pendingScheduledAction.value = null },
+                        pendingOpenAppUpdate = openAppUpdate,
+                        onConsumedOpenAppUpdate = { _pendingOpenAppUpdate.value = false },
                         clipboardFocusEvent = clipboardEvent
                     )
                     AnimatedVisibility(
@@ -252,6 +262,7 @@ class MainActivity : ComponentActivity() {
         if (!intent.getStringExtra(MissedCallNotifier.EXTRA_MISSED_ACTION).isNullOrBlank()) return true
         if (!intent.getStringExtra(ScheduledCallReminderManager.EXTRA_CALL_NOW_NUMBER).isNullOrBlank()) return true
         if (intent.getBooleanExtra(ScheduledCallReminderManager.EXTRA_OPEN_SCHEDULED_CALLS, false)) return true
+        if (intent.getBooleanExtra(AppUpdateNotifier.EXTRA_OPEN_APP_UPDATE, false)) return true
         val action = intent.action
         if ((action == Intent.ACTION_DIAL || action == Intent.ACTION_VIEW) &&
             intent.data?.scheme.equals("tel", ignoreCase = true)
@@ -351,6 +362,12 @@ class MainActivity : ComponentActivity() {
             return
         }
 
+        if (intent.getBooleanExtra(AppUpdateNotifier.EXTRA_OPEN_APP_UPDATE, false)) {
+            intent.removeExtra(AppUpdateNotifier.EXTRA_OPEN_APP_UPDATE)
+            _pendingOpenAppUpdate.value = true
+            return
+        }
+
         val action = intent.action
         if (action == Intent.ACTION_DIAL || action == Intent.ACTION_VIEW) {
             val data = intent.data
@@ -435,6 +452,8 @@ private fun CLrosSipApp(
     onConsumedMissedAction: () -> Unit,
     pendingScheduledAction: PendingScheduledNotificationAction?,
     onConsumedScheduledAction: () -> Unit,
+    pendingOpenAppUpdate: Boolean = false,
+    onConsumedOpenAppUpdate: () -> Unit = {},
     clipboardFocusEvent: Pair<Long, String?>?,
     viewModel: DialerViewModel = viewModel()
 ) {
@@ -470,6 +489,7 @@ private fun CLrosSipApp(
     val scheduledCalls by viewModel.scheduledCalls.collectAsStateWithLifecycle()
     val playbackState by viewModel.playbackState.collectAsStateWithLifecycle()
     val callState by viewModel.callState.collectAsStateWithLifecycle()
+    val appUpdateState by AppUpdateManager.uiState.collectAsStateWithLifecycle()
 
     val snackbarHostState = remember { SnackbarHostState() }
     var pendingCallAction by remember { mutableStateOf<PendingCallAction?>(null) }
@@ -508,6 +528,72 @@ private fun CLrosSipApp(
         contract = ActivityResultContracts.StartActivityForResult()
     ) {
         scheduleOverlayPermissionSync(finalizePendingAfterWindow = true)
+    }
+
+    // Legacy storage permission launcher used strictly on Android 8-9 (API 26-28) for Download/Clros
+    val legacyUpdateStorageLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) {
+        AppUpdateManager.startDownload(context)
+    }
+
+    // System "Install unknown apps" settings launcher: automatically resumes install when granted
+    val unknownSourcesSettingsLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult()
+    ) {
+        if (context.packageManager.canRequestPackageInstalls()) {
+            when (val retryResult = AppUpdateManager.launchInstall(context)) {
+                InstallLaunchResult.Launched -> Unit
+                InstallLaunchResult.NeedsUnknownSourcesPermission -> Unit
+                InstallLaunchResult.FileMissing -> {
+                    viewModel.notifyMessage(context.getString(R.string.app_update_file_missing_toast))
+                }
+                is InstallLaunchResult.Failed -> {
+                    viewModel.notifyMessage(retryResult.message)
+                }
+            }
+        }
+    }
+
+    fun startUpdateDownloadWithPermission() {
+        if (Build.VERSION.SDK_INT <= Build.VERSION_CODES.P &&
+            ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.WRITE_EXTERNAL_STORAGE
+            ) != PackageManager.PERMISSION_GRANTED
+        ) {
+            legacyUpdateStorageLauncher.launch(Manifest.permission.WRITE_EXTERNAL_STORAGE)
+        } else {
+            AppUpdateManager.startDownload(context)
+        }
+    }
+
+    fun handleInstallDownloadedUpdate() {
+        when (val result = AppUpdateManager.launchInstall(context)) {
+            InstallLaunchResult.Launched -> Unit
+            InstallLaunchResult.NeedsUnknownSourcesPermission -> {
+                viewModel.notifyMessage(context.getString(R.string.app_update_unknown_sources_prompt))
+                runCatching {
+                    unknownSourcesSettingsLauncher.launch(
+                        AppUpdateManager.createUnknownSourcesSettingsIntent(context)
+                    )
+                }.onFailure {
+                    viewModel.notifyMessage(context.getString(R.string.app_update_unknown_sources_prompt))
+                }
+            }
+            InstallLaunchResult.FileMissing -> {
+                viewModel.notifyMessage(context.getString(R.string.app_update_file_missing_toast))
+            }
+            is InstallLaunchResult.Failed -> {
+                viewModel.notifyMessage(result.message)
+            }
+        }
+    }
+
+    fun handleOpenDownloadedFiles() {
+        if (!AppUpdateManager.openDownloadedFolderInFiles(context)) {
+            viewModel.notifyMessage(context.getString(R.string.app_update_open_files_fallback_toast))
+        }
     }
 
     var pendingWriteContactsAction by remember {
@@ -1156,6 +1242,20 @@ private fun CLrosSipApp(
         }
     }
 
+    // Check GitHub Releases once on app launch (cooldown-protected inside AppUpdateManager)
+    LaunchedEffect(Unit) {
+        AppUpdateManager.triggerLaunchCheck(context)
+    }
+
+    // Handle taps on the "Update Available" notification -> open Settings -> App Info
+    LaunchedEffect(pendingOpenAppUpdate) {
+        if (pendingOpenAppUpdate) {
+            onConsumedOpenAppUpdate()
+            AppUpdateManager.dismissLaunchPopup()
+            viewModel.openAppInfoScreen()
+        }
+    }
+
     // Request mic, notification, and contacts permissions ONLY after saving the SIP account in ONLY_SIP mode;
     // floating overlay check waits until postLoginPermissionsDispatched && !isRequestingRuntimePermissions.
     LaunchedEffect(uiState.isLoggedIn, uiState.callingMode) {
@@ -1414,6 +1514,7 @@ private fun CLrosSipApp(
                     onToggleAccountPaused = viewModel::toggleSipAccountPaused,
                     onOpenCallingAccounts = { viewModel.openCallingAccountsScreen(fromSettings = false) },
                     onOpenSettings = viewModel::openSettingsScreen,
+                    hasAppUpdate = appUpdateState.isUpdateAvailable,
                     upcomingScheduledCallsCount = upcomingScheduledCallsCount,
                     onOpenScheduledCalls = { viewModel.openScheduledCallsScreen(openSettingsShell = false) },
                     onRequestSetDefaultDialer = { launchDefaultDialerSetup(openDialpadWithHint = false) },
@@ -1578,6 +1679,7 @@ private fun CLrosSipApp(
                         onOpenFloatingOverlay = viewModel::openFloatingOverlayScreen,
                         onOpenBlocklist = ::openSystemBlocklist,
                         onOpenAdditionalSettings = ::openSystemCallSettings,
+                        appUpdateState = appUpdateState,
                         onOpenAppInfo = viewModel::openAppInfoScreen,
                         onToggleScreenPrivacyLock = viewModel::setScreenPrivacyLockEnabled,
                         onNotify = viewModel::notifyMessage
@@ -1653,6 +1755,12 @@ private fun CLrosSipApp(
                     exit = AppMotion.screenExit(reducedMotion)
                 ) {
                     AppInfoScreen(
+                        updateState = appUpdateState,
+                        onCheckForUpdates = { AppUpdateManager.triggerManualCheck(context) },
+                        onDownloadUpdate = ::startUpdateDownloadWithPermission,
+                        onCancelDownload = AppUpdateManager::cancelDownload,
+                        onInstallUpdate = ::handleInstallDownloadedUpdate,
+                        onOpenInFiles = ::handleOpenDownloadedFiles,
                         onBack = viewModel::closeAppInfoScreen,
                         onNotify = viewModel::notifyMessage
                     )
@@ -2167,6 +2275,28 @@ private fun CLrosSipApp(
                     onDismiss = viewModel::onDismissFeatureSuggestion
                 )
             }
+        }
+
+        // In-app Update Available popup shown on launch when a newer stable GitHub release is found
+        val canShowUpdatePopup = appUpdateState.showLaunchPopup &&
+            appUpdateState.activeRelease != null &&
+            !callState.isActive &&
+            !uiState.showAppInfoScreen &&
+            uiState.callingMode != AppCallingMode.UNSET &&
+            (uiState.callingMode != AppCallingMode.ONLY_SIP || uiState.isLoggedIn)
+        if (canShowUpdatePopup) {
+            AppUpdatePopupDialog(
+                updateState = appUpdateState,
+                onDownload = ::startUpdateDownloadWithPermission,
+                onCancelDownload = AppUpdateManager::cancelDownload,
+                onInstall = ::handleInstallDownloadedUpdate,
+                onOpenInFiles = ::handleOpenDownloadedFiles,
+                onOpenAppInfo = {
+                    AppUpdateManager.dismissLaunchPopup()
+                    viewModel.openAppInfoScreen()
+                },
+                onDismiss = AppUpdateManager::dismissLaunchPopup
+            )
         }
 
         // Translucent Rounded Snackbar Host

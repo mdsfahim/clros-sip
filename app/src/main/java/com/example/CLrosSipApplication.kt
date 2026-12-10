@@ -41,6 +41,9 @@ class CLrosSipApplication : Application() {
         (getSystemService(NotificationManager::class.java))?.let { nm ->
             CallNotificationBuilder.ensureChannels(applicationContext, nm)
         }
+        com.example.update.AppUpdateNotifier.ensureChannel(applicationContext)
+        com.example.update.AppUpdateManager.init(applicationContext)
+        com.example.update.AppUpdateCheckJobService.schedulePeriodicChecks(applicationContext)
         val sessionStore = SecureSessionStore(applicationContext)
         ScreenPrivacyController.setEnabled(sessionStore.isScreenPrivacyLockEnabled())
         ThemePreferenceController.setThemeMode(sessionStore.getAppThemeMode())

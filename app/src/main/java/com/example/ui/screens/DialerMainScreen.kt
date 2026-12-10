@@ -217,6 +217,7 @@ fun DialerMainScreen(
     onToggleAccountPaused: (String) -> Unit,
     onOpenCallingAccounts: () -> Unit,
     onOpenSettings: () -> Unit,
+    hasAppUpdate: Boolean = false,
     upcomingScheduledCallsCount: Int = 0,
     onOpenScheduledCalls: () -> Unit = {},
     onRequestSetDefaultDialer: () -> Unit,
@@ -799,20 +800,10 @@ fun DialerMainScreen(
                             }
                         }
 
-                        IconButton(
-                            onClick = onOpenSettings,
-                            modifier = Modifier
-                                .size(AppSpacing.s600)
-                                .pressScale()
-                                .testTag("open_settings_button")
-                        ) {
-                            Icon(
-                                imageVector = PhosphorIcons.GearSix,
-                                contentDescription = stringResource(R.string.settings_title),
-                                tint = c.inkPrimary,
-                                modifier = Modifier.size(22.dp)
-                            )
-                        }
+                        TopSettingsOrUpdateIconButton(
+                            hasUpdate = hasAppUpdate,
+                            onClick = onOpenSettings
+                        )
                     }
                 }
 

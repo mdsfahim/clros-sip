@@ -1134,5 +1134,38 @@ object PhosphorIcons {
             lineTo(14.5f, 16.5f)
         }
     }
+
+    val ArrowCircleDown: ImageVector by lazy {
+        stroked("PhArrowCircleDown") {
+            // Outer circle + crisp downward update arrow
+            moveTo(12f, 3.25f)
+            curveTo(16.83f, 3.25f, 20.75f, 7.17f, 20.75f, 12f)
+            curveTo(20.75f, 16.83f, 16.83f, 20.75f, 12f, 20.75f)
+            curveTo(7.17f, 20.75f, 3.25f, 16.83f, 3.25f, 12f)
+            curveTo(3.25f, 7.17f, 7.17f, 3.25f, 12f, 3.25f)
+            close()
+            moveTo(12f, 7.75f)
+            lineTo(12f, 15.75f)
+            moveTo(8.75f, 12.75f)
+            lineTo(12f, 16f)
+            lineTo(15.25f, 12.75f)
+        }
+    }
+
+    val DownloadSimple: ImageVector by lazy {
+        stroked("PhDownloadSimple") {
+            moveTo(12f, 4f)
+            lineTo(12f, 14.5f)
+            moveTo(8.25f, 11f)
+            lineTo(12f, 14.75f)
+            lineTo(15.75f, 11f)
+            moveTo(4.25f, 15.75f)
+            lineTo(4.25f, 18.25f)
+            curveTo(4.25f, 19.08f, 4.92f, 19.75f, 5.75f, 19.75f)
+            lineTo(18.25f, 19.75f)
+            curveTo(19.08f, 19.75f, 19.75f, 19.08f, 19.75f, 18.25f)
+            lineTo(19.75f, 15.75f)
+        }
+    }
 }
 
