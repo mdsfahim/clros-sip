@@ -16,8 +16,8 @@ android {
     applicationId = "mdsfahim.app.clrosphone"
     minSdk = 26
     targetSdk = 36
-    versionCode = 54
-    versionName = "1.2.1"
+    versionCode = 55
+    versionName = "1.2.3beta"
 
     buildConfigField("String", "SIP_PROVIDER_NAME", "\"CLros Phone\"")
     buildConfigField("String", "SIP_DEFAULT_DOMAIN", "\"sip.example.com\"")

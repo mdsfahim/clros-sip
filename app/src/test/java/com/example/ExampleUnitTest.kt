@@ -57,8 +57,19 @@ import com.example.sip.isValidOutboundProxy
 import com.example.sip.parseSipPort
 import com.example.simbalance.BdSimOperator
 import com.example.simbalance.ParsedSimBalanceInfo
+import com.example.simbalance.SimBalanceCheckMethod
+import com.example.simbalance.SimBalanceMode
 import com.example.simbalance.SimBalanceParser
 import com.example.simbalance.SimBalancePolicy
+import com.example.simbalance.cirkle.CirkleApiClient
+import com.example.simbalance.cirkle.CirkleBalanceParser
+import com.example.simbalance.cirkle.CirkleHttpHelper
+import com.example.simbalance.gp.GpApiClient
+import com.example.simbalance.mybl.MyBlApiClient
+import com.example.simbalance.mybl.MyBlBalanceParser
+import com.example.simbalance.robi.RobiApiClient
+import com.example.simbalance.teletalk.TeletalkApiClient
+import com.example.simbalance.teletalk.TeletalkHtmlParser
 import com.example.telecom.AmrWbAudioEncoder
 import com.example.telecom.CallProximityPolicy
 import com.example.telecom.LauncherBadgeHelper
@@ -111,6 +122,7 @@ import com.example.update.InstalledApkVariant
 import com.example.update.InstalledApkVariantDetector
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -3449,28 +3461,35 @@ class ExampleUnitTest {
         // Airtel must NEVER be misclassified as Robi even if carrier string mentions Robi-Airtel
         assertEquals(BdSimOperator.AIRTEL, BdSimOperator.detect("Airtel", "SIM 1"))
         assertEquals(BdSimOperator.AIRTEL, BdSimOperator.detect("Robi-Airtel", "Airtel BD"))
-        assertTrue(BdSimOperator.AIRTEL.isUnderDevelopment)
-        assertFalse(BdSimOperator.AIRTEL.isSupportedForCheck)
+        assertFalse(BdSimOperator.AIRTEL.isUnderDevelopment)
+        assertTrue(BdSimOperator.AIRTEL.isSupportedForCheck)
+        assertTrue(BdSimOperator.AIRTEL.usesApiOtpLogin)
+        assertEquals(SimBalanceCheckMethod.CIRKLE_API, BdSimOperator.AIRTEL.checkMethod)
 
         val robi = BdSimOperator.detect("Robi", "Robi Axiata")
         assertEquals(BdSimOperator.ROBI, robi)
         assertEquals("*222#", robi.balanceUssd)
         assertFalse(robi.isUnderDevelopment)
         assertTrue(robi.isSupportedForCheck)
+        assertTrue(robi.usesUssd)
 
         assertEquals(BdSimOperator.GRAMEENPHONE, BdSimOperator.detect("Grameenphone", "GP"))
         assertEquals(BdSimOperator.GRAMEENPHONE, BdSimOperator.detect("Skitto", "SIM 2"))
         assertEquals("*121*1*1*1#", BdSimOperator.GRAMEENPHONE.balanceUssd)
+        assertTrue(BdSimOperator.GRAMEENPHONE.usesUssd)
 
         val bl = BdSimOperator.detect("Banglalink", "BL 4G")
         assertEquals(BdSimOperator.BANGLALINK, bl)
         assertEquals("", bl.balanceUssd)
-        assertTrue(bl.isUnderDevelopment)
-        assertFalse(bl.isSupportedForCheck)
+        assertFalse(bl.isUnderDevelopment)
+        assertTrue(bl.isSupportedForCheck)
+        assertTrue(bl.usesApiOtpLogin)
+        assertEquals(SimBalanceCheckMethod.MYBL_API, bl.checkMethod)
 
         val teletalk = BdSimOperator.detect("Teletalk", "Teletalk 4G")
         assertEquals(BdSimOperator.TELETALK, teletalk)
         assertEquals("*152#", teletalk.balanceUssd)
+        assertTrue(teletalk.usesUssd)
 
         assertEquals(BdSimOperator.UNSUPPORTED, BdSimOperator.detect("AT&T", "Unknown"))
     }
@@ -3519,7 +3538,7 @@ class ExampleUnitTest {
     }
 
     @Test
-    fun simBalancePolicy_respectsAirtelActiveCallsAndCooldown() {
+    fun simBalancePolicy_respectsApiSignInActiveCallsAndCooldown() {
         val now = 1_000_000L
         assertFalse(
             SimBalancePolicy.canAutoRefreshPostCall(
@@ -3527,7 +3546,18 @@ class ExampleUnitTest {
                 operator = BdSimOperator.AIRTEL,
                 lastAutoRefreshMillis = 0L,
                 nowMillis = now,
-                hasActiveCall = false
+                hasActiveCall = false,
+                isSignedInForApi = false
+            )
+        )
+        assertTrue(
+            SimBalancePolicy.canAutoRefreshPostCall(
+                enabled = true,
+                operator = BdSimOperator.AIRTEL,
+                lastAutoRefreshMillis = 0L,
+                nowMillis = now,
+                hasActiveCall = false,
+                isSignedInForApi = true
             )
         )
         assertFalse(
@@ -3554,7 +3584,18 @@ class ExampleUnitTest {
                 operator = BdSimOperator.BANGLALINK,
                 lastAutoRefreshMillis = 0L,
                 nowMillis = now,
-                hasActiveCall = false
+                hasActiveCall = false,
+                isSignedInForApi = false
+            )
+        )
+        assertTrue(
+            SimBalancePolicy.canAutoRefreshPostCall(
+                enabled = true,
+                operator = BdSimOperator.BANGLALINK,
+                lastAutoRefreshMillis = 0L,
+                nowMillis = now,
+                hasActiveCall = false,
+                isSignedInForApi = true
             )
         )
         assertFalse(
@@ -3575,6 +3616,55 @@ class ExampleUnitTest {
                 hasActiveCall = false
             )
         )
+    }
+
+    @Test
+    fun myBlModule_normalizesMsisdnFormatsAmountAndEnforcesHttpsAllowlist() {
+        assertEquals("01911223344", MyBlBalanceParser.normalizeBanglalinkMsisdn("+8801911223344"))
+        assertEquals("01711223344", MyBlBalanceParser.normalizeBanglalinkMsisdn("1711223344")) // MNP support
+        assertEquals("8801911223344", MyBlBalanceParser.toInternationalMsisdn("01911223344"))
+        assertEquals("01911-223344", MyBlBalanceParser.formatMsisdnDisplay("01911223344"))
+        assertNull(MyBlBalanceParser.normalizeBanglalinkMsisdn("12345"))
+        assertEquals("42.50", MyBlBalanceParser.extractPlainAmount("৳ 42.50"))
+        assertNull(MyBlBalanceParser.extractPlainAmount("—"))
+
+        assertTrue(MyBlApiClient.isAllowedMyBlUrl("https://myblapi.banglalink.net/api/v1/balance/details/all"))
+        assertTrue(MyBlApiClient.isAllowedMyBlUrl("https://web-api.banglalink.net/api/v1/user/otp-login/request"))
+        assertFalse(MyBlApiClient.isAllowedMyBlUrl("http://myblapi.banglalink.net/api/v1/balance/details/all"))
+        assertFalse(MyBlApiClient.isAllowedMyBlUrl("https://evil.example.com/api/v1/balance"))
+    }
+
+    @Test
+    fun cirkleModule_normalizesMsisdnValidatesOtpEnforcesAllowlistAndParsesCookies() {
+        assertEquals("01611223344", CirkleBalanceParser.normalizeMsisdn("+8801611223344"))
+        assertEquals("01611-223344", CirkleBalanceParser.formatMsisdnDisplay("01611223344"))
+        assertTrue(CirkleBalanceParser.isValidSixDigitOtp("482910"))
+        assertFalse(CirkleBalanceParser.isValidSixDigitOtp("4829"))
+        assertFalse(CirkleBalanceParser.isValidSixDigitOtp("48291a"))
+
+        assertTrue(CirkleApiClient.isAllowedCirkleUrl("https://cirkle.digital/en/dashboard"))
+        assertFalse(CirkleApiClient.isAllowedCirkleUrl("http://cirkle.digital/en/dashboard"))
+        assertFalse(CirkleApiClient.isAllowedCirkleUrl("https://untrusted.example.org/en"))
+
+        val cookieMap = LinkedHashMap<String, String>()
+        val now = 1_700_000_000_000L
+        val applied = CirkleHttpHelper.applySetCookieHeaders(
+            rawCookies = listOf(
+                "session_id=abc123; Path=/; Max-Age=3600; HttpOnly",
+                "stale_cookie=deleted; Max-Age=0"
+            ),
+            target = cookieMap,
+            nowMs = now
+        )
+        assertEquals("abc123", cookieMap["session_id"])
+        assertNull(cookieMap["stale_cookie"])
+        assertEquals(now + 3_600_000L, applied.earliestExpiryMs)
+
+        val discovered = CirkleHttpHelper.discoverActionIdFromHtml(
+            html = """{"dashboardBalance":"7faaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}""",
+            fallbackActionId = "7fc528431644cd94a8263237f6040a1bdcca3423e9"
+        )
+        assertEquals("7faaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", discovered)
     }
 
     @Test
@@ -3823,12 +3913,16 @@ class ExampleUnitTest {
         assertFalse(AppUpdatePolicy.isStableVersionTag("v1.2.0beta"))
         assertFalse(AppUpdatePolicy.isStableVersionTag("1.1.8.8a8"))
         assertFalse(AppUpdatePolicy.isStableVersionTag("v1.2.1-rc1"))
+        assertFalse(AppUpdatePolicy.isStableVersionTag("v1.2.3beta"))
+        assertFalse(AppUpdatePolicy.isStableVersionTag("1.2.3beta"))
         assertFalse(AppUpdatePolicy.isStableVersionTag(""))
 
         // Multi-segment version comparisons
         assertTrue(AppUpdatePolicy.isNewerVersion("v1.2.0", "1.1.9.2"))
         assertTrue(AppUpdatePolicy.isNewerVersion("1.2.0.1", "1.2.0"))
         assertTrue(AppUpdatePolicy.isNewerVersion("1.2.0", "1.2.0beta"))
+        assertTrue(AppUpdatePolicy.isNewerVersion("1.2.3", "1.2.3beta"))
+        assertFalse(AppUpdatePolicy.isNewerVersion("1.2.1", "1.2.3beta"))
         assertFalse(AppUpdatePolicy.isNewerVersion("1.2.0", "1.2.0"))
         assertFalse(AppUpdatePolicy.isNewerVersion("1.1.9.2", "1.2.0"))
 
@@ -3958,6 +4052,155 @@ class ExampleUnitTest {
         assertEquals("Calling… • Grameenphone • BD", CallOverlayController.formatMetaSubtitle(dialingCall))
         assertEquals("Ringing… • Grameenphone • BD", CallOverlayController.formatMetaSubtitle(ringingCall))
     }
+
+    @Test
+    fun bdSimOperator_dualModeCapabilitiesAndCheckMethodResolution() {
+        // Dual-mode carriers default to Offline USSD and resolve Online APIs cleanly
+        listOf(
+            Triple(BdSimOperator.GRAMEENPHONE, SimBalanceCheckMethod.GP_API, "MyGP"),
+            Triple(BdSimOperator.ROBI, SimBalanceCheckMethod.ROBI_API, "MyRobi"),
+            Triple(BdSimOperator.TELETALK, SimBalanceCheckMethod.TELETALK_API, "MyTeletalk")
+        ).forEach { (op, expectedOnline, expectedLabel) ->
+            assertTrue("${op.name} must support dual mode", op.supportsDualMode)
+            assertTrue("${op.name} must support offline USSD", op.supportsOfflineUssd)
+            assertTrue("${op.name} must support online API", op.supportsOnlineApi)
+            assertEquals(SimBalanceMode.OFFLINE_USSD, op.defaultBalanceMode)
+            assertEquals(expectedLabel, op.onlineProviderLabel)
+            assertEquals(SimBalanceCheckMethod.USSD, op.resolveCheckMethod(null))
+            assertEquals(SimBalanceCheckMethod.USSD, op.resolveCheckMethod(SimBalanceMode.OFFLINE_USSD))
+            assertEquals(expectedOnline, op.resolveCheckMethod(SimBalanceMode.ONLINE_API))
+        }
+
+        // Banglalink & Airtel remain online-only without dual-mode toggle
+        assertFalse(BdSimOperator.BANGLALINK.supportsDualMode)
+        assertEquals(SimBalanceMode.ONLINE_API, BdSimOperator.BANGLALINK.effectiveMode(SimBalanceMode.OFFLINE_USSD))
+        assertEquals(SimBalanceCheckMethod.MYBL_API, BdSimOperator.BANGLALINK.resolveCheckMethod(SimBalanceMode.OFFLINE_USSD))
+
+        assertFalse(BdSimOperator.AIRTEL.supportsDualMode)
+        assertEquals(SimBalanceMode.ONLINE_API, BdSimOperator.AIRTEL.effectiveMode(SimBalanceMode.OFFLINE_USSD))
+        assertEquals(SimBalanceCheckMethod.CIRKLE_API, BdSimOperator.AIRTEL.resolveCheckMethod(SimBalanceMode.OFFLINE_USSD))
+
+        assertFalse(BdSimOperator.UNSUPPORTED.supportsDualMode)
+        assertEquals(SimBalanceCheckMethod.NONE, BdSimOperator.UNSUPPORTED.resolveCheckMethod(SimBalanceMode.ONLINE_API))
+    }
+
+    @Test
+    fun simBalancePolicy_respectsDualModeOnlineSignInForPostCallRefresh() {
+        val now = 1_000_000L
+        // Offline USSD does not require online sign-in
+        assertTrue(
+            SimBalancePolicy.canAutoRefreshPostCall(
+                enabled = true,
+                operator = BdSimOperator.ROBI,
+                lastAutoRefreshMillis = 0L,
+                nowMillis = now,
+                hasActiveCall = false,
+                isSignedInForApi = false,
+                balanceMode = SimBalanceMode.OFFLINE_USSD
+            )
+        )
+        // Online mode requires active sign-in
+        assertFalse(
+            SimBalancePolicy.canAutoRefreshPostCall(
+                enabled = true,
+                operator = BdSimOperator.ROBI,
+                lastAutoRefreshMillis = 0L,
+                nowMillis = now,
+                hasActiveCall = false,
+                isSignedInForApi = false,
+                balanceMode = SimBalanceMode.ONLINE_API
+            )
+        )
+        assertTrue(
+            SimBalancePolicy.canAutoRefreshPostCall(
+                enabled = true,
+                operator = BdSimOperator.GRAMEENPHONE,
+                lastAutoRefreshMillis = 0L,
+                nowMillis = now,
+                hasActiveCall = false,
+                isSignedInForApi = true,
+                balanceMode = SimBalanceMode.ONLINE_API
+            )
+        )
+        assertTrue(
+            SimBalancePolicy.canAutoRefreshPostCall(
+                enabled = true,
+                operator = BdSimOperator.TELETALK,
+                lastAutoRefreshMillis = 0L,
+                nowMillis = now,
+                hasActiveCall = false,
+                isSignedInForApi = true,
+                balanceMode = SimBalanceMode.ONLINE_API
+            )
+        )
+    }
+
+    @Test
+    fun carrierApiClients_enforceStrictHttpsDomainAllowlists() {
+        // Robi
+        assertTrue(RobiApiClient.isTrustedRobiUrl("https://www.robi.com.bd/en/dashboard"))
+        assertTrue(RobiApiClient.isTrustedRobiUrl("https://robi.com.bd/en"))
+        assertFalse(RobiApiClient.isTrustedRobiUrl("http://www.robi.com.bd/en"))
+        assertFalse(RobiApiClient.isTrustedRobiUrl("https://robi.com.bd.evil.example/en"))
+
+        // Grameenphone
+        assertTrue(GpApiClient.isTrustedGpUrl("https://webloginda.grameenphone.com/backend/api/v1/otp"))
+        assertTrue(GpApiClient.isTrustedGpUrl("https://bkshopthc.grameenphone.com/api/v1/customer/account"))
+        assertTrue(GpApiClient.isTrustedGpUrl("https://www.grameenphone.com/dashboard"))
+        assertFalse(GpApiClient.isTrustedGpUrl("http://www.grameenphone.com/dashboard"))
+        assertFalse(GpApiClient.isTrustedGpUrl("https://grameenphone.com.evil.example/dashboard"))
+
+        // Teletalk
+        assertTrue(TeletalkApiClient.isTrustedTeletalkUrl("https://teletalk.com.bd/en/e-selfcare"))
+        assertTrue(TeletalkApiClient.isTrustedTeletalkUrl("https://www.teletalk.com.bd/en/login"))
+        assertFalse(TeletalkApiClient.isTrustedTeletalkUrl("http://teletalk.com.bd/en/login"))
+        assertFalse(TeletalkApiClient.isTrustedTeletalkUrl("https://teletalk.com.bd.attacker.example/en/login"))
+    }
+
+    @Test
+    fun teletalkHtmlParser_extractsFormAndParsesDashboard() {
+        assertEquals("01511223344", TeletalkHtmlParser.normalizeMsisdn("+8801511223344"))
+        assertEquals("01511-223344", TeletalkHtmlParser.formatMsisdnDisplay("01511223344"))
+        assertEquals("1.50 GB", TeletalkHtmlParser.toGigabytes("1536 MB"))
+        assertEquals("31 Dec 2026, 23:59:00", TeletalkHtmlParser.formatValidity("20261231235900"))
+
+        val loginHtml = """
+            <html><body>
+              <form id="login-form" action="/en/login" method="post">
+                <input type="hidden" name="_token" value="csrf_abc123" />
+                <input type="hidden" name="_handler" value="onHandleLogin" />
+              </form>
+            </body></html>
+        """.trimIndent()
+        val form = TeletalkHtmlParser.extractLoginForm(loginHtml, "https://teletalk.com.bd/en/login")
+        assertNotNull(form)
+        assertEquals("https://teletalk.com.bd/en/login", form!!.actionUrl)
+        assertEquals("csrf_abc123", form.inputs["_token"])
+
+        val dashHtml = """
+            <html><body>
+              <div class="topusersecton"><h3 class="m-b-0">Fahim Rahman</h3></div>
+              <div id="balance-main">
+                <h3 id="user-balance" class="m-b-0 font-light">84.50 TK</h3>
+                <h3 class="m-b-0 font-light">20261231235900</h3>
+              </div>
+              <div id="balance-internet">
+                <h5 class="m-b-0 font-light">10 GB Monthly</h5>
+                <h5 class="m-b-0 font-light">2048 MB</h5>
+                <h5 class="m-b-0 font-light">20261215120000</h5>
+              </div>
+            </body></html>
+        """.trimIndent()
+        val summary = TeletalkHtmlParser.parseDashboard(dashHtml, fetchedAtMs = 1234L)
+        assertEquals("Fahim Rahman", summary.subscriberName)
+        assertEquals("84.50 TK", summary.mainBalance)
+        assertEquals("84.50", summary.plainMainBalanceAmount)
+        assertEquals("31 Dec 2026, 23:59:00", summary.mainValidTill)
+        assertEquals("10 GB Monthly", summary.dataPackage)
+        assertEquals("2.00 GB", summary.remainingData)
+        assertEquals("15 Dec 2026, 12:00:00", summary.dataValidTill)
+    }
 }
+
 
 

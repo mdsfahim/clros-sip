@@ -9,6 +9,15 @@ import com.example.data.local.CallDirection
 import com.example.simbalance.BdSimOperator
 import com.example.simbalance.CachedSimBalanceSnapshot
 import com.example.simbalance.SimBalanceConsent
+import com.example.simbalance.SimBalanceMode
+import com.example.simbalance.SimBalancePackItem
+import com.example.simbalance.cirkle.CirkleLineAccount
+import com.example.simbalance.cirkle.DEFAULT_CIRKLE_BASE_URL
+import com.example.simbalance.gp.GpLineAccount
+import com.example.simbalance.mybl.MyBlSession
+import com.example.simbalance.robi.DEFAULT_ROBI_BASE_URL
+import com.example.simbalance.robi.RobiLineAccount
+import com.example.simbalance.teletalk.TeletalkLineAccount
 import com.example.sip.AppCallingMode
 import com.example.sip.CachedBillingSnapshot
 import com.example.sip.CdrCallLogDraft
@@ -883,18 +892,70 @@ class SecureSessionStore(context: Context) {
         prefs.edit().putString(KEY_SIM_OPERATOR_MAP, obj.toString()).apply()
     }
 
+    fun getSimBalanceModes(): Map<String, SimBalanceMode> {
+        val raw = prefs.getString(KEY_SIM_BALANCE_MODE_MAP, null) ?: return emptyMap()
+        return runCatching {
+            val obj = JSONObject(raw)
+            buildMap {
+                val keys = obj.keys()
+                while (keys.hasNext()) {
+                    val key = keys.next().trim()
+                    if (key.isEmpty()) continue
+                    val mode = SimBalanceMode.fromStoredOrNull(obj.optString(key, "")) ?: continue
+                    put(key, mode)
+                }
+            }
+        }.getOrDefault(emptyMap())
+    }
+
+    fun saveSimBalanceModes(modes: Map<String, SimBalanceMode>) {
+        val obj = JSONObject()
+        modes.forEach { (key, mode) ->
+            if (key.isNotBlank()) {
+                obj.put(key, mode.name)
+            }
+        }
+        prefs.edit().putString(KEY_SIM_BALANCE_MODE_MAP, obj.toString()).apply()
+    }
+
     fun getCachedSimBalance(storageKey: String): CachedSimBalanceSnapshot? {
         if (storageKey.isBlank()) return null
         val raw = prefs.getString("$KEY_SIM_BALANCE_CACHE_PREFIX$storageKey", null) ?: return null
         return runCatching {
             val obj = JSONObject(raw)
             val op = BdSimOperator.fromStoredOrNull(obj.optString("op", "")) ?: return null
+            val packsArr = obj.optJSONArray("packs")
+            val packs = if (packsArr != null) {
+                buildList {
+                    for (i in 0 until packsArr.length()) {
+                        val pObj = packsArr.optJSONObject(i) ?: continue
+                        val title = pObj.optString("t", "").trim()
+                        val amount = pObj.optString("a", "").trim()
+                        if (title.isNotEmpty() && amount.isNotEmpty()) {
+                            add(
+                                SimBalancePackItem(
+                                    title = title,
+                                    amountText = amount,
+                                    subtitle = pObj.optString("s", ""),
+                                    expiryText = pObj.optString("e", "")
+                                )
+                            )
+                        }
+                    }
+                }
+            } else {
+                emptyList()
+            }
             CachedSimBalanceSnapshot(
                 operator = op,
                 balance = obj.optString("bal", "").takeIf { it.isNotBlank() },
                 expiry = obj.optString("exp", "").takeIf { it.isNotBlank() },
                 minutes = obj.optString("min", "").takeIf { it.isNotBlank() },
                 dataPack = obj.optString("data", "").takeIf { it.isNotBlank() },
+                smsPack = obj.optString("sms", "").takeIf { it.isNotBlank() },
+                extraSummary = obj.optString("extra", "").takeIf { it.isNotBlank() },
+                accountMsisdn = obj.optString("msisdn", "").takeIf { it.isNotBlank() },
+                packs = packs,
                 rawText = obj.optString("raw", ""),
                 updatedAtMillis = obj.optLong("upd", 0L).coerceAtLeast(0L),
                 lastAutoRefreshMillis = obj.optLong("auto", 0L).coerceAtLeast(0L)
@@ -904,16 +965,230 @@ class SecureSessionStore(context: Context) {
 
     fun setCachedSimBalance(storageKey: String, snapshot: CachedSimBalanceSnapshot) {
         if (storageKey.isBlank()) return
+        val packsArr = JSONArray().apply {
+            snapshot.packs.take(12).forEach { pack ->
+                put(
+                    JSONObject()
+                        .put("t", pack.title)
+                        .put("a", pack.amountText)
+                        .put("s", pack.subtitle)
+                        .put("e", pack.expiryText)
+                )
+            }
+        }
         val obj = JSONObject()
             .put("op", snapshot.operator.name)
             .put("bal", snapshot.balance.orEmpty())
             .put("exp", snapshot.expiry.orEmpty())
             .put("min", snapshot.minutes.orEmpty())
             .put("data", snapshot.dataPack.orEmpty())
+            .put("sms", snapshot.smsPack.orEmpty())
+            .put("extra", snapshot.extraSummary.orEmpty())
+            .put("msisdn", snapshot.accountMsisdn.orEmpty())
+            .put("packs", packsArr)
             .put("raw", snapshot.rawText.take(600))
             .put("upd", snapshot.updatedAtMillis)
             .put("auto", snapshot.lastAutoRefreshMillis)
         prefs.edit().putString("$KEY_SIM_BALANCE_CACHE_PREFIX$storageKey", obj.toString()).apply()
+    }
+
+    fun clearCachedSimBalance(storageKey: String) {
+        if (storageKey.isBlank()) return
+        prefs.edit().remove("$KEY_SIM_BALANCE_CACHE_PREFIX$storageKey").apply()
+    }
+
+    // --- Separate Encrypted Banglalink (MyBL) Session Persistence ---
+
+    fun getMyBlSession(storageKey: String): MyBlSession? {
+        if (storageKey.isBlank()) return null
+        val raw = prefs.getString("$KEY_MYBL_SESSION_PREFIX$storageKey", null) ?: return null
+        return runCatching {
+            val obj = JSONObject(raw)
+            MyBlSession(
+                msisdn = obj.optString("msisdn", ""),
+                accessToken = obj.optString("accessToken", ""),
+                refreshToken = obj.optString("refreshToken", ""),
+                lastBalanceJson = "",
+                lastFetchedAtMs = obj.optLong("lastFetchedAtMs", 0L).coerceAtLeast(0L),
+                requiresReauth = obj.optBoolean("requiresReauth", false)
+            )
+        }.getOrNull()
+    }
+
+    fun saveMyBlSession(storageKey: String, session: MyBlSession) {
+        if (storageKey.isBlank()) return
+        val obj = JSONObject()
+            .put("msisdn", session.msisdn)
+            .put("accessToken", session.accessToken)
+            .put("refreshToken", session.refreshToken)
+            .put("lastFetchedAtMs", session.lastFetchedAtMs)
+            .put("requiresReauth", session.requiresReauth)
+        prefs.edit().putString("$KEY_MYBL_SESSION_PREFIX$storageKey", obj.toString()).apply()
+    }
+
+    fun clearMyBlSession(storageKey: String) {
+        if (storageKey.isBlank()) return
+        prefs.edit().remove("$KEY_MYBL_SESSION_PREFIX$storageKey").apply()
+    }
+
+    // --- Separate Encrypted Airtel (Cirkle) Session Persistence ---
+
+    fun getCirkleSession(storageKey: String): CirkleLineAccount? {
+        if (storageKey.isBlank()) return null
+        val raw = prefs.getString("$KEY_CIRKLE_SESSION_PREFIX$storageKey", null) ?: return null
+        return runCatching {
+            val obj = JSONObject(raw)
+            CirkleLineAccount(
+                id = storageKey,
+                msisdn = obj.optString("msisdn", ""),
+                label = obj.optString("label", ""),
+                baseUrl = obj.optString("baseUrl", DEFAULT_CIRKLE_BASE_URL).ifBlank { DEFAULT_CIRKLE_BASE_URL },
+                accessToken = obj.optString("accessToken", ""),
+                sessionCookie = obj.optString("sessionCookie", ""),
+                sessionExpiresAtMs = obj.optLong("sessionExpiresAtMs", 0L).coerceAtLeast(0L),
+                requiresReauth = obj.optBoolean("requiresReauth", false),
+                lastDashboardJson = "",
+                lastFetchedAtMs = obj.optLong("lastFetchedAtMs", 0L).coerceAtLeast(0L)
+            )
+        }.getOrNull()
+    }
+
+    fun saveCirkleSession(storageKey: String, session: CirkleLineAccount) {
+        if (storageKey.isBlank()) return
+        val obj = JSONObject()
+            .put("msisdn", session.msisdn)
+            .put("label", session.label)
+            .put("baseUrl", session.baseUrl.ifBlank { DEFAULT_CIRKLE_BASE_URL })
+            .put("accessToken", session.accessToken)
+            .put("sessionCookie", session.sessionCookie)
+            .put("sessionExpiresAtMs", session.sessionExpiresAtMs)
+            .put("requiresReauth", session.requiresReauth)
+            .put("lastFetchedAtMs", session.lastFetchedAtMs)
+        prefs.edit().putString("$KEY_CIRKLE_SESSION_PREFIX$storageKey", obj.toString()).apply()
+    }
+
+    fun clearCirkleSession(storageKey: String) {
+        if (storageKey.isBlank()) return
+        prefs.edit().remove("$KEY_CIRKLE_SESSION_PREFIX$storageKey").apply()
+    }
+
+    // --- Separate Encrypted Robi (MyRobi) Session Persistence ---
+
+    fun getRobiSession(storageKey: String): RobiLineAccount? {
+        if (storageKey.isBlank()) return null
+        val raw = prefs.getString("$KEY_ROBI_SESSION_PREFIX$storageKey", null) ?: return null
+        return runCatching {
+            val obj = JSONObject(raw)
+            RobiLineAccount(
+                id = storageKey,
+                msisdn = obj.optString("msisdn", ""),
+                label = obj.optString("label", ""),
+                baseUrl = obj.optString("baseUrl", DEFAULT_ROBI_BASE_URL).ifBlank { DEFAULT_ROBI_BASE_URL },
+                accessToken = obj.optString("accessToken", ""),
+                sessionCookie = obj.optString("sessionCookie", ""),
+                sessionExpiresAtMs = obj.optLong("sessionExpiresAtMs", 0L).coerceAtLeast(0L),
+                requiresReauth = obj.optBoolean("requiresReauth", false),
+                lastDashboardJson = "",
+                lastFetchedAtMs = obj.optLong("lastFetchedAtMs", 0L).coerceAtLeast(0L)
+            )
+        }.getOrNull()
+    }
+
+    fun saveRobiSession(storageKey: String, session: RobiLineAccount) {
+        if (storageKey.isBlank()) return
+        val obj = JSONObject()
+            .put("msisdn", session.msisdn)
+            .put("label", session.label)
+            .put("baseUrl", session.baseUrl.ifBlank { DEFAULT_ROBI_BASE_URL })
+            .put("accessToken", session.accessToken)
+            .put("sessionCookie", session.sessionCookie)
+            .put("sessionExpiresAtMs", session.sessionExpiresAtMs)
+            .put("requiresReauth", session.requiresReauth)
+            .put("lastFetchedAtMs", session.lastFetchedAtMs)
+        prefs.edit().putString("$KEY_ROBI_SESSION_PREFIX$storageKey", obj.toString()).apply()
+    }
+
+    fun clearRobiSession(storageKey: String) {
+        if (storageKey.isBlank()) return
+        prefs.edit().remove("$KEY_ROBI_SESSION_PREFIX$storageKey").apply()
+    }
+
+    // --- Separate Encrypted Grameenphone (MyGP) Session Persistence ---
+
+    fun getGpSession(storageKey: String): GpLineAccount? {
+        if (storageKey.isBlank()) return null
+        val raw = prefs.getString("$KEY_GP_SESSION_PREFIX$storageKey", null) ?: return null
+        return runCatching {
+            val obj = JSONObject(raw)
+            GpLineAccount(
+                id = storageKey,
+                msisdn = obj.optString("msisdn", ""),
+                label = obj.optString("label", ""),
+                accessToken = obj.optString("accessToken", ""),
+                refreshToken = obj.optString("refreshToken", ""),
+                sessionCookie = obj.optString("sessionCookie", ""),
+                cachedAccountTitle = obj.optString("cachedAccountTitle", ""),
+                cachedConnectionType = obj.optString("cachedConnectionType", ""),
+                sessionExpiresAtMs = obj.optLong("sessionExpiresAtMs", 0L).coerceAtLeast(0L),
+                requiresReauth = obj.optBoolean("requiresReauth", false),
+                lastSummaryJson = "",
+                lastFetchedAtMs = obj.optLong("lastFetchedAtMs", 0L).coerceAtLeast(0L)
+            )
+        }.getOrNull()
+    }
+
+    fun saveGpSession(storageKey: String, session: GpLineAccount) {
+        if (storageKey.isBlank()) return
+        val obj = JSONObject()
+            .put("msisdn", session.msisdn)
+            .put("label", session.label)
+            .put("accessToken", session.accessToken)
+            .put("refreshToken", session.refreshToken)
+            .put("sessionCookie", session.sessionCookie)
+            .put("cachedAccountTitle", session.cachedAccountTitle)
+            .put("cachedConnectionType", session.cachedConnectionType)
+            .put("sessionExpiresAtMs", session.sessionExpiresAtMs)
+            .put("requiresReauth", session.requiresReauth)
+            .put("lastFetchedAtMs", session.lastFetchedAtMs)
+        prefs.edit().putString("$KEY_GP_SESSION_PREFIX$storageKey", obj.toString()).apply()
+    }
+
+    fun clearGpSession(storageKey: String) {
+        if (storageKey.isBlank()) return
+        prefs.edit().remove("$KEY_GP_SESSION_PREFIX$storageKey").apply()
+    }
+
+    // --- Separate Encrypted Teletalk (MyTeletalk) Session + Password Persistence ---
+
+    fun getTeletalkSession(storageKey: String): TeletalkLineAccount? {
+        if (storageKey.isBlank()) return null
+        val raw = prefs.getString("$KEY_TELETALK_SESSION_PREFIX$storageKey", null) ?: return null
+        return runCatching {
+            val obj = JSONObject(raw)
+            TeletalkLineAccount(
+                id = storageKey,
+                msisdn = obj.optString("msisdn", ""),
+                password = obj.optString("password", ""),
+                sessionCookie = obj.optString("sessionCookie", ""),
+                lastSummaryJson = "",
+                lastFetchedAtMs = obj.optLong("lastFetchedAtMs", 0L).coerceAtLeast(0L)
+            )
+        }.getOrNull()
+    }
+
+    fun saveTeletalkSession(storageKey: String, session: TeletalkLineAccount) {
+        if (storageKey.isBlank()) return
+        val obj = JSONObject()
+            .put("msisdn", session.msisdn)
+            .put("password", session.password)
+            .put("sessionCookie", session.sessionCookie)
+            .put("lastFetchedAtMs", session.lastFetchedAtMs)
+        prefs.edit().putString("$KEY_TELETALK_SESSION_PREFIX$storageKey", obj.toString()).apply()
+    }
+
+    fun clearTeletalkSession(storageKey: String) {
+        if (storageKey.isBlank()) return
+        prefs.edit().remove("$KEY_TELETALK_SESSION_PREFIX$storageKey").apply()
     }
 
     private fun readSimMissedRingEntries(): List<SimMissedRingEntry> {
@@ -1026,7 +1301,13 @@ class SecureSessionStore(context: Context) {
         private const val KEY_FLOATING_OVERLAY_THEME_MODE = "pref_floating_overlay_theme_mode_v1"
         private const val KEY_SIM_BALANCE_CONSENT = "pref_sim_balance_consent_v1"
         private const val KEY_SIM_OPERATOR_MAP = "pref_sim_operator_map_v1"
+        private const val KEY_SIM_BALANCE_MODE_MAP = "sim_balance_mode_map_v1"
         private const val KEY_SIM_BALANCE_CACHE_PREFIX = "pref_sim_balance_cache_"
+        private const val KEY_MYBL_SESSION_PREFIX = "pref_mybl_session_v1_"
+        private const val KEY_CIRKLE_SESSION_PREFIX = "pref_cirkle_session_v1_"
+        private const val KEY_ROBI_SESSION_PREFIX = "robi_session_v1_"
+        private const val KEY_GP_SESSION_PREFIX = "gp_session_v1_"
+        private const val KEY_TELETALK_SESSION_PREFIX = "teletalk_session_v1_"
 
         private const val LEGACY_KEY_USERNAME = "sip_username"
         private const val LEGACY_KEY_PASSWORD = "sip_password"

@@ -47,6 +47,7 @@ jobs:
         id: version
         env:
           INPUT_TAG: ${{ inputs.version_tag }}
+          INPUT_PRERELEASE: ${{ inputs.prerelease }}
           REF_TYPE: ${{ github.ref_type }}
           REF_NAME: ${{ github.ref_name }}
         run: |
@@ -68,10 +69,21 @@ jobs:
           fi
 
           VERSION="${TAG#v}"
+          # Match AppUpdatePolicy.isStableVersionTag: strictly numeric dot-separated segments are stable;
+          # any suffix (e.g. beta, alpha, rc, dev, test) or explicit manual checkbox publishes as a GitHub Pre-release.
+          if [ "$INPUT_PRERELEASE" = "true" ]; then
+            IS_PRERELEASE="true"
+          elif printf '%s' "$VERSION" | grep -Eq '^[0-9]+(\.[0-9]+)*$'; then
+            IS_PRERELEASE="false"
+          else
+            IS_PRERELEASE="true"
+          fi
+
           echo "release_tag=$TAG" >> "$GITHUB_OUTPUT"
           echo "app_version=$VERSION" >> "$GITHUB_OUTPUT"
           echo "gradle_version=$GRADLE_VERSION" >> "$GITHUB_OUTPUT"
-          echo "Resolved release tag: $TAG (APK versionName in Gradle: $GRADLE_VERSION)"
+          echo "is_prerelease=$IS_PRERELEASE" >> "$GITHUB_OUTPUT"
+          echo "Resolved release tag: $TAG (APK versionName in Gradle: $GRADLE_VERSION, pre-release: $IS_PRERELEASE)"
 
       - name: Set up JDK 21
         uses: actions/setup-java@v4
@@ -384,7 +396,7 @@ jobs:
           PHONE_ARM64_SHA_PATH: ${{ steps.stage_phone.outputs.arm64_sha_path }}
           PHONE_ARM32_SHA_PATH: ${{ steps.stage_phone.outputs.arm32_sha_path }}
           PHONE_UNIV_SHA_PATH: ${{ steps.stage_phone.outputs.univ_sha_path }}
-          IS_PRERELEASE: ${{ inputs.prerelease }}
+          IS_PRERELEASE: ${{ steps.version.outputs.is_prerelease }}
           TARGET_SHA: ${{ github.sha }}
         run: |
           set -euo pipefail
@@ -408,13 +420,20 @@ jobs:
           METADATA_OK=false
 
           for attempt in $(seq 1 "$MAX_ATTEMPTS"); do
-            echo "Release metadata sync attempt ${attempt}/${MAX_ATTEMPTS} for ${RELEASE_TAG}..."
+            echo "Release metadata sync attempt ${attempt}/${MAX_ATTEMPTS} for ${RELEASE_TAG} (pre-release: ${IS_PRERELEASE})..."
             if release_exists; then
-              echo "Release ${RELEASE_TAG} exists — updating title and release notes."
+              EDIT_ARGS=()
+              if [ "$IS_PRERELEASE" = "true" ]; then
+                EDIT_ARGS+=(--prerelease)
+              else
+                EDIT_ARGS+=(--prerelease=false)
+              fi
+              echo "Release ${RELEASE_TAG} exists — updating title, release notes, and pre-release flag."
               if gh release edit "$RELEASE_TAG" \
                 --repo "$REPO_SLUG" \
                 --title "$RELEASE_TITLE" \
-                --notes-file "$NOTES_FILE"; then
+                --notes-file "$NOTES_FILE" \
+                "${EDIT_ARGS[@]}"; then
                 METADATA_OK=true
                 break
               fi
@@ -423,7 +442,7 @@ jobs:
               if [ "$IS_PRERELEASE" = "true" ]; then
                 EXTRA_ARGS+=(--prerelease)
               fi
-              echo "Creating release ${RELEASE_TAG} (metadata only)..."
+              echo "Creating release ${RELEASE_TAG} (metadata only, pre-release: ${IS_PRERELEASE})..."
               if gh release create "$RELEASE_TAG" \
                 --repo "$REPO_SLUG" \
                 --target "$TARGET_SHA" \

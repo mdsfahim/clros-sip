@@ -17,53 +17,146 @@ import java.text.Normalizer
 import kotlin.coroutines.resume
 
 /**
- * Supported Bangladeshi SIM operators for silent on-device balance checking.
+ * User-selected balance retrieval mode for carriers that support both Offline USSD
+ * and Online self-care / app API login.
+ */
+enum class SimBalanceMode {
+    OFFLINE_USSD,
+    ONLINE_API;
+
+    companion object {
+        fun fromStoredOrNull(raw: String?): SimBalanceMode? {
+            if (raw.isNullOrBlank()) return null
+            return runCatching { valueOf(raw.trim()) }.getOrNull()
+        }
+    }
+}
+
+/**
+ * Mechanism used to retrieve live balance for a Bangladeshi SIM operator.
+ */
+enum class SimBalanceCheckMethod {
+    USSD,
+    MYBL_API,
+    CIRKLE_API,
+    ROBI_API,
+    GP_API,
+    TELETALK_API,
+    NONE;
+
+    val isOnlineApi: Boolean
+        get() = this == MYBL_API ||
+            this == CIRKLE_API ||
+            this == ROBI_API ||
+            this == GP_API ||
+            this == TELETALK_API
+}
+
+/**
+ * Supported Bangladeshi SIM operators for on-device SIM balance checking.
  *
- * Airtel and Banglalink are marked [isUnderDevelopment] = true so they display an
- * "Under development" circular status badge without dialing USSD.
+ * - Grameenphone, Robi, Teletalk: Dual-mode — Offline (silent carrier USSD) or
+ *   Online (dedicated MyGP / MyRobi / MyTeletalk API).
+ * - Banglalink: dedicated MyBL API (OTP with Password fallback).
+ * - Airtel: dedicated Cirkle API (OTP session login).
  */
 enum class BdSimOperator(
     val displayName: String,
     val shortLabel: String,
     val balanceUssd: String,
     val isUnderDevelopment: Boolean = false,
-    val isSupportedForCheck: Boolean = true
+    val isSupportedForCheck: Boolean = true,
+    val checkMethod: SimBalanceCheckMethod = SimBalanceCheckMethod.USSD,
+    val onlineCheckMethod: SimBalanceCheckMethod = SimBalanceCheckMethod.NONE,
+    val onlineProviderLabel: String = ""
 ) {
     GRAMEENPHONE(
         displayName = "Grameenphone",
         shortLabel = "GP",
-        balanceUssd = "*121*1*1*1#"
+        balanceUssd = "*121*1*1*1#",
+        checkMethod = SimBalanceCheckMethod.USSD,
+        onlineCheckMethod = SimBalanceCheckMethod.GP_API,
+        onlineProviderLabel = "MyGP"
     ),
     ROBI(
         displayName = "Robi",
         shortLabel = "Robi",
-        balanceUssd = "*222#"
+        balanceUssd = "*222#",
+        checkMethod = SimBalanceCheckMethod.USSD,
+        onlineCheckMethod = SimBalanceCheckMethod.ROBI_API,
+        onlineProviderLabel = "MyRobi"
     ),
     BANGLALINK(
         displayName = "Banglalink",
         shortLabel = "Banglalink",
         balanceUssd = "",
-        isUnderDevelopment = true,
-        isSupportedForCheck = false
+        isUnderDevelopment = false,
+        isSupportedForCheck = true,
+        checkMethod = SimBalanceCheckMethod.MYBL_API,
+        onlineCheckMethod = SimBalanceCheckMethod.MYBL_API,
+        onlineProviderLabel = "MyBL"
     ),
     TELETALK(
         displayName = "Teletalk",
         shortLabel = "Teletalk",
-        balanceUssd = "*152#"
+        balanceUssd = "*152#",
+        checkMethod = SimBalanceCheckMethod.USSD,
+        onlineCheckMethod = SimBalanceCheckMethod.TELETALK_API,
+        onlineProviderLabel = "MyTeletalk"
     ),
     AIRTEL(
         displayName = "Airtel",
         shortLabel = "Airtel",
         balanceUssd = "",
-        isUnderDevelopment = true,
-        isSupportedForCheck = false
+        isUnderDevelopment = false,
+        isSupportedForCheck = true,
+        checkMethod = SimBalanceCheckMethod.CIRKLE_API,
+        onlineCheckMethod = SimBalanceCheckMethod.CIRKLE_API,
+        onlineProviderLabel = "Cirkle"
     ),
     UNSUPPORTED(
         displayName = "Other / Skip",
         shortLabel = "Skip",
         balanceUssd = "",
-        isSupportedForCheck = false
+        isSupportedForCheck = false,
+        checkMethod = SimBalanceCheckMethod.NONE,
+        onlineCheckMethod = SimBalanceCheckMethod.NONE,
+        onlineProviderLabel = ""
     );
+
+    val supportsOfflineUssd: Boolean
+        get() = balanceUssd.isNotBlank() && checkMethod == SimBalanceCheckMethod.USSD
+
+    val supportsOnlineApi: Boolean
+        get() = onlineCheckMethod.isOnlineApi
+
+    val supportsDualMode: Boolean
+        get() = supportsOfflineUssd && supportsOnlineApi
+
+    val defaultBalanceMode: SimBalanceMode
+        get() = if (supportsOfflineUssd) SimBalanceMode.OFFLINE_USSD else SimBalanceMode.ONLINE_API
+
+    fun effectiveMode(selected: SimBalanceMode?): SimBalanceMode = when {
+        supportsDualMode -> selected ?: defaultBalanceMode
+        supportsOnlineApi -> SimBalanceMode.ONLINE_API
+        else -> SimBalanceMode.OFFLINE_USSD
+    }
+
+    fun resolveCheckMethod(selectedMode: SimBalanceMode? = null): SimBalanceCheckMethod {
+        if (!isSupportedForCheck || isUnderDevelopment) return SimBalanceCheckMethod.NONE
+        return when (effectiveMode(selectedMode)) {
+            SimBalanceMode.OFFLINE_USSD ->
+                if (supportsOfflineUssd) SimBalanceCheckMethod.USSD else onlineCheckMethod
+            SimBalanceMode.ONLINE_API ->
+                if (supportsOnlineApi) onlineCheckMethod else checkMethod
+        }
+    }
+
+    val usesApiOtpLogin: Boolean
+        get() = checkMethod.isOnlineApi
+
+    val usesUssd: Boolean
+        get() = checkMethod == SimBalanceCheckMethod.USSD
 
     companion object {
         private val banglalinkWordRegex = Regex("""\bbl\b""", RegexOption.IGNORE_CASE)
@@ -132,23 +225,53 @@ enum class SimBalanceStatus {
     IDLE,
     CHECKING,
     READY,
+    LOGIN_REQUIRED,
     UNDER_DEVELOPMENT,
     PERMISSION_REQUIRED,
     ERROR
 }
+
+enum class SimOperatorAuthStep {
+    ENTER_NUMBER,
+    ENTER_OTP
+}
+
+data class SimOperatorAuthUiState(
+    val storageKey: String,
+    val slotIndex: Int,
+    val operator: BdSimOperator,
+    val step: SimOperatorAuthStep = SimOperatorAuthStep.ENTER_NUMBER,
+    val usePasswordFallback: Boolean = false,
+    val phoneInput: String = "",
+    val normalizedPhone: String = "",
+    val otpInput: String = "",
+    val passwordInput: String = "",
+    val isLoading: Boolean = false,
+    val statusMessage: String? = null,
+    val errorMessage: String? = null
+)
+
+data class SimBalancePackItem(
+    val title: String,
+    val amountText: String,
+    val subtitle: String = "",
+    val expiryText: String = ""
+)
 
 data class ParsedSimBalanceInfo(
     val balance: String? = null,
     val expiry: String? = null,
     val minutes: String? = null,
     val dataPack: String? = null,
+    val smsPack: String? = null,
     val rawText: String = ""
 ) {
     val hasAnyField: Boolean
         get() = !balance.isNullOrBlank() ||
             !expiry.isNullOrBlank() ||
             !minutes.isNullOrBlank() ||
-            !dataPack.isNullOrBlank()
+            !dataPack.isNullOrBlank() ||
+            !smsPack.isNullOrBlank()
 }
 
 data class CachedSimBalanceSnapshot(
@@ -157,6 +280,10 @@ data class CachedSimBalanceSnapshot(
     val expiry: String? = null,
     val minutes: String? = null,
     val dataPack: String? = null,
+    val smsPack: String? = null,
+    val extraSummary: String? = null,
+    val accountMsisdn: String? = null,
+    val packs: List<SimBalancePackItem> = emptyList(),
     val rawText: String = "",
     val updatedAtMillis: Long = 0L,
     val lastAutoRefreshMillis: Long = 0L
@@ -168,21 +295,57 @@ data class SimBalanceUiState(
     val slotIndex: Int,
     val carrierLabel: String,
     val operator: BdSimOperator,
+    val balanceMode: SimBalanceMode = operator.defaultBalanceMode,
     val balanceAmount: String? = null,
     val expiryDate: String? = null,
     val minutes: String? = null,
     val dataPack: String? = null,
+    val smsPack: String? = null,
+    val extraSummary: String? = null,
+    val accountMsisdn: String? = null,
+    val packs: List<SimBalancePackItem> = emptyList(),
+    val isSignedIn: Boolean = false,
+    val canFallbackToUssd: Boolean = false,
     val rawResponse: String = "",
     val status: SimBalanceStatus = SimBalanceStatus.IDLE,
     val errorMessage: String? = null,
     val lastUpdatedMillis: Long = 0L,
     val lastAutoRefreshMillis: Long = 0L
 ) {
+    val effectiveCheckMethod: SimBalanceCheckMethod
+        get() = operator.resolveCheckMethod(balanceMode)
+
+    val isOnlineApiMode: Boolean
+        get() = effectiveCheckMethod.isOnlineApi
+
+    val activeModeLabel: String
+        get() = when {
+            !operator.isSupportedForCheck -> ""
+            isOnlineApiMode -> "Online (${operator.onlineProviderLabel.ifBlank { operator.shortLabel }})"
+            else -> "Offline (USSD ${operator.balanceUssd})"
+        }
+
     val hasBalance: Boolean
         get() = !balanceAmount.isNullOrBlank()
 
     val formattedBalance: String?
-        get() = balanceAmount?.takeIf { it.isNotBlank() }?.let { "৳$it" }
+        get() = balanceAmount?.trim()?.takeIf { it.isNotBlank() }?.let { raw ->
+            if (raw.contains("৳") || raw.contains("Tk", ignoreCase = true) || raw.contains("BDT", ignoreCase = true)) {
+                raw
+            } else {
+                "৳$raw"
+            }
+        }
+
+    val formattedMinutes: String?
+        get() = minutes?.trim()?.takeIf { it.isNotBlank() }?.let { raw ->
+            if (raw.any { it.isLetter() }) raw else "$raw min"
+        }
+
+    val formattedSms: String?
+        get() = smsPack?.trim()?.takeIf { it.isNotBlank() }?.let { raw ->
+            if (raw.any { it.isLetter() }) raw else "$raw SMS"
+        }
 
     val resolvedExpiryDate: String?
         get() = expiryDate?.takeIf { it.isNotBlank() }
@@ -334,11 +497,16 @@ object SimBalancePolicy {
         operator: BdSimOperator,
         lastAutoRefreshMillis: Long,
         nowMillis: Long,
-        hasActiveCall: Boolean
+        hasActiveCall: Boolean,
+        isSignedInForApi: Boolean = true,
+        balanceMode: SimBalanceMode? = null
     ): Boolean {
         if (!enabled) return false
         if (hasActiveCall) return false
         if (!operator.isSupportedForCheck || operator.isUnderDevelopment) return false
+        val resolvedMethod = operator.resolveCheckMethod(balanceMode)
+        if (resolvedMethod == SimBalanceCheckMethod.NONE) return false
+        if (resolvedMethod.isOnlineApi && !isSignedInForApi) return false
         if (lastAutoRefreshMillis > 0L && (nowMillis - lastAutoRefreshMillis) < AUTO_REFRESH_COOLDOWN_MS) {
             return false
         }

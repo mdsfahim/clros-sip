@@ -83,6 +83,7 @@ import com.example.telecom.ScheduledCallReminderManager
 import com.example.telecom.SimCallBridge
 import com.example.telecom.TelecomHelper
 import com.example.telecom.TelecomSimInfo
+import com.example.simbalance.SimBalanceMode
 import com.example.simbalance.SimBalanceSetupStep
 import com.example.ui.DialerTab
 import com.example.ui.DialerViewModel
@@ -92,6 +93,7 @@ import com.example.ui.components.InAppActiveCallBar
 import com.example.ui.components.MizuBalanceSetupDialog
 import com.example.ui.components.SimBalanceDetailDialog
 import com.example.ui.components.SimBalanceOptInDialog
+import com.example.ui.components.SimOperatorAuthDialog
 import com.example.ui.components.SimOperatorPickerDialog
 import com.example.ui.components.TranslucentBottomBannerSurface
 import com.example.ui.components.collectDeduplicatedBottomMessages
@@ -442,6 +444,8 @@ private sealed interface PendingWriteContactsAction {
 private sealed interface PendingSimBalanceAction {
     data object OpenCarrierPicker : PendingSimBalanceAction
     data class RefreshSim(val storageKey: String) : PendingSimBalanceAction
+    data class OneShotUssdFallback(val storageKey: String) : PendingSimBalanceAction
+    data class SwitchToOfflineMode(val storageKey: String) : PendingSimBalanceAction
 }
 
 @Composable
@@ -475,7 +479,9 @@ private fun CLrosSipApp(
     val simBalanceStates by viewModel.simBalanceStates.collectAsStateWithLifecycle()
     val simBalanceSetupStep by viewModel.simBalanceSetupStep.collectAsStateWithLifecycle()
     val simOperatorDrafts by viewModel.simOperatorDrafts.collectAsStateWithLifecycle()
+    val simModeDrafts by viewModel.simModeDrafts.collectAsStateWithLifecycle()
     val simBalanceDetailKey by viewModel.simBalanceDetailKey.collectAsStateWithLifecycle()
+    val simOperatorAuthState by viewModel.simOperatorAuthState.collectAsStateWithLifecycle()
     val audioCodecs by viewModel.audioCodecs.collectAsStateWithLifecycle()
     val weeklyUsagePreviewSummary by viewModel.weeklyUsagePreviewSummary.collectAsStateWithLifecycle()
     val weeklyUsageSummary by viewModel.weeklyUsageSummary.collectAsStateWithLifecycle()
@@ -1023,6 +1029,8 @@ private fun CLrosSipApp(
             when (action) {
                 PendingSimBalanceAction.OpenCarrierPicker -> viewModel.openSimBalanceCarrierPicker()
                 is PendingSimBalanceAction.RefreshSim -> viewModel.refreshSimBalance(action.storageKey, isManual = true)
+                is PendingSimBalanceAction.OneShotUssdFallback -> viewModel.triggerOneShotUssdFallback(action.storageKey)
+                is PendingSimBalanceAction.SwitchToOfflineMode -> viewModel.updateSingleSimMode(action.storageKey, SimBalanceMode.OFFLINE_USSD)
                 null -> Unit
             }
         } else {
@@ -1031,10 +1039,16 @@ private fun CLrosSipApp(
     }
 
     fun runWithSimBalanceUssdPermissions(action: PendingSimBalanceAction) {
+        if (action is PendingSimBalanceAction.RefreshSim && !viewModel.requiresUssdPermissionForSim(action.storageKey)) {
+            viewModel.refreshSimBalance(action.storageKey, isManual = true)
+            return
+        }
         if (viewModel.hasUssdPermissionsForSimBalance()) {
             when (action) {
                 PendingSimBalanceAction.OpenCarrierPicker -> viewModel.openSimBalanceCarrierPicker()
                 is PendingSimBalanceAction.RefreshSim -> viewModel.refreshSimBalance(action.storageKey, isManual = true)
+                is PendingSimBalanceAction.OneShotUssdFallback -> viewModel.triggerOneShotUssdFallback(action.storageKey)
+                is PendingSimBalanceAction.SwitchToOfflineMode -> viewModel.updateSingleSimMode(action.storageKey, SimBalanceMode.OFFLINE_USSD)
             }
         } else {
             pendingSimBalanceAction = action
@@ -2037,7 +2051,9 @@ private fun CLrosSipApp(
                 SimOperatorPickerDialog(
                     activeSims = activeSims,
                     draftOperators = simOperatorDrafts,
+                    draftModes = simModeDrafts,
                     onSelectOperator = viewModel::updateDraftSimOperator,
+                    onSelectMode = viewModel::updateDraftSimMode,
                     onSaveAndContinue = viewModel::confirmSimOperatorSelections,
                     onDismiss = viewModel::dismissSimBalanceSetupDialog
                 )
@@ -2045,7 +2061,7 @@ private fun CLrosSipApp(
             SimBalanceSetupStep.NONE -> Unit
         }
 
-        if (simBalanceSetupStep == SimBalanceSetupStep.NONE) {
+        if (simBalanceSetupStep == SimBalanceSetupStep.NONE && simOperatorAuthState == null) {
             simBalanceDetailKey?.let { detailKey ->
                 simBalanceStates.firstOrNull { it.storageKey == detailKey }?.let { detailState ->
                     SimBalanceDetailDialog(
@@ -2056,10 +2072,42 @@ private fun CLrosSipApp(
                         onSelectOperator = { op ->
                             viewModel.updateSingleSimOperator(detailKey, op)
                         },
+                        onSelectMode = { mode ->
+                            if (mode == SimBalanceMode.OFFLINE_USSD) {
+                                runWithSimBalanceUssdPermissions(PendingSimBalanceAction.SwitchToOfflineMode(detailKey))
+                            } else {
+                                viewModel.updateSingleSimMode(detailKey, mode)
+                            }
+                        },
+                        onCheckViaUssdFallback = {
+                            runWithSimBalanceUssdPermissions(PendingSimBalanceAction.OneShotUssdFallback(detailKey))
+                        },
+                        onSignIn = {
+                            viewModel.openSimOperatorAuth(detailKey, detailState.operator)
+                        },
+                        onSignOut = {
+                            viewModel.signOutSimOperatorAccount(detailKey)
+                        },
                         onDismiss = viewModel::dismissSimBalanceDetail
                     )
                 }
             }
+        }
+
+        // Online Carrier Sign-In Dialog (MyBL, Cirkle, MyRobi, MyGP, MyTeletalk)
+        simOperatorAuthState?.let { authState ->
+            SimOperatorAuthDialog(
+                state = authState,
+                onPhoneChange = viewModel::updateSimOperatorAuthPhone,
+                onOtpChange = viewModel::updateSimOperatorAuthOtp,
+                onPasswordChange = viewModel::updateSimOperatorAuthPassword,
+                onSelectUsePassword = viewModel::setSimOperatorAuthUsePassword,
+                onSendOtp = viewModel::sendSimOperatorOtp,
+                onVerifyOtp = viewModel::verifySimOperatorOtp,
+                onLoginWithPassword = viewModel::loginSimOperatorWithPassword,
+                onChangeNumber = viewModel::backToSimOperatorNumberStep,
+                onDismiss = viewModel::dismissSimOperatorAuth
+            )
         }
 
         // Floating Call Overlay Permission Dialog (single-shot after runtime permissions or from Settings toggle)

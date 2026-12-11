@@ -36,14 +36,46 @@ import com.example.security.ScreenPrivacyController
 import com.example.simbalance.BdSimOperator
 import com.example.simbalance.CachedSimBalanceSnapshot
 import com.example.simbalance.ParsedSimBalanceInfo
+import com.example.simbalance.SimBalanceCheckMethod
 import com.example.simbalance.SimBalanceConsent
+import com.example.simbalance.SimBalanceMode
+import com.example.simbalance.SimBalancePackItem
 import com.example.simbalance.SimBalanceParser
 import com.example.simbalance.SimBalancePolicy
 import com.example.simbalance.SimBalanceSetupStep
 import com.example.simbalance.SimBalanceStatus
 import com.example.simbalance.SimBalanceUiState
 import com.example.simbalance.SimBalanceUssdClient
+import com.example.simbalance.SimOperatorAuthStep
+import com.example.simbalance.SimOperatorAuthUiState
 import com.example.simbalance.SimUssdOutcome
+import com.example.simbalance.cirkle.CirkleApiClient
+import com.example.simbalance.cirkle.CirkleApiResult
+import com.example.simbalance.cirkle.CirkleBalanceParser
+import com.example.simbalance.cirkle.CirkleBalanceSummary
+import com.example.simbalance.cirkle.CirkleLineAccount
+import com.example.simbalance.cirkle.DEFAULT_CIRKLE_BASE_URL
+import com.example.simbalance.gp.GpApiClient
+import com.example.simbalance.gp.GpApiResult
+import com.example.simbalance.gp.GpBalanceSummary
+import com.example.simbalance.gp.GpDashboardParser
+import com.example.simbalance.gp.GpLineAccount
+import com.example.simbalance.mybl.MyBlApiClient
+import com.example.simbalance.mybl.MyBlApiResult
+import com.example.simbalance.mybl.MyBlBalanceParser
+import com.example.simbalance.mybl.MyBlBalanceSummary
+import com.example.simbalance.mybl.MyBlSession
+import com.example.simbalance.robi.DEFAULT_ROBI_BASE_URL
+import com.example.simbalance.robi.RobiApiClient
+import com.example.simbalance.robi.RobiApiResult
+import com.example.simbalance.robi.RobiBalanceParser
+import com.example.simbalance.robi.RobiBalanceSummary
+import com.example.simbalance.robi.RobiLineAccount
+import com.example.simbalance.teletalk.TeletalkApiClient
+import com.example.simbalance.teletalk.TeletalkApiResult
+import com.example.simbalance.teletalk.TeletalkBalanceSummary
+import com.example.simbalance.teletalk.TeletalkHtmlParser
+import com.example.simbalance.teletalk.TeletalkLineAccount
 import com.example.sip.AppCallingMode
 import com.example.sip.CallOverlayController
 import com.example.sip.CallOverlayPresentationPolicy
@@ -288,8 +320,13 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
     val simBalanceSetupStep: StateFlow<SimBalanceSetupStep> = _simBalanceSetupStep.asStateFlow()
     private val _simOperatorDrafts = MutableStateFlow<Map<String, BdSimOperator>>(emptyMap())
     val simOperatorDrafts: StateFlow<Map<String, BdSimOperator>> = _simOperatorDrafts.asStateFlow()
+    private val _simModeDrafts = MutableStateFlow<Map<String, SimBalanceMode>>(emptyMap())
+    val simModeDrafts: StateFlow<Map<String, SimBalanceMode>> = _simModeDrafts.asStateFlow()
     private val _simBalanceDetailKey = MutableStateFlow<String?>(null)
     val simBalanceDetailKey: StateFlow<String?> = _simBalanceDetailKey.asStateFlow()
+    private val _simOperatorAuthState = MutableStateFlow<SimOperatorAuthUiState?>(null)
+    val simOperatorAuthState: StateFlow<SimOperatorAuthUiState?> = _simOperatorAuthState.asStateFlow()
+    private val pendingSimOperatorAuthQueue = ArrayDeque<Pair<String, BdSimOperator>>()
     private var simPostCallBalanceJob: Job? = null
     private var simUssdBatchJob: Job? = null
 
@@ -949,6 +986,8 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
         _simBalanceStates.value = emptyList()
         _simBalanceSetupStep.value = SimBalanceSetupStep.NONE
         _simBalanceDetailKey.value = null
+        _simOperatorAuthState.value = null
+        pendingSimOperatorAuthQueue.clear()
         sipManager.setSipFeatureEnabled(true, _configuredAccounts.value)
 
         val hasSipAccounts = _configuredAccounts.value.isNotEmpty()
@@ -4337,6 +4376,8 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
         sessionStore.setSimBalanceConsent(SimBalanceConsent.DECLINED)
         _simBalanceEnabled.value = false
         _simBalanceSetupStep.value = SimBalanceSetupStep.NONE
+        _simOperatorAuthState.value = null
+        pendingSimOperatorAuthQueue.clear()
         cancelAllSimBalanceWork()
         syncSimBalanceStatesWithActiveSims(_activeSims.value)
     }
@@ -4345,20 +4386,36 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
         if (_uiState.value.callingMode != AppCallingMode.DEFAULT_DIALER_PLUS_SIP) return
         refreshTelecomEnvironment()
         val sims = _activeSims.value
-        val saved = sessionStore.getSimOperatorSelections()
+        val savedOps = sessionStore.getSimOperatorSelections()
+        val savedModes = sessionStore.getSimBalanceModes()
         val initialDrafts = LinkedHashMap<String, BdSimOperator>()
+        val initialModes = LinkedHashMap<String, SimBalanceMode>()
         sims.forEach { sim ->
             val key = SimBalancePolicy.storageKey(sim)
-            val resolved = saved[key] ?: BdSimOperator.detect(sim.carrierName, sim.displayName)
-            initialDrafts[key] = resolved
+            val resolvedOp = savedOps[key] ?: BdSimOperator.detect(sim.carrierName, sim.displayName)
+            initialDrafts[key] = resolvedOp
+            initialModes[key] = resolvedOp.effectiveMode(savedModes[key])
         }
         _simOperatorDrafts.value = initialDrafts
+        _simModeDrafts.value = initialModes
         _simBalanceSetupStep.value = SimBalanceSetupStep.CARRIER_PICKER
     }
 
     fun updateDraftSimOperator(storageKey: String, operator: BdSimOperator) {
         _simOperatorDrafts.update { current ->
             current + (storageKey to operator)
+        }
+        _simModeDrafts.update { current ->
+            val existing = current[storageKey]
+            current + (storageKey to operator.effectiveMode(existing))
+        }
+    }
+
+    fun updateDraftSimMode(storageKey: String, mode: SimBalanceMode) {
+        val op = _simOperatorDrafts.value[storageKey]
+        val resolvedMode = op?.effectiveMode(mode) ?: mode
+        _simModeDrafts.update { current ->
+            current + (storageKey to resolvedMode)
         }
     }
 
@@ -4375,17 +4432,33 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
     fun confirmSimOperatorSelections() {
         val sims = _activeSims.value
         val existingSaved = sessionStore.getSimOperatorSelections().toMutableMap()
+        val existingModes = sessionStore.getSimBalanceModes().toMutableMap()
         val drafts = _simOperatorDrafts.value
+        val modeDrafts = _simModeDrafts.value
         sims.forEach { sim ->
             val key = SimBalancePolicy.storageKey(sim)
             val chosen = drafts[key] ?: existingSaved[key] ?: BdSimOperator.detect(sim.carrierName, sim.displayName)
+            val chosenMode = chosen.effectiveMode(modeDrafts[key] ?: existingModes[key])
             existingSaved[key] = chosen
+            existingModes[key] = chosenMode
         }
         sessionStore.saveSimOperatorSelections(existingSaved)
+        sessionStore.saveSimBalanceModes(existingModes)
         sessionStore.setSimBalanceConsent(SimBalanceConsent.ENABLED)
         _simBalanceEnabled.value = true
         syncSimBalanceStatesWithActiveSims(sims)
         _simBalanceSetupStep.value = SimBalanceSetupStep.NONE
+
+        // Immediately prompt login for any SIM configured in Online mode without an active session
+        pendingSimOperatorAuthQueue.clear()
+        val needsLogin = _simBalanceStates.value.filter {
+            it.isOnlineApiMode && !isApiSessionSignedIn(it.storageKey, it.operator, it.balanceMode)
+        }
+        if (needsLogin.isNotEmpty()) {
+            needsLogin.drop(1).forEach { pendingSimOperatorAuthQueue.addLast(it.storageKey to it.operator) }
+            openSimOperatorAuth(needsLogin.first().storageKey, needsLogin.first().operator)
+        }
+
         refreshAllSupportedSimBalances()
     }
 
@@ -4396,6 +4469,8 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
             _simBalanceEnabled.value = false
             _simBalanceSetupStep.value = SimBalanceSetupStep.NONE
             _simBalanceDetailKey.value = null
+            _simOperatorAuthState.value = null
+            pendingSimOperatorAuthQueue.clear()
             cancelAllSimBalanceWork()
             syncSimBalanceStatesWithActiveSims(_activeSims.value)
             viewModelScope.launch { _messages.emit("SIM card balance turned off") }
@@ -4422,13 +4497,93 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
         val currentMap = sessionStore.getSimOperatorSelections().toMutableMap()
         currentMap[storageKey] = operator
         sessionStore.saveSimOperatorSelections(currentMap)
+
+        val currentModes = sessionStore.getSimBalanceModes().toMutableMap()
+        val resolvedMode = operator.effectiveMode(currentModes[storageKey])
+        currentModes[storageKey] = resolvedMode
+        sessionStore.saveSimBalanceModes(currentModes)
+
         syncSimBalanceStatesWithActiveSims(_activeSims.value)
-        if (_simBalanceEnabled.value && operator.isSupportedForCheck && !operator.isUnderDevelopment) {
+        if (!_simBalanceEnabled.value || !operator.isSupportedForCheck || operator.isUnderDevelopment) {
+            return
+        }
+        val method = operator.resolveCheckMethod(resolvedMode)
+        if (method.isOnlineApi) {
+            if (isApiSessionSignedIn(storageKey, operator, resolvedMode)) {
+                refreshSimBalance(storageKey, isManual = true)
+            } else {
+                openSimOperatorAuth(storageKey, operator)
+            }
+        } else if (method == SimBalanceCheckMethod.USSD) {
             refreshSimBalance(storageKey, isManual = true)
         }
     }
 
+    fun updateSingleSimMode(storageKey: String, mode: SimBalanceMode) {
+        val item = _simBalanceStates.value.firstOrNull { it.storageKey == storageKey } ?: return
+        val operator = item.operator
+        if (!operator.supportsDualMode) return
+        val resolvedMode = operator.effectiveMode(mode)
+        val currentModes = sessionStore.getSimBalanceModes().toMutableMap()
+        currentModes[storageKey] = resolvedMode
+        sessionStore.saveSimBalanceModes(currentModes)
+        syncSimBalanceStatesWithActiveSims(_activeSims.value)
+
+        if (!_simBalanceEnabled.value || !operator.isSupportedForCheck || operator.isUnderDevelopment) {
+            return
+        }
+        if (resolvedMode == SimBalanceMode.ONLINE_API) {
+            if (isApiSessionSignedIn(storageKey, operator, resolvedMode)) {
+                refreshSimBalance(storageKey, isManual = true)
+            } else {
+                openSimOperatorAuth(storageKey, operator)
+            }
+        } else {
+            refreshSimBalance(storageKey, isManual = true)
+        }
+    }
+
+    fun triggerOneShotUssdFallback(storageKey: String) {
+        if (_uiState.value.callingMode != AppCallingMode.DEFAULT_DIALER_PLUS_SIP) return
+        if (!_simBalanceEnabled.value) return
+        val item = _simBalanceStates.value.firstOrNull { it.storageKey == storageKey } ?: return
+        if (!item.operator.supportsOfflineUssd) return
+        if (hasActiveCall()) {
+            viewModelScope.launch { _messages.emit("Finish active call before checking SIM balance") }
+            return
+        }
+        if (item.subscriptionId <= 0) {
+            _simBalanceStates.update { list ->
+                list.map {
+                    if (it.storageKey == storageKey) {
+                        it.copy(
+                            status = if (it.hasBalance) SimBalanceStatus.READY else SimBalanceStatus.ERROR,
+                            errorMessage = "SIM subscription unavailable"
+                        )
+                    } else it
+                }
+            }
+            return
+        }
+        viewModelScope.launch {
+            executeSimUssdCheck(
+                storageKey = storageKey,
+                isAutoPostCall = false,
+                forceOneShotUssd = true
+            )
+        }
+    }
+
     fun openSimBalanceDetail(storageKey: String) {
+        val item = _simBalanceStates.value.firstOrNull { it.storageKey == storageKey }
+        if (item != null &&
+            item.isOnlineApiMode &&
+            !isApiSessionSignedIn(storageKey, item.operator, item.balanceMode) &&
+            !item.hasBalance
+        ) {
+            openSimOperatorAuth(storageKey, item.operator)
+            return
+        }
         _simBalanceDetailKey.value = storageKey
     }
 
@@ -4436,21 +4591,625 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
         _simBalanceDetailKey.value = null
     }
 
+    // --- Separate Carrier Online Sign-In Flows (MyBL, Cirkle, MyRobi, MyGP, MyTeletalk) ---
+
+    fun openSimOperatorAuth(storageKey: String, operator: BdSimOperator) {
+        if (!operator.supportsOnlineApi) return
+        val existingState = _simBalanceStates.value.firstOrNull { it.storageKey == storageKey }
+        val slotIndex = existingState?.slotIndex
+            ?: _activeSims.value.firstOrNull { SimBalancePolicy.storageKey(it) == storageKey }?.slotIndex
+            ?: 1
+        val savedMsisdn = when (operator.onlineCheckMethod) {
+            SimBalanceCheckMethod.MYBL_API -> sessionStore.getMyBlSession(storageKey)?.msisdn.orEmpty()
+            SimBalanceCheckMethod.CIRKLE_API -> sessionStore.getCirkleSession(storageKey)?.msisdn.orEmpty()
+            SimBalanceCheckMethod.ROBI_API -> sessionStore.getRobiSession(storageKey)?.msisdn.orEmpty()
+            SimBalanceCheckMethod.GP_API -> sessionStore.getGpSession(storageKey)?.msisdn.orEmpty()
+            SimBalanceCheckMethod.TELETALK_API -> sessionStore.getTeletalkSession(storageKey)?.msisdn.orEmpty()
+            else -> ""
+        }
+        val isTeletalkPasswordOnly = operator.onlineCheckMethod == SimBalanceCheckMethod.TELETALK_API
+        _simOperatorAuthState.value = SimOperatorAuthUiState(
+            storageKey = storageKey,
+            slotIndex = slotIndex,
+            operator = operator,
+            step = SimOperatorAuthStep.ENTER_NUMBER,
+            usePasswordFallback = isTeletalkPasswordOnly,
+            phoneInput = savedMsisdn,
+            normalizedPhone = savedMsisdn
+        )
+    }
+
+    fun dismissSimOperatorAuth() {
+        _simOperatorAuthState.value = null
+        openNextQueuedSimOperatorAuthIfAny()
+    }
+
+    fun updateSimOperatorAuthPhone(phone: String) {
+        _simOperatorAuthState.update { current ->
+            current?.copy(phoneInput = phone, errorMessage = null)
+        }
+    }
+
+    fun updateSimOperatorAuthOtp(otp: String) {
+        val digitsOnly = otp.filter { it.isDigit() }.take(8)
+        _simOperatorAuthState.update { current ->
+            current?.copy(otpInput = digitsOnly, errorMessage = null)
+        }
+    }
+
+    fun updateSimOperatorAuthPassword(password: String) {
+        _simOperatorAuthState.update { current ->
+            current?.copy(passwordInput = password, errorMessage = null)
+        }
+    }
+
+    fun setSimOperatorAuthUsePassword(usePassword: Boolean) {
+        _simOperatorAuthState.update { current ->
+            if (current == null || current.operator.onlineCheckMethod != SimBalanceCheckMethod.MYBL_API) {
+                current
+            } else {
+                current.copy(
+                    usePasswordFallback = usePassword,
+                    step = SimOperatorAuthStep.ENTER_NUMBER,
+                    errorMessage = null,
+                    statusMessage = null
+                )
+            }
+        }
+    }
+
+    fun backToSimOperatorNumberStep() {
+        _simOperatorAuthState.update { current ->
+            current?.copy(
+                step = SimOperatorAuthStep.ENTER_NUMBER,
+                otpInput = "",
+                errorMessage = null,
+                statusMessage = null
+            )
+        }
+    }
+
+    fun sendSimOperatorOtp() {
+        val auth = _simOperatorAuthState.value ?: return
+        if (auth.isLoading) return
+        val normalized = when (auth.operator.onlineCheckMethod) {
+            SimBalanceCheckMethod.MYBL_API -> MyBlBalanceParser.normalizeBanglalinkMsisdn(auth.phoneInput)
+            SimBalanceCheckMethod.CIRKLE_API -> CirkleBalanceParser.normalizeMsisdn(auth.phoneInput)
+            SimBalanceCheckMethod.ROBI_API -> RobiBalanceParser.normalizeMsisdn(auth.phoneInput)
+            SimBalanceCheckMethod.GP_API -> GpDashboardParser.normalizeMsisdn(auth.phoneInput)
+            else -> null
+        }
+        if (normalized == null) {
+            _simOperatorAuthState.update {
+                it?.copy(errorMessage = "Enter a valid 11-digit mobile number (e.g. 01XXXXXXXXX).")
+            }
+            return
+        }
+
+        _simOperatorAuthState.update {
+            it?.copy(isLoading = true, errorMessage = null, statusMessage = null, normalizedPhone = normalized)
+        }
+
+        viewModelScope.launch {
+            when (auth.operator.onlineCheckMethod) {
+                SimBalanceCheckMethod.MYBL_API -> {
+                    when (val res = MyBlApiClient.sendOtp(normalized)) {
+                        is MyBlApiResult.Success -> {
+                            _simOperatorAuthState.update {
+                                it?.copy(
+                                    step = SimOperatorAuthStep.ENTER_OTP,
+                                    normalizedPhone = res.data,
+                                    phoneInput = res.data,
+                                    otpInput = "",
+                                    isLoading = false,
+                                    statusMessage = res.message.ifBlank {
+                                        "OTP sent to ${MyBlBalanceParser.formatMsisdnDisplay(res.data)}"
+                                    },
+                                    errorMessage = null
+                                )
+                            }
+                        }
+                        is MyBlApiResult.Failure -> {
+                            _simOperatorAuthState.update {
+                                it?.copy(isLoading = false, errorMessage = res.message)
+                            }
+                        }
+                    }
+                }
+                SimBalanceCheckMethod.CIRKLE_API -> {
+                    when (val res = CirkleApiClient.sendOtp(normalized)) {
+                        is CirkleApiResult.Success -> {
+                            _simOperatorAuthState.update {
+                                it?.copy(
+                                    step = SimOperatorAuthStep.ENTER_OTP,
+                                    normalizedPhone = res.data,
+                                    phoneInput = res.data,
+                                    otpInput = "",
+                                    isLoading = false,
+                                    statusMessage = res.message.ifBlank {
+                                        "6-digit OTP sent to ${CirkleBalanceParser.formatMsisdnDisplay(res.data)}"
+                                    },
+                                    errorMessage = null
+                                )
+                            }
+                        }
+                        is CirkleApiResult.Failure -> {
+                            _simOperatorAuthState.update {
+                                it?.copy(isLoading = false, errorMessage = res.message)
+                            }
+                        }
+                    }
+                }
+                SimBalanceCheckMethod.ROBI_API -> {
+                    when (val res = RobiApiClient.sendOtp(normalized)) {
+                        is RobiApiResult.Success -> {
+                            _simOperatorAuthState.update {
+                                it?.copy(
+                                    step = SimOperatorAuthStep.ENTER_OTP,
+                                    normalizedPhone = res.data,
+                                    phoneInput = res.data,
+                                    otpInput = "",
+                                    isLoading = false,
+                                    statusMessage = res.message.ifBlank {
+                                        "6-digit OTP sent to ${RobiBalanceParser.formatMsisdnDisplay(res.data)}"
+                                    },
+                                    errorMessage = null
+                                )
+                            }
+                        }
+                        is RobiApiResult.Failure -> {
+                            _simOperatorAuthState.update {
+                                it?.copy(isLoading = false, errorMessage = res.message)
+                            }
+                        }
+                    }
+                }
+                SimBalanceCheckMethod.GP_API -> {
+                    when (val res = GpApiClient.sendOtp(normalized)) {
+                        is GpApiResult.Success -> {
+                            _simOperatorAuthState.update {
+                                it?.copy(
+                                    step = SimOperatorAuthStep.ENTER_OTP,
+                                    normalizedPhone = res.data,
+                                    phoneInput = res.data,
+                                    otpInput = "",
+                                    isLoading = false,
+                                    statusMessage = res.message.ifBlank {
+                                        "OTP sent to ${GpDashboardParser.formatMsisdnDisplay(res.data)}"
+                                    },
+                                    errorMessage = null
+                                )
+                            }
+                        }
+                        is GpApiResult.Failure -> {
+                            _simOperatorAuthState.update {
+                                it?.copy(isLoading = false, errorMessage = res.message)
+                            }
+                        }
+                    }
+                }
+                else -> {
+                    _simOperatorAuthState.update { it?.copy(isLoading = false) }
+                }
+            }
+        }
+    }
+
+    fun verifySimOperatorOtp() {
+        val auth = _simOperatorAuthState.value ?: return
+        if (auth.isLoading) return
+        val targetPhone = auth.normalizedPhone.ifBlank { auth.phoneInput }
+        val cleanOtp = auth.otpInput.trim()
+
+        when (auth.operator.onlineCheckMethod) {
+            SimBalanceCheckMethod.CIRKLE_API -> {
+                if (!CirkleBalanceParser.isValidSixDigitOtp(cleanOtp)) {
+                    _simOperatorAuthState.update {
+                        it?.copy(errorMessage = "Enter the 6-digit OTP sent to your Airtel number.")
+                    }
+                    return
+                }
+            }
+            SimBalanceCheckMethod.ROBI_API -> {
+                if (!RobiBalanceParser.isValidSixDigitOtp(cleanOtp)) {
+                    _simOperatorAuthState.update {
+                        it?.copy(errorMessage = "Enter the 6-digit OTP sent to your Robi number.")
+                    }
+                    return
+                }
+            }
+            SimBalanceCheckMethod.MYBL_API -> {
+                if (cleanOtp.length < 4) {
+                    _simOperatorAuthState.update {
+                        it?.copy(errorMessage = "Enter the OTP code sent to your Banglalink number.")
+                    }
+                    return
+                }
+            }
+            SimBalanceCheckMethod.GP_API -> {
+                if (!GpDashboardParser.isValidOtp(cleanOtp)) {
+                    _simOperatorAuthState.update {
+                        it?.copy(errorMessage = "Enter the OTP code sent to your Grameenphone number.")
+                    }
+                    return
+                }
+            }
+            else -> return
+        }
+
+        _simOperatorAuthState.update { it?.copy(isLoading = true, errorMessage = null) }
+
+        viewModelScope.launch {
+            when (auth.operator.onlineCheckMethod) {
+                SimBalanceCheckMethod.MYBL_API -> {
+                    when (val res = MyBlApiClient.loginWithOtp(targetPhone, cleanOtp)) {
+                        is MyBlApiResult.Success -> {
+                            val now = System.currentTimeMillis()
+                            val msisdn = res.data.normalizedMsisdn.ifBlank { targetPhone }
+                            val session = MyBlSession(
+                                msisdn = msisdn,
+                                accessToken = res.data.accessToken,
+                                refreshToken = res.data.refreshToken,
+                                lastFetchedAtMs = now,
+                                requiresReauth = false
+                            )
+                            sessionStore.saveMyBlSession(auth.storageKey, session)
+                            val fetched = executeMyBlBalanceFetch(auth.storageKey, isAutoPostCall = false, openAuthOnUnauthorized = false)
+                            _simOperatorAuthState.value = null
+                            _messages.emit(if (fetched) "Banglalink balance updated" else "Banglalink signed in")
+                            openNextQueuedSimOperatorAuthIfAny()
+                        }
+                        is MyBlApiResult.Failure -> {
+                            _simOperatorAuthState.update {
+                                it?.copy(isLoading = false, errorMessage = res.message)
+                            }
+                        }
+                    }
+                }
+                SimBalanceCheckMethod.CIRKLE_API -> {
+                    when (val res = CirkleApiClient.verifyOtpAndFetchDashboard(targetPhone, cleanOtp)) {
+                        is CirkleApiResult.Success -> {
+                            val now = System.currentTimeMillis()
+                            val verified = res.data
+                            val session = CirkleLineAccount(
+                                id = auth.storageKey,
+                                msisdn = verified.normalizedMsisdn,
+                                label = "SIM ${auth.slotIndex}",
+                                baseUrl = DEFAULT_CIRKLE_BASE_URL,
+                                accessToken = verified.accessToken,
+                                sessionCookie = verified.sessionCookie.ifBlank { res.updatedSessionCookie },
+                                sessionExpiresAtMs = if (verified.sessionExpiresAtMs > 0L) verified.sessionExpiresAtMs else res.sessionExpiresAtMs,
+                                requiresReauth = false,
+                                lastFetchedAtMs = now
+                            )
+                            sessionStore.saveCirkleSession(auth.storageKey, session)
+                            val initialSummary = verified.summary
+                            if (initialSummary != null) {
+                                applyCirkleBalanceSummary(
+                                    storageKey = auth.storageKey,
+                                    summary = initialSummary,
+                                    msisdn = verified.normalizedMsisdn,
+                                    isAutoPostCall = false
+                                )
+                                _simOperatorAuthState.value = null
+                                _messages.emit("Airtel balance updated")
+                            } else {
+                                val fetched = executeCirkleBalanceFetch(auth.storageKey, isAutoPostCall = false, openAuthOnUnauthorized = false)
+                                _simOperatorAuthState.value = null
+                                _messages.emit(if (fetched) "Airtel balance updated" else "Airtel signed in")
+                            }
+                            openNextQueuedSimOperatorAuthIfAny()
+                        }
+                        is CirkleApiResult.Failure -> {
+                            _simOperatorAuthState.update {
+                                it?.copy(isLoading = false, errorMessage = res.message)
+                            }
+                        }
+                    }
+                }
+                SimBalanceCheckMethod.ROBI_API -> {
+                    when (val res = RobiApiClient.verifyOtpAndFetchDashboard(targetPhone, cleanOtp)) {
+                        is RobiApiResult.Success -> {
+                            val now = System.currentTimeMillis()
+                            val verified = res.data
+                            val session = RobiLineAccount(
+                                id = auth.storageKey,
+                                msisdn = verified.normalizedMsisdn,
+                                label = "SIM ${auth.slotIndex}",
+                                baseUrl = DEFAULT_ROBI_BASE_URL,
+                                accessToken = verified.accessToken,
+                                sessionCookie = verified.sessionCookie.ifBlank { res.updatedSessionCookie },
+                                sessionExpiresAtMs = if (verified.sessionExpiresAtMs > 0L) verified.sessionExpiresAtMs else res.sessionExpiresAtMs,
+                                requiresReauth = false,
+                                lastFetchedAtMs = now
+                            )
+                            sessionStore.saveRobiSession(auth.storageKey, session)
+                            val initialSummary = verified.summary
+                            if (initialSummary != null) {
+                                applyRobiBalanceSummary(
+                                    storageKey = auth.storageKey,
+                                    summary = initialSummary,
+                                    msisdn = verified.normalizedMsisdn,
+                                    isAutoPostCall = false
+                                )
+                                _simOperatorAuthState.value = null
+                                _messages.emit("Robi balance updated")
+                            } else {
+                                val fetched = executeRobiBalanceFetch(auth.storageKey, isAutoPostCall = false, openAuthOnUnauthorized = false)
+                                _simOperatorAuthState.value = null
+                                _messages.emit(if (fetched) "Robi balance updated" else "MyRobi signed in")
+                            }
+                            openNextQueuedSimOperatorAuthIfAny()
+                        }
+                        is RobiApiResult.Failure -> {
+                            _simOperatorAuthState.update {
+                                it?.copy(isLoading = false, errorMessage = res.message)
+                            }
+                        }
+                    }
+                }
+                SimBalanceCheckMethod.GP_API -> {
+                    when (val res = GpApiClient.verifyOtpAndFetchDashboard(targetPhone, cleanOtp)) {
+                        is GpApiResult.Success -> {
+                            val now = System.currentTimeMillis()
+                            val verified = res.data
+                            val session = GpLineAccount(
+                                id = auth.storageKey,
+                                msisdn = verified.normalizedMsisdn,
+                                label = "SIM ${auth.slotIndex}",
+                                accessToken = verified.accessToken,
+                                refreshToken = verified.refreshToken,
+                                sessionCookie = verified.sessionCookie,
+                                cachedAccountTitle = verified.summary.accountTitle,
+                                cachedConnectionType = verified.summary.connectionType,
+                                sessionExpiresAtMs = verified.sessionExpiresAtMs,
+                                requiresReauth = false,
+                                lastFetchedAtMs = now
+                            )
+                            sessionStore.saveGpSession(auth.storageKey, session)
+                            applyGpBalanceSummary(
+                                storageKey = auth.storageKey,
+                                summary = verified.summary,
+                                msisdn = verified.normalizedMsisdn,
+                                isAutoPostCall = false
+                            )
+                            _simOperatorAuthState.value = null
+                            _messages.emit("Grameenphone balance updated")
+                            openNextQueuedSimOperatorAuthIfAny()
+                        }
+                        is GpApiResult.Failure -> {
+                            _simOperatorAuthState.update {
+                                it?.copy(isLoading = false, errorMessage = res.message)
+                            }
+                        }
+                    }
+                }
+                else -> {
+                    _simOperatorAuthState.update { it?.copy(isLoading = false) }
+                }
+            }
+        }
+    }
+
+    fun loginMyBlWithPassword() {
+        loginSimOperatorWithPassword()
+    }
+
+    fun loginSimOperatorWithPassword() {
+        val auth = _simOperatorAuthState.value ?: return
+        if (auth.isLoading) return
+        val method = auth.operator.onlineCheckMethod
+        if (method != SimBalanceCheckMethod.MYBL_API && method != SimBalanceCheckMethod.TELETALK_API) return
+
+        val normalized = when (method) {
+            SimBalanceCheckMethod.MYBL_API -> MyBlBalanceParser.normalizeBanglalinkMsisdn(auth.phoneInput)
+            SimBalanceCheckMethod.TELETALK_API -> TeletalkHtmlParser.normalizeMsisdn(auth.phoneInput)
+            else -> null
+        }
+        if (normalized == null) {
+            _simOperatorAuthState.update {
+                it?.copy(errorMessage = "Enter a valid 11-digit mobile number (e.g. 01XXXXXXXXX).")
+            }
+            return
+        }
+        val password = auth.passwordInput
+        if (password.isBlank()) {
+            val label = if (method == SimBalanceCheckMethod.TELETALK_API) "MyTeletalk" else "MyBL"
+            _simOperatorAuthState.update { it?.copy(errorMessage = "Enter your $label password.") }
+            return
+        }
+
+        _simOperatorAuthState.update {
+            it?.copy(isLoading = true, errorMessage = null, normalizedPhone = normalized)
+        }
+
+        viewModelScope.launch {
+            when (method) {
+                SimBalanceCheckMethod.MYBL_API -> {
+                    when (val res = MyBlApiClient.loginWithPassword(normalized, password)) {
+                        is MyBlApiResult.Success -> {
+                            val now = System.currentTimeMillis()
+                            val msisdn = res.data.normalizedMsisdn.ifBlank { normalized }
+                            val session = MyBlSession(
+                                msisdn = msisdn,
+                                accessToken = res.data.accessToken,
+                                refreshToken = res.data.refreshToken,
+                                lastFetchedAtMs = now,
+                                requiresReauth = false
+                            )
+                            sessionStore.saveMyBlSession(auth.storageKey, session)
+                            val fetched = executeMyBlBalanceFetch(auth.storageKey, isAutoPostCall = false, openAuthOnUnauthorized = false)
+                            _simOperatorAuthState.value = null
+                            _messages.emit(if (fetched) "Banglalink balance updated" else "Banglalink signed in")
+                            openNextQueuedSimOperatorAuthIfAny()
+                        }
+                        is MyBlApiResult.Failure -> {
+                            _simOperatorAuthState.update {
+                                it?.copy(isLoading = false, errorMessage = res.message)
+                            }
+                        }
+                    }
+                }
+                SimBalanceCheckMethod.TELETALK_API -> {
+                    when (val res = TeletalkApiClient.loginAndFetch(normalized, password)) {
+                        is TeletalkApiResult.Success -> {
+                            val now = System.currentTimeMillis()
+                            val verified = res.data
+                            val session = TeletalkLineAccount(
+                                id = auth.storageKey,
+                                msisdn = verified.normalizedMsisdn.ifBlank { normalized },
+                                password = password,
+                                sessionCookie = verified.sessionCookie,
+                                lastFetchedAtMs = now
+                            )
+                            sessionStore.saveTeletalkSession(auth.storageKey, session)
+                            applyTeletalkBalanceSummary(
+                                storageKey = auth.storageKey,
+                                summary = verified.summary,
+                                msisdn = session.msisdn,
+                                isAutoPostCall = false
+                            )
+                            _simOperatorAuthState.value = null
+                            _messages.emit("Teletalk balance updated")
+                            openNextQueuedSimOperatorAuthIfAny()
+                        }
+                        is TeletalkApiResult.Failure -> {
+                            _simOperatorAuthState.update {
+                                it?.copy(isLoading = false, errorMessage = res.message)
+                            }
+                        }
+                    }
+                }
+                else -> Unit
+            }
+        }
+    }
+
+    fun signOutSimOperatorAccount(storageKey: String) {
+        val current = _simBalanceStates.value.firstOrNull { it.storageKey == storageKey } ?: return
+        when (current.operator.onlineCheckMethod) {
+            SimBalanceCheckMethod.MYBL_API -> sessionStore.clearMyBlSession(storageKey)
+            SimBalanceCheckMethod.CIRKLE_API -> sessionStore.clearCirkleSession(storageKey)
+            SimBalanceCheckMethod.ROBI_API -> sessionStore.clearRobiSession(storageKey)
+            SimBalanceCheckMethod.GP_API -> sessionStore.clearGpSession(storageKey)
+            SimBalanceCheckMethod.TELETALK_API -> sessionStore.clearTeletalkSession(storageKey)
+            else -> return
+        }
+        sessionStore.clearCachedSimBalance(storageKey)
+        syncSimBalanceStatesWithActiveSims(_activeSims.value)
+        viewModelScope.launch {
+            _messages.emit("Signed out of ${current.operator.onlineProviderLabel.ifBlank { current.operator.displayName }}")
+        }
+    }
+
+    private fun openNextQueuedSimOperatorAuthIfAny() {
+        while (pendingSimOperatorAuthQueue.isNotEmpty()) {
+            val (nextKey, nextOp) = pendingSimOperatorAuthQueue.removeFirst()
+            val savedMode = sessionStore.getSimBalanceModes()[nextKey]
+            val effectiveMode = nextOp.effectiveMode(savedMode)
+            if (nextOp.resolveCheckMethod(effectiveMode).isOnlineApi &&
+                !isApiSessionSignedIn(nextKey, nextOp, effectiveMode)
+            ) {
+                openSimOperatorAuth(nextKey, nextOp)
+                return
+            }
+        }
+    }
+
+    private fun isApiSessionSignedIn(
+        storageKey: String,
+        operator: BdSimOperator,
+        mode: SimBalanceMode? = null
+    ): Boolean = when (operator.resolveCheckMethod(mode)) {
+        SimBalanceCheckMethod.MYBL_API ->
+            sessionStore.getMyBlSession(storageKey)?.isSignedIn == true
+        SimBalanceCheckMethod.CIRKLE_API ->
+            sessionStore.getCirkleSession(storageKey)?.isSignedIn == true
+        SimBalanceCheckMethod.ROBI_API -> {
+            val s = sessionStore.getRobiSession(storageKey)
+            s != null && s.isVerified && !s.requiresReauth &&
+                (s.sessionCookie.isNotBlank() || s.accessToken.isNotBlank())
+        }
+        SimBalanceCheckMethod.GP_API -> {
+            val s = sessionStore.getGpSession(storageKey)
+            s != null && s.isConnected && !s.requiresReauth && s.accessToken.isNotBlank()
+        }
+        SimBalanceCheckMethod.TELETALK_API -> {
+            val s = sessionStore.getTeletalkSession(storageKey)
+            s != null && s.isConnected && (s.sessionCookie.isNotBlank() || s.password.isNotBlank())
+        }
+        else -> false
+    }
+
+    private fun savedApiMsisdn(
+        storageKey: String,
+        operator: BdSimOperator,
+        mode: SimBalanceMode? = null
+    ): String? = when (operator.resolveCheckMethod(mode)) {
+        SimBalanceCheckMethod.MYBL_API -> sessionStore.getMyBlSession(storageKey)?.msisdn?.takeIf { it.isNotBlank() }
+            ?.let { MyBlBalanceParser.formatMsisdnDisplay(it) }
+        SimBalanceCheckMethod.CIRKLE_API -> sessionStore.getCirkleSession(storageKey)?.msisdn?.takeIf { it.isNotBlank() }
+            ?.let { CirkleBalanceParser.formatMsisdnDisplay(it) }
+        SimBalanceCheckMethod.ROBI_API -> sessionStore.getRobiSession(storageKey)?.msisdn?.takeIf { it.isNotBlank() }
+            ?.let { RobiBalanceParser.formatMsisdnDisplay(it) }
+        SimBalanceCheckMethod.GP_API -> sessionStore.getGpSession(storageKey)?.msisdn?.takeIf { it.isNotBlank() }
+            ?.let { GpDashboardParser.formatMsisdnDisplay(it) }
+        SimBalanceCheckMethod.TELETALK_API -> sessionStore.getTeletalkSession(storageKey)?.msisdn?.takeIf { it.isNotBlank() }
+            ?.let { TeletalkHtmlParser.formatMsisdnDisplay(it) }
+        else -> null
+    }
+
     fun hasUssdPermissionsForSimBalance(): Boolean = simUssdClient.hasRequiredUssdPermissions()
+
+    fun requiresUssdPermissionForSim(storageKey: String): Boolean {
+        val item = _simBalanceStates.value.firstOrNull { it.storageKey == storageKey } ?: return false
+        return item.effectiveCheckMethod == SimBalanceCheckMethod.USSD
+    }
 
     fun refreshAllSupportedSimBalances() {
         if (_uiState.value.callingMode != AppCallingMode.DEFAULT_DIALER_PLUS_SIP) return
         if (!_simBalanceEnabled.value) return
-        if (hasActiveCall()) return
-        val targets = _simBalanceStates.value.filter {
-            it.operator.isSupportedForCheck && !it.operator.isUnderDevelopment && it.subscriptionId > 0
+        val targets = _simBalanceStates.value.filter { state ->
+            when (val method = state.effectiveCheckMethod) {
+                SimBalanceCheckMethod.USSD ->
+                    state.operator.isSupportedForCheck && !state.operator.isUnderDevelopment && state.subscriptionId > 0 && !hasActiveCall()
+                SimBalanceCheckMethod.MYBL_API,
+                SimBalanceCheckMethod.CIRKLE_API,
+                SimBalanceCheckMethod.ROBI_API,
+                SimBalanceCheckMethod.GP_API,
+                SimBalanceCheckMethod.TELETALK_API ->
+                    isApiSessionSignedIn(state.storageKey, state.operator, state.balanceMode)
+                SimBalanceCheckMethod.NONE -> false
+            }
         }
         if (targets.isEmpty()) return
         simUssdBatchJob?.cancel()
         simUssdBatchJob = viewModelScope.launch {
             for (target in targets) {
-                if (!_simBalanceEnabled.value || hasActiveCall()) break
-                executeSimUssdCheck(target.storageKey, isAutoPostCall = false)
+                if (!_simBalanceEnabled.value) break
+                when (target.effectiveCheckMethod) {
+                    SimBalanceCheckMethod.USSD -> {
+                        if (!hasActiveCall()) {
+                            executeSimUssdCheck(target.storageKey, isAutoPostCall = false)
+                        }
+                    }
+                    SimBalanceCheckMethod.MYBL_API -> {
+                        executeMyBlBalanceFetch(target.storageKey, isAutoPostCall = false, openAuthOnUnauthorized = false)
+                    }
+                    SimBalanceCheckMethod.CIRKLE_API -> {
+                        executeCirkleBalanceFetch(target.storageKey, isAutoPostCall = false, openAuthOnUnauthorized = false)
+                    }
+                    SimBalanceCheckMethod.ROBI_API -> {
+                        executeRobiBalanceFetch(target.storageKey, isAutoPostCall = false, openAuthOnUnauthorized = false)
+                    }
+                    SimBalanceCheckMethod.GP_API -> {
+                        executeGpBalanceFetch(target.storageKey, isAutoPostCall = false, openAuthOnUnauthorized = false)
+                    }
+                    SimBalanceCheckMethod.TELETALK_API -> {
+                        executeTeletalkBalanceFetch(target.storageKey, isAutoPostCall = false, openAuthOnUnauthorized = false)
+                    }
+                    SimBalanceCheckMethod.NONE -> Unit
+                }
             }
         }
     }
@@ -4460,6 +5219,67 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
         if (!_simBalanceEnabled.value) return
         val item = _simBalanceStates.value.firstOrNull { it.storageKey == storageKey } ?: return
         if (item.operator.isUnderDevelopment || !item.operator.isSupportedForCheck) return
+
+        when (item.effectiveCheckMethod) {
+            SimBalanceCheckMethod.MYBL_API -> {
+                if (!isApiSessionSignedIn(storageKey, item.operator, item.balanceMode)) {
+                    if (isManual) openSimOperatorAuth(storageKey, item.operator)
+                    return
+                }
+                if (item.status == SimBalanceStatus.CHECKING) return
+                viewModelScope.launch {
+                    executeMyBlBalanceFetch(storageKey, isAutoPostCall = !isManual, openAuthOnUnauthorized = isManual)
+                }
+                return
+            }
+            SimBalanceCheckMethod.CIRKLE_API -> {
+                if (!isApiSessionSignedIn(storageKey, item.operator, item.balanceMode)) {
+                    if (isManual) openSimOperatorAuth(storageKey, item.operator)
+                    return
+                }
+                if (item.status == SimBalanceStatus.CHECKING) return
+                viewModelScope.launch {
+                    executeCirkleBalanceFetch(storageKey, isAutoPostCall = !isManual, openAuthOnUnauthorized = isManual)
+                }
+                return
+            }
+            SimBalanceCheckMethod.ROBI_API -> {
+                if (!isApiSessionSignedIn(storageKey, item.operator, item.balanceMode)) {
+                    if (isManual) openSimOperatorAuth(storageKey, item.operator)
+                    return
+                }
+                if (item.status == SimBalanceStatus.CHECKING) return
+                viewModelScope.launch {
+                    executeRobiBalanceFetch(storageKey, isAutoPostCall = !isManual, openAuthOnUnauthorized = isManual)
+                }
+                return
+            }
+            SimBalanceCheckMethod.GP_API -> {
+                if (!isApiSessionSignedIn(storageKey, item.operator, item.balanceMode)) {
+                    if (isManual) openSimOperatorAuth(storageKey, item.operator)
+                    return
+                }
+                if (item.status == SimBalanceStatus.CHECKING) return
+                viewModelScope.launch {
+                    executeGpBalanceFetch(storageKey, isAutoPostCall = !isManual, openAuthOnUnauthorized = isManual)
+                }
+                return
+            }
+            SimBalanceCheckMethod.TELETALK_API -> {
+                if (!isApiSessionSignedIn(storageKey, item.operator, item.balanceMode)) {
+                    if (isManual) openSimOperatorAuth(storageKey, item.operator)
+                    return
+                }
+                if (item.status == SimBalanceStatus.CHECKING) return
+                viewModelScope.launch {
+                    executeTeletalkBalanceFetch(storageKey, isAutoPostCall = !isManual, openAuthOnUnauthorized = isManual)
+                }
+                return
+            }
+            SimBalanceCheckMethod.NONE -> return
+            SimBalanceCheckMethod.USSD -> Unit
+        }
+
         if (hasActiveCall()) {
             if (isManual) {
                 viewModelScope.launch { _messages.emit("Finish active call before checking SIM balance") }
@@ -4492,9 +5312,732 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
-    private suspend fun executeSimUssdCheck(storageKey: String, isAutoPostCall: Boolean) {
+    private suspend fun executeMyBlBalanceFetch(
+        storageKey: String,
+        isAutoPostCall: Boolean,
+        openAuthOnUnauthorized: Boolean
+    ): Boolean {
+        val session = sessionStore.getMyBlSession(storageKey)
+        if (session == null || !session.isSignedIn) {
+            markApiSimLoginRequired(storageKey, "Please sign in with your Banglalink number.")
+            if (openAuthOnUnauthorized) {
+                openSimOperatorAuth(storageKey, BdSimOperator.BANGLALINK)
+            }
+            return false
+        }
+
+        _simBalanceStates.update { list ->
+            list.map {
+                if (it.storageKey == storageKey) {
+                    it.copy(status = SimBalanceStatus.CHECKING, errorMessage = null, canFallbackToUssd = false)
+                } else it
+            }
+        }
+
+        return when (val result = MyBlApiClient.fetchAllBalanceDetails(session.accessToken)) {
+            is MyBlApiResult.Success -> {
+                applyMyBlBalanceSummary(storageKey, result.data, session.msisdn, isAutoPostCall)
+                true
+            }
+            is MyBlApiResult.Failure -> {
+                if (result.isUnauthorized) {
+                    sessionStore.saveMyBlSession(storageKey, session.copy(requiresReauth = true))
+                    markApiSimLoginRequired(storageKey, result.message)
+                    if (openAuthOnUnauthorized) {
+                        openSimOperatorAuth(storageKey, BdSimOperator.BANGLALINK)
+                    }
+                } else {
+                    _simBalanceStates.update { list ->
+                        list.map {
+                            if (it.storageKey == storageKey) {
+                                it.copy(
+                                    status = if (it.hasBalance) SimBalanceStatus.READY else SimBalanceStatus.ERROR,
+                                    errorMessage = result.message,
+                                    canFallbackToUssd = false
+                                )
+                            } else it
+                        }
+                    }
+                }
+                false
+            }
+        }
+    }
+
+    private fun applyMyBlBalanceSummary(
+        storageKey: String,
+        summary: MyBlBalanceSummary,
+        msisdn: String,
+        isAutoPostCall: Boolean
+    ) {
+        val now = System.currentTimeMillis()
+        val existing = sessionStore.getCachedSimBalance(storageKey)
+        val plainBalance = MyBlBalanceParser.extractPlainAmount(summary.mainBalanceText)
+            ?: summary.mainBalanceText.takeIf { it.isNotBlank() && it != "—" }
+        val formattedMsisdn = msisdn.takeIf { it.isNotBlank() }?.let { MyBlBalanceParser.formatMsisdnDisplay(it) }
+        val extra = buildList {
+            summary.connectionType.takeIf { it.isNotBlank() }?.let { add(it) }
+            summary.loanBalanceText.takeIf { it.isNotBlank() }?.let { add("Loan: $it") }
+        }.joinToString(" • ").takeIf { it.isNotBlank() }
+
+        val uiPacks = summary.packs.take(10).map { pack ->
+            SimBalancePackItem(
+                title = pack.title,
+                amountText = pack.amountText,
+                subtitle = pack.subtitle,
+                expiryText = pack.expiryText
+            )
+        }
+        val rawSummaryText = buildString {
+            appendLine("MyBL Account: ${formattedMsisdn ?: "Connected"}")
+            appendLine("Main Balance: ${summary.mainBalanceText}")
+            if (summary.expiryText.isNotBlank()) appendLine("Expiry: ${summary.expiryText}")
+            if (summary.internetTotalText.isNotBlank()) appendLine("Internet: ${summary.internetTotalText}")
+            if (summary.voiceTotalText.isNotBlank()) appendLine("Minutes: ${summary.voiceTotalText}")
+            if (summary.smsTotalText.isNotBlank()) appendLine("SMS: ${summary.smsTotalText}")
+            if (summary.loanBalanceText.isNotBlank()) appendLine("Loan: ${summary.loanBalanceText}")
+        }.trim()
+
+        val snapshot = CachedSimBalanceSnapshot(
+            operator = BdSimOperator.BANGLALINK,
+            balance = plainBalance,
+            expiry = summary.expiryText.takeIf { it.isNotBlank() },
+            minutes = summary.voiceTotalText.takeIf { it.isNotBlank() },
+            dataPack = summary.internetTotalText.takeIf { it.isNotBlank() },
+            smsPack = summary.smsTotalText.takeIf { it.isNotBlank() },
+            extraSummary = extra,
+            accountMsisdn = formattedMsisdn,
+            packs = uiPacks,
+            rawText = rawSummaryText,
+            updatedAtMillis = now,
+            lastAutoRefreshMillis = if (isAutoPostCall) now else (existing?.lastAutoRefreshMillis ?: 0L)
+        )
+        sessionStore.setCachedSimBalance(storageKey, snapshot)
+
+        _simBalanceStates.update { list ->
+            list.map {
+                if (it.storageKey == storageKey) {
+                    it.copy(
+                        balanceAmount = snapshot.balance,
+                        expiryDate = snapshot.expiry,
+                        minutes = snapshot.minutes,
+                        dataPack = snapshot.dataPack,
+                        smsPack = snapshot.smsPack,
+                        extraSummary = snapshot.extraSummary,
+                        accountMsisdn = snapshot.accountMsisdn,
+                        packs = snapshot.packs,
+                        isSignedIn = true,
+                        canFallbackToUssd = false,
+                        rawResponse = snapshot.rawText,
+                        status = SimBalanceStatus.READY,
+                        errorMessage = null,
+                        lastUpdatedMillis = now,
+                        lastAutoRefreshMillis = snapshot.lastAutoRefreshMillis
+                    )
+                } else it
+            }
+        }
+    }
+
+    private suspend fun executeCirkleBalanceFetch(
+        storageKey: String,
+        isAutoPostCall: Boolean,
+        openAuthOnUnauthorized: Boolean
+    ): Boolean {
+        val session = sessionStore.getCirkleSession(storageKey)
+        if (session == null || !session.isSignedIn) {
+            markApiSimLoginRequired(storageKey, "Please sign in with your Airtel number.")
+            if (openAuthOnUnauthorized) {
+                openSimOperatorAuth(storageKey, BdSimOperator.AIRTEL)
+            }
+            return false
+        }
+
+        _simBalanceStates.update { list ->
+            list.map {
+                if (it.storageKey == storageKey) {
+                    it.copy(status = SimBalanceStatus.CHECKING, errorMessage = null, canFallbackToUssd = false)
+                } else it
+            }
+        }
+
+        return when (val result = CirkleApiClient.fetchDashboard(session)) {
+            is CirkleApiResult.Success -> {
+                val updatedSession = session.copy(
+                    sessionCookie = result.updatedSessionCookie.ifBlank { session.sessionCookie },
+                    sessionExpiresAtMs = if (result.sessionExpiresAtMs > 0L) result.sessionExpiresAtMs else session.sessionExpiresAtMs,
+                    requiresReauth = false,
+                    lastFetchedAtMs = System.currentTimeMillis()
+                )
+                sessionStore.saveCirkleSession(storageKey, updatedSession)
+                applyCirkleBalanceSummary(storageKey, result.data, session.msisdn, isAutoPostCall)
+                true
+            }
+            is CirkleApiResult.Failure -> {
+                val updatedCookie = result.updatedSessionCookie.ifBlank { session.sessionCookie }
+                val updatedExpiry = if (result.sessionExpiresAtMs > 0L) result.sessionExpiresAtMs else session.sessionExpiresAtMs
+                if (result.isUnauthorized) {
+                    sessionStore.saveCirkleSession(
+                        storageKey,
+                        session.copy(
+                            sessionCookie = updatedCookie,
+                            sessionExpiresAtMs = updatedExpiry,
+                            requiresReauth = true
+                        )
+                    )
+                    markApiSimLoginRequired(storageKey, result.message)
+                    if (openAuthOnUnauthorized) {
+                        openSimOperatorAuth(storageKey, BdSimOperator.AIRTEL)
+                    }
+                } else {
+                    sessionStore.saveCirkleSession(
+                        storageKey,
+                        session.copy(
+                            sessionCookie = updatedCookie,
+                            sessionExpiresAtMs = updatedExpiry
+                        )
+                    )
+                    _simBalanceStates.update { list ->
+                        list.map {
+                            if (it.storageKey == storageKey) {
+                                it.copy(
+                                    status = if (it.hasBalance) SimBalanceStatus.READY else SimBalanceStatus.ERROR,
+                                    errorMessage = result.message,
+                                    canFallbackToUssd = false
+                                )
+                            } else it
+                        }
+                    }
+                }
+                false
+            }
+        }
+    }
+
+    private fun applyCirkleBalanceSummary(
+        storageKey: String,
+        summary: CirkleBalanceSummary,
+        msisdn: String,
+        isAutoPostCall: Boolean
+    ) {
+        val now = System.currentTimeMillis()
+        val existing = sessionStore.getCachedSimBalance(storageKey)
+        val plainBalance = summary.plainMainBalanceAmount
+            ?: summary.mainBalanceDisplay.takeIf { it.isNotBlank() && it != "—" }
+        val formattedMsisdn = msisdn.takeIf { it.isNotBlank() }?.let { CirkleBalanceParser.formatMsisdnDisplay(it) }
+        val internetDisplay = summary.internetBalanceDisplay.takeIf { it != "—" }
+        val voiceDisplay = summary.voiceBalanceDisplay.takeIf { it != "—" }
+        val smsDisplay = summary.smsBalanceDisplay.takeIf { it != "—" }
+        val extra = buildList {
+            summary.loyaltyCategory.takeIf { it.isNotBlank() }?.let { add(it) }
+            summary.points?.let { add("$it pts") }
+        }.joinToString(" • ").takeIf { it.isNotBlank() }
+
+        val rawSummaryText = buildString {
+            appendLine("Airtel Account: ${formattedMsisdn ?: "Connected"}")
+            appendLine("Main Balance: ${summary.mainBalanceDisplay}")
+            if (summary.balanceValidity.isNotBlank()) appendLine("Validity: ${summary.balanceValidity}")
+            internetDisplay?.let { appendLine("Internet: $it") }
+            voiceDisplay?.let { appendLine("Minutes: $it") }
+            smsDisplay?.let { appendLine("SMS: $it") }
+            extra?.let { appendLine("Loyalty: $it") }
+        }.trim()
+
+        val snapshot = CachedSimBalanceSnapshot(
+            operator = BdSimOperator.AIRTEL,
+            balance = plainBalance,
+            expiry = summary.balanceValidity.takeIf { it.isNotBlank() },
+            minutes = voiceDisplay,
+            dataPack = internetDisplay,
+            smsPack = smsDisplay,
+            extraSummary = extra,
+            accountMsisdn = formattedMsisdn,
+            packs = emptyList(),
+            rawText = rawSummaryText,
+            updatedAtMillis = now,
+            lastAutoRefreshMillis = if (isAutoPostCall) now else (existing?.lastAutoRefreshMillis ?: 0L)
+        )
+        sessionStore.setCachedSimBalance(storageKey, snapshot)
+
+        _simBalanceStates.update { list ->
+            list.map {
+                if (it.storageKey == storageKey) {
+                    it.copy(
+                        balanceAmount = snapshot.balance,
+                        expiryDate = snapshot.expiry,
+                        minutes = snapshot.minutes,
+                        dataPack = snapshot.dataPack,
+                        smsPack = snapshot.smsPack,
+                        extraSummary = snapshot.extraSummary,
+                        accountMsisdn = snapshot.accountMsisdn,
+                        packs = emptyList(),
+                        isSignedIn = true,
+                        canFallbackToUssd = false,
+                        rawResponse = snapshot.rawText,
+                        status = SimBalanceStatus.READY,
+                        errorMessage = null,
+                        lastUpdatedMillis = now,
+                        lastAutoRefreshMillis = snapshot.lastAutoRefreshMillis
+                    )
+                } else it
+            }
+        }
+    }
+
+    private suspend fun executeRobiBalanceFetch(
+        storageKey: String,
+        isAutoPostCall: Boolean,
+        openAuthOnUnauthorized: Boolean
+    ): Boolean {
+        val session = sessionStore.getRobiSession(storageKey)
+        if (session == null || !session.isVerified || session.requiresReauth) {
+            markApiSimLoginRequired(storageKey, "Please sign in with your Robi number.")
+            if (openAuthOnUnauthorized) {
+                openSimOperatorAuth(storageKey, BdSimOperator.ROBI)
+            }
+            return false
+        }
+
+        _simBalanceStates.update { list ->
+            list.map {
+                if (it.storageKey == storageKey) {
+                    it.copy(status = SimBalanceStatus.CHECKING, errorMessage = null, canFallbackToUssd = false)
+                } else it
+            }
+        }
+
+        return when (val result = RobiApiClient.fetchDashboard(session)) {
+            is RobiApiResult.Success -> {
+                val updatedSession = session.copy(
+                    sessionCookie = result.updatedSessionCookie.ifBlank { session.sessionCookie },
+                    sessionExpiresAtMs = if (result.sessionExpiresAtMs > 0L) result.sessionExpiresAtMs else session.sessionExpiresAtMs,
+                    requiresReauth = false,
+                    lastFetchedAtMs = System.currentTimeMillis()
+                )
+                sessionStore.saveRobiSession(storageKey, updatedSession)
+                applyRobiBalanceSummary(storageKey, result.data, session.msisdn, isAutoPostCall)
+                true
+            }
+            is RobiApiResult.Failure -> {
+                val updatedCookie = result.updatedSessionCookie.ifBlank { session.sessionCookie }
+                val updatedExpiry = if (result.sessionExpiresAtMs > 0L) result.sessionExpiresAtMs else session.sessionExpiresAtMs
+                if (result.isUnauthorized) {
+                    sessionStore.saveRobiSession(
+                        storageKey,
+                        session.copy(
+                            sessionCookie = updatedCookie,
+                            sessionExpiresAtMs = updatedExpiry,
+                            requiresReauth = true
+                        )
+                    )
+                    markApiSimLoginRequired(storageKey, result.message)
+                    if (openAuthOnUnauthorized) {
+                        openSimOperatorAuth(storageKey, BdSimOperator.ROBI)
+                    }
+                } else {
+                    sessionStore.saveRobiSession(
+                        storageKey,
+                        session.copy(
+                            sessionCookie = updatedCookie,
+                            sessionExpiresAtMs = updatedExpiry
+                        )
+                    )
+                    _simBalanceStates.update { list ->
+                        list.map {
+                            if (it.storageKey == storageKey) {
+                                it.copy(
+                                    status = if (it.hasBalance) SimBalanceStatus.READY else SimBalanceStatus.ERROR,
+                                    errorMessage = result.message,
+                                    canFallbackToUssd = result.isNetworkError && it.operator.supportsOfflineUssd
+                                )
+                            } else it
+                        }
+                    }
+                }
+                false
+            }
+        }
+    }
+
+    private fun applyRobiBalanceSummary(
+        storageKey: String,
+        summary: RobiBalanceSummary,
+        msisdn: String,
+        isAutoPostCall: Boolean
+    ) {
+        val now = System.currentTimeMillis()
+        val existing = sessionStore.getCachedSimBalance(storageKey)
+        val plainBalance = summary.plainMainBalanceAmount
+            ?: summary.mainBalanceDisplay.takeIf { it.isNotBlank() && it != "—" }
+        val formattedMsisdn = msisdn.takeIf { it.isNotBlank() }?.let { RobiBalanceParser.formatMsisdnDisplay(it) }
+        val internetDisplay = summary.internetBalanceDisplay.takeIf { it != "—" }
+        val voiceDisplay = summary.voiceBalanceDisplay.takeIf { it != "—" }
+        val smsDisplay = summary.smsBalanceDisplay.takeIf { it != "—" }
+        val extra = summary.extraSummaryLine
+
+        val rawSummaryText = buildString {
+            appendLine("MyRobi Account: ${formattedMsisdn ?: "Connected"}")
+            appendLine("Main Balance: ${summary.mainBalanceDisplay}")
+            if (summary.balanceValidity.isNotBlank()) appendLine("Validity: ${summary.balanceValidity}")
+            internetDisplay?.let { appendLine("Internet: $it") }
+            voiceDisplay?.let { appendLine("Minutes: $it") }
+            smsDisplay?.let { appendLine("SMS: $it") }
+            extra?.let { appendLine("Loyalty: $it") }
+        }.trim()
+
+        val snapshot = CachedSimBalanceSnapshot(
+            operator = BdSimOperator.ROBI,
+            balance = plainBalance,
+            expiry = summary.balanceValidity.takeIf { it.isNotBlank() },
+            minutes = voiceDisplay,
+            dataPack = internetDisplay,
+            smsPack = smsDisplay,
+            extraSummary = extra,
+            accountMsisdn = formattedMsisdn,
+            packs = emptyList(),
+            rawText = rawSummaryText,
+            updatedAtMillis = now,
+            lastAutoRefreshMillis = if (isAutoPostCall) now else (existing?.lastAutoRefreshMillis ?: 0L)
+        )
+        sessionStore.setCachedSimBalance(storageKey, snapshot)
+
+        _simBalanceStates.update { list ->
+            list.map {
+                if (it.storageKey == storageKey) {
+                    it.copy(
+                        balanceAmount = snapshot.balance,
+                        expiryDate = snapshot.expiry,
+                        minutes = snapshot.minutes,
+                        dataPack = snapshot.dataPack,
+                        smsPack = snapshot.smsPack,
+                        extraSummary = snapshot.extraSummary,
+                        accountMsisdn = snapshot.accountMsisdn,
+                        packs = emptyList(),
+                        isSignedIn = true,
+                        canFallbackToUssd = false,
+                        rawResponse = snapshot.rawText,
+                        status = SimBalanceStatus.READY,
+                        errorMessage = null,
+                        lastUpdatedMillis = now,
+                        lastAutoRefreshMillis = snapshot.lastAutoRefreshMillis
+                    )
+                } else it
+            }
+        }
+    }
+
+    private suspend fun executeGpBalanceFetch(
+        storageKey: String,
+        isAutoPostCall: Boolean,
+        openAuthOnUnauthorized: Boolean
+    ): Boolean {
+        val session = sessionStore.getGpSession(storageKey)
+        if (session == null || !session.isConnected || session.requiresReauth || session.accessToken.isBlank()) {
+            markApiSimLoginRequired(storageKey, "Please sign in with your Grameenphone number.")
+            if (openAuthOnUnauthorized) {
+                openSimOperatorAuth(storageKey, BdSimOperator.GRAMEENPHONE)
+            }
+            return false
+        }
+
+        _simBalanceStates.update { list ->
+            list.map {
+                if (it.storageKey == storageKey) {
+                    it.copy(status = SimBalanceStatus.CHECKING, errorMessage = null, canFallbackToUssd = false)
+                } else it
+            }
+        }
+
+        return when (val result = GpApiClient.refreshLine(session)) {
+            is GpApiResult.Success -> {
+                val updated = result.data
+                val updatedSession = session.copy(
+                    msisdn = updated.normalizedMsisdn.ifBlank { session.msisdn },
+                    accessToken = updated.accessToken.ifBlank { session.accessToken },
+                    refreshToken = updated.refreshToken.ifBlank { session.refreshToken },
+                    sessionCookie = updated.sessionCookie.ifBlank { session.sessionCookie },
+                    cachedAccountTitle = updated.summary.accountTitle.ifBlank { session.cachedAccountTitle },
+                    cachedConnectionType = updated.summary.connectionType.ifBlank { session.cachedConnectionType },
+                    sessionExpiresAtMs = if (updated.sessionExpiresAtMs > 0L) updated.sessionExpiresAtMs else session.sessionExpiresAtMs,
+                    requiresReauth = false,
+                    lastFetchedAtMs = System.currentTimeMillis()
+                )
+                sessionStore.saveGpSession(storageKey, updatedSession)
+                applyGpBalanceSummary(storageKey, updated.summary, updatedSession.msisdn, isAutoPostCall)
+                true
+            }
+            is GpApiResult.Failure -> {
+                val updatedCookie = result.updatedSessionCookie.ifBlank { session.sessionCookie }
+                val updatedExpiry = if (result.sessionExpiresAtMs > 0L) result.sessionExpiresAtMs else session.sessionExpiresAtMs
+                if (result.isUnauthorized) {
+                    sessionStore.saveGpSession(
+                        storageKey,
+                        session.copy(
+                            sessionCookie = updatedCookie,
+                            sessionExpiresAtMs = updatedExpiry,
+                            requiresReauth = true
+                        )
+                    )
+                    markApiSimLoginRequired(storageKey, result.message)
+                    if (openAuthOnUnauthorized) {
+                        openSimOperatorAuth(storageKey, BdSimOperator.GRAMEENPHONE)
+                    }
+                } else {
+                    sessionStore.saveGpSession(
+                        storageKey,
+                        session.copy(
+                            sessionCookie = updatedCookie,
+                            sessionExpiresAtMs = updatedExpiry
+                        )
+                    )
+                    _simBalanceStates.update { list ->
+                        list.map {
+                            if (it.storageKey == storageKey) {
+                                it.copy(
+                                    status = if (it.hasBalance) SimBalanceStatus.READY else SimBalanceStatus.ERROR,
+                                    errorMessage = result.message,
+                                    canFallbackToUssd = result.isNetworkError && it.operator.supportsOfflineUssd
+                                )
+                            } else it
+                        }
+                    }
+                }
+                false
+            }
+        }
+    }
+
+    private fun applyGpBalanceSummary(
+        storageKey: String,
+        summary: GpBalanceSummary,
+        msisdn: String,
+        isAutoPostCall: Boolean
+    ) {
+        val now = System.currentTimeMillis()
+        val existing = sessionStore.getCachedSimBalance(storageKey)
+        val plainBalance = summary.plainMainBalanceAmount
+            ?: summary.mainBalanceText.takeIf { it.isNotBlank() && it != "—" }
+        val formattedMsisdn = msisdn.takeIf { it.isNotBlank() }?.let { GpDashboardParser.formatMsisdnDisplay(it) }
+        val internetDisplay = summary.internetAvailable.takeIf { it.isNotBlank() && it != "—" }
+        val voiceDisplay = summary.voiceDisplay.takeIf { it.isNotBlank() && it != "—" }
+        val smsDisplay = summary.smsDisplay.takeIf { it.isNotBlank() && it != "—" }
+        val extra = summary.extraSummaryLine
+
+        val rawSummaryText = buildString {
+            appendLine("MyGP Account: ${formattedMsisdn ?: "Connected"}")
+            appendLine("Main Balance: ${summary.mainBalanceText}")
+            internetDisplay?.let { appendLine("Internet: $it") }
+            voiceDisplay?.let { appendLine("Minutes: $it") }
+            smsDisplay?.let { appendLine("SMS: $it") }
+            extra?.let { appendLine("Account: $it") }
+        }.trim()
+
+        val snapshot = CachedSimBalanceSnapshot(
+            operator = BdSimOperator.GRAMEENPHONE,
+            balance = plainBalance,
+            expiry = existing?.takeIf { it.operator == BdSimOperator.GRAMEENPHONE }?.expiry,
+            minutes = voiceDisplay,
+            dataPack = internetDisplay,
+            smsPack = smsDisplay,
+            extraSummary = extra,
+            accountMsisdn = formattedMsisdn,
+            packs = emptyList(),
+            rawText = rawSummaryText,
+            updatedAtMillis = now,
+            lastAutoRefreshMillis = if (isAutoPostCall) now else (existing?.lastAutoRefreshMillis ?: 0L)
+        )
+        sessionStore.setCachedSimBalance(storageKey, snapshot)
+
+        _simBalanceStates.update { list ->
+            list.map {
+                if (it.storageKey == storageKey) {
+                    it.copy(
+                        balanceAmount = snapshot.balance,
+                        expiryDate = snapshot.expiry,
+                        minutes = snapshot.minutes,
+                        dataPack = snapshot.dataPack,
+                        smsPack = snapshot.smsPack,
+                        extraSummary = snapshot.extraSummary,
+                        accountMsisdn = snapshot.accountMsisdn,
+                        packs = emptyList(),
+                        isSignedIn = true,
+                        canFallbackToUssd = false,
+                        rawResponse = snapshot.rawText,
+                        status = SimBalanceStatus.READY,
+                        errorMessage = null,
+                        lastUpdatedMillis = now,
+                        lastAutoRefreshMillis = snapshot.lastAutoRefreshMillis
+                    )
+                } else it
+            }
+        }
+    }
+
+    private suspend fun executeTeletalkBalanceFetch(
+        storageKey: String,
+        isAutoPostCall: Boolean,
+        openAuthOnUnauthorized: Boolean
+    ): Boolean {
+        val session = sessionStore.getTeletalkSession(storageKey)
+        if (session == null || !session.isConnected) {
+            markApiSimLoginRequired(storageKey, "Please sign in to MyTeletalk.")
+            if (openAuthOnUnauthorized) {
+                openSimOperatorAuth(storageKey, BdSimOperator.TELETALK)
+            }
+            return false
+        }
+
+        _simBalanceStates.update { list ->
+            list.map {
+                if (it.storageKey == storageKey) {
+                    it.copy(status = SimBalanceStatus.CHECKING, errorMessage = null, canFallbackToUssd = false)
+                } else it
+            }
+        }
+
+        return when (val result = TeletalkApiClient.refreshLine(session)) {
+            is TeletalkApiResult.Success -> {
+                val updated = result.data
+                val updatedSession = session.copy(
+                    msisdn = updated.normalizedMsisdn.ifBlank { session.msisdn },
+                    sessionCookie = updated.sessionCookie.ifBlank { session.sessionCookie },
+                    lastFetchedAtMs = System.currentTimeMillis()
+                )
+                sessionStore.saveTeletalkSession(storageKey, updatedSession)
+                applyTeletalkBalanceSummary(storageKey, updated.summary, updatedSession.msisdn, isAutoPostCall)
+                true
+            }
+            is TeletalkApiResult.Failure -> {
+                if (result.isUnauthorized) {
+                    // Wipe stale cookie & password so user re-enters credentials cleanly
+                    sessionStore.saveTeletalkSession(
+                        storageKey,
+                        session.copy(password = "", sessionCookie = "")
+                    )
+                    markApiSimLoginRequired(storageKey, result.message)
+                    if (openAuthOnUnauthorized) {
+                        openSimOperatorAuth(storageKey, BdSimOperator.TELETALK)
+                    }
+                } else {
+                    _simBalanceStates.update { list ->
+                        list.map {
+                            if (it.storageKey == storageKey) {
+                                it.copy(
+                                    status = if (it.hasBalance) SimBalanceStatus.READY else SimBalanceStatus.ERROR,
+                                    errorMessage = result.message,
+                                    canFallbackToUssd = result.isNetworkError && it.operator.supportsOfflineUssd
+                                )
+                            } else it
+                        }
+                    }
+                }
+                false
+            }
+        }
+    }
+
+    private fun applyTeletalkBalanceSummary(
+        storageKey: String,
+        summary: TeletalkBalanceSummary,
+        msisdn: String,
+        isAutoPostCall: Boolean
+    ) {
+        val now = System.currentTimeMillis()
+        val existing = sessionStore.getCachedSimBalance(storageKey)
+        val plainBalance = summary.plainMainBalanceAmount
+        val formattedMsisdn = msisdn.takeIf { it.isNotBlank() }?.let { TeletalkHtmlParser.formatMsisdnDisplay(it) }
+        val dataDisplay = summary.cleanRemainingData
+        val extra = summary.extraSummaryLine
+        val uiPacks = buildList {
+            if (dataDisplay != null || summary.cleanDataPackage != null) {
+                add(
+                    SimBalancePackItem(
+                        title = summary.cleanDataPackage ?: "Internet Data",
+                        amountText = dataDisplay ?: "Active",
+                        subtitle = "",
+                        expiryText = summary.cleanDataValidTill.orEmpty()
+                    )
+                )
+            }
+        }
+
+        val rawSummaryText = buildString {
+            appendLine("MyTeletalk Account: ${formattedMsisdn ?: "Connected"}")
+            if (summary.subscriberName.isNotBlank() && !summary.subscriberName.equals("Subscriber", ignoreCase = true)) {
+                appendLine("Subscriber: ${summary.subscriberName}")
+            }
+            appendLine("Main Balance: ${summary.mainBalance}")
+            summary.cleanExpiryDate?.let { appendLine("Valid Till: $it") }
+            summary.cleanDataPackage?.let { appendLine("Data Pack: $it") }
+            dataDisplay?.let { appendLine("Remaining Data: $it") }
+            summary.cleanDataValidTill?.let { appendLine("Data Valid Till: $it") }
+        }.trim()
+
+        val snapshot = CachedSimBalanceSnapshot(
+            operator = BdSimOperator.TELETALK,
+            balance = plainBalance,
+            expiry = summary.cleanExpiryDate,
+            minutes = null,
+            dataPack = dataDisplay,
+            smsPack = null,
+            extraSummary = extra,
+            accountMsisdn = formattedMsisdn,
+            packs = uiPacks,
+            rawText = rawSummaryText,
+            updatedAtMillis = now,
+            lastAutoRefreshMillis = if (isAutoPostCall) now else (existing?.lastAutoRefreshMillis ?: 0L)
+        )
+        sessionStore.setCachedSimBalance(storageKey, snapshot)
+
+        _simBalanceStates.update { list ->
+            list.map {
+                if (it.storageKey == storageKey) {
+                    it.copy(
+                        balanceAmount = snapshot.balance,
+                        expiryDate = snapshot.expiry,
+                        minutes = snapshot.minutes,
+                        dataPack = snapshot.dataPack,
+                        smsPack = snapshot.smsPack,
+                        extraSummary = snapshot.extraSummary,
+                        accountMsisdn = snapshot.accountMsisdn,
+                        packs = snapshot.packs,
+                        isSignedIn = true,
+                        canFallbackToUssd = false,
+                        rawResponse = snapshot.rawText,
+                        status = SimBalanceStatus.READY,
+                        errorMessage = null,
+                        lastUpdatedMillis = now,
+                        lastAutoRefreshMillis = snapshot.lastAutoRefreshMillis
+                    )
+                } else it
+            }
+        }
+    }
+
+    private fun markApiSimLoginRequired(storageKey: String, message: String?) {
+        _simBalanceStates.update { list ->
+            list.map {
+                if (it.storageKey == storageKey) {
+                    it.copy(
+                        isSignedIn = false,
+                        canFallbackToUssd = false,
+                        status = SimBalanceStatus.LOGIN_REQUIRED,
+                        errorMessage = message
+                    )
+                } else it
+            }
+        }
+    }
+
+    private suspend fun executeSimUssdCheck(
+        storageKey: String,
+        isAutoPostCall: Boolean,
+        forceOneShotUssd: Boolean = false
+    ) {
         val current = _simBalanceStates.value.firstOrNull { it.storageKey == storageKey } ?: return
         if (!current.operator.isSupportedForCheck || current.operator.isUnderDevelopment) return
+        if (!current.operator.supportsOfflineUssd) return
+        if (!forceOneShotUssd && current.effectiveCheckMethod != SimBalanceCheckMethod.USSD) return
         if (current.subscriptionId <= 0) return
 
         _simBalanceStates.update { list ->
@@ -4514,7 +6057,7 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
                 val now = System.currentTimeMillis()
                 val parsed = SimBalanceParser.parse(outcome.responseText, parsePacks = false)
                 val existingSnapshot = sessionStore.getCachedSimBalance(storageKey)
-                val existingParsed = existingSnapshot?.let {
+                val existingParsed = existingSnapshot?.takeIf { it.operator == current.operator }?.let {
                     ParsedSimBalanceInfo(
                         balance = it.balance,
                         expiry = it.expiry,
@@ -4530,6 +6073,10 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
                     expiry = merged.expiry,
                     minutes = merged.minutes,
                     dataPack = merged.dataPack,
+                    smsPack = existingSnapshot?.takeIf { it.operator == current.operator }?.smsPack,
+                    extraSummary = existingSnapshot?.takeIf { it.operator == current.operator }?.extraSummary,
+                    accountMsisdn = existingSnapshot?.takeIf { it.operator == current.operator }?.accountMsisdn,
+                    packs = existingSnapshot?.takeIf { it.operator == current.operator }?.packs.orEmpty(),
                     rawText = outcome.responseText,
                     updatedAtMillis = now,
                     lastAutoRefreshMillis = if (isAutoPostCall) now else (existingSnapshot?.lastAutoRefreshMillis ?: 0L)
@@ -4544,6 +6091,7 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
                                 expiryDate = merged.expiry,
                                 minutes = merged.minutes,
                                 dataPack = merged.dataPack,
+                                canFallbackToUssd = false,
                                 rawResponse = outcome.responseText,
                                 status = if (merged.balance != null) SimBalanceStatus.READY else SimBalanceStatus.ERROR,
                                 errorMessage = when {
@@ -4564,10 +6112,10 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
                     list.map {
                         if (it.storageKey == storageKey) {
                             it.copy(
-                                status = if (outcome.missingPermissions) {
-                                    SimBalanceStatus.PERMISSION_REQUIRED
-                                } else {
-                                    SimBalanceStatus.ERROR
+                                status = when {
+                                    outcome.missingPermissions -> SimBalanceStatus.PERMISSION_REQUIRED
+                                    it.hasBalance -> SimBalanceStatus.READY
+                                    else -> SimBalanceStatus.ERROR
                                 },
                                 errorMessage = outcome.reason
                             )
@@ -4591,15 +6139,36 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
                 ?: states.singleOrNull()
                 ?: return@launch
             val now = System.currentTimeMillis()
+            val signedInForApi = if (target.isOnlineApiMode) {
+                isApiSessionSignedIn(target.storageKey, target.operator, target.balanceMode)
+            } else {
+                true
+            }
             if (SimBalancePolicy.canAutoRefreshPostCall(
                     enabled = _simBalanceEnabled.value,
                     operator = target.operator,
                     lastAutoRefreshMillis = target.lastAutoRefreshMillis,
                     nowMillis = now,
-                    hasActiveCall = hasActiveCall()
+                    hasActiveCall = hasActiveCall(),
+                    isSignedInForApi = signedInForApi,
+                    balanceMode = target.balanceMode
                 )
             ) {
-                executeSimUssdCheck(target.storageKey, isAutoPostCall = true)
+                when (target.effectiveCheckMethod) {
+                    SimBalanceCheckMethod.USSD ->
+                        executeSimUssdCheck(target.storageKey, isAutoPostCall = true)
+                    SimBalanceCheckMethod.MYBL_API ->
+                        executeMyBlBalanceFetch(target.storageKey, isAutoPostCall = true, openAuthOnUnauthorized = false)
+                    SimBalanceCheckMethod.CIRKLE_API ->
+                        executeCirkleBalanceFetch(target.storageKey, isAutoPostCall = true, openAuthOnUnauthorized = false)
+                    SimBalanceCheckMethod.ROBI_API ->
+                        executeRobiBalanceFetch(target.storageKey, isAutoPostCall = true, openAuthOnUnauthorized = false)
+                    SimBalanceCheckMethod.GP_API ->
+                        executeGpBalanceFetch(target.storageKey, isAutoPostCall = true, openAuthOnUnauthorized = false)
+                    SimBalanceCheckMethod.TELETALK_API ->
+                        executeTeletalkBalanceFetch(target.storageKey, isAutoPostCall = true, openAuthOnUnauthorized = false)
+                    SimBalanceCheckMethod.NONE -> Unit
+                }
             }
         }
     }
@@ -4613,18 +6182,24 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
             return
         }
         val savedOperators = sessionStore.getSimOperatorSelections()
+        val savedModes = sessionStore.getSimBalanceModes()
         val prevByKey = _simBalanceStates.value.associateBy { it.storageKey }
         val next = sims.map { sim ->
             val key = SimBalancePolicy.storageKey(sim)
             val operator = savedOperators[key] ?: BdSimOperator.detect(sim.carrierName, sim.displayName)
+            val mode = operator.effectiveMode(savedModes[key])
+            val isOnlineMode = operator.resolveCheckMethod(mode).isOnlineApi
             val cached = if (operator.isUnderDevelopment) null else sessionStore.getCachedSimBalance(key)?.takeIf { it.operator == operator }
             val prev = if (operator.isUnderDevelopment) null else prevByKey[key]?.takeIf { it.operator == operator }
+            val modeChanged = prev != null && prev.balanceMode != mode
+            val signedInApi = if (isOnlineMode) isApiSessionSignedIn(key, operator, mode) else false
             val initialStatus = when {
                 operator.isUnderDevelopment -> SimBalanceStatus.UNDER_DEVELOPMENT
                 !operator.isSupportedForCheck -> SimBalanceStatus.IDLE
-                prev?.status == SimBalanceStatus.CHECKING -> prev.status
+                !modeChanged && prev?.status == SimBalanceStatus.CHECKING -> prev.status
+                isOnlineMode && !signedInApi -> SimBalanceStatus.LOGIN_REQUIRED
                 cached?.balance != null || prev?.balanceAmount != null -> SimBalanceStatus.READY
-                else -> prev?.status ?: SimBalanceStatus.IDLE
+                else -> if (modeChanged) SimBalanceStatus.IDLE else (prev?.status ?: SimBalanceStatus.IDLE)
             }
             SimBalanceUiState(
                 storageKey = key,
@@ -4632,13 +6207,24 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
                 slotIndex = sim.slotIndex,
                 carrierLabel = sim.carrierName.ifBlank { sim.displayName }.ifBlank { "SIM ${sim.slotIndex}" },
                 operator = operator,
+                balanceMode = mode,
                 balanceAmount = prev?.balanceAmount ?: cached?.balance,
                 expiryDate = prev?.expiryDate ?: cached?.expiry,
                 minutes = prev?.minutes ?: cached?.minutes,
                 dataPack = prev?.dataPack ?: cached?.dataPack,
+                smsPack = prev?.smsPack ?: cached?.smsPack,
+                extraSummary = prev?.extraSummary ?: cached?.extraSummary,
+                accountMsisdn = if (isOnlineMode) {
+                    prev?.accountMsisdn ?: cached?.accountMsisdn ?: savedApiMsisdn(key, operator, mode)
+                } else {
+                    cached?.accountMsisdn
+                },
+                packs = prev?.packs?.takeIf { it.isNotEmpty() } ?: cached?.packs.orEmpty(),
+                isSignedIn = signedInApi,
+                canFallbackToUssd = if (isOnlineMode && !modeChanged) (prev?.canFallbackToUssd ?: false) else false,
                 rawResponse = prev?.rawResponse?.ifBlank { cached?.rawText.orEmpty() } ?: cached?.rawText.orEmpty(),
                 status = initialStatus,
-                errorMessage = if (operator.isUnderDevelopment) null else prev?.errorMessage,
+                errorMessage = if (operator.isUnderDevelopment || modeChanged) null else prev?.errorMessage,
                 lastUpdatedMillis = maxOf(prev?.lastUpdatedMillis ?: 0L, cached?.updatedAtMillis ?: 0L),
                 lastAutoRefreshMillis = maxOf(prev?.lastAutoRefreshMillis ?: 0L, cached?.lastAutoRefreshMillis ?: 0L)
             )

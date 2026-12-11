@@ -49,6 +49,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import com.example.R
 import com.example.simbalance.BdSimOperator
+import com.example.simbalance.SimBalanceCheckMethod
+import com.example.simbalance.SimBalanceMode
 import com.example.simbalance.SimBalancePolicy
 import com.example.simbalance.SimBalanceStatus
 import com.example.simbalance.SimBalanceUiState
@@ -192,6 +194,13 @@ fun SimBalanceBadgePill(
             bgColor = if (state.hasBalance) c.mintSoft else c.destructiveSoft
             fgColor = if (state.hasBalance) c.mintOnSoft else c.destructive
             borderColor = if (state.hasBalance) c.mint.copy(alpha = 0.35f) else c.destructive.copy(alpha = 0.38f)
+            showSpinner = false
+        }
+        SimBalanceStatus.LOGIN_REQUIRED -> {
+            label = stringResource(R.string.sim_balance_sign_in_short)
+            bgColor = c.warningSoft
+            fgColor = c.warning
+            borderColor = c.warning.copy(alpha = 0.45f)
             showSpinner = false
         }
         SimBalanceStatus.UNDER_DEVELOPMENT -> {
@@ -383,7 +392,9 @@ fun SimOperatorPickerDialog(
     draftOperators: Map<String, BdSimOperator>,
     onSelectOperator: (storageKey: String, operator: BdSimOperator) -> Unit,
     onSaveAndContinue: () -> Unit,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    draftModes: Map<String, SimBalanceMode> = emptyMap(),
+    onSelectMode: (storageKey: String, mode: SimBalanceMode) -> Unit = { _, _ -> }
 ) {
     val c = LocalAppColors.current
     val t = LocalAppTextStyles.current
@@ -474,6 +485,8 @@ fun SimOperatorPickerDialog(
                         val key = SimBalancePolicy.storageKey(sim)
                         val selectedOp = draftOperators[key]
                             ?: BdSimOperator.detect(sim.carrierName, sim.displayName)
+                        val selectedMode = selectedOp.effectiveMode(draftModes[key])
+                        val resolvedMethod = selectedOp.resolveCheckMethod(selectedMode)
                         val carrierDesc = sim.carrierName.ifBlank { sim.displayName }.ifBlank { "SIM ${sim.slotIndex}" }
 
                         Surface(
@@ -517,6 +530,34 @@ fun SimOperatorPickerDialog(
                                     )
                                     if (selectedOp.isUnderDevelopment) {
                                         SimAirtelUnderDevelopmentPill(compact = true)
+                                    } else if (resolvedMethod.isOnlineApi) {
+                                        Surface(
+                                            shape = CircleShape,
+                                            color = c.mintSoft,
+                                            border = BorderStroke(1.dp, c.mint.copy(alpha = 0.35f))
+                                        ) {
+                                            Text(
+                                                text = selectedOp.onlineProviderLabel.ifBlank {
+                                                    stringResource(R.string.sim_balance_otp_badge)
+                                                },
+                                                style = t.monoCaption,
+                                                color = c.mintOnSoft,
+                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                            )
+                                        }
+                                    } else if (resolvedMethod == SimBalanceCheckMethod.USSD) {
+                                        Surface(
+                                            shape = CircleShape,
+                                            color = c.surface,
+                                            border = BorderStroke(1.dp, c.outline)
+                                        ) {
+                                            Text(
+                                                text = stringResource(R.string.sim_balance_ussd_badge),
+                                                style = t.monoCaption,
+                                                color = c.inkSecondary,
+                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                            )
+                                        }
                                     }
                                 }
 
@@ -573,6 +614,15 @@ fun SimOperatorPickerDialog(
                                             }
                                         }
                                     }
+                                }
+
+                                AnimatedVisibility(visible = selectedOp.supportsDualMode) {
+                                    SimBalanceModeToggleRow(
+                                        operator = selectedOp,
+                                        selectedMode = selectedMode,
+                                        onSelectMode = { mode -> onSelectMode(key, mode) },
+                                        slotTagPrefix = "sim_picker_slot_${sim.slotIndex}"
+                                    )
                                 }
                             }
                         }
@@ -739,14 +789,22 @@ fun CallingAccountsSimBalanceSection(
                             val resolvedExp = sim.compactExpiryDate
                             val subtitle = when {
                                 sim.operator.isUnderDevelopment -> stringResource(R.string.sim_balance_airtel_badge)
+                                sim.status == SimBalanceStatus.LOGIN_REQUIRED -> stringResource(
+                                    R.string.sim_balance_sign_in_provider_cta,
+                                    sim.operator.onlineProviderLabel.ifBlank { sim.operator.displayName }
+                                )
                                 !resolvedExp.isNullOrBlank() -> stringResource(R.string.sim_balance_expiry_format, resolvedExp)
+                                !sim.accountMsisdn.isNullOrBlank() -> sim.accountMsisdn
                                 !sim.errorMessage.isNullOrBlank() -> sim.errorMessage
-                                else -> sim.carrierLabel
+                                else -> sim.activeModeLabel.ifBlank { sim.carrierLabel }
                             }
                             Text(
                                 text = subtitle,
                                 style = t.caption5,
-                                color = if (!sim.errorMessage.isNullOrBlank() && !sim.operator.isUnderDevelopment) {
+                                color = if (!sim.errorMessage.isNullOrBlank() &&
+                                    !sim.operator.isUnderDevelopment &&
+                                    sim.status != SimBalanceStatus.LOGIN_REQUIRED
+                                ) {
                                     c.destructive
                                 } else {
                                     c.inkSecondary
@@ -781,25 +839,11 @@ fun CallingAccountsSimBalanceSection(
                         }
                     }
 
-                    if (!sim.minutes.isNullOrBlank() || !sim.dataPack.isNullOrBlank()) {
+                    if (!sim.dataPack.isNullOrBlank() || !sim.formattedMinutes.isNullOrBlank() || !sim.formattedSms.isNullOrBlank()) {
                         FlowRow(
                             horizontalArrangement = Arrangement.spacedBy(6.dp),
                             verticalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
-                            sim.minutes?.takeIf { it.isNotBlank() }?.let { mins ->
-                                Surface(
-                                    shape = CircleShape,
-                                    color = c.surfaceMuted,
-                                    border = BorderStroke(1.dp, c.outline)
-                                ) {
-                                    Text(
-                                        text = "$mins min",
-                                        style = t.monoCaption,
-                                        color = c.inkSecondary,
-                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
-                                    )
-                                }
-                            }
                             sim.dataPack?.takeIf { it.isNotBlank() }?.let { data ->
                                 Surface(
                                     shape = CircleShape,
@@ -808,6 +852,34 @@ fun CallingAccountsSimBalanceSection(
                                 ) {
                                     Text(
                                         text = data,
+                                        style = t.monoCaption,
+                                        color = c.inkSecondary,
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                    )
+                                }
+                            }
+                            sim.formattedMinutes?.let { mins ->
+                                Surface(
+                                    shape = CircleShape,
+                                    color = c.surfaceMuted,
+                                    border = BorderStroke(1.dp, c.outline)
+                                ) {
+                                    Text(
+                                        text = mins,
+                                        style = t.monoCaption,
+                                        color = c.inkSecondary,
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                    )
+                                }
+                            }
+                            sim.formattedSms?.let { sms ->
+                                Surface(
+                                    shape = CircleShape,
+                                    color = c.surfaceMuted,
+                                    border = BorderStroke(1.dp, c.outline)
+                                ) {
+                                    Text(
+                                        text = sms,
                                         style = t.monoCaption,
                                         color = c.inkSecondary,
                                         modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
@@ -831,7 +903,11 @@ fun SimBalanceDetailDialog(
     state: SimBalanceUiState,
     onRefreshNow: () -> Unit,
     onSelectOperator: (BdSimOperator) -> Unit,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    onSignIn: () -> Unit = {},
+    onSignOut: () -> Unit = {},
+    onSelectMode: (SimBalanceMode) -> Unit = {},
+    onCheckViaUssdFallback: () -> Unit = {}
 ) {
     val c = LocalAppColors.current
     val t = LocalAppTextStyles.current
@@ -876,8 +952,15 @@ fun SimBalanceDetailDialog(
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
+                        val headerSubtitle = buildList {
+                            state.activeModeLabel.takeIf { it.isNotBlank() }?.let { add(it) }
+                            state.accountMsisdn?.takeIf { it.isNotBlank() }?.let { add(it) }
+                            if (state.activeModeLabel.isBlank() && state.accountMsisdn.isNullOrBlank()) {
+                                state.carrierLabel.takeIf { it.isNotBlank() }?.let { add(it) }
+                            }
+                        }.distinct().joinToString(" • ")
                         Text(
-                            text = state.carrierLabel,
+                            text = headerSubtitle,
                             style = t.caption5,
                             color = c.inkSecondary,
                             maxLines = 1,
@@ -920,6 +1003,55 @@ fun SimBalanceDetailDialog(
                             )
                         }
                     }
+                } else if (state.isOnlineApiMode && !state.isSignedIn && !state.hasBalance) {
+                    val providerLabel = state.operator.onlineProviderLabel.ifBlank { state.operator.displayName }
+                    Surface(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(AppRadius.xl),
+                        color = c.surfaceMuted,
+                        border = BorderStroke(1.dp, c.outline)
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(AppSpacing.s100),
+                            verticalArrangement = Arrangement.spacedBy(AppSpacing.s75)
+                        ) {
+                            Text(
+                                text = stringResource(
+                                    R.string.sim_auth_login_required_desc,
+                                    providerLabel
+                                ),
+                                style = t.caption5,
+                                color = c.inkSecondary
+                            )
+                            state.errorMessage?.takeIf { it.isNotBlank() }?.let { err ->
+                                Text(
+                                    text = err,
+                                    style = t.caption5,
+                                    color = c.destructive
+                                )
+                            }
+                            Button(
+                                onClick = onSignIn,
+                                shape = RoundedCornerShape(AppRadius.xl),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = c.mint,
+                                    contentColor = c.onAccent
+                                ),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 48.dp)
+                                    .pressScale()
+                                    .testTag("sim_balance_detail_sign_in")
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.sim_balance_sign_in_provider_cta, providerLabel),
+                                    style = t.buttonSm
+                                )
+                            }
+                        }
+                    }
                 } else {
                     Surface(
                         modifier = Modifier.fillMaxWidth(),
@@ -931,7 +1063,7 @@ fun SimBalanceDetailDialog(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .padding(AppSpacing.s100),
-                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
@@ -940,19 +1072,23 @@ fun SimBalanceDetailDialog(
                             ) {
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(
+                                        text = stringResource(R.string.sim_balance_main_label),
+                                        style = t.caption5,
+                                        color = c.inkSecondary
+                                    )
+                                    Text(
                                         text = when {
-                                            state.status == SimBalanceStatus.CHECKING ->
+                                            state.status == SimBalanceStatus.CHECKING && !state.hasBalance ->
                                                 stringResource(R.string.sim_balance_checking)
                                             state.hasBalance -> state.formattedBalance.orEmpty()
                                             else -> "--"
                                         },
                                         style = t.heading4,
-                                        color = c.inkPrimary
+                                        color = c.inkPrimary,
+                                        modifier = Modifier.testTag("sim_balance_detail_main_value")
                                     )
                                     val subLine = buildList {
-                                        state.resolvedExpiryDate?.takeIf { it.isNotBlank() }?.let {
-                                            add(stringResource(R.string.sim_balance_expiry_format, it))
-                                        }
+                                        state.extraSummary?.takeIf { it.isNotBlank() }?.let { add(it) }
                                         formattedTime?.let { add("Updated $it") }
                                     }.joinToString(" • ")
                                     if (subLine.isNotEmpty()) {
@@ -964,7 +1100,26 @@ fun SimBalanceDetailDialog(
                                     }
                                 }
 
-                                if (state.operator.isSupportedForCheck) {
+                                if (state.isOnlineApiMode && !state.isSignedIn) {
+                                    Button(
+                                        onClick = onSignIn,
+                                        shape = RoundedCornerShape(AppRadius.lg),
+                                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                                        colors = ButtonDefaults.buttonColors(
+                                            containerColor = c.mint,
+                                            contentColor = c.onAccent
+                                        ),
+                                        modifier = Modifier
+                                            .heightIn(min = 48.dp)
+                                            .pressScale()
+                                            .testTag("sim_balance_detail_sign_in")
+                                    ) {
+                                        Text(
+                                            text = stringResource(R.string.sim_balance_sign_in_short),
+                                            style = t.buttonSm
+                                        )
+                                    }
+                                } else if (state.operator.isSupportedForCheck) {
                                     Button(
                                         onClick = onRefreshNow,
                                         enabled = state.status != SimBalanceStatus.CHECKING,
@@ -1001,24 +1156,51 @@ fun SimBalanceDetailDialog(
                                 }
                             }
 
-                            if (!state.minutes.isNullOrBlank() || !state.dataPack.isNullOrBlank()) {
+                            val showFullMetricsGrid = state.isOnlineApiMode ||
+                                !state.dataPack.isNullOrBlank() ||
+                                !state.formattedMinutes.isNullOrBlank() ||
+                                !state.formattedSms.isNullOrBlank() ||
+                                !state.resolvedExpiryDate.isNullOrBlank()
+
+                            if (showFullMetricsGrid) {
                                 HorizontalDivider(color = c.outline)
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(AppSpacing.s100)
-                                ) {
-                                    state.minutes?.takeIf { it.isNotBlank() }?.let { mins ->
-                                        Text(
-                                            text = "Minutes: $mins min",
-                                            style = t.monoCaption,
-                                            color = c.inkPrimary
+                                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        SimBalanceMetricTile(
+                                            label = stringResource(R.string.sim_balance_internet_label),
+                                            value = state.dataPack?.takeIf { it.isNotBlank() } ?: "—",
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .testTag("sim_balance_metric_internet")
+                                        )
+                                        SimBalanceMetricTile(
+                                            label = stringResource(R.string.sim_balance_minutes_label),
+                                            value = state.formattedMinutes ?: "—",
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .testTag("sim_balance_metric_minutes")
                                         )
                                     }
-                                    state.dataPack?.takeIf { it.isNotBlank() }?.let { data ->
-                                        Text(
-                                            text = "Data: $data",
-                                            style = t.monoCaption,
-                                            color = c.inkPrimary
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        SimBalanceMetricTile(
+                                            label = stringResource(R.string.sim_balance_sms_label),
+                                            value = state.formattedSms ?: "—",
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .testTag("sim_balance_metric_sms")
+                                        )
+                                        SimBalanceMetricTile(
+                                            label = stringResource(R.string.sim_balance_expiry_label),
+                                            value = state.resolvedExpiryDate?.takeIf { it.isNotBlank() } ?: "—",
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .testTag("sim_balance_metric_expiry")
                                         )
                                     }
                                 }
@@ -1029,6 +1211,123 @@ fun SimBalanceDetailDialog(
                                     text = err,
                                     style = t.caption5,
                                     color = c.destructive
+                                )
+                            }
+
+                            if (state.isOnlineApiMode && state.canFallbackToUssd && state.operator.supportsOfflineUssd) {
+                                SimBalanceUssdFallbackBox(
+                                    ussdCode = state.operator.balanceUssd,
+                                    enabled = state.status != SimBalanceStatus.CHECKING,
+                                    onCheckViaUssd = onCheckViaUssdFallback
+                                )
+                            }
+                        }
+                    }
+
+                    // Active packs breakdown (e.g. Banglalink MyBL individual internet/voice/SMS packs)
+                    if (state.packs.isNotEmpty()) {
+                        Surface(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("sim_balance_detail_packs"),
+                            shape = RoundedCornerShape(AppRadius.lg),
+                            color = c.surfaceMuted,
+                            border = BorderStroke(1.dp, c.outline)
+                        ) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.sim_balance_packs_title),
+                                    style = t.caption3,
+                                    color = c.inkSecondary
+                                )
+                                state.packs.forEachIndexed { idx, pack ->
+                                    if (idx > 0) {
+                                        HorizontalDivider(color = c.outline.copy(alpha = 0.6f))
+                                    }
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween
+                                    ) {
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = pack.title,
+                                                style = t.caption3,
+                                                color = c.inkPrimary,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                            val packMeta = buildList {
+                                                pack.subtitle.takeIf { it.isNotBlank() }?.let { add(it) }
+                                                pack.expiryText.takeIf { it.isNotBlank() }?.let { add(it) }
+                                            }.joinToString(" • ")
+                                            if (packMeta.isNotBlank()) {
+                                                Text(
+                                                    text = packMeta,
+                                                    style = t.caption5,
+                                                    color = c.inkSecondary,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                            }
+                                        }
+                                        Spacer(modifier = Modifier.width(8.dp))
+                                        Text(
+                                            text = pack.amountText,
+                                            style = t.monoCaption,
+                                            color = c.mintOnSoft
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // Account management row for online-authenticated SIMs
+                    if (state.isOnlineApiMode && state.isSignedIn) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            OutlinedButton(
+                                onClick = onSignIn,
+                                shape = RoundedCornerShape(AppRadius.lg),
+                                border = BorderStroke(1.dp, c.outline),
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .heightIn(min = 48.dp)
+                                    .testTag("sim_balance_switch_number")
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.sim_balance_switch_number),
+                                    style = t.caption3,
+                                    color = c.inkPrimary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            OutlinedButton(
+                                onClick = onSignOut,
+                                shape = RoundedCornerShape(AppRadius.lg),
+                                border = BorderStroke(1.dp, c.destructive.copy(alpha = 0.4f)),
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .heightIn(min = 48.dp)
+                                    .testTag("sim_balance_sign_out")
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.sim_balance_sign_out),
+                                    style = t.caption3,
+                                    color = c.destructive,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
                                 )
                             }
                         }
@@ -1121,8 +1420,213 @@ fun SimBalanceDetailDialog(
                             }
                         }
                     }
+
+                    AnimatedVisibility(visible = state.operator.supportsDualMode) {
+                        SimBalanceModeToggleRow(
+                            operator = state.operator,
+                            selectedMode = state.balanceMode,
+                            onSelectMode = onSelectMode,
+                            slotTagPrefix = "sim_detail"
+                        )
+                    }
                 }
             }
         }
     }
 }
+
+@Composable
+private fun SimBalanceModeToggleRow(
+    operator: BdSimOperator,
+    selectedMode: SimBalanceMode,
+    onSelectMode: (SimBalanceMode) -> Unit,
+    slotTagPrefix: String
+) {
+    val c = LocalAppColors.current
+    val t = LocalAppTextStyles.current
+    val onlineProvider = operator.onlineProviderLabel.ifBlank { operator.shortLabel }
+    val onlineAuthSub = if (operator.onlineCheckMethod == SimBalanceCheckMethod.TELETALK_API) {
+        stringResource(R.string.sim_balance_mode_auth_password)
+    } else {
+        stringResource(R.string.sim_balance_mode_auth_otp)
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = 4.dp)
+            .testTag("${slotTagPrefix}_mode_toggle"),
+        verticalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        Text(
+            text = stringResource(R.string.sim_balance_mode_label),
+            style = t.caption5,
+            color = c.inkSecondary
+        )
+        Surface(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(AppRadius.xl),
+            color = c.surface,
+            border = BorderStroke(1.dp, c.outline)
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(4.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                SimBalanceModeOptionChip(
+                    title = stringResource(R.string.sim_balance_mode_offline),
+                    subtitle = operator.balanceUssd,
+                    selected = selectedMode == SimBalanceMode.OFFLINE_USSD,
+                    onClick = { onSelectMode(SimBalanceMode.OFFLINE_USSD) },
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("${slotTagPrefix}_mode_offline")
+                )
+                SimBalanceModeOptionChip(
+                    title = stringResource(R.string.sim_balance_mode_online_format, onlineProvider),
+                    subtitle = onlineAuthSub,
+                    selected = selectedMode == SimBalanceMode.ONLINE_API,
+                    onClick = { onSelectMode(SimBalanceMode.ONLINE_API) },
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("${slotTagPrefix}_mode_online")
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun SimBalanceModeOptionChip(
+    title: String,
+    subtitle: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val c = LocalAppColors.current
+    val t = LocalAppTextStyles.current
+    Surface(
+        modifier = modifier
+            .heightIn(min = 48.dp)
+            .clip(RoundedCornerShape(AppRadius.lg))
+            .pressScale()
+            .clickable(onClick = onClick),
+        shape = RoundedCornerShape(AppRadius.lg),
+        color = if (selected) c.mintSoft else c.surfaceMuted,
+        border = if (selected) BorderStroke(1.5.dp, c.mint) else BorderStroke(1.dp, c.outline.copy(alpha = 0.5f))
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 8.dp, vertical = 6.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center
+        ) {
+            Text(
+                text = title,
+                style = t.caption3,
+                color = if (selected) c.mintOnSoft else c.inkPrimary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            if (subtitle.isNotBlank()) {
+                Text(
+                    text = subtitle,
+                    style = t.monoCaption,
+                    color = if (selected) c.mintOnSoft.copy(alpha = 0.85f) else c.inkSecondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun SimBalanceUssdFallbackBox(
+    ussdCode: String,
+    enabled: Boolean,
+    onCheckViaUssd: () -> Unit
+) {
+    val c = LocalAppColors.current
+    val t = LocalAppTextStyles.current
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(AppRadius.lg),
+        color = c.warningSoft,
+        border = BorderStroke(1.dp, c.warning.copy(alpha = 0.4f))
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 10.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Text(
+                text = stringResource(R.string.sim_balance_ussd_fallback_hint),
+                style = t.caption5,
+                color = c.inkPrimary
+            )
+            OutlinedButton(
+                onClick = onCheckViaUssd,
+                enabled = enabled,
+                shape = RoundedCornerShape(AppRadius.lg),
+                border = BorderStroke(1.dp, c.warning.copy(alpha = 0.6f)),
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 48.dp)
+                    .pressScale()
+                    .testTag("sim_balance_detail_ussd_fallback")
+            ) {
+                Text(
+                    text = stringResource(R.string.sim_balance_ussd_fallback_cta, ussdCode),
+                    style = t.buttonSm,
+                    color = c.warning
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun SimBalanceMetricTile(
+    label: String,
+    value: String,
+    modifier: Modifier = Modifier
+) {
+    val c = LocalAppColors.current
+    val t = LocalAppTextStyles.current
+    Surface(
+        modifier = modifier,
+        shape = RoundedCornerShape(AppRadius.lg),
+        color = c.surface,
+        border = BorderStroke(1.dp, c.outline)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 10.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(2.dp)
+        ) {
+            Text(
+                text = label,
+                style = t.caption5,
+                color = c.inkSecondary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                text = value,
+                style = t.monoCaption,
+                color = c.inkPrimary,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
+}
+

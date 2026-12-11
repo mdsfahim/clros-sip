@@ -14,12 +14,37 @@ import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.test.core.app.ApplicationProvider
+import com.example.data.SecureSessionStore
+import com.example.simbalance.BdSimOperator
+import com.example.simbalance.SimBalanceMode
+import com.example.simbalance.SimBalancePackItem
+import com.example.simbalance.SimBalanceStatus
+import com.example.simbalance.SimBalanceUiState
+import com.example.simbalance.SimOperatorAuthStep
+import com.example.simbalance.SimOperatorAuthUiState
+import com.example.simbalance.cirkle.CirkleActionParseResult
+import com.example.simbalance.cirkle.CirkleBalanceParser
+import com.example.simbalance.gp.GpDashboardParseResult
+import com.example.simbalance.gp.GpDashboardParser
+import com.example.simbalance.gp.GpLineAccount
+import com.example.simbalance.mybl.MyBlBalanceParser
+import com.example.simbalance.robi.RobiActionParseResult
+import com.example.simbalance.robi.RobiBalanceParser
+import com.example.simbalance.robi.RobiLineAccount
+import com.example.simbalance.teletalk.TeletalkBalanceSummary
+import com.example.simbalance.teletalk.TeletalkHtmlParser
+import com.example.simbalance.teletalk.TeletalkLineAccount
 import com.example.sip.CallOverlayStyleViews
 import com.example.sip.CallPhase
 import com.example.sip.CallUiState
 import com.example.sip.FloatingOverlayStyle
 import com.example.telecom.ScheduledCallReminderManager
+import com.example.telecom.TelecomSimInfo
+import com.example.ui.components.SimBalanceDetailDialog
+import com.example.ui.components.SimOperatorAuthDialog
+import com.example.ui.components.SimOperatorPickerDialog
 import com.example.ui.screens.AppUpdateInfoCard
 import com.example.ui.screens.AppUpdatePopupDialog
 import com.example.ui.screens.ScheduleFilterIconButton
@@ -34,6 +59,7 @@ import com.example.update.DownloadedApkRecord
 import com.example.update.GitHubReleaseInfo
 import com.example.update.InstalledApkVariant
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -156,6 +182,99 @@ class ExampleRobolectricTest {
         installedVariant = InstalledApkVariant.ARM64_V8A
       )
     )
+  }
+
+  @Test
+  fun `v1_2_3beta prerelease does not trigger update checker for stable users`() {
+    val betaAndStableJson = """
+      [
+        {
+          "tag_name": "v1.2.3beta",
+          "name": "CLros Phone v1.2.3beta",
+          "draft": false,
+          "prerelease": true,
+          "body": "### Highlights\n- Carrier balance beta",
+          "assets": [
+            {
+              "name": "CLros-Phone-v1.2.3beta-arm64-v8a-release.apk",
+              "browser_download_url": "https://github.com/mdsfahim/clros-sip/releases/download/v1.2.3beta/CLros-Phone-v1.2.3beta-arm64-v8a-release.apk",
+              "size": 25000000
+            }
+          ]
+        },
+        {
+          "tag_name": "v1.2.3beta",
+          "name": "CLros Phone v1.2.3beta (misflagged)",
+          "draft": false,
+          "prerelease": false,
+          "body": "### Highlights\n- Even if prerelease flag were false, beta tag is rejected",
+          "assets": [
+            {
+              "name": "CLros-Phone-v1.2.3beta-arm64-v8a-release.apk",
+              "browser_download_url": "https://github.com/mdsfahim/clros-sip/releases/download/v1.2.3beta/CLros-Phone-v1.2.3beta-arm64-v8a-release.apk",
+              "size": 25000000
+            }
+          ]
+        },
+        {
+          "tag_name": "v1.2.1",
+          "name": "CLros Phone v1.2.1",
+          "draft": false,
+          "prerelease": false,
+          "body": "### Highlights\n- Stable release",
+          "assets": [
+            {
+              "name": "CLros-Phone-v1.2.1-arm64-v8a-release.apk",
+              "browser_download_url": "https://github.com/mdsfahim/clros-sip/releases/download/v1.2.1/CLros-Phone-v1.2.1-arm64-v8a-release.apk",
+              "size": 24000000
+            }
+          ]
+        }
+      ]
+    """.trimIndent()
+
+    // Existing 1.2.1 stable user must NOT be prompted to update to 1.2.3beta
+    assertNull(
+      AppUpdatePolicy.selectNewestStableRelease(
+        rawJson = betaAndStableJson,
+        currentVersion = "1.2.1",
+        installedVariant = InstalledApkVariant.ARM64_V8A
+      )
+    )
+
+    // Tester running 1.2.3beta must NOT be prompted to downgrade to 1.2.1
+    assertNull(
+      AppUpdatePolicy.selectNewestStableRelease(
+        rawJson = betaAndStableJson,
+        currentVersion = "1.2.3beta",
+        installedVariant = InstalledApkVariant.ARM64_V8A
+      )
+    )
+
+    // When stable v1.2.3 ships later, tester on 1.2.3beta receives the stable upgrade
+    val futureStableJson = """
+      {
+        "tag_name": "v1.2.3",
+        "name": "CLros Phone v1.2.3",
+        "draft": false,
+        "prerelease": false,
+        "body": "### Highlights\n- Final stable 1.2.3",
+        "assets": [
+          {
+            "name": "CLros-Phone-v1.2.3-arm64-v8a-release.apk",
+            "browser_download_url": "https://github.com/mdsfahim/clros-sip/releases/download/v1.2.3/CLros-Phone-v1.2.3-arm64-v8a-release.apk",
+            "size": 24500000
+          }
+        ]
+      }
+    """.trimIndent()
+    val stableUpgrade = AppUpdatePolicy.selectNewestStableRelease(
+      rawJson = futureStableJson,
+      currentVersion = "1.2.3beta",
+      installedVariant = InstalledApkVariant.ARM64_V8A
+    )
+    assertNotNull(stableUpgrade)
+    assertEquals("1.2.3", stableUpgrade?.versionName)
   }
 
   @Test
@@ -422,6 +541,379 @@ class ExampleRobolectricTest {
     brutalBinding.bind(answered)
     assertTrue("Neo Brutalist should show live timer after pickup", collectVisibleTexts(brutalBinding.outerView).contains("00:07 · SIP1"))
     brutalBinding.release()
+  }
+
+  @Test
+  fun `myBlBalanceParser parses balance summary packs loan expiry and auth tokens`() {
+    val authJson = """
+      {
+        "status": "SUCCESS",
+        "data": {
+          "access_token": "tok_abc123",
+          "refresh_token": "ref_xyz789",
+          "msisdn": "8801911223344"
+        },
+        "message": "Login successful"
+      }
+    """.trimIndent()
+    val tokens = MyBlBalanceParser.extractAuthTokens(authJson)
+    assertNotNull(tokens)
+    assertEquals("tok_abc123", tokens!!.accessToken)
+    assertEquals("ref_xyz789", tokens.refreshToken)
+    assertEquals("01911223344", tokens.normalizedMsisdn)
+
+    val balanceJson = """
+      {
+        "data": {
+          "connection_type": "Prepaid",
+          "balance": {
+            "remaining_balance": {
+              "amount": "54.75",
+              "expiry_date": "2027-01-15"
+            }
+          },
+          "loan_balance": "15",
+          "internet": [
+            {"package_name": "4G Bonus", "remaining": 2048, "total": 4096, "unit": "MB", "expiry_date": "2026-12-20"},
+            {"package_name": "Social Pack", "remaining": 2048, "total": 2048, "unit": "MB", "expiry_date": "2026-12-22"}
+          ],
+          "voice": {"remaining": "45", "unit": "Min"},
+          "sms": {"remaining": "120", "unit": "SMS"}
+        }
+      }
+    """.trimIndent()
+    val summary = MyBlBalanceParser.parseBalanceDetails(balanceJson)
+    assertNotNull(summary)
+    assertEquals("৳ 54.75", summary!!.mainBalanceText)
+    assertEquals("2027-01-15", summary.expiryText)
+    assertEquals("Prepaid", summary.connectionType)
+    assertEquals("৳ 15.00", summary.loanBalanceText)
+    assertEquals("4.00 GB", summary.internetTotalText)
+    assertEquals("45 Min", summary.voiceTotalText)
+    assertEquals("120 SMS", summary.smsTotalText)
+    assertTrue(summary.packs.size >= 2)
+  }
+
+  @Test
+  fun `cirkleBalanceParser parses RSC action responses and dashboard metrics`() {
+    val rscSendOtp = """
+      0:["$@1",["build-id",null]]
+      1:{"success":true,"ref":"otp-ref-987","message":"OTP sent"}
+    """.trimIndent()
+    val sendParsed = CirkleBalanceParser.parseActionResponse(rscSendOtp, 200)
+    assertTrue(sendParsed is CirkleActionParseResult.Success)
+    assertEquals("otp-ref-987", (sendParsed as CirkleActionParseResult.Success).payload.optString("ref"))
+
+    val rscDashboard = """
+      0:["$@1",["build-id",null]]
+      1:{"success":true,"data":{"mainBalance":88.4,"balanceUnit":"৳","balanceValidity":"15 Mar 2027","internetBalance":3.5,"internetUnit":"GB","voiceBalance":90,"voiceUnit":"Mins","smsBalance":50,"smsUnit":"SMS","points":420,"loyaltyCategory":"Gold"}}
+    """.trimIndent()
+    val dash = CirkleBalanceParser.parseDashboard(rscDashboard)
+    assertNotNull(dash)
+    assertEquals("৳ 88.40", dash!!.mainBalanceDisplay)
+    assertEquals("88.40", dash.plainMainBalanceAmount)
+    assertEquals("15 Mar 2027", dash.balanceValidity)
+    assertEquals("3.50 GB", dash.internetBalanceDisplay)
+    assertEquals("90 Mins", dash.voiceBalanceDisplay)
+    assertEquals("50 SMS", dash.smsBalanceDisplay)
+    assertEquals(420, dash.points)
+    assertEquals("Gold", dash.loyaltyCategory)
+  }
+
+  @Test
+  fun `simOperatorAuthDialog shows banglalink password fallback and airtel otp step`() {
+    var toggledToPassword = false
+    composeTestRule.setContent {
+      CLrosSipTheme {
+        SimOperatorAuthDialog(
+          state = SimOperatorAuthUiState(
+            storageKey = "sub_1",
+            slotIndex = 1,
+            operator = BdSimOperator.BANGLALINK,
+            step = SimOperatorAuthStep.ENTER_NUMBER,
+            usePasswordFallback = false,
+            phoneInput = "01911223344"
+          ),
+          onPhoneChange = {},
+          onOtpChange = {},
+          onPasswordChange = {},
+          onSelectUsePassword = { toggledToPassword = it },
+          onSendOtp = {},
+          onVerifyOtp = {},
+          onLoginWithPassword = {},
+          onChangeNumber = {},
+          onDismiss = {}
+        )
+      }
+    }
+
+    composeTestRule.onNodeWithTag("sim_operator_auth_dialog").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("sim_auth_tab_otp").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("sim_auth_tab_password").assertIsDisplayed().performClick()
+    assertTrue("Banglalink dialog must allow switching to Password fallback", toggledToPassword)
+    composeTestRule.onNodeWithTag("sim_auth_send_otp_button").assertIsDisplayed()
+  }
+
+  @Test
+  fun `simBalanceDetailDialog renders main internet minutes sms expiry and active packs`() {
+    val state = SimBalanceUiState(
+      storageKey = "sub_2",
+      subscriptionId = 2,
+      slotIndex = 2,
+      carrierLabel = "Banglalink 4G",
+      operator = BdSimOperator.BANGLALINK,
+      balanceAmount = "54.75",
+      expiryDate = "2027-01-15",
+      minutes = "45 Min",
+      dataPack = "4.00 GB",
+      smsPack = "120 SMS",
+      extraSummary = "Prepaid • Loan: ৳ 15.00",
+      accountMsisdn = "01911-223344",
+      packs = listOf(
+        SimBalancePackItem(
+          title = "4G Bonus",
+          amountText = "2.00 GB",
+          subtitle = "of 4.00 GB",
+          expiryText = "2026-12-20"
+        )
+      ),
+      isSignedIn = true,
+      status = SimBalanceStatus.READY
+    )
+
+    composeTestRule.setContent {
+      CLrosSipTheme {
+        SimBalanceDetailDialog(
+          state = state,
+          onRefreshNow = {},
+          onSelectOperator = {},
+          onDismiss = {}
+        )
+      }
+    }
+
+    composeTestRule.onNodeWithTag("sim_balance_detail_main_value")
+      .assertIsDisplayed()
+      .assert(hasText("৳54.75"))
+    composeTestRule.onNodeWithTag("sim_balance_metric_internet")
+      .assertIsDisplayed()
+      .assert(hasAnyDescendant(hasText("4.00 GB")))
+    composeTestRule.onNodeWithTag("sim_balance_metric_minutes")
+      .assertIsDisplayed()
+      .assert(hasAnyDescendant(hasText("45 Min")))
+    composeTestRule.onNodeWithTag("sim_balance_metric_sms")
+      .assertIsDisplayed()
+      .assert(hasAnyDescendant(hasText("120 SMS")))
+    composeTestRule.onNodeWithTag("sim_balance_metric_expiry")
+      .assertIsDisplayed()
+      .assert(hasAnyDescendant(hasText("2027-01-15")))
+    composeTestRule.onNodeWithTag("sim_balance_detail_packs").performScrollTo().assertIsDisplayed()
+    composeTestRule.onNodeWithTag("sim_balance_switch_number").performScrollTo().assertIsDisplayed()
+    composeTestRule.onNodeWithTag("sim_balance_sign_out").performScrollTo().assertIsDisplayed()
+  }
+
+  @Test
+  fun `robi gp and teletalk json parsers decode payloads accurately`() {
+    // Robi Next.js RSC action & dashboard payload
+    val robiRsc = """
+      0:["$@1",["build",null]]
+      1:{"success":true,"data":{"mainBalance":78.25,"balanceUnit":"৳","balanceValidity":"15 Jan 2027","internetBalance":6.5,"internetUnit":"GB","voiceBalance":120,"voiceUnit":"Mins","smsBalance":40,"smsUnit":"SMS","points":310,"loyaltyCategory":"Dhonnobad"}}
+    """.trimIndent()
+    val robiAction = RobiBalanceParser.parseActionResponse(robiRsc)
+    assertTrue(robiAction is RobiActionParseResult.Success)
+    val robiDash = RobiBalanceParser.parseDashboard(robiRsc)
+    assertNotNull(robiDash)
+    assertEquals("78.25", robiDash!!.plainMainBalanceAmount)
+    assertEquals("15 Jan 2027", robiDash.balanceValidity)
+    assertEquals("6.50 GB", robiDash.internetBalanceDisplay)
+    assertEquals("120 Mins", robiDash.voiceBalanceDisplay)
+    assertEquals("40 SMS", robiDash.smsBalanceDisplay)
+    assertEquals("Dhonnobad • 310 pts", robiDash.extraSummaryLine)
+
+    // GP __NEXT_DATA__ dashboard HTML & summary round-trip
+    val gpHtml = """
+      <html><head></head><body>
+      <script id="__NEXT_DATA__" type="application/json">
+        {"props":{"pageProps":{"dashboard_basic_data":{"balance":42.80,"int_available":"3.25 GB","voice_available":55,"sms_available":15}}}}
+      </script></body></html>
+    """.trimIndent()
+    val gpParsed = GpDashboardParser.parseDashboardHtml(
+      pageHtml = gpHtml,
+      accountTitle = "Prepaid Line",
+      connectionType = "Prepaid"
+    )
+    assertTrue(gpParsed is GpDashboardParseResult.Success)
+    val gpSummary = (gpParsed as GpDashboardParseResult.Success).summary
+    assertEquals("42.80", gpSummary.plainMainBalanceAmount)
+    assertEquals("3.25 GB", gpSummary.internetAvailable)
+    assertEquals("55 Min", gpSummary.voiceDisplay)
+    assertEquals("15 SMS", gpSummary.smsDisplay)
+    assertEquals("Prepaid Line", gpSummary.accountTitle)
+    assertEquals("Prepaid", gpSummary.connectionType)
+    val gpRoundTrip = GpDashboardParser.summaryFromJson(GpDashboardParser.summaryToJson(gpSummary))
+    assertEquals(gpSummary.mainBalance, gpRoundTrip?.mainBalance)
+    assertEquals(gpSummary.internetAvailable, gpRoundTrip?.internetAvailable)
+
+    // Teletalk JSON summary round-trip
+    val ttSummary = TeletalkBalanceSummary(
+      subscriberName = "Test User",
+      mainBalance = "92.00 TK",
+      mainValidTill = "31 Dec 2026",
+      dataPackage = "5 GB Pack",
+      remainingData = "3.10 GB",
+      dataValidTill = "20 Dec 2026",
+      fetchedAtMs = 5000L
+    )
+    val ttRestored = TeletalkHtmlParser.summaryFromJson(TeletalkHtmlParser.summaryToJson(ttSummary))
+    assertNotNull(ttRestored)
+    assertEquals("92.00", ttRestored!!.plainMainBalanceAmount)
+    assertEquals("3.10 GB", ttRestored.cleanRemainingData)
+  }
+
+  @Test
+  fun `robi gp and teletalk session models and cookie helpers enforce clean auth state`() {
+    assertEquals(SimBalanceMode.ONLINE_API, SimBalanceMode.fromStoredOrNull("ONLINE_API"))
+    assertEquals(SimBalanceMode.OFFLINE_USSD, SimBalanceMode.fromStoredOrNull("OFFLINE_USSD"))
+    assertNull(SimBalanceMode.fromStoredOrNull("INVALID"))
+
+    val robiConnected = RobiLineAccount(
+      id = "sub_robi",
+      msisdn = "01811223344",
+      sessionCookie = "sid=abc123",
+      sessionExpiresAtMs = System.currentTimeMillis() + 60_000L
+    )
+    assertTrue(robiConnected.isVerified)
+    assertFalse(robiConnected.copy(sessionCookie = "").isVerified)
+
+    val gpConnected = GpLineAccount(
+      id = "sub_gp",
+      msisdn = "01711223344",
+      accessToken = "gp_tok_xyz",
+      sessionCookie = "gp=1"
+    )
+    assertTrue(gpConnected.isConnected)
+    assertFalse(gpConnected.copy(accessToken = "", sessionCookie = "").isConnected)
+
+    val teletalkConnected = TeletalkLineAccount(
+      id = "sub_tt",
+      msisdn = "01511223344",
+      password = "secret_teletalk_pass",
+      sessionCookie = "tt_sess=ok"
+    )
+    assertTrue(teletalkConnected.isConnected)
+    assertFalse(teletalkConnected.copy(sessionCookie = "", password = "").isConnected)
+  }
+
+  @Test
+  fun `simOperatorPickerDialog shows inline offline online toggle for gp robi teletalk only`() {
+    val sims = listOf(
+      TelecomSimInfo(subscriptionId = 1, slotIndex = 1, displayName = "GP", carrierName = "Grameenphone", phoneAccountHandle = null),
+      TelecomSimInfo(subscriptionId = 2, slotIndex = 2, displayName = "BL", carrierName = "Banglalink", phoneAccountHandle = null)
+    )
+    var selectedSlot1Mode: SimBalanceMode? = null
+    composeTestRule.setContent {
+      CLrosSipTheme {
+        SimOperatorPickerDialog(
+          activeSims = sims,
+          draftOperators = mapOf(
+            "sub_1" to BdSimOperator.GRAMEENPHONE,
+            "sub_2" to BdSimOperator.BANGLALINK
+          ),
+          draftModes = mapOf("sub_1" to SimBalanceMode.OFFLINE_USSD),
+          onSelectOperator = { _, _ -> },
+          onSelectMode = { key, mode -> if (key == "sub_1") selectedSlot1Mode = mode },
+          onSaveAndContinue = {},
+          onDismiss = {}
+        )
+      }
+    }
+
+    composeTestRule.onNodeWithTag("sim_picker_slot_1_mode_toggle").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("sim_picker_slot_1_mode_offline").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("sim_picker_slot_1_mode_online").assertIsDisplayed().performClick()
+    assertEquals(SimBalanceMode.ONLINE_API, selectedSlot1Mode)
+
+    // Banglalink does not have Offline/Online toggle
+    composeTestRule.onNodeWithTag("sim_picker_slot_2_mode_toggle").assertDoesNotExist()
+  }
+
+  @Test
+  fun `simOperatorAuthDialog shows direct password form for teletalk without otp tab`() {
+    composeTestRule.setContent {
+      CLrosSipTheme {
+        SimOperatorAuthDialog(
+          state = SimOperatorAuthUiState(
+            storageKey = "sub_3",
+            slotIndex = 1,
+            operator = BdSimOperator.TELETALK,
+            step = SimOperatorAuthStep.ENTER_NUMBER,
+            usePasswordFallback = true,
+            phoneInput = "01511223344",
+            passwordInput = "mypass"
+          ),
+          onPhoneChange = {},
+          onOtpChange = {},
+          onPasswordChange = {},
+          onSelectUsePassword = {},
+          onSendOtp = {},
+          onVerifyOtp = {},
+          onLoginWithPassword = {},
+          onChangeNumber = {},
+          onDismiss = {}
+        )
+      }
+    }
+
+    composeTestRule.onNodeWithTag("sim_operator_auth_dialog").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("sim_auth_tab_otp").assertDoesNotExist()
+    composeTestRule.onNodeWithTag("sim_auth_phone_input").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("sim_auth_password_input").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("sim_auth_password_submit").assertIsDisplayed()
+  }
+
+  @Test
+  fun `simBalanceDetailDialog preserves last balance and shows one tap ussd fallback when offline`() {
+    var fallbackTriggered = false
+    val state = SimBalanceUiState(
+      storageKey = "sub_1",
+      subscriptionId = 1,
+      slotIndex = 1,
+      carrierLabel = "Robi 4.5G",
+      operator = BdSimOperator.ROBI,
+      balanceMode = SimBalanceMode.ONLINE_API,
+      balanceAmount = "61.20",
+      dataPack = "2.50 GB",
+      minutes = "30 Mins",
+      smsPack = "20 SMS",
+      isSignedIn = true,
+      canFallbackToUssd = true,
+      status = SimBalanceStatus.READY,
+      errorMessage = "Network unavailable"
+    )
+
+    composeTestRule.setContent {
+      CLrosSipTheme {
+        SimBalanceDetailDialog(
+          state = state,
+          onRefreshNow = {},
+          onSelectOperator = {},
+          onCheckViaUssdFallback = { fallbackTriggered = true },
+          onDismiss = {}
+        )
+      }
+    }
+
+    composeTestRule.onNodeWithTag("sim_balance_detail_main_value")
+      .assertIsDisplayed()
+      .assert(hasText("৳61.20"))
+    composeTestRule.onNodeWithTag("sim_balance_detail_ussd_fallback")
+      .performScrollTo()
+      .assertIsDisplayed()
+      .performClick()
+    assertTrue("One-tap Check via USSD fallback must trigger callback", fallbackTriggered)
+    composeTestRule.onNodeWithTag("sim_detail_mode_toggle")
+      .performScrollTo()
+      .assertIsDisplayed()
   }
 
   private fun collectVisibleTexts(view: View): List<String> {
