@@ -3,11 +3,15 @@
 All notable changes to **CLros Phone** are documented in this file.
 The GitHub Release workflow automatically pulls the matching version section below for minimal release notes.
 
-## [1.2.4]
+## [1.2.5]
 
 ### Highlights
 - **Conference Calls:** Added multi-party conference calling for both SIM and SIP calls (kept strictly separate) with merge, swap, participant list, and per-participant disconnect controls.
 - **Missed Call Alert:** Added automatic missed call alerts with built-in account safety protection against rapid checks and login lockouts.
+
+## [1.2.4]
+
+### Highlights
 - **Online Carrier Balance:** Added online SIM balance modules with OTP sign-in (and password fallback) displaying Main Balance, Internet, Minutes, SMS, and Expiry details.
 - **Dual-Mode SIM Balance:** Added inline **Offline (USSD)** / **Online** balance mode switching for supported carriers with OTP sign-in and encrypted auto-refresh login.
 - **Offline USSD Balance Fallback:** Keeps silent USSD balance checks running cleanly when online carrier login is unavailable.
