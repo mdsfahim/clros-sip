@@ -6,9 +6,11 @@ The GitHub Release workflow automatically pulls the matching version section bel
 ## [1.2.4]
 
 ### Highlights
-- **Banglalink (`MyBL`) & Airtel (`Cirkle`) Online Balance:** Added separate carrier modules with OTP sign-in (plus MyBL password fallback) and detailed Main Balance, Internet, Minutes, SMS, and Expiry views.
-- **Grameenphone (`MyGP`) & Teletalk (`MyTeletalk`) Dual-Mode Balance:** Added inline **Offline (USSD)** / **Online** switching when selecting Grameenphone or Teletalk, with OTP sign-in for MyGP and encrypted auto-refresh login for MyTeletalk.
-- **Robi Offline USSD Balance:** Keeps Robi balance checks running cleanly via silent USSD (`*222#`) while **MyRobi** online login is marked temporarily unavailable.
+- **Conference Calls:** Added multi-party conference calling for both SIM and SIP calls (kept strictly separate) with merge, swap, participant list, and per-participant disconnect controls.
+- **Missed Call Alert:** Added automatic missed call alerts with built-in account safety protection against rapid checks and login lockouts.
+- **Online Carrier Balance:** Added online SIM balance modules with OTP sign-in (and password fallback) displaying Main Balance, Internet, Minutes, SMS, and Expiry details.
+- **Dual-Mode SIM Balance:** Added inline **Offline (USSD)** / **Online** balance mode switching for supported carriers with OTP sign-in and encrypted auto-refresh login.
+- **Offline USSD Balance Fallback:** Keeps silent USSD balance checks running cleanly when online carrier login is unavailable.
 - **Offline One-Tap USSD Fallback:** When an Online balance refresh runs without internet, the last known balance stays visible alongside a one-tap **Check via USSD** button without changing your saved Online mode.
 - **Internal Package Cleanup (`com.clros`):** Renamed the internal source package and Android namespace from `com.example` to `com.clros` while preserving full in-place upgrade compatibility.
 
