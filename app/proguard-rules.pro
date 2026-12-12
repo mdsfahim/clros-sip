@@ -9,23 +9,24 @@
 -keep class * extends androidx.startup.Initializer { *; }
 -keep class androidx.profileinstaller.** { *; }
 -dontwarn androidx.profileinstaller.**
--keep class com.example.CLrosSipApplication { *; }
--keep class com.example.MainActivity { *; }
--keep class com.example.CallActivity { *; }
--keep class com.example.telecom.CLrosInCallService { *; }
--keep class com.example.telecom.MissedCallNotificationReceiver { *; }
--keep class com.example.telecom.SimCallActionReceiver { *; }
--keep class com.example.sip.SipConnectionService { *; }
--keep class com.example.sip.SipForegroundService { *; }
+-keep class com.clros.CLrosSipApplication { *; }
+-keep class com.clros.MainActivity { *; }
+-keep class com.clros.CallActivity { *; }
+-keep class com.clros.telecom.CLrosInCallService { *; }
+-keep class com.clros.telecom.MissedCallNotificationReceiver { *; }
+-keep class com.clros.telecom.SimCallActionReceiver { *; }
+-keep class com.clros.sip.SipConnectionService { *; }
+-keep class com.clros.sip.SipForegroundService { *; }
 
 # Linphone SDK (audio-only JNI bridge, Core/Call listeners, and native mediastreamer callbacks)
 -keep class org.linphone.** { *; }
 -keep interface org.linphone.** { *; }
 -dontwarn org.linphone.**
+-keep class com.clros.sip.Bcg729PluginBridge { *; }
 -keep class com.example.sip.Bcg729PluginBridge { *; }
 
 # Room local database, DAOs, and entity constructors
--keep class com.example.data.local.** { *; }
+-keep class com.clros.data.local.** { *; }
 -keepclassmembers class * extends androidx.room.RoomDatabase {
     <init>(...);
 }

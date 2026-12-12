@@ -463,6 +463,7 @@
     <string name="sim_balance_mode_online_format">Online (%1$s)</string>
     <string name="sim_balance_mode_auth_otp">OTP login</string>
     <string name="sim_balance_mode_auth_password">Password</string>
+    <string name="sim_balance_mode_unavailable">Unavailable</string>
     <string name="sim_balance_ussd_fallback_cta">Check via USSD (%1$s)</string>
     <string name="sim_balance_ussd_fallback_hint">No internet connection. Showing your last balance — you can run a quick one-time USSD check without changing Online mode.</string>
     <string name="sim_balance_refresh">Refresh balance</string>
@@ -590,4 +591,19 @@
     <string name="app_update_open_files_fallback_toast">APK saved in Download/Clros</string>
     <string name="app_update_file_missing_toast">APK file was moved or deleted. Please download again.</string>
     <string name="app_update_whats_new_label">What’s new</string>
+
+    <!-- Conference Call (SIM & SIP) -->
+    <string name="conference_call_title">Conference call</string>
+    <string name="conference_action_merge">Merge</string>
+    <string name="conference_action_swap">Swap</string>
+    <string name="conference_action_manage">Manage</string>
+    <string name="conference_action_separate">Private</string>
+    <string name="conference_action_drop">Drop</string>
+    <string name="conference_manage_pill_format">Manage • %1$d callers</string>
+    <string name="conference_participants_sheet_title">Conference callers</string>
+    <string name="conference_participants_sim_hint">Carrier conference • Drop or switch to a private call</string>
+    <string name="conference_participants_sip_hint">SIP local conference • Drop or switch to a private call</string>
+    <string name="conference_add_caller_cta">Add another caller</string>
+    <string name="conference_add_sheet_hint">Current call will be placed on hold while dialing</string>
+    <string name="conference_carrier_merge_unsupported">Carrier does not support merging calls on this SIM</string>
 </resources>

@@ -3,13 +3,14 @@
 All notable changes to **CLros Phone** are documented in this file.
 The GitHub Release workflow automatically pulls the matching version section below for minimal release notes.
 
-## [1.2.3beta]
+## [1.2.4]
 
 ### Highlights
 - **Banglalink (`MyBL`) & Airtel (`Cirkle`) Online Balance:** Added separate carrier modules with OTP sign-in (plus MyBL password fallback) and detailed Main Balance, Internet, Minutes, SMS, and Expiry views.
-- **Robi (`MyRobi`), Grameenphone (`MyGP`) & Teletalk (`MyTeletalk`) Dual-Mode Balance:** Added inline **Offline (USSD)** / **Online** switching when selecting Robi, Grameenphone, or Teletalk, with OTP sign-in for MyRobi/MyGP and encrypted auto-refresh login for MyTeletalk.
+- **Grameenphone (`MyGP`) & Teletalk (`MyTeletalk`) Dual-Mode Balance:** Added inline **Offline (USSD)** / **Online** switching when selecting Grameenphone or Teletalk, with OTP sign-in for MyGP and encrypted auto-refresh login for MyTeletalk.
+- **Robi Offline USSD Balance:** Keeps Robi balance checks running cleanly via silent USSD (`*222#`) while **MyRobi** online login is marked temporarily unavailable.
 - **Offline One-Tap USSD Fallback:** When an Online balance refresh runs without internet, the last known balance stays visible alongside a one-tap **Check via USSD** button without changing your saved Online mode.
-- **Pre-Release Publishing Guard:** Automatically publishes beta/alpha/rc version builds as GitHub Pre-releases so stable users are not prompted to update to test builds.
+- **Internal Package Cleanup (`com.clros`):** Renamed the internal source package and Android namespace from `com.example` to `com.clros` while preserving full in-place upgrade compatibility.
 
 ## [1.2.1]
 

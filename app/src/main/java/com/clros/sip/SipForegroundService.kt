@@ -1,0 +1,1137 @@
+package com.clros.sip
+
+import android.app.Notification
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.app.Service
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.content.pm.ServiceInfo
+import android.media.AudioAttributes
+import android.media.AudioFocusRequest
+import android.media.AudioManager
+import android.media.MediaPlayer
+import android.media.Ringtone
+import android.media.RingtoneManager
+import android.os.Build
+import android.os.IBinder
+import android.os.PowerManager
+import android.os.VibrationAttributes
+import android.os.VibrationEffect
+import android.os.Vibrator
+import android.os.VibratorManager
+import android.provider.Settings
+import android.util.Log
+import android.util.TypedValue
+import android.view.View
+import android.widget.RemoteViews
+import androidx.annotation.DrawableRes
+import androidx.core.app.NotificationCompat
+import androidx.core.app.ServiceCompat
+import androidx.core.content.ContextCompat
+import com.clros.CallActivity
+import com.clros.R
+import com.clros.data.BangladeshNumberUtils
+import com.clros.data.SecureSessionStore
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.launch
+
+/**
+ * Persistent `phoneCall` Foreground Service keeping CLros Sip multi-account UDP SIP registration
+ * alive in the background and presenting incoming/ongoing SIP calls identically to SIM calls:
+ *
+ * - Screen OFF / Locked: Full-screen incoming UI + high-priority CallStyle notification.
+ * - Screen ON & Overlay ENABLED: Fixed top floating call popup + quiet CallStyle notification in
+ *   the shade (NO duplicate heads-up banner, even after swiping up the popup).
+ * - Screen ON & Overlay DISABLED: High-priority CallStyle notification banner sliding down from
+ *   the status bar; minimized active calls remain accessible via the persistent ongoing call notification.
+ * - Incoming Ringing: Single unified exclusive-focus ringtone + vibration controller that ignores
+ *   transient notification ducking, keeps ringing across popup swipe-up, and silences on hardware
+ *   volume/power buttons or the full-screen incoming Mute button.
+ */
+class SipForegroundService : Service() {
+
+    private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private lateinit var sipManager: SipManager
+    private lateinit var notificationManager: NotificationManager
+    private lateinit var audioManager: AudioManager
+    private lateinit var overlayController: CallOverlayController
+    private var callWakeLock: PowerManager.WakeLock? = null
+
+    private var isIncomingRingingActive: Boolean = false
+    private var activeRingSessionToken: Long = 0L
+    private var activeRingtone: Ringtone? = null
+    private var fallbackMediaPlayer: MediaPlayer? = null
+    private var ringAudioFocusRequest: AudioFocusRequest? = null
+    private var hardwareSilenceReceiverRegistered: Boolean = false
+    private var lastObservedRingVolume: Int = -1
+    private var incomingPopupShownForCall: Boolean = false
+
+    private var lastCallPhase: CallPhase = CallPhase.IDLE
+    private var lastServiceKey: String? = null
+    private var lastCallKey: String? = null
+
+    private val hardwareSilenceReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            if (!isIncomingRingingActive) return
+            when (intent?.action) {
+                Intent.ACTION_SCREEN_OFF -> {
+                    sipManager.silenceIncomingRinger()
+                }
+                AudioManager.RINGER_MODE_CHANGED_ACTION -> {
+                    val mode = audioManager.ringerMode
+                    if (mode == AudioManager.RINGER_MODE_SILENT || mode == AudioManager.RINGER_MODE_VIBRATE) {
+                        sipManager.silenceIncomingRinger()
+                    }
+                }
+                ACTION_VOLUME_CHANGED -> {
+                    val streamType = intent.getIntExtra(EXTRA_VOLUME_STREAM_TYPE, AudioManager.STREAM_RING)
+                    if (streamType == AudioManager.STREAM_RING || streamType == AudioManager.STREAM_NOTIFICATION) {
+                        val currentVol = runCatching { audioManager.getStreamVolume(AudioManager.STREAM_RING) }
+                            .getOrDefault(lastObservedRingVolume)
+                        if (lastObservedRingVolume < 0 || currentVol != lastObservedRingVolume) {
+                            sipManager.silenceIncomingRinger()
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    override fun onCreate() {
+        super.onCreate()
+        sipManager = SipManager.getInstance(applicationContext)
+        notificationManager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        audioManager = getSystemService(Context.AUDIO_SERVICE) as AudioManager
+        CallNotificationBuilder.ensureChannels(this, notificationManager)
+
+        val sessionStore = SecureSessionStore(applicationContext)
+        CallOverlayController.setRuntimeOptIn(sessionStore.isFloatingOverlayEnabled())
+        CallOverlayController.setRuntimeStyle(sessionStore.getFloatingOverlayStyle())
+        CallOverlayController.setRuntimeThemeMode(sessionStore.getFloatingOverlayThemeMode())
+        overlayController = CallOverlayController(
+            context = this,
+            onAnswer = {
+                sipManager.answerCall()
+            },
+            onDeclineOrHangup = {
+                sipManager.hangup()
+            },
+            onToggleSpeaker = {
+                sipManager.toggleSpeaker()
+            },
+            onExpandFullScreen = {
+                val flags = CallOverlayPresentationPolicy.onExpandFullScreen()
+                CallOverlayController.resetPopupDismissed()
+                // Launch CallActivity BEFORE dismissing the visible overlay window so Android
+                // 14–16 preserves the visible-window Background Activity Launch (BAL) exemption.
+                CallActivity.launch(this)
+                sipManager.setMinimized(
+                    minimized = flags.isMinimized,
+                    showFloatingOverlay = flags.showFloatingOverlay
+                )
+                overlayController.dismiss()
+            },
+            onSwipeUpDismiss = {
+                // Popup hidden visually; ringtone keeps playing and notification + in-app bar remain active
+                sipManager.onOverlaySwipedUp()
+            }
+        )
+        sipManager.setBeforeCallAudioTransitionListener {
+            stopIncomingRinging()
+        }
+        promoteToForeground(
+            notificationId = SERVICE_NOTIFICATION_ID,
+            notification = buildServiceNotification(sipManager.accountStatus.value)
+        )
+        observeSipState()
+    }
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        when (intent?.action) {
+            ACTION_ANSWER -> {
+                sipManager.answerCall()
+            }
+
+            ACTION_DECLINE, ACTION_HANGUP -> {
+                sipManager.hangup()
+            }
+
+            ACTION_STOP -> {
+                stopIncomingRinging()
+                overlayController.dismiss()
+                clearIncomingOrActiveCallNotification()
+                releaseWakeLock()
+                stopForeground(STOP_FOREGROUND_REMOVE)
+                stopSelf()
+                return START_NOT_STICKY
+            }
+
+            else -> {
+                restoreSessionIfNeeded()
+            }
+        }
+        return START_STICKY
+    }
+
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        super.onTaskRemoved(rootIntent)
+        if (!sipManager.shouldKeepBackgroundServiceAliveNow()) {
+            stopIncomingRinging()
+            overlayController.dismiss()
+            clearIncomingOrActiveCallNotification()
+            releaseWakeLock()
+            stopForeground(STOP_FOREGROUND_REMOVE)
+            stopSelf()
+            return
+        }
+        restoreSessionIfNeeded()
+        sipManager.refreshRegistrationIfLoggedIn()
+        val currentCall = sipManager.callState.value
+        if (currentCall.phase == CallPhase.IDLE) {
+            runCatching {
+                notificationManager.notify(
+                    SERVICE_NOTIFICATION_ID,
+                    buildServiceNotification(sipManager.accountStatus.value)
+                )
+            }
+        }
+    }
+
+    override fun onBind(intent: Intent?): IBinder? = null
+
+    override fun onDestroy() {
+        sipManager.setBeforeCallAudioTransitionListener(null)
+        stopIncomingRinging()
+        overlayController.dismiss()
+        clearIncomingOrActiveCallNotification()
+        releaseWakeLock()
+        serviceScope.cancel()
+        super.onDestroy()
+    }
+
+    private fun restoreSessionIfNeeded() {
+        val store = SecureSessionStore(applicationContext)
+        val sipDisabledInDefaultMode =
+            store.getCallingMode() == AppCallingMode.DEFAULT_DIALER_PLUS_SIP && !store.isSipFeatureEnabled()
+        if (sipDisabledInDefaultMode && !sipManager.callState.value.isActive) {
+            stopForeground(STOP_FOREGROUND_REMOVE)
+            stopSelf()
+            return
+        }
+        val currentStatus = sipManager.accountStatus.value
+        if (currentStatus.configuredCount == 0 && currentStatus.state == SipConnectionState.OFFLINE) {
+            val saved = store.getSavedSession()
+            if (saved != null && saved.accounts.isNotEmpty()) {
+                sipManager.syncAccounts(
+                    accounts = saved.accounts,
+                    goOnline = true,
+                    pausedIds = store.getPausedSipAccountIds()
+                )
+            }
+        }
+    }
+
+    private fun observeSipState() {
+        serviceScope.launch {
+            val overlayVisualFlow = combine(
+                CallOverlayController.runtimeStyle,
+                CallOverlayController.runtimeThemeMode
+            ) { style, themeMode -> style to themeMode }
+
+            val overlayGateFlow = combine(
+                CallOverlayController.runtimeOptIn,
+                CallOverlayController.popupDismissed,
+                overlayVisualFlow
+            ) { optIn, dismissed, visual ->
+                Triple(optIn, dismissed, visual)
+            }
+
+            combine(
+                sipManager.accountStatus,
+                sipManager.callState,
+                overlayGateFlow,
+                SipTelecomBridge.incomingUiReadyToken
+            ) { account, call, gate, telecomReadyToken ->
+                SipPresentationSnapshot(
+                    account = account,
+                    call = call,
+                    overlayOptIn = gate.first,
+                    popupDismissed = gate.second,
+                    overlayStyle = gate.third.first,
+                    overlayThemeMode = gate.third.second,
+                    telecomIncomingUiReady = telecomReadyToken != null
+                )
+            }.collect { snap ->
+                updateOverlayAndNotifications(
+                    account = snap.account,
+                    call = snap.call,
+                    overlayOptIn = snap.overlayOptIn,
+                    popupDismissed = snap.popupDismissed,
+                    overlayStyle = snap.overlayStyle,
+                    overlayThemeMode = snap.overlayThemeMode,
+                    telecomIncomingUiReady = snap.telecomIncomingUiReady
+                )
+            }
+        }
+        serviceScope.launch {
+            notificationPrefsRevision.collect {
+                val account = sipManager.accountStatus.value
+                val serviceKey = buildServiceNotificationKey(account)
+                if (serviceKey != lastServiceKey) {
+                    lastServiceKey = serviceKey
+                    runCatching {
+                        notificationManager.notify(SERVICE_NOTIFICATION_ID, buildServiceNotification(account))
+                    }
+                }
+            }
+        }
+    }
+
+    private fun updateOverlayAndNotifications(
+        account: SipAccountStatus,
+        call: CallUiState,
+        overlayOptIn: Boolean,
+        popupDismissed: Boolean,
+        overlayStyle: FloatingOverlayStyle,
+        overlayThemeMode: FloatingOverlayThemeMode,
+        telecomIncomingUiReady: Boolean
+    ) {
+        val lockedOrOff = CallNotificationBuilder.isDeviceLockedOrScreenOff(this)
+
+        if (call.phase != CallPhase.INCOMING_RINGING) {
+            incomingPopupShownForCall = false
+        }
+
+        // 1. Fixed top floating call popup ONLY when CallOverlayPresentationPolicy permits it
+        val systemOverlayGranted = overlayController.canDrawOverlays()
+        val showOverlay = CallOverlayPresentationPolicy.shouldDisplayFloatingOverlay(
+            call = call,
+            systemOverlayGranted = systemOverlayGranted,
+            userOptedIn = overlayOptIn,
+            popupDismissed = popupDismissed,
+            isDeviceLockedOrScreenOff = lockedOrOff
+        )
+        val overlayActive = if (showOverlay) {
+            overlayController.showOrUpdate(
+                call = call,
+                userOptedIn = true,
+                style = overlayStyle,
+                themeMode = overlayThemeMode
+            )
+        } else {
+            overlayController.dismiss()
+            false
+        }
+        if (call.phase == CallPhase.INCOMING_RINGING && overlayActive) {
+            incomingPopupShownForCall = true
+        }
+
+        // 2. Sync foreground & system CallStyle notifications
+        val serviceKey = buildServiceNotificationKey(account)
+
+        when (call.phase) {
+            CallPhase.INCOMING_RINGING -> {
+                val useFullScreen = lockedOrOff && !call.isMinimized
+                // Keep quiet shade channel if overlay is active OR if user swiped up the floating popup
+                // (prevents dropping a duplicate banner and prevents interrupting ringtone).
+                val suppressedBannerAfterSwipe = popupDismissed && incomingPopupShownForCall
+                val useBannerChannel = lockedOrOff || (!overlayActive && !suppressedBannerAfterSwipe)
+
+                val callKey = "INCOMING|${call.remoteNumber}|${call.title}|${call.accountSlot}|$useBannerChannel|$useFullScreen"
+                if (callKey != lastCallKey) {
+                    lastCallKey = callKey
+                    lastServiceKey = null
+                    acquireWakeLock(timeoutMs = 90_000L)
+                    val answerPending = createServiceActionPendingIntent(REQ_ACTION_ANSWER, ACTION_ANSWER)
+                    val declinePending = createServiceActionPendingIntent(REQ_ACTION_DECLINE, ACTION_DECLINE)
+                    // Promote the silent CallStyle notification FIRST so NotificationManager
+                    // finishes channel evaluation before ringtone playback begins.
+                    promoteToForeground(
+                        notificationId = CALL_NOTIFICATION_ID,
+                        notification = CallNotificationBuilder.buildIncomingCallNotification(
+                            context = this,
+                            call = call,
+                            useBannerChannel = useBannerChannel,
+                            useFullScreenIntent = useFullScreen,
+                            openCallRequestCode = REQ_OPEN_INCOMING_CALL,
+                            answerIntent = answerPending,
+                            declineIntent = declinePending
+                        ),
+                        fallbackNotification = CallNotificationBuilder.buildFallbackIncomingCallNotification(
+                            context = this,
+                            call = call,
+                            useBannerChannel = useBannerChannel,
+                            openCallRequestCode = REQ_OPEN_INCOMING_CALL,
+                            answerIntent = answerPending,
+                            declineIntent = declinePending
+                        )
+                    )
+                    runCatching { notificationManager.cancel(SERVICE_NOTIFICATION_ID) }
+                }
+
+                if (!call.isRingerMuted) {
+                    if (telecomIncomingUiReady) {
+                        startIncomingRinging()
+                    }
+                } else {
+                    stopIncomingRinging()
+                }
+            }
+
+            CallPhase.OUTGOING_CALLING, CallPhase.CONNECTED, CallPhase.ON_HOLD -> {
+                stopIncomingRinging()
+                val callKey = "${call.phase}|${call.remoteNumber}|${call.title}|${call.isMuted}|${call.isRecording}"
+                if (callKey != lastCallKey) {
+                    lastCallKey = callKey
+                    lastServiceKey = null
+                    acquireWakeLock(timeoutMs = 3_600_000L)
+                    val hangupPending = createServiceActionPendingIntent(REQ_ACTION_HANGUP, ACTION_HANGUP)
+                    promoteToForeground(
+                        notificationId = CALL_NOTIFICATION_ID,
+                        notification = CallNotificationBuilder.buildOngoingCallNotification(
+                            context = this,
+                            call = call,
+                            openCallRequestCode = REQ_OPEN_ACTIVE_CALL,
+                            hangupIntent = hangupPending
+                        ),
+                        fallbackNotification = CallNotificationBuilder.buildFallbackOngoingCallNotification(
+                            context = this,
+                            call = call,
+                            openCallRequestCode = REQ_OPEN_ACTIVE_CALL,
+                            hangupIntent = hangupPending
+                        )
+                    )
+                    runCatching { notificationManager.cancel(SERVICE_NOTIFICATION_ID) }
+                }
+            }
+
+            CallPhase.IDLE -> {
+                stopIncomingRinging()
+                if (lastCallPhase != CallPhase.IDLE) {
+                    lastCallKey = null
+                    lastServiceKey = serviceKey
+                    releaseWakeLock()
+                    promoteToForeground(
+                        notificationId = SERVICE_NOTIFICATION_ID,
+                        notification = buildServiceNotification(account)
+                    )
+                    clearIncomingOrActiveCallNotification()
+                } else if (serviceKey != lastServiceKey) {
+                    lastServiceKey = serviceKey
+                    runCatching {
+                        notificationManager.notify(
+                            SERVICE_NOTIFICATION_ID,
+                            buildServiceNotification(account)
+                        )
+                    }
+                }
+            }
+        }
+        lastCallPhase = call.phase
+    }
+
+    private fun startIncomingRinging() {
+        if (isIncomingRingingActive) return
+        isIncomingRingingActive = true
+        val sessionToken = ++activeRingSessionToken
+        lastObservedRingVolume = runCatching {
+            audioManager.getStreamVolume(AudioManager.STREAM_RING)
+        }.getOrDefault(-1)
+        registerHardwareSilenceReceiver()
+
+        requestRingAudioFocus()
+
+        val ringerMode = runCatching { audioManager.ringerMode }.getOrDefault(AudioManager.RINGER_MODE_NORMAL)
+        if (ringerMode == AudioManager.RINGER_MODE_NORMAL) {
+            // Only clear stuck VoIP/in-call modes; never override MODE_RINGTONE -> MODE_NORMAL
+            // mid-ring, which causes AudioFlinger HAL routing glitches on Android 10–16.
+            runCatching {
+                if (CallAudioRouter.shouldResetAudioModeForRing(audioManager.mode)) {
+                    audioManager.mode = AudioManager.MODE_NORMAL
+                }
+            }
+            startRingtonePlayback(sessionToken)
+        }
+
+        if (shouldVibrateOnIncoming(ringerMode)) {
+            startIncomingVibration()
+        }
+    }
+
+    private fun stopIncomingRinging() {
+        val hasPlayers = isIncomingRingingActive ||
+            activeRingtone != null ||
+            fallbackMediaPlayer != null ||
+            ringAudioFocusRequest != null
+        if (!hasPlayers) return
+
+        isIncomingRingingActive = false
+        activeRingSessionToken++
+        unregisterHardwareSilenceReceiver()
+
+        stopAllRingtonePlayers()
+        stopIncomingVibration()
+
+        ringAudioFocusRequest?.let { req ->
+            runCatching { audioManager.abandonAudioFocusRequest(req) }
+        }
+        ringAudioFocusRequest = null
+        lastObservedRingVolume = -1
+    }
+
+    private fun stopAllRingtonePlayers() {
+        runCatching { activeRingtone?.stop() }
+        activeRingtone = null
+
+        runCatching {
+            fallbackMediaPlayer?.apply {
+                setOnPreparedListener(null)
+                setOnErrorListener(null)
+                if (isPlaying) stop()
+                reset()
+                release()
+            }
+        }
+        fallbackMediaPlayer = null
+    }
+
+    private fun requestRingAudioFocus() {
+        if (ringAudioFocusRequest != null) return
+        runCatching {
+            val attrs = AudioAttributes.Builder()
+                .setUsage(AudioAttributes.USAGE_NOTIFICATION_RINGTONE)
+                .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                .build()
+            val req = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT)
+                .setAudioAttributes(attrs)
+                .setWillPauseWhenDucked(false)
+                .setAcceptsDelayedFocusGain(false)
+                .setOnAudioFocusChangeListener { focusChange ->
+                    // Calls are primary: ignore transient ducking from non-call notifications
+                    if (focusChange == AudioManager.AUDIOFOCUS_LOSS) {
+                        stopIncomingRinging()
+                    }
+                }
+                .build()
+            audioManager.requestAudioFocus(req)
+            ringAudioFocusRequest = req
+        }
+    }
+
+    private fun startRingtonePlayback(sessionToken: Long) {
+        stopAllRingtonePlayers()
+        if (!isIncomingRingingActive || activeRingSessionToken != sessionToken) return
+
+        val ringUri = RingtoneManager.getActualDefaultRingtoneUri(applicationContext, RingtoneManager.TYPE_RINGTONE)
+            ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE)
+            ?: return
+
+        val attrs = AudioAttributes.Builder()
+            .setUsage(AudioAttributes.USAGE_NOTIFICATION_RINGTONE)
+            .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+            .build()
+
+        // Primary: Async MediaPlayer decodes off the main UI thread with PARTIAL_WAKE_LOCK so
+        // overlay/notification UI work or screen-off power states never starve the audio buffer.
+        val mediaPlayerStarted = runCatching {
+            val player = MediaPlayer().apply {
+                setAudioAttributes(attrs)
+                setWakeMode(applicationContext, PowerManager.PARTIAL_WAKE_LOCK)
+                setDataSource(applicationContext, ringUri)
+                isLooping = true
+                setVolume(1.0f, 1.0f)
+                setOnPreparedListener { prepared ->
+                    if (isIncomingRingingActive &&
+                        activeRingSessionToken == sessionToken &&
+                        fallbackMediaPlayer === prepared
+                    ) {
+                        runCatching { prepared.start() }
+                    } else {
+                        runCatching { prepared.release() }
+                    }
+                }
+                setOnErrorListener { errored, _, _ ->
+                    if (fallbackMediaPlayer === errored) {
+                        fallbackMediaPlayer = null
+                    }
+                    runCatching { errored.release() }
+                    if (isIncomingRingingActive && activeRingSessionToken == sessionToken) {
+                        startSystemRingtoneFallback(ringUri, attrs)
+                    }
+                    true
+                }
+            }
+            fallbackMediaPlayer = player
+            player.prepareAsync()
+            true
+        }.getOrDefault(false)
+
+        if (mediaPlayerStarted) return
+
+        startSystemRingtoneFallback(ringUri, attrs)
+    }
+
+    private fun startSystemRingtoneFallback(
+        ringUri: android.net.Uri,
+        attrs: AudioAttributes
+    ) {
+        runCatching {
+            val ringtone = RingtoneManager.getRingtone(applicationContext, ringUri) ?: return
+            ringtone.audioAttributes = attrs
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                ringtone.isLooping = true
+            }
+            ringtone.play()
+            activeRingtone = ringtone
+        }.onFailure {
+            Log.w(TAG, "Unable to start fallback ringtone playback", it)
+        }
+    }
+
+    private fun shouldVibrateOnIncoming(ringerMode: Int): Boolean {
+        if (ringerMode == AudioManager.RINGER_MODE_SILENT) return false
+        if (ringerMode == AudioManager.RINGER_MODE_VIBRATE) return true
+        @Suppress("DEPRECATION")
+        val vibrateWhenRinging = runCatching {
+            Settings.System.getInt(contentResolver, Settings.System.VIBRATE_WHEN_RINGING, 1) != 0
+        }.getOrDefault(true)
+        return vibrateWhenRinging
+    }
+
+    private fun getVibrator(): Vibrator? {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            val vm = getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as? VibratorManager
+            vm?.defaultVibrator
+        } else {
+            @Suppress("DEPRECATION")
+            getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator
+        }
+    }
+
+    private fun startIncomingVibration() {
+        val vibrator = getVibrator() ?: return
+        if (!vibrator.hasVibrator()) return
+        val effect = VibrationEffect.createWaveform(longArrayOf(0L, 650L, 850L), 0)
+        runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                val vibAttrs = VibrationAttributes.Builder()
+                    .setUsage(VibrationAttributes.USAGE_RINGTONE)
+                    .build()
+                vibrator.vibrate(effect, vibAttrs)
+            } else {
+                @Suppress("DEPRECATION")
+                val audioAttrs = AudioAttributes.Builder()
+                    .setUsage(AudioAttributes.USAGE_NOTIFICATION_RINGTONE)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                    .build()
+                @Suppress("DEPRECATION")
+                vibrator.vibrate(effect, audioAttrs)
+            }
+        }
+    }
+
+    private fun stopIncomingVibration() {
+        runCatching { getVibrator()?.cancel() }
+    }
+
+    private fun registerHardwareSilenceReceiver() {
+        if (hardwareSilenceReceiverRegistered) return
+        lastObservedRingVolume = runCatching { audioManager.getStreamVolume(AudioManager.STREAM_RING) }
+            .getOrDefault(-1)
+        val filter = IntentFilter().apply {
+            addAction(Intent.ACTION_SCREEN_OFF)
+            addAction(AudioManager.RINGER_MODE_CHANGED_ACTION)
+            addAction(ACTION_VOLUME_CHANGED)
+        }
+        runCatching {
+            ContextCompat.registerReceiver(
+                this,
+                hardwareSilenceReceiver,
+                filter,
+                ContextCompat.RECEIVER_NOT_EXPORTED
+            )
+            hardwareSilenceReceiverRegistered = true
+        }
+    }
+
+    private fun unregisterHardwareSilenceReceiver() {
+        if (!hardwareSilenceReceiverRegistered) return
+        hardwareSilenceReceiverRegistered = false
+        runCatching { unregisterReceiver(hardwareSilenceReceiver) }
+    }
+
+    private fun promoteToForeground(
+        notificationId: Int,
+        notification: Notification,
+        fallbackNotification: Notification? = null
+    ) {
+        val serviceType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            ServiceInfo.FOREGROUND_SERVICE_TYPE_PHONE_CALL
+        } else {
+            0
+        }
+        try {
+            ServiceCompat.startForeground(this, notificationId, notification, serviceType)
+        } catch (se: SecurityException) {
+            if (fallbackNotification != null) {
+                Log.w(TAG, "Foreground phoneCall promotion blocked during call; posting fallback notification", se)
+                runCatching { notificationManager.notify(notificationId, fallbackNotification) }
+            } else {
+                Log.w(TAG, "Foreground phoneCall permission not yet active; stopping safely", se)
+                stopSelf()
+            }
+        } catch (t: Throwable) {
+            Log.e(TAG, "Failed to enter foreground state", t)
+            if (fallbackNotification != null) {
+                runCatching { notificationManager.notify(notificationId, fallbackNotification) }
+            }
+        }
+    }
+
+    private fun buildServiceNotificationKey(account: SipAccountStatus): String {
+        val showProviderName = SecureSessionStore(applicationContext).isShowProviderNameOnNotification()
+        val perAccount = account.accounts.joinToString(";") { acc ->
+            val displayLabel = resolveAccountDisplayLabel(acc)
+            val providerLabel = resolveNotificationProviderName(acc).orEmpty()
+            "${acc.id}:$displayLabel:$providerLabel:${acc.username}:${acc.state}:${acc.isPaused}"
+        }
+        return "$showProviderName|${account.state}|${account.isNetworkAvailable}|${account.isManuallyOffline}|" +
+            "${account.registeredCount}/${account.configuredCount}|$perAccount"
+    }
+
+    private fun buildServiceNotification(account: SipAccountStatus): Notification {
+        val openAppIntent = CallNotificationBuilder.createOpenActivityPendingIntent(
+            context = this,
+            requestCode = REQ_OPEN_APP,
+            openCallUi = false
+        )
+
+        val appName = getString(R.string.provider_name)
+        val showProviderName = SecureSessionStore(applicationContext).isShowProviderNameOnNotification()
+        val runtimeAccounts = account.accounts.take(MAX_SIP_ACCOUNTS)
+        val collapsedViews = RemoteViews(packageName, R.layout.notification_sip_status_collapsed)
+        val expandedViews = RemoteViews(packageName, R.layout.notification_sip_status_expanded)
+
+        val fallbackTitle: String
+        val fallbackBody: String
+
+        if (runtimeAccounts.isEmpty()) {
+            val statusLabel = statusLabelFor(account.state, isPaused = account.isManuallyOffline, isNetworkAvailable = account.isNetworkAvailable)
+            val headerText = "$appName • $statusLabel"
+            val bodyText = if (account.username.isNotBlank()) {
+                account.username
+            } else {
+                account.statusMessage.ifBlank { getString(R.string.status_offline) }
+            }
+            val iconRes = iconResForState(account.state, isPaused = account.isManuallyOffline, isNetworkAvailable = account.isNetworkAvailable)
+
+            collapsedViews.setViewVisibility(R.id.sip_notif_header_icon, View.VISIBLE)
+            collapsedViews.setImageViewResource(R.id.sip_notif_header_icon, iconRes)
+            collapsedViews.setTextViewText(R.id.sip_notif_title, headerText)
+            collapsedViews.setViewVisibility(R.id.sip_notif_single_body, View.VISIBLE)
+            collapsedViews.setTextViewText(R.id.sip_notif_single_body, bodyText)
+            collapsedViews.setViewVisibility(R.id.sip_notif_multi_row, View.GONE)
+
+            expandedViews.setViewVisibility(R.id.sip_big_header_icon, View.VISIBLE)
+            expandedViews.setImageViewResource(R.id.sip_big_header_icon, iconRes)
+            expandedViews.setTextViewText(R.id.sip_big_title, headerText)
+            expandedViews.setViewVisibility(R.id.sip_big_single_body, View.VISIBLE)
+            expandedViews.setTextViewText(R.id.sip_big_single_body, bodyText)
+            expandedViews.setViewVisibility(R.id.sip_big_row_1, View.GONE)
+            expandedViews.setViewVisibility(R.id.sip_big_row_2, View.GONE)
+            expandedViews.setViewVisibility(R.id.sip_big_row_3, View.GONE)
+            expandedViews.setViewVisibility(R.id.sip_big_row_4, View.GONE)
+            expandedViews.setViewVisibility(R.id.sip_big_row_5, View.GONE)
+
+            fallbackTitle = headerText
+            fallbackBody = bodyText
+        } else if (runtimeAccounts.size == 1) {
+            val single = runtimeAccounts.first()
+            val displayName = resolveAccountDisplayLabel(single)
+            val providerName = resolveNotificationProviderName(single)
+            val statusLabel = statusLabelFor(single.state, single.isPaused, account.isNetworkAvailable)
+            val iconRes = iconResForState(single.state, single.isPaused, account.isNetworkAvailable)
+
+            val headerText = "$appName • $displayName ($statusLabel)"
+            val bodyText = formatSingleAccountNotificationBody(
+                username = single.username,
+                providerName = providerName,
+                showProviderName = showProviderName
+            )
+
+            collapsedViews.setViewVisibility(R.id.sip_notif_header_icon, View.VISIBLE)
+            collapsedViews.setImageViewResource(R.id.sip_notif_header_icon, iconRes)
+            collapsedViews.setTextViewText(R.id.sip_notif_title, headerText)
+            collapsedViews.setViewVisibility(R.id.sip_notif_single_body, View.VISIBLE)
+            collapsedViews.setTextViewText(R.id.sip_notif_single_body, bodyText)
+            collapsedViews.setViewVisibility(R.id.sip_notif_multi_row, View.GONE)
+
+            expandedViews.setViewVisibility(R.id.sip_big_header_icon, View.VISIBLE)
+            expandedViews.setImageViewResource(R.id.sip_big_header_icon, iconRes)
+            expandedViews.setTextViewText(R.id.sip_big_title, headerText)
+            expandedViews.setViewVisibility(R.id.sip_big_single_body, View.VISIBLE)
+            expandedViews.setTextViewText(R.id.sip_big_single_body, bodyText)
+            expandedViews.setViewVisibility(R.id.sip_big_row_1, View.GONE)
+            expandedViews.setViewVisibility(R.id.sip_big_row_2, View.GONE)
+            expandedViews.setViewVisibility(R.id.sip_big_row_3, View.GONE)
+            expandedViews.setViewVisibility(R.id.sip_big_row_4, View.GONE)
+            expandedViews.setViewVisibility(R.id.sip_big_row_5, View.GONE)
+
+            fallbackTitle = headerText
+            fallbackBody = bodyText
+        } else {
+            val headerText = "$appName • ${runtimeAccounts.size} accounts"
+
+            collapsedViews.setViewVisibility(R.id.sip_notif_header_icon, View.GONE)
+            collapsedViews.setTextViewText(R.id.sip_notif_title, headerText)
+            collapsedViews.setViewVisibility(R.id.sip_notif_single_body, View.GONE)
+            collapsedViews.setViewVisibility(R.id.sip_notif_multi_row, View.VISIBLE)
+
+            expandedViews.setViewVisibility(R.id.sip_big_header_icon, View.GONE)
+            expandedViews.setTextViewText(R.id.sip_big_title, headerText)
+            expandedViews.setViewVisibility(R.id.sip_big_single_body, View.GONE)
+
+            val rawDisplayNames = runtimeAccounts.map { acc -> resolveAccountDisplayLabel(acc) }
+            val totalChars = rawDisplayNames.sumOf { it.length }
+            val (bodyTextSizeSp, maxNameChars) = when {
+                runtimeAccounts.size == 2 && totalChars <= 22 -> 11.5f to 14
+                runtimeAccounts.size == 2 -> 10.5f to 10
+                runtimeAccounts.size == 3 && totalChars <= 18 -> 11.0f to 9
+                runtimeAccounts.size == 3 && totalChars <= 26 -> 10.0f to 7
+                runtimeAccounts.size == 3 -> 9.5f to 5
+                runtimeAccounts.size == 4 && totalChars <= 20 -> 9.5f to 6
+                runtimeAccounts.size == 4 -> 9.0f to 4
+                totalChars <= 18 -> 9.0f to 4
+                else -> 8.5f to 3
+            }
+            val expandedRowTextSp = if (runtimeAccounts.size >= 4) 11.0f else 11.5f
+
+            val slotIds = listOf(
+                CollapsedSlotViews(
+                    groupId = R.id.sip_slot_1_group,
+                    openId = R.id.sip_slot_1_open,
+                    nameId = R.id.sip_slot_1_name,
+                    iconId = R.id.sip_slot_1_icon,
+                    closeId = R.id.sip_slot_1_close
+                ),
+                CollapsedSlotViews(
+                    groupId = R.id.sip_slot_2_group,
+                    openId = R.id.sip_slot_2_open,
+                    nameId = R.id.sip_slot_2_name,
+                    iconId = R.id.sip_slot_2_icon,
+                    closeId = R.id.sip_slot_2_close
+                ),
+                CollapsedSlotViews(
+                    groupId = R.id.sip_slot_3_group,
+                    openId = R.id.sip_slot_3_open,
+                    nameId = R.id.sip_slot_3_name,
+                    iconId = R.id.sip_slot_3_icon,
+                    closeId = R.id.sip_slot_3_close
+                ),
+                CollapsedSlotViews(
+                    groupId = R.id.sip_slot_4_group,
+                    openId = R.id.sip_slot_4_open,
+                    nameId = R.id.sip_slot_4_name,
+                    iconId = R.id.sip_slot_4_icon,
+                    closeId = R.id.sip_slot_4_close
+                ),
+                CollapsedSlotViews(
+                    groupId = R.id.sip_slot_5_group,
+                    openId = R.id.sip_slot_5_open,
+                    nameId = R.id.sip_slot_5_name,
+                    iconId = R.id.sip_slot_5_icon,
+                    closeId = R.id.sip_slot_5_close
+                )
+            )
+            val expandedRowIds = listOf(
+                ExpandedRowViews(R.id.sip_big_row_1, R.id.sip_big_row_1_icon, R.id.sip_big_row_1_text),
+                ExpandedRowViews(R.id.sip_big_row_2, R.id.sip_big_row_2_icon, R.id.sip_big_row_2_text),
+                ExpandedRowViews(R.id.sip_big_row_3, R.id.sip_big_row_3_icon, R.id.sip_big_row_3_text),
+                ExpandedRowViews(R.id.sip_big_row_4, R.id.sip_big_row_4_icon, R.id.sip_big_row_4_text),
+                ExpandedRowViews(R.id.sip_big_row_5, R.id.sip_big_row_5_icon, R.id.sip_big_row_5_text)
+            )
+
+            val sepIds = listOf(
+                R.id.sip_sep_1_2 to 2,
+                R.id.sip_sep_2_3 to 3,
+                R.id.sip_sep_3_4 to 4,
+                R.id.sip_sep_4_5 to 5
+            )
+            sepIds.forEach { (sepId, minCount) ->
+                collapsedViews.setViewVisibility(sepId, if (runtimeAccounts.size >= minCount) View.VISIBLE else View.GONE)
+                collapsedViews.setTextViewTextSize(sepId, TypedValue.COMPLEX_UNIT_SP, bodyTextSizeSp)
+            }
+
+            val fallbackParts = mutableListOf<String>()
+            for (idx in 0 until MAX_SIP_ACCOUNTS) {
+                val acc = runtimeAccounts.getOrNull(idx)
+                val slot = slotIds[idx]
+                val exp = expandedRowIds[idx]
+                if (acc == null) {
+                    collapsedViews.setViewVisibility(slot.groupId, View.GONE)
+                    expandedViews.setViewVisibility(exp.rowId, View.GONE)
+                } else {
+                    val displayName = rawDisplayNames[idx]
+                    val compactDisplay = compactAccountName(displayName, maxNameChars)
+                    val providerName = resolveNotificationProviderName(acc)
+                    val iconRes = iconResForState(acc.state, acc.isPaused, account.isNetworkAvailable)
+                    val statusLabel = statusLabelFor(acc.state, acc.isPaused, account.isNetworkAvailable)
+
+                    // Collapsed view stays compact with account Display Names + status icons
+                    collapsedViews.setViewVisibility(slot.groupId, View.VISIBLE)
+                    collapsedViews.setViewVisibility(slot.nameId, View.VISIBLE)
+                    collapsedViews.setTextViewText(slot.nameId, compactDisplay)
+                    collapsedViews.setTextViewTextSize(slot.nameId, TypedValue.COMPLEX_UNIT_SP, bodyTextSizeSp)
+                    collapsedViews.setImageViewResource(slot.iconId, iconRes)
+                    collapsedViews.setTextViewTextSize(slot.openId, TypedValue.COMPLEX_UNIT_SP, bodyTextSizeSp)
+                    collapsedViews.setTextViewTextSize(slot.closeId, TypedValue.COMPLEX_UNIT_SP, bodyTextSizeSp)
+
+                    // Expanded view shows Display Name + username (and optional IPTSP provider name)
+                    expandedViews.setViewVisibility(exp.rowId, View.VISIBLE)
+                    expandedViews.setImageViewResource(exp.iconId, iconRes)
+                    expandedViews.setTextViewTextSize(exp.textId, TypedValue.COMPLEX_UNIT_SP, expandedRowTextSp)
+                    val expandedLine = formatMultiAccountExpandedRow(
+                        displayName = displayName,
+                        username = acc.username,
+                        providerName = providerName,
+                        statusLabel = statusLabel,
+                        showProviderName = showProviderName
+                    )
+                    expandedViews.setTextViewText(exp.textId, expandedLine)
+                    fallbackParts.add("($compactDisplay: $statusLabel)")
+                }
+            }
+
+            fallbackTitle = headerText
+            fallbackBody = fallbackParts.joinToString(" • ")
+        }
+
+        val serviceVisual = CallNotificationBuilder.resolveSipServiceNotificationVisual(account)
+        return NotificationCompat.Builder(this, CallNotificationBuilder.CHANNEL_SERVICE_ID)
+            .setSmallIcon(serviceVisual.smallIconRes)
+            .setColor(serviceVisual.accentColor)
+            .setContentTitle(fallbackTitle)
+            .setContentText(fallbackBody)
+            .setStyle(NotificationCompat.DecoratedCustomViewStyle())
+            .setCustomContentView(collapsedViews)
+            .setCustomBigContentView(expandedViews)
+            .setOngoing(true)
+            .setSilent(true)
+            .setOnlyAlertOnce(true)
+            .setCategory(NotificationCompat.CATEGORY_SERVICE)
+            .setPriority(NotificationCompat.PRIORITY_LOW)
+            .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
+            .setContentIntent(openAppIntent)
+            .build()
+    }
+
+    @DrawableRes
+    private fun iconResForState(
+        state: SipConnectionState,
+        isPaused: Boolean,
+        isNetworkAvailable: Boolean
+    ): Int = when {
+        isPaused -> R.drawable.ic_sip_status_paused
+        !isNetworkAvailable -> R.drawable.ic_sip_status_offline
+        state == SipConnectionState.REGISTERED -> R.drawable.ic_sip_status_online
+        state == SipConnectionState.CONNECTING -> R.drawable.ic_sip_status_connecting
+        state == SipConnectionState.ERROR -> R.drawable.ic_sip_status_error
+        else -> R.drawable.ic_sip_status_offline
+    }
+
+    private fun statusLabelFor(
+        state: SipConnectionState,
+        isPaused: Boolean,
+        isNetworkAvailable: Boolean
+    ): String = when {
+        isPaused -> getString(R.string.status_sip_paused)
+        !isNetworkAvailable -> getString(R.string.status_offline)
+        state == SipConnectionState.REGISTERED -> getString(R.string.status_sip_online)
+        state == SipConnectionState.CONNECTING -> getString(R.string.status_connecting)
+        state == SipConnectionState.ERROR -> getString(R.string.status_sip_failed)
+        else -> getString(R.string.status_offline)
+    }
+
+    private fun compactAccountName(name: String, maxChars: Int): String {
+        val clean = name.trim()
+        return if (clean.length <= maxChars) {
+            clean
+        } else {
+            clean.take((maxChars - 1).coerceAtLeast(2)) + "…"
+        }
+    }
+
+    private fun clearIncomingOrActiveCallNotification() {
+        runCatching { notificationManager.cancel(CALL_NOTIFICATION_ID) }
+    }
+
+    private fun createServiceActionPendingIntent(
+        requestCode: Int,
+        action: String
+    ): PendingIntent {
+        val intent = Intent(this, SipForegroundService::class.java).apply {
+            this.action = action
+        }
+        return PendingIntent.getService(
+            this,
+            requestCode,
+            intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+    }
+
+    private fun acquireWakeLock(timeoutMs: Long) {
+        runCatching {
+            val lock = callWakeLock ?: (getSystemService(Context.POWER_SERVICE) as PowerManager)
+                .newWakeLock(
+                    PowerManager.PARTIAL_WAKE_LOCK,
+                    "CLrosSip:IncomingCallWakeLock"
+                ).apply {
+                    setReferenceCounted(false)
+                    callWakeLock = this
+                }
+            lock.acquire(timeoutMs)
+        }
+    }
+
+    private fun releaseWakeLock() {
+        runCatching {
+            callWakeLock?.let { lock ->
+                if (lock.isHeld) lock.release()
+            }
+            callWakeLock = null
+        }
+    }
+
+    private data class CollapsedSlotViews(
+        val groupId: Int,
+        val openId: Int,
+        val nameId: Int,
+        val iconId: Int,
+        val closeId: Int
+    )
+
+    private data class ExpandedRowViews(
+        val rowId: Int,
+        val iconId: Int,
+        val textId: Int
+    )
+
+    private data class SipPresentationSnapshot(
+        val account: SipAccountStatus,
+        val call: CallUiState,
+        val overlayOptIn: Boolean,
+        val popupDismissed: Boolean,
+        val overlayStyle: FloatingOverlayStyle,
+        val overlayThemeMode: FloatingOverlayThemeMode,
+        val telecomIncomingUiReady: Boolean
+    )
+
+    companion object {
+        private const val TAG = "SipForegroundService"
+        private const val SERVICE_NOTIFICATION_ID = 4901
+        private const val CALL_NOTIFICATION_ID = 4902
+
+        private const val REQ_OPEN_APP = 100
+        private const val REQ_OPEN_INCOMING_CALL = 101
+        private const val REQ_OPEN_ACTIVE_CALL = 102
+        private const val REQ_ACTION_ANSWER = 201
+        private const val REQ_ACTION_DECLINE = 202
+        private const val REQ_ACTION_HANGUP = 203
+
+        private const val ACTION_VOLUME_CHANGED = "android.media.VOLUME_CHANGED_ACTION"
+        private const val EXTRA_VOLUME_STREAM_TYPE = "android.media.EXTRA_VOLUME_STREAM_TYPE"
+
+        const val EXTRA_OPEN_CALL_UI = "com.clros.sip.EXTRA_OPEN_CALL_UI"
+        private const val ACTION_ANSWER = "com.clros.sip.ACTION_ANSWER"
+        private const val ACTION_DECLINE = "com.clros.sip.ACTION_DECLINE"
+        private const val ACTION_HANGUP = "com.clros.sip.ACTION_HANGUP"
+        private const val ACTION_STOP = "com.clros.sip.ACTION_STOP"
+
+        private val notificationPrefsRevision = MutableStateFlow(0)
+
+        /**
+         * Returns the user's account Display Name (defaulting to last 3 digits if blank),
+         * always kept intact across single-account headers and compact multi-account pills.
+         */
+        fun resolveAccountDisplayLabel(acc: SipAccountRuntimeState): String {
+            return acc.displayName.trim().ifBlank { autoDefaultAccountName(acc.username) }
+        }
+
+        /**
+         * Resolves the Bangladesh IPTSP provider name (e.g., Bangla Call, Weblink, KS Network,
+         * Ranks ITT) strictly from the SIP username prefix—never from user Display Name, never
+         * from server addresses, and returning null for restricted or unknown numbers.
+         */
+        fun resolveNotificationProviderName(acc: SipAccountRuntimeState): String? {
+            return BangladeshNumberUtils.detectSipNotificationProviderName(acc.username)
+        }
+
+        /**
+         * Formats the single-account notification body line without server address or transport tag.
+         */
+        fun formatSingleAccountNotificationBody(
+            username: String,
+            providerName: String?,
+            showProviderName: Boolean
+        ): String {
+            val cleanUser = username.trim()
+            val cleanProvider = providerName?.trim().orEmpty()
+            return if (showProviderName && cleanProvider.isNotEmpty()) {
+                "$cleanUser • $cleanProvider"
+            } else {
+                cleanUser
+            }
+        }
+
+        /**
+         * Formats each expanded row in multi-account notifications, preserving Display Name and
+         * toggling only the IPTSP provider name (never showing SIP server addresses).
+         */
+        fun formatMultiAccountExpandedRow(
+            displayName: String,
+            username: String,
+            providerName: String?,
+            statusLabel: String,
+            showProviderName: Boolean
+        ): String {
+            val cleanDisplay = displayName.trim()
+            val cleanUser = username.trim()
+            val cleanProvider = providerName?.trim().orEmpty()
+            val details = if (showProviderName && cleanProvider.isNotEmpty()) {
+                "$cleanUser • $cleanProvider"
+            } else {
+                cleanUser
+            }
+            return "$cleanDisplay ($details) • $statusLabel"
+        }
+
+        fun refreshNotification() {
+            notificationPrefsRevision.value = notificationPrefsRevision.value + 1
+        }
+
+        fun start(context: Context) {
+            val intent = Intent(context, SipForegroundService::class.java)
+            runCatching {
+                ContextCompat.startForegroundService(context, intent)
+            }.onFailure {
+                Log.w(TAG, "Unable to start SipForegroundService", it)
+            }
+        }
+
+        fun stop(context: Context) {
+            val intent = Intent(context, SipForegroundService::class.java).apply {
+                action = ACTION_STOP
+            }
+            runCatching { context.stopService(intent) }
+        }
+    }
+}
