@@ -32,7 +32,13 @@ data class TelecomSimInfo(
     val displayName: String,
     val carrierName: String,
     val phoneAccountHandle: PhoneAccountHandle? = null,
-    val iccId: String = ""
+    val iccId: String = "",
+    val mcc: String = "",
+    val mnc: String = "",
+    val simOperatorCode: String = "",
+    val simOperatorName: String = "",
+    val networkOperatorCode: String = "",
+    val networkOperatorName: String = ""
 )
 
 object TelecomHelper {
@@ -211,7 +217,39 @@ object TelecomHelper {
 
             return sortedSubs.mapIndexed { idx, sub ->
                 val slot = if (sub.simSlotIndex >= 0) sub.simSlotIndex + 1 else idx + 1
+                val rawMcc = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    runCatching { sub.mccString?.trim().orEmpty() }.getOrDefault("")
+                } else {
+                    @Suppress("DEPRECATION")
+                    runCatching { sub.mcc.takeIf { it > 0 }?.toString().orEmpty() }.getOrDefault("")
+                }
+                val rawMnc = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    runCatching { sub.mncString?.trim().orEmpty() }.getOrDefault("")
+                } else {
+                    @Suppress("DEPRECATION")
+                    runCatching {
+                        sub.mnc.takeIf { it > 0 }?.toString()?.padStart(2, '0').orEmpty()
+                    }.getOrDefault("")
+                }
+
+                val scopedTm = if (isValidSubId(sub.subscriptionId)) {
+                    runCatching { telephonyManager?.createForSubscriptionId(sub.subscriptionId) }.getOrNull()
+                } else {
+                    null
+                }
+                val fallbackTm = if (sortedSubs.size == 1) telephonyManager else null
+                val simOpCode = runCatching { scopedTm?.simOperator?.trim().orEmpty() }.getOrDefault("")
+                    .ifBlank { runCatching { fallbackTm?.simOperator?.trim().orEmpty() }.getOrDefault("") }
+                val simOpName = runCatching { scopedTm?.simOperatorName?.trim().orEmpty() }.getOrDefault("")
+                    .ifBlank { runCatching { fallbackTm?.simOperatorName?.trim().orEmpty() }.getOrDefault("") }
+                val netOpCode = runCatching { scopedTm?.networkOperator?.trim().orEmpty() }.getOrDefault("")
+                    .ifBlank { runCatching { fallbackTm?.networkOperator?.trim().orEmpty() }.getOrDefault("") }
+                val netOpName = runCatching { scopedTm?.networkOperatorName?.trim().orEmpty() }.getOrDefault("")
+                    .ifBlank { runCatching { fallbackTm?.networkOperatorName?.trim().orEmpty() }.getOrDefault("") }
+
                 val carrier = sub.carrierName?.toString()?.trim().orEmpty()
+                    .ifBlank { simOpName }
+                    .ifBlank { netOpName }
                 val display = sub.displayName?.toString()?.trim().orEmpty()
                     .ifBlank { carrier }
                     .ifBlank { "SIM $slot" }
@@ -248,22 +286,53 @@ object TelecomHelper {
                     displayName = display.take(14),
                     carrierName = carrier.ifBlank { display },
                     phoneAccountHandle = matchedHandle,
-                    iccId = icc
+                    iccId = icc,
+                    mcc = rawMcc,
+                    mnc = rawMnc,
+                    simOperatorCode = simOpCode,
+                    simOperatorName = simOpName,
+                    networkOperatorCode = netOpCode,
+                    networkOperatorName = netOpName
                 )
             }
         }
 
         if (phoneAccounts.isNotEmpty()) {
+            val singleFallbackTm = if (phoneAccounts.size == 1) telephonyManager else null
+            val fallbackSimOpCode = runCatching { singleFallbackTm?.simOperator?.trim().orEmpty() }.getOrDefault("")
+            val fallbackSimOpName = runCatching { singleFallbackTm?.simOperatorName?.trim().orEmpty() }.getOrDefault("")
+            val fallbackNetOpCode = runCatching { singleFallbackTm?.networkOperator?.trim().orEmpty() }.getOrDefault("")
+            val fallbackNetOpName = runCatching { singleFallbackTm?.networkOperatorName?.trim().orEmpty() }.getOrDefault("")
+
             return phoneAccounts.take(3).mapIndexed { idx, handle ->
+                val resolvedSubId = resolveSubscriptionIdForHandle(telephonyManager, handle)
+                val scopedTm = resolvedSubId?.takeIf { isValidSubId(it) }?.let { subId ->
+                    runCatching { telephonyManager?.createForSubscriptionId(subId) }.getOrNull()
+                }
+                val simOpCode = runCatching { scopedTm?.simOperator?.trim().orEmpty() }.getOrDefault("")
+                    .ifBlank { fallbackSimOpCode }
+                val simOpName = runCatching { scopedTm?.simOperatorName?.trim().orEmpty() }.getOrDefault("")
+                    .ifBlank { fallbackSimOpName }
+                val netOpCode = runCatching { scopedTm?.networkOperator?.trim().orEmpty() }.getOrDefault("")
+                    .ifBlank { fallbackNetOpCode }
+                val netOpName = runCatching { scopedTm?.networkOperatorName?.trim().orEmpty() }.getOrDefault("")
+                    .ifBlank { fallbackNetOpName }
                 val label = runCatching {
                     telecomManager?.getPhoneAccount(handle)?.label?.toString()?.trim()
-                }.getOrNull().orEmpty().ifBlank { "SIM ${idx + 1}" }
+                }.getOrNull().orEmpty()
+                    .ifBlank { simOpName }
+                    .ifBlank { netOpName }
+                    .ifBlank { "SIM ${idx + 1}" }
                 TelecomSimInfo(
                     slotIndex = idx + 1,
-                    subscriptionId = idx + 1,
+                    subscriptionId = resolvedSubId ?: (idx + 1),
                     displayName = label.take(14),
                     carrierName = label,
-                    phoneAccountHandle = handle
+                    phoneAccountHandle = handle,
+                    simOperatorCode = simOpCode,
+                    simOperatorName = simOpName,
+                    networkOperatorCode = netOpCode,
+                    networkOperatorName = netOpName
                 )
             }
         }

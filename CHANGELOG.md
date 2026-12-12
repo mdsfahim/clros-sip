@@ -3,6 +3,11 @@
 All notable changes to **CLros Phone** are documented in this file.
 The GitHub Release workflow automatically pulls the matching version section below for minimal release notes.
 
+## [1.2.5beta]
+
+### Highlights
+- **Automatic SIM Balance Setup:** Automatically detects each inserted SIM network from device telephony metadata across Android 8.0 through the latest Android release—removing manual operator selection to prevent mislabeled SIMs, showing unsupported SIMs clearly as Unsupported, and keeping Offline (USSD) and Online mode selection fast and effortless.
+
 ## [1.2.5]
 
 ### Highlights

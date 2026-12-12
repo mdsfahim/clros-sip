@@ -43,6 +43,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -196,10 +197,10 @@ fun SettingsUpdateHighlightCard(
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
-                    imageVector = PhosphorIcons.ArrowCircleDown,
+                    painter = painterResource(id = R.drawable.ic_stat_app_update),
                     contentDescription = null,
                     tint = c.onAccent,
-                    modifier = Modifier.size(21.dp)
+                    modifier = Modifier.size(22.dp)
                 )
             }
             Spacer(modifier = Modifier.width(AppSpacing.s100))
@@ -313,16 +314,19 @@ fun AppUpdateInfoCard(
                             strokeWidth = 2.dp,
                             color = c.mint
                         )
-                    } else {
+                    } else if (status is AppUpdateStatus.UpToDate) {
                         Icon(
-                            imageVector = if (status is AppUpdateStatus.UpToDate) {
-                                PhosphorIcons.CheckCircle
-                            } else {
-                                PhosphorIcons.ArrowCircleDown
-                            },
+                            imageVector = PhosphorIcons.CheckCircle,
                             contentDescription = null,
                             tint = iconTint,
                             modifier = Modifier.size(20.dp)
+                        )
+                    } else {
+                        Icon(
+                            painter = painterResource(id = R.drawable.ic_stat_app_update),
+                            contentDescription = null,
+                            tint = iconTint,
+                            modifier = Modifier.size(21.dp)
                         )
                     }
                 }
@@ -702,10 +706,10 @@ fun AppUpdatePopupDialog(
                             contentAlignment = Alignment.Center
                         ) {
                             Icon(
-                                imageVector = PhosphorIcons.ArrowCircleDown,
+                                painter = painterResource(id = R.drawable.ic_stat_app_update),
                                 contentDescription = null,
                                 tint = c.mintOnSoft,
-                                modifier = Modifier.size(20.dp)
+                                modifier = Modifier.size(22.dp)
                             )
                         }
                         Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {

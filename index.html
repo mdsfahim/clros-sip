@@ -3,18 +3,256 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>CLros Phone — Unified Dialer &amp; Multi-Account SIP Softphone</title>
-<meta name="description" content="CLros Phone unifies everyday SIM calling and multi-account SIP VoIP in one Material 3 dialer. Native G.729, Android Telecom, privacy-first.">
-<meta property="og:title" content="CLros Phone — Unified Dialer &amp; Multi-Account SIP Softphone">
-<meta property="og:description" content="CLros Phone unifies everyday SIM calling and multi-account SIP VoIP in one Material 3 dialer. Native G.729, Android Telecom, privacy-first.">
+<title>CLros Phone — Android SIM Dialer &amp; Multi-Account SIP Softphone</title>
+<meta name="description" content="CLros Phone unifies dual-SIM calling and up to 5 SIP/IPTSP accounts in one open-source Android dialer with native G.729 audio, conference calls, and AES-256 encryption.">
+<meta name="keywords" content="CLros Phone, Android SIP dialer, multi-account SIP softphone, G.729 VoIP Android, bcg729 dialer, dual SIM and SIP phone app, IPTSP dialer, SIP conference calls, missed call alert, open source Android dialer, Linphone Android dialer, low bandwidth VoIP">
+<meta name="author" content="MD SHAMSUZZAMAN FAHIM">
+<meta name="creator" content="MD SHAMSUZZAMAN FAHIM">
+<meta name="publisher" content="MD SHAMSUZZAMAN FAHIM">
+<meta name="application-name" content="CLros Phone">
+<meta name="robots" content="index, follow, max-snippet:-1, max-image-preview:large, max-video-preview:-1">
+<meta name="theme-color" content="#F3FAF6" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#06120E" media="(prefers-color-scheme: dark)">
+<link rel="canonical" href="https://clros.msf.pro.bd/">
+<link rel="author" href="https://msf.pro.bd">
+
+<!-- Open Graph -->
 <meta property="og:type" content="website">
-<meta property="og:image" content="app/src/main/res/mipmap-xxxhdpi/ic_launcher.png">
+<meta property="og:site_name" content="CLros Phone">
+<meta property="og:locale" content="en_US">
+<meta property="og:url" content="https://clros.msf.pro.bd/">
+<meta property="og:title" content="CLros Phone — Android SIM Dialer &amp; Multi-Account SIP Softphone">
+<meta property="og:description" content="Unify dual-SIM calling and up to 5 SIP/IPTSP accounts in one open-source Material 3 Android dialer with native G.729 (bcg729), conference calls, missed call alerts, and AES-256 local encryption.">
+<meta property="og:image" content="https://clros.msf.pro.bd/app/src/main/res/mipmap-xxxhdpi/ic_launcher.png">
+<meta property="og:image:type" content="image/png">
+<meta property="og:image:width" content="192">
+<meta property="og:image:height" content="192">
+<meta property="og:image:alt" content="CLros Phone Android dialer and SIP softphone app icon">
+
+<!-- Twitter / X Card -->
+<meta name="twitter:card" content="summary">
+<meta name="twitter:title" content="CLros Phone — Android SIM Dialer &amp; Multi-Account SIP Softphone">
+<meta name="twitter:description" content="Open-source Android dialer combining dual-SIM calling, up to 5 SIP/IPTSP accounts, native G.729 audio, conference calls, and AES-256 encrypted local storage.">
+<meta name="twitter:image" content="https://clros.msf.pro.bd/app/src/main/res/mipmap-xxxhdpi/ic_launcher.png">
+<meta name="twitter:image:alt" content="CLros Phone Android dialer and SIP softphone app icon">
+
 <link rel="icon" type="image/png" sizes="192x192" href="app/src/main/res/mipmap-xxxhdpi/ic_launcher_round.png">
 <link rel="shortcut icon" type="image/png" href="app/src/main/res/mipmap-xxxhdpi/ic_launcher_round.png">
 <link rel="apple-touch-icon" sizes="192x192" href="app/src/main/res/mipmap-xxxhdpi/ic_launcher.png">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Sora:wght@500;600;700;800&display=swap" rel="stylesheet">
+
+<!-- Structured Data (JSON-LD @graph) -->
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@graph": [
+    {
+      "@type": "WebSite",
+      "@id": "https://clros.msf.pro.bd/#website",
+      "url": "https://clros.msf.pro.bd/",
+      "name": "CLros Phone",
+      "alternateName": "CLros SIP",
+      "description": "Official website for CLros Phone, an open-source Android SIM dialer and multi-account SIP softphone with native G.729 audio.",
+      "inLanguage": "en",
+      "publisher": {
+        "@id": "https://clros.msf.pro.bd/#creator"
+      }
+    },
+    {
+      "@type": "WebPage",
+      "@id": "https://clros.msf.pro.bd/#webpage",
+      "url": "https://clros.msf.pro.bd/",
+      "name": "CLros Phone — Android SIM Dialer & Multi-Account SIP Softphone",
+      "description": "CLros Phone unifies dual-SIM calling and up to 5 SIP/IPTSP accounts in one open-source Android dialer with native G.729 audio, conference calls, and AES-256 encryption.",
+      "isPartOf": {
+        "@id": "https://clros.msf.pro.bd/#website"
+      },
+      "about": {
+        "@id": "https://clros.msf.pro.bd/#app"
+      },
+      "author": {
+        "@id": "https://clros.msf.pro.bd/#creator"
+      },
+      "breadcrumb": {
+        "@id": "https://clros.msf.pro.bd/#breadcrumb"
+      },
+      "inLanguage": "en"
+    },
+    {
+      "@type": "Person",
+      "@id": "https://clros.msf.pro.bd/#creator",
+      "name": "MD SHAMSUZZAMAN FAHIM",
+      "url": "https://msf.pro.bd",
+      "jobTitle": "Android & VoIP Software Developer",
+      "description": "Independent open-source software developer and creator of CLros Phone, specializing in Android Telecom, Jetpack Compose, Kotlin, and low-bandwidth SIP VoIP systems.",
+      "sameAs": [
+        "https://msf.pro.bd",
+        "https://github.com/mdsfahim",
+        "https://t.me/Fahim_Dev"
+      ],
+      "knowsAbout": [
+        "Android Development",
+        "Kotlin",
+        "Jetpack Compose",
+        "SIP VoIP",
+        "Linphone SDK",
+        "G.729 Audio Codec",
+        "Android Telecom"
+      ]
+    },
+    {
+      "@type": "MobileApplication",
+      "@id": "https://clros.msf.pro.bd/#app",
+      "name": "CLros Phone",
+      "alternateName": "CLros SIP",
+      "url": "https://clros.msf.pro.bd/",
+      "image": "https://clros.msf.pro.bd/app/src/main/res/mipmap-xxxhdpi/ic_launcher.png",
+      "applicationCategory": "CommunicationApplication",
+      "applicationSubCategory": "Phone Dialer & SIP Softphone",
+      "operatingSystem": "Android 8.0 and up (API 26+)",
+      "softwareVersion": "1.2.5",
+      "downloadUrl": "https://github.com/mdsfahim/clros-sip/releases/latest",
+      "installUrl": "https://github.com/mdsfahim/clros-sip/releases/latest",
+      "releaseNotes": "https://github.com/mdsfahim/clros-sip/blob/main/CHANGELOG.md",
+      "license": "https://www.gnu.org/licenses/gpl-3.0.html",
+      "isAccessibleForFree": true,
+      "offers": {
+        "@type": "Offer",
+        "price": "0",
+        "priceCurrency": "USD"
+      },
+      "author": {
+        "@id": "https://clros.msf.pro.bd/#creator"
+      },
+      "creator": {
+        "@id": "https://clros.msf.pro.bd/#creator"
+      },
+      "maintainer": {
+        "@id": "https://clros.msf.pro.bd/#creator"
+      },
+      "featureList": [
+        "Dual-Mode Calling: Default Phone Dialer + SIP or Only SIP mode",
+        "Up to 5 simultaneous SIP/IPTSP accounts over UDP, TCP, and TLS",
+        "Native G.729 (bcg729) low-bandwidth audio codec around 8 kbps",
+        "Multi-party Conference Calls for both SIM and SIP lines",
+        "Automatic Missed Call Alert with built-in account safety protection",
+        "Android Telecom InCallService and ConnectionService integration with floating call overlay",
+        "Smart T9 keypad search, call notes, scheduled call reminders, and CDR call log import",
+        "Universal SIP balance and dual-mode SIM balance tracking",
+        "Native SIP call recording with playback and AES-256 Android Keystore credential encryption"
+      ]
+    },
+    {
+      "@type": "BreadcrumbList",
+      "@id": "https://clros.msf.pro.bd/#breadcrumb",
+      "itemListElement": [
+        {
+          "@type": "ListItem",
+          "position": 1,
+          "name": "Home",
+          "item": "https://clros.msf.pro.bd/"
+        },
+        {
+          "@type": "ListItem",
+          "position": 2,
+          "name": "Features",
+          "item": "https://clros.msf.pro.bd/#features"
+        },
+        {
+          "@type": "ListItem",
+          "position": 3,
+          "name": "Download",
+          "item": "https://clros.msf.pro.bd/#download"
+        },
+        {
+          "@type": "ListItem",
+          "position": 4,
+          "name": "FAQ",
+          "item": "https://clros.msf.pro.bd/#faq"
+        },
+        {
+          "@type": "ListItem",
+          "position": 5,
+          "name": "Creator",
+          "item": "https://clros.msf.pro.bd/#creator"
+        }
+      ]
+    },
+    {
+      "@type": "FAQPage",
+      "@id": "https://clros.msf.pro.bd/#faq",
+      "mainEntity": [
+        {
+          "@type": "Question",
+          "name": "What is CLros Phone?",
+          "acceptedAnswer": {
+            "@type": "Answer",
+            "text": "CLros Phone is an open-source Material 3 Android dialer that combines everyday dual-SIM cellular calling with a multi-account SIP and IPTSP softphone in a single app. Powered by Linphone SDK 5.5 and Android Telecom, it keeps all call logs, recordings, and credentials strictly on your device."
+          }
+        },
+        {
+          "@type": "Question",
+          "name": "Does CLros Phone support native G.729 for low-bandwidth calls?",
+          "acceptedAnswer": {
+            "@type": "Answer",
+            "text": "Yes. CLros Phone bundles the open-source bcg729 native audio plugin across supported ABIs with 16 KB ELF page alignment, allowing crisp voice calls at roughly 8 kbps on weak mobile data alongside Opus, G.722, PCMU, PCMA, GSM, and Speex."
+          }
+        },
+        {
+          "@type": "Question",
+          "name": "How many SIP accounts and transport protocols are supported?",
+          "acceptedAnswer": {
+            "@type": "Answer",
+            "text": "You can register and run up to 5 simultaneous SIP or IPTSP accounts over UDP, TCP, or TLS. You can drag accounts to reorder your default outbound line, pause individual lines, and customize audio codec priority."
+          }
+        },
+        {
+          "@type": "Question",
+          "name": "Does CLros Phone support Conference Calls and Missed Call Alerts?",
+          "acceptedAnswer": {
+            "@type": "Answer",
+            "text": "Yes. CLros Phone supports multi-party Conference Calls for both SIM calls and SIP calls (kept cleanly separated) with merge, swap, participant list, and individual disconnect controls, as well as automatic Missed Call Alerts with built-in account safety protection."
+          }
+        },
+        {
+          "@type": "Question",
+          "name": "Can I use CLros Phone only for SIP without replacing my default phone dialer?",
+          "acceptedAnswer": {
+            "@type": "Answer",
+            "text": "Yes. Choose Only SIP mode during setup or anytime in Settings to use CLros Phone purely as a SIP softphone while keeping your existing system dialer for cellular SIM calls."
+          }
+        },
+        {
+          "@type": "Question",
+          "name": "Is CLros Phone free, open source, and privacy-focused?",
+          "acceptedAnswer": {
+            "@type": "Answer",
+            "text": "Yes. CLros Phone is 100% free and licensed under GPL-3.0 with no ads, no analytics trackers, and no third-party cloud relays. SIP passwords and session data are encrypted locally using Android Keystore AES-256."
+          }
+        },
+        {
+          "@type": "Question",
+          "name": "Which APK variant should I download for my Android device?",
+          "acceptedAnswer": {
+            "@type": "Answer",
+            "text": "Most modern 64-bit Snapdragon and MediaTek phones should download the arm64-v8a release APK, which is smaller and 16 KB page-aligned for Android 15 and newer. Use armeabi-v7a for older 32-bit devices or universal if you are unsure of your device architecture, and verify integrity with the published SHA-256 checksum."
+          }
+        },
+        {
+          "@type": "Question",
+          "name": "How do SIP and SIM balance checks work in CLros Phone?",
+          "acceptedAnswer": {
+            "@type": "Answer",
+            "text": "Balance tracking is completely opt-in and privacy-first. Supported SIP accounts can display Universal SIP balances or sync billing balances and CDR logs locally, while SIM balance checking supports silent offline USSD requests and optional carrier balance views with one-tap offline USSD fallback."
+          }
+        }
+      ]
+    }
+  ]
+}
+</script>
 <style>
   /* ============ THEME TOKENS ============ */
   :root{
@@ -681,6 +919,89 @@
   .stack-item h4{font-size:12.5px;font-weight:600;margin-bottom:2px}
   .stack-item p{font-size:11.5px;color:var(--muted);line-height:1.45}
 
+  /* ---------- FAQ ---------- */
+  .faq{padding:64px 0;border-top:1px solid var(--divider)}
+  .faq-list{
+    max-width:820px;margin:0 auto;
+    display:flex;flex-direction:column;gap:10px;
+  }
+  details.faq-item{
+    background:var(--card-bg);
+    border:1px solid var(--border);
+    border-radius:14px;
+    transition:border-color .2s ease, box-shadow .2s ease, background-color .3s ease;
+    overflow:hidden;
+  }
+  details.faq-item:hover,
+  details.faq-item[open]{
+    border-color:var(--border-strong);
+    box-shadow:var(--card-shadow);
+  }
+  details.faq-item summary{
+    list-style:none;
+    cursor:pointer;
+    padding:16px 18px;
+    display:flex;align-items:center;justify-content:space-between;gap:14px;
+    font-family:'Sora',sans-serif;font-size:14px;font-weight:600;color:var(--text);
+    user-select:none;
+  }
+  details.faq-item summary::-webkit-details-marker{display:none}
+  details.faq-item summary:focus-visible{
+    outline:2px solid var(--mint);outline-offset:-2px;border-radius:14px;
+  }
+  .faq-chev{
+    width:26px;height:26px;border-radius:8px;flex:0 0 auto;
+    display:grid;place-items:center;
+    background:var(--tag-bg);border:1px solid var(--tag-border);
+    color:var(--mint);
+    transition:transform .22s ease, background-color .2s ease;
+  }
+  .faq-chev svg{width:14px;height:14px;stroke:currentColor;fill:none;stroke-width:2.2;stroke-linecap:round;stroke-linejoin:round}
+  details.faq-item[open] .faq-chev{transform:rotate(180deg)}
+  .faq-body{
+    padding:0 18px 16px;
+    font-size:13px;color:var(--muted);line-height:1.62;
+    border-top:1px solid var(--divider);
+    padding-top:12px;
+  }
+
+  /* ---------- CREATOR ---------- */
+  .creator{padding:64px 0;border-top:1px solid var(--divider)}
+  .creator-card{
+    max-width:860px;margin:0 auto;
+    background:var(--card-featured-bg);
+    border:1px solid var(--border-strong);
+    border-radius:20px;
+    padding:28px;
+    box-shadow:var(--card-shadow);
+    display:grid;grid-template-columns:auto 1fr;gap:24px;align-items:center;
+    transition:background-color .3s ease, border-color .3s ease;
+  }
+  .creator-avatar{
+    width:72px;height:72px;border-radius:18px;
+    background:linear-gradient(145deg,#2ee083,#0e7c44);
+    color:#03170e;
+    font-family:'Sora',sans-serif;font-size:24px;font-weight:800;letter-spacing:-.03em;
+    display:grid;place-items:center;
+    box-shadow:0 14px 28px -12px rgba(37,193,111,.75), inset 0 1px 0 rgba(255,255,255,.35);
+    flex:0 0 auto;
+  }
+  .creator-meta{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:6px}
+  .creator-meta h3{font-size:18px;font-weight:700;color:var(--text)}
+  .creator-role{
+    font-size:10.5px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;
+    padding:3px 9px;border-radius:999px;
+    background:var(--tag-bg);border:1px solid var(--tag-border);color:var(--mint-soft);
+  }
+  .creator-bio{font-size:13px;color:var(--muted);line-height:1.6;margin-bottom:14px}
+  .creator-tags{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:16px}
+  .creator-tags span{
+    font-size:11px;font-weight:600;color:var(--muted);
+    padding:4px 10px;border-radius:8px;
+    background:var(--stack-bg);border:1px solid var(--border);
+  }
+  .creator-actions{display:flex;gap:9px;flex-wrap:wrap}
+
   /* ---------- FOOTER ---------- */
   footer{
     border-top:1px solid var(--footer-border);
@@ -722,7 +1043,7 @@
   @media (min-width:1400px){
     .container,.nav-inner,.hero-inner{max-width:1180px}
     .hero{padding:64px 0 72px}
-    .features,.codecs,.download,.stack{padding:76px 0}
+    .features,.codecs,.download,.stack,.faq,.creator{padding:76px 0}
   }
 
   @media (max-width:1024px){
@@ -743,7 +1064,7 @@
     .cta-row{justify-content:center}
     .hero-stats{justify-content:center;gap:26px}
     .section-head{margin-bottom:28px}
-    .features,.codecs,.download,.stack{padding:52px 0}
+    .features,.codecs,.download,.stack,.faq,.creator{padding:52px 0}
     .codec-wrap{grid-template-columns:1fr;gap:28px}
     .codec-copy{text-align:left}
   }
@@ -761,7 +1082,7 @@
     .phone{width:220px;height:463px;border-radius:18px;padding:5px}
     .phone-screen{border-radius:13px}
     :root{--dialer-scale:0.528}
-    .features,.codecs,.download,.stack{padding:44px 0}
+    .features,.codecs,.download,.stack,.faq,.creator{padding:44px 0}
     .section-head{margin-bottom:24px}
     .section-head h2{font-size:clamp(20px,5.5vw,26px)}
     .section-head p{font-size:13px}
@@ -776,6 +1097,10 @@
     .codec-panel-head{padding:10px 14px;font-size:10px}
     .dl-card{padding:18px 16px}
     .stack-item{padding:12px 14px}
+    details.faq-item summary{padding:14px 15px;font-size:13.5px}
+    .faq-body{padding:10px 15px 14px;font-size:12.5px}
+    .creator-card{grid-template-columns:1fr;text-align:left;padding:20px 18px;gap:16px}
+    .creator-avatar{width:58px;height:58px;font-size:20px;border-radius:14px}
     .foot-top{gap:24px}
     .foot-links{gap:32px;width:100%}
     .foot-col{flex:1;min-width:100px}
@@ -798,7 +1123,7 @@
     .phone{width:200px;height:421px;border-radius:16px;padding:4px}
     .phone-screen{border-radius:12px}
     :root{--dialer-scale:0.477}
-    .features,.codecs,.download,.stack{padding:38px 0}
+    .features,.codecs,.download,.stack,.faq,.creator{padding:38px 0}
     .eyebrow{font-size:10px;margin-bottom:8px}
     .card{padding:14px 14px}
     .dl-card{padding:16px 14px}
@@ -847,6 +1172,8 @@
       <a href="#codecs">Codecs</a>
       <a href="#download">Download</a>
       <a href="#stack">Tech Stack</a>
+      <a href="#faq">FAQ</a>
+      <a href="#creator">Creator</a>
     </div>
     <div class="nav-right">
       <button class="theme-toggle" id="themeToggle" type="button" aria-label="Toggle color theme" title="Toggle light / dark theme">
@@ -865,11 +1192,11 @@
 <header class="hero" id="top">
   <div class="hero-inner">
     <div class="hero-copy">
-      <span class="pill"><span class="dot"></span> GPL-3.0 · Open Source · Privacy-first</span>
+      <span class="pill"><span class="dot"></span> v1.2.5 · GPL-3.0 · Open Source · Privacy-first</span>
       <h1>Your SIM. Your SIP.<br><span class="grad">One dialer.</span></h1>
       <p class="lead">
-        CLros Phone brings SIM calling and multi-account SIP VoIP together inside a single
-        Material 3 dialer — native G.729 audio, full Telecom integration, encryption at rest.
+        CLros Phone brings dual-SIM calling and multi-account SIP/IPTSP VoIP together inside a single
+        Material 3 Android dialer — native G.729 audio, conference calls, full Telecom integration, and encryption at rest.
       </p>
       <div class="cta-row">
         <a class="btn btn-primary" href="#download">
@@ -1096,6 +1423,9 @@
   </div>
 </header>
 
+<!-- ============ MAIN CONTENT ============ -->
+<main id="main-content">
+
 <!-- ============ FEATURES ============ -->
 <section class="features" id="features">
   <div class="container">
@@ -1279,6 +1609,7 @@
     </div>
 
     <div class="dl-foot">
+      <span>Latest Release · v1.2.5</span>
       <span>Android 8.0+ · API 26+ (Target SDK 36)</span>
       <span>mdsfahim.app.clrosphone</span>
       <span>GPL-3.0 Licensed</span>
@@ -1360,6 +1691,145 @@
   </div>
 </section>
 
+<!-- ============ FAQ ============ -->
+<section class="faq" id="faq" aria-labelledby="faq-heading">
+  <div class="container">
+    <div class="section-head reveal">
+      <span class="eyebrow">FAQ</span>
+      <h2 id="faq-heading">Frequently asked questions</h2>
+      <p>Everything you need to know about dual-SIM calling, multi-account SIP/IPTSP, G.729 audio, and privacy.</p>
+    </div>
+
+    <div class="faq-list">
+      <details class="faq-item reveal" open>
+        <summary>
+          <span>What is CLros Phone?</span>
+          <span class="faq-chev" aria-hidden="true"><svg viewBox="0 0 24 24"><polyline points="6 9 12 15 18 9"/></svg></span>
+        </summary>
+        <div class="faq-body">
+          CLros Phone is an open-source Material 3 Android dialer that combines everyday dual-SIM cellular calling with a multi-account SIP and IPTSP softphone in a single app. Powered by Linphone SDK 5.5 and Android Telecom, it keeps all call logs, recordings, and credentials strictly on your device.
+        </div>
+      </details>
+
+      <details class="faq-item reveal">
+        <summary>
+          <span>Does CLros Phone support native G.729 for low-bandwidth calls?</span>
+          <span class="faq-chev" aria-hidden="true"><svg viewBox="0 0 24 24"><polyline points="6 9 12 15 18 9"/></svg></span>
+        </summary>
+        <div class="faq-body">
+          Yes. CLros Phone bundles the open-source bcg729 native audio plugin across supported ABIs with 16 KB ELF page alignment, allowing crisp voice calls at roughly 8 kbps on weak mobile data alongside Opus, G.722, PCMU, PCMA, GSM, and Speex.
+        </div>
+      </details>
+
+      <details class="faq-item reveal">
+        <summary>
+          <span>How many SIP accounts and transport protocols are supported?</span>
+          <span class="faq-chev" aria-hidden="true"><svg viewBox="0 0 24 24"><polyline points="6 9 12 15 18 9"/></svg></span>
+        </summary>
+        <div class="faq-body">
+          You can register and run up to 5 simultaneous SIP or IPTSP accounts over UDP, TCP, or TLS. You can drag accounts to reorder your default outbound line, pause individual lines, and customize audio codec priority.
+        </div>
+      </details>
+
+      <details class="faq-item reveal">
+        <summary>
+          <span>Does CLros Phone support Conference Calls and Missed Call Alerts?</span>
+          <span class="faq-chev" aria-hidden="true"><svg viewBox="0 0 24 24"><polyline points="6 9 12 15 18 9"/></svg></span>
+        </summary>
+        <div class="faq-body">
+          Yes. CLros Phone supports multi-party Conference Calls for both SIM calls and SIP calls (kept cleanly separated) with merge, swap, participant list, and individual disconnect controls, as well as automatic Missed Call Alerts with built-in account safety protection.
+        </div>
+      </details>
+
+      <details class="faq-item reveal">
+        <summary>
+          <span>Can I use CLros Phone only for SIP without replacing my default phone dialer?</span>
+          <span class="faq-chev" aria-hidden="true"><svg viewBox="0 0 24 24"><polyline points="6 9 12 15 18 9"/></svg></span>
+        </summary>
+        <div class="faq-body">
+          Yes. Choose Only SIP mode during setup or anytime in Settings to use CLros Phone purely as a SIP softphone while keeping your existing system dialer for cellular SIM calls.
+        </div>
+      </details>
+
+      <details class="faq-item reveal">
+        <summary>
+          <span>Is CLros Phone free, open source, and privacy-focused?</span>
+          <span class="faq-chev" aria-hidden="true"><svg viewBox="0 0 24 24"><polyline points="6 9 12 15 18 9"/></svg></span>
+        </summary>
+        <div class="faq-body">
+          Yes. CLros Phone is 100% free and licensed under GPL-3.0 with no ads, no analytics trackers, and no third-party cloud relays. SIP passwords and session data are encrypted locally using Android Keystore AES-256.
+        </div>
+      </details>
+
+      <details class="faq-item reveal">
+        <summary>
+          <span>Which APK variant should I download for my Android device?</span>
+          <span class="faq-chev" aria-hidden="true"><svg viewBox="0 0 24 24"><polyline points="6 9 12 15 18 9"/></svg></span>
+        </summary>
+        <div class="faq-body">
+          Most modern 64-bit Snapdragon and MediaTek phones should download the arm64-v8a release APK, which is smaller and 16 KB page-aligned for Android 15 and newer. Use armeabi-v7a for older 32-bit devices or universal if you are unsure of your device architecture, and verify integrity with the published SHA-256 checksum.
+        </div>
+      </details>
+
+      <details class="faq-item reveal">
+        <summary>
+          <span>How do SIP and SIM balance checks work in CLros Phone?</span>
+          <span class="faq-chev" aria-hidden="true"><svg viewBox="0 0 24 24"><polyline points="6 9 12 15 18 9"/></svg></span>
+        </summary>
+        <div class="faq-body">
+          Balance tracking is completely opt-in and privacy-first. Supported SIP accounts can display Universal SIP balances or sync billing balances and CDR logs locally, while SIM balance checking supports silent offline USSD requests and optional carrier balance views with one-tap offline USSD fallback.
+        </div>
+      </details>
+    </div>
+  </div>
+</section>
+
+<!-- ============ CREATOR ============ -->
+<section class="creator" id="creator" aria-labelledby="creator-heading">
+  <div class="container">
+    <div class="section-head reveal">
+      <span class="eyebrow">Creator &amp; Maintainer</span>
+      <h2 id="creator-heading">Built independently for everyday callers</h2>
+      <p>Designed, engineered, and maintained openly with transparent builds and verified checksums.</p>
+    </div>
+
+    <div class="creator-card reveal">
+      <div class="creator-avatar" aria-hidden="true">MF</div>
+      <div>
+        <div class="creator-meta">
+          <h3>MD SHAMSUZZAMAN FAHIM</h3>
+          <span class="creator-role">Creator &amp; Maintainer</span>
+        </div>
+        <p class="creator-bio">
+          Independent Android &amp; VoIP developer building fast, privacy-first communication tools with Kotlin, Jetpack Compose, Android Telecom, and low-bandwidth SIP audio engines. CLros Phone is developed openly under the GPL-3.0 license with zero ads and zero tracking.
+        </p>
+        <div class="creator-tags">
+          <span>v1.2.5 Stable</span>
+          <span>GPL-3.0 Open Source</span>
+          <span>Android Telecom &amp; SIP</span>
+          <span>SHA-256 Verified Releases</span>
+        </div>
+        <div class="creator-actions">
+          <a class="btn btn-primary" href="https://msf.pro.bd" target="_blank" rel="me noopener">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><line x1="2" y1="12" x2="22" y2="12"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/></svg>
+            msf.pro.bd
+          </a>
+          <a class="btn btn-ghost" href="https://github.com/mdsfahim" target="_blank" rel="me noopener">
+            <svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 .5A11.5 11.5 0 0 0 .5 12a11.5 11.5 0 0 0 7.86 10.92c.58.1.79-.25.79-.56v-2c-3.2.7-3.88-1.37-3.88-1.37-.53-1.34-1.29-1.7-1.29-1.7-1.05-.72.08-.7.08-.7 1.16.08 1.77 1.19 1.77 1.19 1.03 1.77 2.71 1.26 3.37.96.1-.75.4-1.26.73-1.55-2.55-.29-5.23-1.28-5.23-5.7 0-1.26.45-2.29 1.19-3.1-.12-.29-.52-1.46.11-3.05 0 0 .96-.31 3.15 1.18a10.9 10.9 0 0 1 5.74 0c2.18-1.49 3.14-1.18 3.14-1.18.63 1.59.23 2.76.12 3.05.74.81 1.18 1.84 1.18 3.1 0 4.43-2.69 5.4-5.25 5.69.41.36.78 1.06.78 2.14v3.17c0 .31.2.67.8.56A11.5 11.5 0 0 0 23.5 12 11.5 11.5 0 0 0 12 .5z"/></svg>
+            GitHub (@mdsfahim)
+          </a>
+          <a class="btn btn-ghost" href="https://t.me/Fahim_Dev" target="_blank" rel="me noopener">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m22 2-7 20-4-9-9-4Z"/><path d="M22 2 11 13"/></svg>
+            Telegram Support
+          </a>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+</main>
+
 <!-- ============ FOOTER ============ -->
 <footer>
   <div class="container">
@@ -1381,11 +1851,13 @@
           <a href="#codecs">Audio Codecs</a>
           <a href="#download">Download</a>
           <a href="#stack">Tech Stack</a>
+          <a href="#faq">FAQ</a>
         </div>
         <div class="foot-col">
           <h5>Community</h5>
+          <a href="#creator">Creator</a>
+          <a href="https://msf.pro.bd" target="_blank" rel="me noopener">Creator Website</a>
           <a href="https://github.com/mdsfahim/clros-sip" target="_blank" rel="noopener">GitHub Repo</a>
-          <a href="https://github.com/mdsfahim/clros-sip/issues/new" target="_blank" rel="noopener">Report an Issue</a>
           <a href="https://github.com/mdsfahim/clros-sip/releases" target="_blank" rel="noopener">Releases</a>
           <a href="https://t.me/Fahim_Dev" target="_blank" rel="noopener">Telegram Support</a>
         </div>
@@ -1393,13 +1865,14 @@
           <h5>Legal</h5>
           <a href="https://github.com/mdsfahim/clros-sip/blob/main/LICENSE" target="_blank" rel="noopener">GPL-3.0 License</a>
           <a href="https://github.com/mdsfahim/clros-sip/blob/main/CHANGELOG.md" target="_blank" rel="noopener">Changelog</a>
+          <a href="https://github.com/mdsfahim/clros-sip/issues/new" target="_blank" rel="noopener">Report an Issue</a>
         </div>
       </div>
     </div>
 
     <div class="foot-bottom">
-      <div>© <span id="year"></span> CLros Phone · Maintained by <a href="https://github.com/mdsfahim" target="_blank" rel="noopener">MD SHAMSUZZAMAN FAHIM</a></div>
-      <div>Open source · GPL-3.0</div>
+      <div>© <span id="year"></span> CLros Phone · Created &amp; Maintained by <a href="https://msf.pro.bd" target="_blank" rel="me noopener">MD SHAMSUZZAMAN FAHIM</a></div>
+      <div>Open source · GPL-3.0 · v1.2.5</div>
     </div>
   </div>
 </footer>

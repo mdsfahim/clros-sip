@@ -75,7 +75,7 @@ object AppUpdateNotifier {
         )
 
         val notification = NotificationCompat.Builder(context, CHANNEL_ID)
-            .setSmallIcon(R.drawable.ic_stat_clros_sip)
+            .setSmallIcon(R.drawable.ic_stat_app_update)
             .setContentTitle(title)
             .setContentText(body)
             .setStyle(NotificationCompat.BigTextStyle().bigText(body))

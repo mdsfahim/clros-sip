@@ -213,13 +213,18 @@ fun SimBalanceBadgePill(
             return
         }
         SimBalanceStatus.IDLE -> {
+            val isUnsupported = !state.operator.isSupportedForCheck
             label = when {
-                !state.operator.isSupportedForCheck -> state.operator.shortLabel
+                isUnsupported -> stringResource(R.string.sim_balance_unsupported_badge)
                 state.hasBalance -> state.formattedBalance.orEmpty()
                 else -> stringResource(R.string.sim_balance_tap_to_check)
             }
             bgColor = if (state.hasBalance) c.mintSoft else c.surfaceMuted
-            fgColor = if (state.hasBalance) c.mintOnSoft else c.inkPrimary
+            fgColor = when {
+                state.hasBalance -> c.mintOnSoft
+                isUnsupported -> c.inkSecondary
+                else -> c.inkPrimary
+            }
             borderColor = if (state.hasBalance) c.mint.copy(alpha = 0.35f) else c.outline
             showSpinner = false
         }
@@ -383,14 +388,13 @@ fun SimBalanceOptInDialog(
 }
 
 /**
- * Step 2: Per-SIM (SIM 1, SIM 2, SIM 3) Bangladeshi operator selector shown before any SMS/USSD prompt.
+ * Step 2: Automatic SIM balance setup dialog displaying hardware-detected SIM networks
+ * (read-only, no manual carrier spoofing) alongside Offline USSD / Online mode selection.
  */
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun SimOperatorPickerDialog(
     activeSims: List<TelecomSimInfo>,
     draftOperators: Map<String, BdSimOperator>,
-    onSelectOperator: (storageKey: String, operator: BdSimOperator) -> Unit,
     onSaveAndContinue: () -> Unit,
     onDismiss: () -> Unit,
     draftModes: Map<String, SimBalanceMode> = emptyMap(),
@@ -483,10 +487,10 @@ fun SimOperatorPickerDialog(
                 } else {
                     activeSims.forEach { sim ->
                         val key = SimBalancePolicy.storageKey(sim)
-                        val selectedOp = draftOperators[key]
-                            ?: BdSimOperator.detect(sim.carrierName, sim.displayName)
-                        val selectedMode = selectedOp.effectiveMode(draftModes[key])
-                        val resolvedMethod = selectedOp.resolveCheckMethod(selectedMode)
+                        val detectedOp = draftOperators[key] ?: BdSimOperator.detect(sim)
+                        val selectedMode = detectedOp.effectiveMode(draftModes[key])
+                        val resolvedMethod = detectedOp.resolveCheckMethod(selectedMode)
+                        val isSupported = detectedOp.isSupportedForCheck
                         val carrierDesc = sim.carrierName.ifBlank { sim.displayName }.ifBlank { "SIM ${sim.slotIndex}" }
 
                         Surface(
@@ -510,13 +514,16 @@ fun SimOperatorPickerDialog(
                                 ) {
                                     Surface(
                                         shape = CircleShape,
-                                        color = c.mintSoft,
-                                        border = BorderStroke(1.dp, c.mint.copy(alpha = 0.35f))
+                                        color = if (isSupported) c.mintSoft else c.surface,
+                                        border = BorderStroke(
+                                            1.dp,
+                                            if (isSupported) c.mint.copy(alpha = 0.35f) else c.outline
+                                        )
                                     ) {
                                         Text(
                                             text = "SIM ${sim.slotIndex}",
                                             style = t.monoCaption,
-                                            color = c.mintOnSoft,
+                                            color = if (isSupported) c.mintOnSoft else c.inkSecondary,
                                             modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
                                         )
                                     }
@@ -528,8 +535,21 @@ fun SimOperatorPickerDialog(
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis
                                     )
-                                    if (selectedOp.isUnderDevelopment) {
+                                    if (detectedOp.isUnderDevelopment) {
                                         SimAirtelUnderDevelopmentPill(compact = true)
+                                    } else if (!isSupported) {
+                                        Surface(
+                                            shape = CircleShape,
+                                            color = c.surface,
+                                            border = BorderStroke(1.dp, c.outline)
+                                        ) {
+                                            Text(
+                                                text = stringResource(R.string.sim_balance_unsupported_badge),
+                                                style = t.monoCaption,
+                                                color = c.inkSecondary,
+                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                            )
+                                        }
                                     } else if (resolvedMethod.isOnlineApi) {
                                         Surface(
                                             shape = CircleShape,
@@ -537,7 +557,7 @@ fun SimOperatorPickerDialog(
                                             border = BorderStroke(1.dp, c.mint.copy(alpha = 0.35f))
                                         ) {
                                             Text(
-                                                text = selectedOp.onlineProviderLabel.ifBlank {
+                                                text = detectedOp.onlineProviderLabel.ifBlank {
                                                     stringResource(R.string.sim_balance_otp_badge)
                                                 },
                                                 style = t.monoCaption,
@@ -561,67 +581,78 @@ fun SimOperatorPickerDialog(
                                     }
                                 }
 
-                                FlowRow(
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                                // Read-only hardware-detected network status row
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("sim_detected_op_${sim.slotIndex}"),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
-                                    BdSimOperator.selectableOptions.forEach { option ->
-                                        val isSelected = selectedOp == option
-                                        val chipBg = when {
-                                            isSelected && option.isUnderDevelopment -> c.warningSoft
-                                            isSelected -> c.mintSoft
-                                            else -> c.surface
-                                        }
-                                        val chipBorder = when {
-                                            isSelected && option.isUnderDevelopment -> c.warning.copy(alpha = 0.65f)
-                                            isSelected -> c.mint
-                                            else -> c.outline
-                                        }
-                                        val chipFg = when {
-                                            isSelected && option.isUnderDevelopment -> c.warning
-                                            isSelected -> c.mintOnSoft
-                                            else -> c.inkSecondary
-                                        }
-                                        Surface(
-                                            modifier = Modifier
-                                                .heightIn(min = 38.dp)
-                                                .clip(CircleShape)
-                                                .pressScale()
-                                                .clickable { onSelectOperator(key, option) }
-                                                .testTag("sim_op_chip_${sim.slotIndex}_${option.name}"),
-                                            shape = CircleShape,
-                                            color = chipBg,
-                                            border = BorderStroke(if (isSelected) 1.5.dp else 1.dp, chipBorder)
+                                    Surface(
+                                        shape = CircleShape,
+                                        color = if (isSupported) c.mintSoft else c.surface,
+                                        border = BorderStroke(
+                                            1.dp,
+                                            if (isSupported) c.mint.copy(alpha = 0.4f) else c.outline
+                                        )
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(5.dp)
                                         ) {
-                                            Row(
-                                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                                                verticalAlignment = Alignment.CenterVertically,
-                                                horizontalArrangement = Arrangement.spacedBy(4.dp)
-                                            ) {
-                                                if (isSelected) {
-                                                    Icon(
-                                                        imageVector = PhosphorIcons.Check,
-                                                        contentDescription = null,
-                                                        tint = chipFg,
-                                                        modifier = Modifier.size(12.dp)
-                                                    )
-                                                }
-                                                Text(
-                                                    text = option.shortLabel,
-                                                    style = t.caption3,
-                                                    color = chipFg
+                                            if (isSupported) {
+                                                Icon(
+                                                    imageVector = PhosphorIcons.Check,
+                                                    contentDescription = null,
+                                                    tint = c.mintOnSoft,
+                                                    modifier = Modifier.size(12.dp)
                                                 )
                                             }
+                                            Text(
+                                                text = if (isSupported) {
+                                                    detectedOp.displayName
+                                                } else {
+                                                    stringResource(R.string.sim_balance_unsupported_badge)
+                                                },
+                                                style = t.caption3,
+                                                color = if (isSupported) c.mintOnSoft else c.inkSecondary
+                                            )
                                         }
+                                    }
+                                    if (isSupported) {
+                                        Text(
+                                            text = stringResource(R.string.sim_balance_auto_detected),
+                                            style = t.caption5,
+                                            color = c.inkSecondary,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
                                     }
                                 }
 
-                                AnimatedVisibility(visible = selectedOp.showsModeToggleRow) {
+                                if (!isSupported) {
+                                    Text(
+                                        text = stringResource(R.string.sim_balance_unsupported_desc),
+                                        style = t.caption5,
+                                        color = c.inkSecondary
+                                    )
+                                } else if (detectedOp.showsModeToggleRow) {
                                     SimBalanceModeToggleRow(
-                                        operator = selectedOp,
-                                        selectedMode = selectedOp.effectiveMode(selectedMode),
+                                        operator = detectedOp,
+                                        selectedMode = detectedOp.effectiveMode(selectedMode),
                                         onSelectMode = { mode -> onSelectMode(key, mode) },
                                         slotTagPrefix = "sim_picker_slot_${sim.slotIndex}"
+                                    )
+                                } else if (resolvedMethod.isOnlineApi) {
+                                    Text(
+                                        text = stringResource(
+                                            R.string.sim_balance_online_signin_hint,
+                                            detectedOp.onlineProviderLabel.ifBlank { detectedOp.displayName }
+                                        ),
+                                        style = t.caption5,
+                                        color = c.inkSecondary
                                     )
                                 }
                             }
@@ -761,14 +792,22 @@ fun CallingAccountsSimBalanceSection(
                                 .size(34.dp)
                                 .clip(CircleShape)
                                 .background(
-                                    if (sim.operator.isUnderDevelopment) c.warningSoft else c.mintSoft
+                                    when {
+                                        sim.operator.isUnderDevelopment -> c.warningSoft
+                                        !sim.operator.isSupportedForCheck -> c.surfaceMuted
+                                        else -> c.mintSoft
+                                    }
                                 ),
                             contentAlignment = Alignment.Center
                         ) {
                             Icon(
                                 imageVector = PhosphorIcons.SimCard,
                                 contentDescription = null,
-                                tint = if (sim.operator.isUnderDevelopment) c.warning else c.mintOnSoft,
+                                tint = when {
+                                    sim.operator.isUnderDevelopment -> c.warning
+                                    !sim.operator.isSupportedForCheck -> c.inkSecondary
+                                    else -> c.mintOnSoft
+                                },
                                 modifier = Modifier.size(17.dp)
                             )
                         }
@@ -902,7 +941,6 @@ fun CallingAccountsSimBalanceSection(
 fun SimBalanceDetailDialog(
     state: SimBalanceUiState,
     onRefreshNow: () -> Unit,
-    onSelectOperator: (BdSimOperator) -> Unit,
     onDismiss: () -> Unit,
     onSignIn: () -> Unit = {},
     onSignOut: () -> Unit = {},
@@ -952,10 +990,16 @@ fun SimBalanceDetailDialog(
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
+                        val autoDetectedLabel = stringResource(R.string.sim_balance_auto_detected)
                         val headerSubtitle = buildList {
+                            if (state.operator.isSupportedForCheck) {
+                                add(autoDetectedLabel)
+                            }
                             state.activeModeLabel.takeIf { it.isNotBlank() }?.let { add(it) }
                             state.accountMsisdn?.takeIf { it.isNotBlank() }?.let { add(it) }
-                            if (state.activeModeLabel.isBlank() && state.accountMsisdn.isNullOrBlank()) {
+                            if (!state.operator.isSupportedForCheck ||
+                                (state.activeModeLabel.isBlank() && state.accountMsisdn.isNullOrBlank())
+                            ) {
                                 state.carrierLabel.takeIf { it.isNotBlank() }?.let { add(it) }
                             }
                         }.distinct().joinToString(" • ")
@@ -1000,6 +1044,40 @@ fun SimBalanceDetailDialog(
                                 text = stringResource(R.string.sim_balance_airtel_desc, state.operator.displayName),
                                 style = t.caption5,
                                 color = c.inkPrimary
+                            )
+                        }
+                    }
+                } else if (!state.operator.isSupportedForCheck) {
+                    Surface(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("sim_balance_detail_unsupported"),
+                        shape = RoundedCornerShape(AppRadius.xl),
+                        color = c.surfaceMuted,
+                        border = BorderStroke(1.dp, c.outline)
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(AppSpacing.s100),
+                            verticalArrangement = Arrangement.spacedBy(AppSpacing.s75)
+                        ) {
+                            Surface(
+                                shape = CircleShape,
+                                color = c.surface,
+                                border = BorderStroke(1.dp, c.outline)
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.sim_balance_unsupported_badge),
+                                    style = t.monoCaption,
+                                    color = c.inkSecondary,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                )
+                            }
+                            Text(
+                                text = stringResource(R.string.sim_balance_unsupported_desc),
+                                style = t.caption5,
+                                color = c.inkSecondary
                             )
                         }
                     }
@@ -1378,57 +1456,13 @@ fun SimBalanceDetailDialog(
                     }
                 }
 
-                // Inline operator switcher
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text(
-                        text = stringResource(R.string.sim_balance_change_operator),
-                        style = t.caption4,
-                        color = c.inkSecondary
+                AnimatedVisibility(visible = state.operator.showsModeToggleRow) {
+                    SimBalanceModeToggleRow(
+                        operator = state.operator,
+                        selectedMode = state.operator.effectiveMode(state.balanceMode),
+                        onSelectMode = onSelectMode,
+                        slotTagPrefix = "sim_detail"
                     )
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        BdSimOperator.selectableOptions.forEach { option ->
-                            val isSelected = state.operator == option
-                            val bg = when {
-                                isSelected && option.isUnderDevelopment -> c.warningSoft
-                                isSelected -> c.mintSoft
-                                else -> c.surfaceMuted
-                            }
-                            val fg = when {
-                                isSelected && option.isUnderDevelopment -> c.warning
-                                isSelected -> c.mintOnSoft
-                                else -> c.inkSecondary
-                            }
-                            Surface(
-                                modifier = Modifier
-                                    .clip(CircleShape)
-                                    .pressScale()
-                                    .clickable { onSelectOperator(option) }
-                                    .testTag("sim_detail_op_${option.name}"),
-                                shape = CircleShape,
-                                color = bg,
-                                border = BorderStroke(1.dp, if (isSelected) fg.copy(alpha = 0.65f) else c.outline)
-                            ) {
-                                Text(
-                                    text = option.shortLabel,
-                                    style = t.caption3,
-                                    color = fg,
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
-                                )
-                            }
-                        }
-                    }
-
-                    AnimatedVisibility(visible = state.operator.showsModeToggleRow) {
-                        SimBalanceModeToggleRow(
-                            operator = state.operator,
-                            selectedMode = state.operator.effectiveMode(state.balanceMode),
-                            onSelectMode = onSelectMode,
-                            slotTagPrefix = "sim_detail"
-                        )
-                    }
                 }
             }
         }

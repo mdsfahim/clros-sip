@@ -4386,29 +4386,18 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
         if (_uiState.value.callingMode != AppCallingMode.DEFAULT_DIALER_PLUS_SIP) return
         refreshTelecomEnvironment()
         val sims = _activeSims.value
-        val savedOps = sessionStore.getSimOperatorSelections()
         val savedModes = sessionStore.getSimBalanceModes()
         val initialDrafts = LinkedHashMap<String, BdSimOperator>()
         val initialModes = LinkedHashMap<String, SimBalanceMode>()
         sims.forEach { sim ->
             val key = SimBalancePolicy.storageKey(sim)
-            val resolvedOp = savedOps[key] ?: BdSimOperator.detect(sim.carrierName, sim.displayName)
+            val resolvedOp = BdSimOperator.detect(sim)
             initialDrafts[key] = resolvedOp
             initialModes[key] = resolvedOp.effectiveMode(savedModes[key])
         }
         _simOperatorDrafts.value = initialDrafts
         _simModeDrafts.value = initialModes
         _simBalanceSetupStep.value = SimBalanceSetupStep.CARRIER_PICKER
-    }
-
-    fun updateDraftSimOperator(storageKey: String, operator: BdSimOperator) {
-        _simOperatorDrafts.update { current ->
-            current + (storageKey to operator)
-        }
-        _simModeDrafts.update { current ->
-            val existing = current[storageKey]
-            current + (storageKey to operator.effectiveMode(existing))
-        }
     }
 
     fun updateDraftSimMode(storageKey: String, mode: SimBalanceMode) {
@@ -4431,15 +4420,14 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
 
     fun confirmSimOperatorSelections() {
         val sims = _activeSims.value
-        val existingSaved = sessionStore.getSimOperatorSelections().toMutableMap()
+        val existingSaved = LinkedHashMap<String, BdSimOperator>()
         val existingModes = sessionStore.getSimBalanceModes().toMutableMap()
-        val drafts = _simOperatorDrafts.value
         val modeDrafts = _simModeDrafts.value
         sims.forEach { sim ->
             val key = SimBalancePolicy.storageKey(sim)
-            val chosen = drafts[key] ?: existingSaved[key] ?: BdSimOperator.detect(sim.carrierName, sim.displayName)
-            val chosenMode = chosen.effectiveMode(modeDrafts[key] ?: existingModes[key])
-            existingSaved[key] = chosen
+            val detected = BdSimOperator.detect(sim)
+            val chosenMode = detected.effectiveMode(modeDrafts[key] ?: existingModes[key])
+            existingSaved[key] = detected
             existingModes[key] = chosenMode
         }
         sessionStore.saveSimOperatorSelections(existingSaved)
@@ -4477,12 +4465,13 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
             return
         }
 
+        refreshTelecomEnvironment()
         val sims = _activeSims.value
-        val savedOps = sessionStore.getSimOperatorSelections()
-        val hasSavedForCurrentSims = sims.isNotEmpty() && sims.all { sim ->
-            savedOps.containsKey(SimBalancePolicy.storageKey(sim))
+        val savedModes = sessionStore.getSimBalanceModes()
+        val hasModeSetupForCurrentSims = sims.isNotEmpty() && sims.all { sim ->
+            savedModes.containsKey(SimBalancePolicy.storageKey(sim))
         }
-        if (!hasSavedForCurrentSims) {
+        if (!hasModeSetupForCurrentSims) {
             openSimBalanceCarrierPicker()
             return
         }
@@ -4491,32 +4480,6 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
         _simBalanceEnabled.value = true
         syncSimBalanceStatesWithActiveSims(sims)
         viewModelScope.launch { _messages.emit("SIM card balance turned on") }
-    }
-
-    fun updateSingleSimOperator(storageKey: String, operator: BdSimOperator) {
-        val currentMap = sessionStore.getSimOperatorSelections().toMutableMap()
-        currentMap[storageKey] = operator
-        sessionStore.saveSimOperatorSelections(currentMap)
-
-        val currentModes = sessionStore.getSimBalanceModes().toMutableMap()
-        val resolvedMode = operator.effectiveMode(currentModes[storageKey])
-        currentModes[storageKey] = resolvedMode
-        sessionStore.saveSimBalanceModes(currentModes)
-
-        syncSimBalanceStatesWithActiveSims(_activeSims.value)
-        if (!_simBalanceEnabled.value || !operator.isSupportedForCheck || operator.isUnderDevelopment) {
-            return
-        }
-        val method = operator.resolveCheckMethod(resolvedMode)
-        if (method.isOnlineApi) {
-            if (isApiSessionSignedIn(storageKey, operator, resolvedMode)) {
-                refreshSimBalance(storageKey, isManual = true)
-            } else {
-                openSimOperatorAuth(storageKey, operator)
-            }
-        } else if (method == SimBalanceCheckMethod.USSD) {
-            refreshSimBalance(storageKey, isManual = true)
-        }
     }
 
     fun updateSingleSimMode(storageKey: String, mode: SimBalanceMode) {
@@ -6181,12 +6144,11 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
             _simBalanceStates.value = emptyList()
             return
         }
-        val savedOperators = sessionStore.getSimOperatorSelections()
         val savedModes = sessionStore.getSimBalanceModes()
         val prevByKey = _simBalanceStates.value.associateBy { it.storageKey }
         val next = sims.map { sim ->
             val key = SimBalancePolicy.storageKey(sim)
-            val operator = savedOperators[key] ?: BdSimOperator.detect(sim.carrierName, sim.displayName)
+            val operator = BdSimOperator.detect(sim)
             val mode = operator.effectiveMode(savedModes[key])
             val isOnlineMode = operator.resolveCheckMethod(mode).isOnlineApi
             val cached = if (operator.isUnderDevelopment) null else sessionStore.getCachedSimBalance(key)?.takeIf { it.operator == operator }

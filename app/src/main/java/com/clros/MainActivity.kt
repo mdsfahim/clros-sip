@@ -1265,7 +1265,7 @@ private fun CLrosSipApp(
     LaunchedEffect(pendingOpenAppUpdate) {
         if (pendingOpenAppUpdate) {
             onConsumedOpenAppUpdate()
-            AppUpdateManager.dismissLaunchPopup()
+            AppUpdateManager.dismissLaunchPopup(context)
             viewModel.openAppInfoScreen()
         }
     }
@@ -2052,7 +2052,6 @@ private fun CLrosSipApp(
                     activeSims = activeSims,
                     draftOperators = simOperatorDrafts,
                     draftModes = simModeDrafts,
-                    onSelectOperator = viewModel::updateDraftSimOperator,
                     onSelectMode = viewModel::updateDraftSimMode,
                     onSaveAndContinue = viewModel::confirmSimOperatorSelections,
                     onDismiss = viewModel::dismissSimBalanceSetupDialog
@@ -2068,9 +2067,6 @@ private fun CLrosSipApp(
                         state = detailState,
                         onRefreshNow = {
                             runWithSimBalanceUssdPermissions(PendingSimBalanceAction.RefreshSim(detailKey))
-                        },
-                        onSelectOperator = { op ->
-                            viewModel.updateSingleSimOperator(detailKey, op)
                         },
                         onSelectMode = { mode ->
                             if (mode == SimBalanceMode.OFFLINE_USSD) {
@@ -2340,10 +2336,10 @@ private fun CLrosSipApp(
                 onInstall = ::handleInstallDownloadedUpdate,
                 onOpenInFiles = ::handleOpenDownloadedFiles,
                 onOpenAppInfo = {
-                    AppUpdateManager.dismissLaunchPopup()
+                    AppUpdateManager.dismissLaunchPopup(context)
                     viewModel.openAppInfoScreen()
                 },
-                onDismiss = AppUpdateManager::dismissLaunchPopup
+                onDismiss = { AppUpdateManager.dismissLaunchPopup(context) }
             )
         }
 

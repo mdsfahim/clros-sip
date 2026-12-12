@@ -3654,7 +3654,8 @@ class ExampleUnitTest {
         assertTrue(robi.usesUssd)
 
         assertEquals(BdSimOperator.GRAMEENPHONE, BdSimOperator.detect("Grameenphone", "GP"))
-        assertEquals(BdSimOperator.GRAMEENPHONE, BdSimOperator.detect("Skitto", "SIM 2"))
+        assertEquals(BdSimOperator.UNSUPPORTED, BdSimOperator.detect("Skitto", "SIM 2"))
+        assertEquals(BdSimOperator.UNSUPPORTED, BdSimOperator.detect("RYZE", "SIM 2"))
         assertEquals("*121*1*1*1#", BdSimOperator.GRAMEENPHONE.balanceUssd)
         assertTrue(BdSimOperator.GRAMEENPHONE.usesUssd)
 
@@ -3672,6 +3673,118 @@ class ExampleUnitTest {
         assertTrue(teletalk.usesUssd)
 
         assertEquals(BdSimOperator.UNSUPPORTED, BdSimOperator.detect("AT&T", "Unknown"))
+        assertEquals("Unsupported", BdSimOperator.UNSUPPORTED.displayName)
+        assertEquals("Unsupported", BdSimOperator.UNSUPPORTED.shortLabel)
+    }
+
+    @Test
+    fun bdSimOperator_detectsViaHardwareMccMncAcrossAndroid8ToLatestAndBlocksSpoofing() {
+        // Android 10+ mccString/mncString and Android 8-9 unpadded numeric mnc
+        assertEquals(
+            BdSimOperator.GRAMEENPHONE,
+            BdSimOperator.detect(
+                TelecomSimInfo(
+                    slotIndex = 1,
+                    subscriptionId = 10,
+                    displayName = "Robi", // user-renamed label cannot spoof MCC/MNC
+                    carrierName = "SIM 1",
+                    mcc = "470",
+                    mnc = "1"
+                )
+            )
+        )
+        assertEquals(
+            BdSimOperator.GRAMEENPHONE,
+            BdSimOperator.detect(carrierName = "", displayName = "SIM 1", simOperatorCode = "47001")
+        )
+
+        // 470-02 disambiguates merged Airtel vs Robi using authentic SIM/carrier name
+        assertEquals(
+            BdSimOperator.ROBI,
+            BdSimOperator.detect(carrierName = "Robi", displayName = "SIM 1", mcc = "470", mnc = "02")
+        )
+        assertEquals(
+            BdSimOperator.ROBI,
+            BdSimOperator.detect(carrierName = "", displayName = "SIM 1", simOperatorCode = "47002")
+        )
+        assertEquals(
+            BdSimOperator.AIRTEL,
+            BdSimOperator.detect(
+                carrierName = "Airtel",
+                displayName = "SIM 2",
+                mcc = "470",
+                mnc = "02"
+            )
+        )
+        assertEquals(
+            BdSimOperator.AIRTEL,
+            BdSimOperator.detect(
+                carrierName = "",
+                displayName = "SIM 2",
+                simOperatorCode = "47002",
+                simOperatorName = "airtel"
+            )
+        )
+
+        // Banglalink (470-03), Teletalk (470-04), legacy Airtel (470-07)
+        assertEquals(
+            BdSimOperator.BANGLALINK,
+            BdSimOperator.detect(carrierName = "", displayName = "SIM 1", mcc = "470", mnc = "3")
+        )
+        assertEquals(
+            BdSimOperator.TELETALK,
+            BdSimOperator.detect(carrierName = "", displayName = "SIM 1", mcc = "470", mnc = "04")
+        )
+        assertEquals(
+            BdSimOperator.AIRTEL,
+            BdSimOperator.detect(carrierName = "", displayName = "SIM 1", mcc = "470", mnc = "7")
+        )
+
+        // Foreign SIMs cannot spoof a Bangladeshi operator even with a renamed display/carrier label
+        assertEquals(
+            BdSimOperator.UNSUPPORTED,
+            BdSimOperator.detect(
+                TelecomSimInfo(
+                    slotIndex = 1,
+                    subscriptionId = 22,
+                    displayName = "Grameenphone",
+                    carrierName = "GP",
+                    mcc = "310",
+                    mnc = "410"
+                )
+            )
+        )
+        assertEquals(
+            BdSimOperator.UNSUPPORTED,
+            BdSimOperator.detect(
+                carrierName = "Airtel",
+                displayName = "Airtel",
+                simOperatorCode = "40445" // India Airtel MCC 404 -> unsupported for BD balance
+            )
+        )
+        // Skitto (GP sub-brand on 470-01) and Ryze (BL sub-brand on 470-03) must resolve to UNSUPPORTED
+        assertEquals(
+            BdSimOperator.UNSUPPORTED,
+            BdSimOperator.detect(carrierName = "skitto", displayName = "Skitto", mcc = "470", mnc = "01")
+        )
+        assertEquals(
+            BdSimOperator.UNSUPPORTED,
+            BdSimOperator.detect(carrierName = "Grameenphone", displayName = "skitto", simOperatorCode = "47001")
+        )
+        assertEquals(
+            BdSimOperator.UNSUPPORTED,
+            BdSimOperator.detect(carrierName = "RYZE", displayName = "Ryze", mcc = "470", mnc = "03")
+        )
+        assertEquals(
+            BdSimOperator.UNSUPPORTED,
+            BdSimOperator.detect(carrierName = "Banglalink", displayName = "Ryze", simOperatorCode = "47003")
+        )
+
+        // Unknown local MNC under 470 -> Unsupported
+        assertEquals(
+            BdSimOperator.UNSUPPORTED,
+            BdSimOperator.detect(carrierName = "Unknown", displayName = "SIM 1", mcc = "470", mnc = "09")
+        )
     }
 
     @Test

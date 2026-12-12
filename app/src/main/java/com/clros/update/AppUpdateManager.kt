@@ -51,6 +51,7 @@ object AppUpdateManager {
     private const val KEY_CACHED_ETAG = "cached_etag"
     private const val KEY_CACHED_JSON = "cached_release_json"
     private const val KEY_NOTIFIED_TAG = "last_notified_tag"
+    private const val KEY_DISMISSED_POPUP_TAG = "dismissed_popup_tag"
     private const val KEY_SAVED_VERSION = "saved_apk_version"
     private const val KEY_SAVED_VARIANT = "saved_apk_variant"
     private const val KEY_SAVED_FILENAME = "saved_apk_filename"
@@ -65,6 +66,9 @@ object AppUpdateManager {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val checkMutex = Mutex()
+
+    @Volatile
+    private var appContext: Context? = null
 
     @Volatile
     private var initialized = false
@@ -85,13 +89,15 @@ object AppUpdateManager {
      * APK state synchronously/safely on app startup.
      */
     fun init(context: Context) {
-        if (initialized) return
         val appCtx = context.applicationContext
+        appContext = appCtx
+        if (initialized) return
         val installedVersion = BuildConfig.VERSION_NAME
         val variant = InstalledApkVariantDetector.detect(appCtx)
         val prefs = appCtx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         val lastCheckedAt = prefs.getLong(KEY_LAST_CHECK_AT, 0L)
         val cachedJson = prefs.getString(KEY_CACHED_JSON, null)
+        dismissedInSessionTag = prefs.getString(KEY_DISMISSED_POPUP_TAG, null)
 
         val cachedRelease = cachedJson?.let {
             AppUpdatePolicy.selectNewestStableRelease(
@@ -155,7 +161,7 @@ object AppUpdateManager {
                 val cachedRelease = currentState.activeRelease
                 if (cachedRelease != null) {
                     val refreshed = resolveReleaseStatus(appCtx, cachedRelease)
-                    val shouldPopup = dismissedInSessionTag != cachedRelease.tagName
+                    val shouldPopup = !isPopupDismissedForTag(prefs, cachedRelease.tagName)
                     _uiState.update {
                         it.copy(
                             status = refreshed,
@@ -194,18 +200,20 @@ object AppUpdateManager {
 
                     if (release != null) {
                         val nextStatus = resolveReleaseStatus(appCtx, release)
-                        val shouldPopup = source == UpdateCheckSource.LAUNCH &&
-                            dismissedInSessionTag != release.tagName
+                        val dismissedForRelease = isPopupDismissedForTag(prefs, release.tagName)
+                        val shouldPopup = source == UpdateCheckSource.LAUNCH && !dismissedForRelease
                         _uiState.update {
                             it.copy(
                                 status = nextStatus,
                                 lastCheckedAtMillis = now,
-                                showLaunchPopup = it.showLaunchPopup || shouldPopup
+                                showLaunchPopup = if (dismissedForRelease) false else (it.showLaunchPopup || shouldPopup)
                             )
                         }
                         maybeNotifyUpdate(appCtx, prefs, release)
                     } else {
                         clearSavedDownloadPrefs(prefs)
+                        dismissedInSessionTag = null
+                        prefs.edit().remove(KEY_DISMISSED_POPUP_TAG).apply()
                         AppUpdateNotifier.cancelUpdateNotification(appCtx)
                         _uiState.update {
                             it.copy(
@@ -260,12 +268,38 @@ object AppUpdateManager {
         }
     }
 
-    fun dismissLaunchPopup() {
+    fun dismissLaunchPopup(context: Context? = null) {
         val tag = _uiState.value.activeRelease?.tagName
         if (!tag.isNullOrBlank()) {
             dismissedInSessionTag = tag
+            val ctx = context?.applicationContext ?: appContext
+            ctx?.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                ?.edit()
+                ?.putString(KEY_DISMISSED_POPUP_TAG, tag)
+                ?.apply()
         }
         _uiState.update { it.copy(showLaunchPopup = false) }
+    }
+
+    private fun isPopupDismissedForTag(
+        prefs: android.content.SharedPreferences,
+        tagName: String
+    ): Boolean {
+        if (tagName.isBlank()) return false
+        if (dismissedInSessionTag == tagName) return true
+        val persisted = prefs.getString(KEY_DISMISSED_POPUP_TAG, null)
+        if (persisted == tagName) {
+            dismissedInSessionTag = persisted
+            return true
+        }
+        return false
+    }
+
+    internal fun resetInMemoryForTest() {
+        initialized = false
+        dismissedInSessionTag = null
+        appContext = null
+        _uiState.value = AppUpdateUiState(installedVersion = BuildConfig.VERSION_NAME)
     }
 
     fun revealLaunchPopupIfAvailable() {

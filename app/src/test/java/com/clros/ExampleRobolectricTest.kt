@@ -57,6 +57,8 @@ import com.clros.ui.screens.ScheduleFilterIconButton
 import com.clros.ui.screens.SettingsUpdateHighlightCard
 import com.clros.ui.screens.TopSettingsOrUpdateIconButton
 import com.clros.ui.theme.CLrosSipTheme
+import android.Manifest
+import com.clros.update.AppUpdateManager
 import com.clros.update.AppUpdateNotifier
 import com.clros.update.AppUpdatePolicy
 import com.clros.update.AppUpdateStatus
@@ -64,6 +66,8 @@ import com.clros.update.AppUpdateUiState
 import com.clros.update.DownloadedApkRecord
 import com.clros.update.GitHubReleaseInfo
 import com.clros.update.InstalledApkVariant
+import com.clros.update.UpdateCheckSource
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -73,6 +77,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows
 import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
@@ -711,7 +716,6 @@ class ExampleRobolectricTest {
         SimBalanceDetailDialog(
           state = state,
           onRefreshNow = {},
-          onSelectOperator = {},
           onDismiss = {}
         )
       }
@@ -845,7 +849,6 @@ class ExampleRobolectricTest {
             "sub_2" to BdSimOperator.BANGLALINK
           ),
           draftModes = mapOf("sub_1" to SimBalanceMode.OFFLINE_USSD),
-          onSelectOperator = { _, _ -> },
           onSelectMode = { key, mode -> if (key == "sub_1") selectedSlot1Mode = mode },
           onSaveAndContinue = {},
           onDismiss = {}
@@ -853,11 +856,17 @@ class ExampleRobolectricTest {
       }
     }
 
+    composeTestRule.onNodeWithTag("sim_detected_op_1").assertIsDisplayed()
+    // Manual operator selection chips must NOT exist
+    composeTestRule.onNodeWithTag("sim_op_chip_1_ROBI").assertDoesNotExist()
+    composeTestRule.onNodeWithTag("sim_op_chip_2_GRAMEENPHONE").assertDoesNotExist()
+
     composeTestRule.onNodeWithTag("sim_picker_slot_1_mode_toggle").assertIsDisplayed()
     composeTestRule.onNodeWithTag("sim_picker_slot_1_mode_offline").assertIsDisplayed()
     composeTestRule.onNodeWithTag("sim_picker_slot_1_mode_online").assertIsDisplayed().performClick()
     assertEquals(SimBalanceMode.ONLINE_API, selectedSlot1Mode)
 
+    composeTestRule.onNodeWithTag("sim_detected_op_2").performScrollTo().assertIsDisplayed()
     // Banglalink does not have Offline/Online toggle
     composeTestRule.onNodeWithTag("sim_picker_slot_2_mode_toggle").assertDoesNotExist()
   }
@@ -874,7 +883,6 @@ class ExampleRobolectricTest {
           activeSims = sims,
           draftOperators = mapOf("sub_1" to BdSimOperator.ROBI),
           draftModes = mapOf("sub_1" to SimBalanceMode.OFFLINE_USSD),
-          onSelectOperator = { _, _ -> },
           onSelectMode = { _, mode -> selectedMode = mode },
           onSaveAndContinue = {},
           onDismiss = {}
@@ -882,6 +890,7 @@ class ExampleRobolectricTest {
       }
     }
 
+    composeTestRule.onNodeWithTag("sim_detected_op_1").assertIsDisplayed()
     composeTestRule.onNodeWithTag("sim_picker_slot_1_mode_toggle").assertIsDisplayed()
     composeTestRule.onNodeWithTag("sim_picker_slot_1_mode_offline")
       .assertIsDisplayed()
@@ -891,6 +900,38 @@ class ExampleRobolectricTest {
       .assertIsNotEnabled()
     composeTestRule.onNodeWithText("Unavailable").assertIsDisplayed()
     assertNull(selectedMode)
+  }
+
+  @Test
+  fun `simOperatorPickerDialog shows unsupported badge with no manual override for foreign sim`() {
+    val sims = listOf(
+      TelecomSimInfo(
+        subscriptionId = 9,
+        slotIndex = 1,
+        displayName = "AT&T",
+        carrierName = "AT&T",
+        mcc = "310",
+        mnc = "410"
+      )
+    )
+    composeTestRule.setContent {
+      CLrosSipTheme {
+        SimOperatorPickerDialog(
+          activeSims = sims,
+          draftOperators = emptyMap(),
+          draftModes = emptyMap(),
+          onSelectMode = { _, _ -> },
+          onSaveAndContinue = {},
+          onDismiss = {}
+        )
+      }
+    }
+
+    composeTestRule.onNodeWithTag("sim_detected_op_1")
+      .assertIsDisplayed()
+      .assert(hasAnyDescendant(hasText("Unsupported")))
+    composeTestRule.onNodeWithTag("sim_op_chip_1_GRAMEENPHONE").assertDoesNotExist()
+    composeTestRule.onNodeWithTag("sim_picker_slot_1_mode_toggle").assertDoesNotExist()
   }
 
   @Test
@@ -952,7 +993,6 @@ class ExampleRobolectricTest {
         SimBalanceDetailDialog(
           state = state,
           onRefreshNow = {},
-          onSelectOperator = {},
           onCheckViaUssdFallback = { fallbackTriggered = true },
           onDismiss = {}
         )
@@ -970,6 +1010,7 @@ class ExampleRobolectricTest {
     composeTestRule.onNodeWithTag("sim_detail_mode_toggle")
       .performScrollTo()
       .assertIsDisplayed()
+    composeTestRule.onNodeWithTag("sim_detail_op_ROBI").assertDoesNotExist()
   }
 
   @Test
@@ -1103,6 +1144,108 @@ class ExampleRobolectricTest {
       .assertIsDisplayed()
       .performClick()
     assertEquals("p1", separatedId)
+  }
+
+  @Test
+  fun `appUpdateManager persists dismissed popup across restarts until newer version arrives`() {
+    runBlocking {
+      val context = ApplicationProvider.getApplicationContext<Context>()
+      val prefs = context.getSharedPreferences("clros_app_update_prefs", Context.MODE_PRIVATE)
+      prefs.edit().clear().commit()
+      AppUpdateManager.resetInMemoryForTest()
+
+      fun releaseJson(tag: String): String = """
+        [
+          {
+            "tag_name": "$tag",
+            "name": "CLros Phone $tag",
+            "draft": false,
+            "prerelease": false,
+            "html_url": "https://github.com/mdsfahim/clros-sip/releases/tag/$tag",
+            "body": "Bug fixes and improvements",
+            "assets": [
+              {
+                "name": "CLros-Phone-$tag-arm64-v8a-release.apk",
+                "browser_download_url": "https://github.com/mdsfahim/clros-sip/releases/download/$tag/CLros-Phone-$tag-arm64-v8a-release.apk",
+                "size": 12345678
+              },
+              {
+                "name": "CLros-Phone-$tag-armeabi-v7a-release.apk",
+                "browser_download_url": "https://github.com/mdsfahim/clros-sip/releases/download/$tag/CLros-Phone-$tag-armeabi-v7a-release.apk",
+                "size": 11345678
+              },
+              {
+                "name": "CLros-Phone-$tag-universal-release.apk",
+                "browser_download_url": "https://github.com/mdsfahim/clros-sip/releases/download/$tag/CLros-Phone-$tag-universal-release.apk",
+                "size": 15345678
+              }
+            ]
+          }
+        ]
+      """.trimIndent()
+
+      prefs.edit()
+        .putLong("last_check_at_millis", System.currentTimeMillis())
+        .putString("cached_release_json", releaseJson("v9.9.8"))
+        .commit()
+
+      // First launch shows the popup
+      val firstLaunch = AppUpdateManager.checkForUpdates(context, force = false, source = UpdateCheckSource.LAUNCH)
+      assertTrue("First launch should show update popup", firstLaunch.showLaunchPopup)
+      assertEquals("v9.9.8", firstLaunch.activeRelease?.tagName)
+
+      // User clicks Later / dismisses popup
+      AppUpdateManager.dismissLaunchPopup(context)
+      assertFalse("Popup should close immediately after Later", AppUpdateManager.uiState.value.showLaunchPopup)
+
+      // Simulate full cold app restart (clears in-memory state, keeps SharedPreferences)
+      AppUpdateManager.resetInMemoryForTest()
+      val secondLaunch = AppUpdateManager.checkForUpdates(context, force = false, source = UpdateCheckSource.LAUNCH)
+      assertFalse("Dismissed release popup must stay hidden on subsequent launches", secondLaunch.showLaunchPopup)
+      assertTrue("Top bar & Settings update indicators must stay available", secondLaunch.isUpdateAvailable)
+
+      // Newer version v9.9.9 arrives -> popup is allowed once again
+      prefs.edit()
+        .putLong("last_check_at_millis", System.currentTimeMillis())
+        .putString("cached_release_json", releaseJson("v9.9.9"))
+        .commit()
+      AppUpdateManager.resetInMemoryForTest()
+      val newerLaunch = AppUpdateManager.checkForUpdates(context, force = false, source = UpdateCheckSource.LAUNCH)
+      assertTrue("Newer release tag should show update popup once", newerLaunch.showLaunchPopup)
+      assertEquals("v9.9.9", newerLaunch.activeRelease?.tagName)
+
+      AppUpdateManager.resetInMemoryForTest()
+      prefs.edit().clear().commit()
+    }
+  }
+
+  @Test
+  fun `appUpdateNotifier uses custom clros update glyph as notification small icon`() {
+    val app = ApplicationProvider.getApplicationContext<Application>()
+    Shadows.shadowOf(app).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
+    val nm = app.getSystemService(NotificationManager::class.java)
+    nm.cancelAll()
+    val shadowNm = Shadows.shadowOf(nm)
+
+    val release = GitHubReleaseInfo(
+      tagName = "v9.9.8",
+      versionName = "9.9.8",
+      releaseTitle = "CLros Phone v9.9.8",
+      releaseNotes = "Improvements",
+      publishedAt = "",
+      htmlUrl = "https://github.com/mdsfahim/clros-sip/releases/tag/v9.9.8",
+      apkAssetName = "CLros-Phone-v9.9.8-universal-release.apk",
+      apkDownloadUrl = "https://github.com/mdsfahim/clros-sip/releases/download/v9.9.8/CLros-Phone-v9.9.8-universal-release.apk",
+      apkSizeBytes = 12_345_678L,
+      sha256AssetUrl = null,
+      variant = InstalledApkVariant.UNIVERSAL
+    )
+
+    val posted = AppUpdateNotifier.showUpdateAvailableNotification(app, release)
+    assertTrue("Notification should be posted when permission is granted", posted)
+    val notification = shadowNm.getNotification(AppUpdateNotifier.NOTIFICATION_ID)
+    assertNotNull("Update notification must exist", notification)
+    assertEquals(R.drawable.ic_stat_app_update, notification.smallIcon.resId)
   }
 
   private fun collectVisibleTexts(view: View): List<String> {

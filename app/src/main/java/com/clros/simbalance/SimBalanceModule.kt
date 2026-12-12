@@ -117,8 +117,8 @@ enum class BdSimOperator(
         onlineProviderLabel = "Cirkle"
     ),
     UNSUPPORTED(
-        displayName = "Other / Skip",
-        shortLabel = "Skip",
+        displayName = "Unsupported",
+        shortLabel = "Unsupported",
         balanceUssd = "",
         isSupportedForCheck = false,
         checkMethod = SimBalanceCheckMethod.NONE,
@@ -168,30 +168,131 @@ enum class BdSimOperator(
         get() = checkMethod == SimBalanceCheckMethod.USSD
 
     companion object {
+        private const val BANGLADESH_MCC = "470"
         private val banglalinkWordRegex = Regex("""\bbl\b""", RegexOption.IGNORE_CASE)
         private val gpWordRegex = Regex("""\bgp\b""", RegexOption.IGNORE_CASE)
 
         /**
-         * Auto-detects the Bangladeshi operator from device SIM labels.
-         * Explicitly checks "airtel" before "robi" so Airtel SIMs are never mislabeled as Robi.
+         * Authoritatively auto-detects the Bangladeshi SIM operator from device SIM telemetry.
          */
-        fun detect(carrierName: String?, displayName: String? = null): BdSimOperator {
-            val combined = listOfNotNull(carrierName, displayName)
+        fun detect(sim: TelecomSimInfo): BdSimOperator = detect(
+            carrierName = sim.carrierName,
+            displayName = sim.displayName,
+            mcc = sim.mcc,
+            mnc = sim.mnc,
+            simOperatorCode = sim.simOperatorCode,
+            simOperatorName = sim.simOperatorName,
+            networkOperatorCode = sim.networkOperatorCode,
+            networkOperatorName = sim.networkOperatorName
+        )
+
+        /**
+         * Auto-detects the Bangladeshi operator from Android Telephony MCC/MNC codes and SIM/carrier
+         * labels (Android 8.0 API 26 through latest).
+         *
+         * Priority:
+         * 1. Hardware SIM MCC/MNC (`SubscriptionInfo` + `TelephonyManager.simOperator`).
+         *    - Non-470 MCCs (foreign SIMs) always resolve to [UNSUPPORTED].
+         *    - `470-01` -> Grameenphone (Skitto sub-brand excluded -> [UNSUPPORTED])
+         *    - `470-02` -> Disambiguates merged Airtel vs Robi using SIM/carrier names (defaulting to Robi)
+         *    - `470-03` -> Banglalink (Ryze sub-brand excluded -> [UNSUPPORTED])
+         *    - `470-04` -> Teletalk
+         *    - `470-07` -> Airtel
+         * 2. Fallback to authentic SIM/carrier/network name matching only when numeric MCC/MNC is absent,
+         *    checking "airtel" before "robi" so Airtel SIMs are never mislabeled as Robi.
+         */
+        fun detect(
+            carrierName: String?,
+            displayName: String? = null,
+            mcc: String? = null,
+            mnc: String? = null,
+            simOperatorCode: String? = null,
+            simOperatorName: String? = null,
+            networkOperatorCode: String? = null,
+            networkOperatorName: String? = null
+        ): BdSimOperator {
+            val (resolvedMcc, resolvedMnc) = resolveMccMnc(
+                mcc = mcc,
+                mnc = mnc,
+                simOperatorCode = simOperatorCode,
+                networkOperatorCode = networkOperatorCode
+            )
+            val simAuthenticNames = listOfNotNull(simOperatorName, carrierName, networkOperatorName)
                 .joinToString(" ")
                 .trim()
                 .lowercase()
-            if (combined.isEmpty()) return UNSUPPORTED
+            val allNames = listOfNotNull(simOperatorName, carrierName, networkOperatorName, displayName)
+                .joinToString(" ")
+                .trim()
+                .lowercase()
+
+            if (resolvedMcc.length == 3) {
+                if (resolvedMcc != BANGLADESH_MCC) return UNSUPPORTED
+                val mncInt = resolvedMnc.toIntOrNull()
+                return when (mncInt) {
+                    1 -> if (isExcludedSubBrand(allNames)) UNSUPPORTED else GRAMEENPHONE
+                    2 -> if (simAuthenticNames.contains("airtel") ||
+                        (simAuthenticNames.isBlank() && allNames.contains("airtel"))
+                    ) {
+                        AIRTEL
+                    } else {
+                        ROBI
+                    }
+                    3 -> if (isExcludedSubBrand(allNames)) UNSUPPORTED else BANGLALINK
+                    4 -> TELETALK
+                    7 -> AIRTEL
+                    else -> UNSUPPORTED
+                }
+            }
+
+            if (isExcludedSubBrand(allNames)) return UNSUPPORTED
+            detectFromOperatorText(simAuthenticNames)?.let { return it }
+            detectFromOperatorText(displayName?.trim()?.lowercase().orEmpty())?.let { return it }
+            return UNSUPPORTED
+        }
+
+        private fun isExcludedSubBrand(text: String): Boolean {
+            if (text.isEmpty()) return false
+            return text.contains("skitto") || text.contains("skito") || text.contains("ryze")
+        }
+
+        private fun resolveMccMnc(
+            mcc: String?,
+            mnc: String?,
+            simOperatorCode: String?,
+            networkOperatorCode: String?
+        ): Pair<String, String> {
+            val explicitMcc = mcc.orEmpty().filter { it.isDigit() }
+            val explicitMnc = mnc.orEmpty().filter { it.isDigit() }
+            if (explicitMcc.length == 3 && explicitMnc.isNotEmpty()) {
+                return explicitMcc to explicitMnc
+            }
+            parseNumericOperatorCode(simOperatorCode)?.let { return it }
+            parseNumericOperatorCode(networkOperatorCode)?.let { return it }
+            if (explicitMcc.length == 3) {
+                return explicitMcc to explicitMnc
+            }
+            return "" to ""
+        }
+
+        private fun parseNumericOperatorCode(raw: String?): Pair<String, String>? {
+            val digits = raw.orEmpty().filter { it.isDigit() }
+            if (digits.length !in 5..6) return null
+            return digits.substring(0, 3) to digits.substring(3)
+        }
+
+        private fun detectFromOperatorText(text: String): BdSimOperator? {
+            if (text.isEmpty()) return null
             return when {
-                combined.contains("airtel") -> AIRTEL
-                combined.contains("grameen") ||
-                    combined.contains("skitto") ||
-                    gpWordRegex.containsMatchIn(combined) -> GRAMEENPHONE
-                combined.contains("banglalink") ||
-                    combined.contains("ryze") ||
-                    banglalinkWordRegex.containsMatchIn(combined) -> BANGLALINK
-                combined.contains("teletalk") -> TELETALK
-                combined.contains("robi") -> ROBI
-                else -> UNSUPPORTED
+                isExcludedSubBrand(text) -> UNSUPPORTED
+                text.contains("airtel") -> AIRTEL
+                text.contains("grameen") ||
+                    gpWordRegex.containsMatchIn(text) -> GRAMEENPHONE
+                text.contains("banglalink") ||
+                    banglalinkWordRegex.containsMatchIn(text) -> BANGLALINK
+                text.contains("teletalk") -> TELETALK
+                text.contains("robi") -> ROBI
+                else -> null
             }
         }
 
