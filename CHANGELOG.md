@@ -6,7 +6,7 @@ The GitHub Release workflow automatically pulls the matching version section bel
 ## [1.2.7.2]
 
 ### Highlights
-- **Caller ID Build Secret Configuration Fix:** Wired secure build-time secret injection for `TRUECALLER_CLIENT_SECRET` across both Release and Debug CI workflows with log masking and automatic post-build cleanup, and hardened runtime secret parsing against extra whitespace or surrounding quotes.
+- **Secure Caller ID & Spam Filter:** Improved Caller ID onboarding reliability and hardened spam filter protection for smoother caller identification and safer call screening.
 
 ## [1.2.7]
 
