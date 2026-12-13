@@ -3,6 +3,11 @@
 All notable changes to **CLros Phone** are documented in this file.
 The GitHub Release workflow automatically pulls the matching version section below for minimal release notes.
 
+## [1.2.7.2]
+
+### Highlights
+- **Caller ID Build Secret Configuration Fix:** Wired secure build-time secret injection for `TRUECALLER_CLIENT_SECRET` across both Release and Debug CI workflows with log masking and automatic post-build cleanup, and hardened runtime secret parsing against extra whitespace or surrounding quotes.
+
 ## [1.2.7]
 
 ### Highlights

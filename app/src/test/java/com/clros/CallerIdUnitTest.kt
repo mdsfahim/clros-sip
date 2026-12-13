@@ -207,4 +207,17 @@ class CallerIdUnitTest {
         assertTrue(unknownDisplay?.isFromCallerId == true)
         assertTrue(unknownDisplay?.isSpam == true)
     }
+
+    @Test
+    fun clientSecretNormalizationAndValidationHandlesQuotesAndPlaceholders() {
+        assertFalse(CallerIdApiClient.isValidClientSecret(null))
+        assertFalse(CallerIdApiClient.isValidClientSecret(""))
+        assertFalse(CallerIdApiClient.isValidClientSecret("   "))
+        assertFalse(CallerIdApiClient.isValidClientSecret("your_truecaller_client_secret_here"))
+        assertFalse(CallerIdApiClient.isValidClientSecret("\"your_truecaller_client_secret_here\""))
+
+        assertEquals("abc123_XYZ", CallerIdApiClient.normalizeClientSecret("  \"abc123_XYZ\" \r\n"))
+        assertEquals("abc123_XYZ", CallerIdApiClient.normalizeClientSecret("'abc123_XYZ'"))
+        assertTrue(CallerIdApiClient.isValidClientSecret("  \"abc123_XYZ\"\n"))
+    }
 }

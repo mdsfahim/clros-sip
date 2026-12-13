@@ -56,12 +56,12 @@ class CallerIdApiClient(
     private val appContext = context.applicationContext
 
     fun hasValidClientSecret(): Boolean {
-        val secret = readClientSecret()
-        return secret.isNotEmpty() && secret != CLIENT_SECRET_PLACEHOLDER
+        return isValidClientSecret(readClientSecret())
     }
 
     private fun readClientSecret(): String {
-        return runCatching { BuildConfig.TRUECALLER_CLIENT_SECRET.trim() }.getOrDefault("")
+        val raw = runCatching { BuildConfig.TRUECALLER_CLIENT_SECRET }.getOrDefault("")
+        return normalizeClientSecret(raw)
     }
 
     suspend fun requestOtp(
@@ -70,7 +70,7 @@ class CallerIdApiClient(
         countryIso: String
     ): CallerIdOtpSendResult = withContext(Dispatchers.IO) {
         val secret = readClientSecret()
-        if (secret.isEmpty() || secret == CLIENT_SECRET_PLACEHOLDER) {
+        if (!isValidClientSecret(secret)) {
             return@withContext CallerIdOtpSendResult.Failure(
                 "Caller ID client secret is not configured in build secrets."
             )
@@ -348,6 +348,26 @@ class CallerIdApiClient(
         private const val ONBOARDING_USER_AGENT = "Truecaller/11.75.5 (Android;10)"
         private const val SEARCH_USER_AGENT = "Truecaller/14.16.6 (Android;14)"
         private val JSON_MEDIA_TYPE = "application/json; charset=UTF-8".toMediaType()
+
+        internal fun normalizeClientSecret(raw: String?): String {
+            var cleaned = raw.orEmpty()
+                .replace("\r", "")
+                .replace("\n", "")
+                .trim()
+            if (cleaned.length >= 2 &&
+                ((cleaned.startsWith('"') && cleaned.endsWith('"')) ||
+                    (cleaned.startsWith('\'') && cleaned.endsWith('\'')))
+            ) {
+                cleaned = cleaned.substring(1, cleaned.length - 1).trim()
+            }
+            return cleaned
+        }
+
+        internal fun isValidClientSecret(raw: String?): Boolean {
+            val normalized = normalizeClientSecret(raw)
+            return normalized.isNotEmpty() &&
+                !normalized.equals(CLIENT_SECRET_PLACEHOLDER, ignoreCase = true)
+        }
 
         internal fun parseSearchResponse(
             jsonStr: String,

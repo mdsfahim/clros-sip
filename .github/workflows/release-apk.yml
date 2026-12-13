@@ -127,10 +127,30 @@ jobs:
             echo "::warning::sdkmanager not found under ${SDK_ROOT}; relying on pre-installed Android SDK and Gradle auto-download."
           fi
 
-      - name: Ensure secrets defaults file exists
+      - name: Prepare build secrets
+        env:
+          SECRET_TRUECALLER_CLIENT_SECRET: ${{ secrets.TRUECALLER_CLIENT_SECRET }}
         run: |
           if [ ! -f ".env.example" ]; then
             touch .env.example
+          fi
+          rm -f .env
+
+          # Trim accidental line breaks, surrounding whitespace, and matching outer quotes
+          CLEAN_SECRET="$(printf '%s' "${SECRET_TRUECALLER_CLIENT_SECRET:-}" | tr -d '\r\n' | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')"
+          case "$CLEAN_SECRET" in
+            \"*\") CLEAN_SECRET="${CLEAN_SECRET#\"}" ; CLEAN_SECRET="${CLEAN_SECRET%\"}" ;;
+            \'*\') CLEAN_SECRET="${CLEAN_SECRET#\'}" ; CLEAN_SECRET="${CLEAN_SECRET%\'}" ;;
+          esac
+
+          if [ -n "$CLEAN_SECRET" ] && [ "$CLEAN_SECRET" != "your_truecaller_client_secret_here" ]; then
+            echo "::add-mask::$CLEAN_SECRET"
+            umask 077
+            printf 'TRUECALLER_CLIENT_SECRET=%s\n' "$CLEAN_SECRET" > .env
+            chmod 600 .env
+            echo "Configured TRUECALLER_CLIENT_SECRET from repository secrets."
+          else
+            echo "::warning::TRUECALLER_CLIENT_SECRET repository secret is not configured; falling back to .env.example placeholder."
           fi
 
       - name: Prepare release signing keystore
@@ -506,6 +526,6 @@ jobs:
 
           echo "Successfully published GitHub Release ${RELEASE_TAG} with 3 CLros Phone APKs and 3 SHA-256 checksums."
 
-      - name: Clean up temporary keystore
+      - name: Clean up temporary secrets and keystore
         if: always()
-        run: rm -f "${GITHUB_WORKSPACE}/my-upload-key.jks"
+        run: rm -f "${GITHUB_WORKSPACE}/.env" "${GITHUB_WORKSPACE}/my-upload-key.jks"

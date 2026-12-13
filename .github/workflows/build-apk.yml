@@ -53,6 +53,32 @@ jobs:
             yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null 2>&1 || true
           fi
 
+      - name: Prepare build secrets
+        env:
+          SECRET_TRUECALLER_CLIENT_SECRET: ${{ secrets.TRUECALLER_CLIENT_SECRET }}
+        run: |
+          if [ ! -f ".env.example" ]; then
+            touch .env.example
+          fi
+          rm -f .env
+
+          # Trim accidental line breaks, surrounding whitespace, and matching outer quotes
+          CLEAN_SECRET="$(printf '%s' "${SECRET_TRUECALLER_CLIENT_SECRET:-}" | tr -d '\r\n' | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')"
+          case "$CLEAN_SECRET" in
+            \"*\") CLEAN_SECRET="${CLEAN_SECRET#\"}" ; CLEAN_SECRET="${CLEAN_SECRET%\"}" ;;
+            \'*\') CLEAN_SECRET="${CLEAN_SECRET#\'}" ; CLEAN_SECRET="${CLEAN_SECRET%\'}" ;;
+          esac
+
+          if [ -n "$CLEAN_SECRET" ] && [ "$CLEAN_SECRET" != "your_truecaller_client_secret_here" ]; then
+            echo "::add-mask::$CLEAN_SECRET"
+            umask 077
+            printf 'TRUECALLER_CLIENT_SECRET=%s\n' "$CLEAN_SECRET" > .env
+            chmod 600 .env
+            echo "Configured TRUECALLER_CLIENT_SECRET from repository secrets."
+          else
+            echo "::warning::TRUECALLER_CLIENT_SECRET repository secret is not configured; falling back to .env.example placeholder."
+          fi
+
       - name: Prepare debug keystore
         if: ${{ github.event.inputs.build_type != 'release' }}
         run: |
@@ -110,3 +136,7 @@ jobs:
           path: app/build/outputs/apk/release/*.apk
           retention-days: 30
           if-no-files-found: error
+
+      - name: Clean up temporary secrets and keystore
+        if: always()
+        run: rm -f "${GITHUB_WORKSPACE}/.env" "${GITHUB_WORKSPACE}/my-upload-key.jks"

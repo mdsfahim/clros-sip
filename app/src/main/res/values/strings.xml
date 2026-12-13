@@ -627,7 +627,7 @@
     <string name="caller_id_role_unsupported_desc">System Caller ID role requires Android 10+ with telephony. In-app and SIP Caller ID still work.</string>
     <string name="caller_id_role_set_default_cta">Set as default</string>
     <string name="caller_id_account_section">Caller ID account</string>
-    <string name="caller_id_secret_missing_notice">Caller ID OTP onboarding requires TRUECALLER_CLIENT_SECRET in AI Studio Secrets.</string>
+    <string name="caller_id_secret_missing_notice">Caller ID OTP onboarding requires TRUECALLER_CLIENT_SECRET configured in build secrets.</string>
     <string name="caller_id_country_label">Country</string>
     <string name="caller_id_phone_label">Phone number</string>
     <string name="caller_id_phone_placeholder">1712345678</string>
