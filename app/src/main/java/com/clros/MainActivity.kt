@@ -97,14 +97,17 @@ import com.clros.ui.components.SimOperatorAuthDialog
 import com.clros.ui.components.SimOperatorPickerDialog
 import com.clros.ui.components.TranslucentBottomBannerSurface
 import com.clros.ui.components.collectDeduplicatedBottomMessages
+import com.clros.callerid.CallerIdUtils
 import com.clros.ui.screens.AccountPickerBottomSheet
 import com.clros.ui.screens.AppInfoScreen
 import com.clros.ui.screens.AppUpdatePopupDialog
 import com.clros.ui.screens.AudioCodecsScreen
+import com.clros.ui.screens.BalanceOverviewScreen
 import com.clros.ui.screens.BalanceSettingsScreen
 import com.clros.ui.screens.CallDetailsScreen
 import com.clros.ui.screens.CallRecordingScreen
 import com.clros.ui.screens.CallLogImporterScreen
+import com.clros.ui.screens.CallerIdSpamScreen
 import com.clros.ui.screens.CallingAccountsScreen
 import com.clros.ui.screens.CallingModeScreen
 import com.clros.ui.screens.ContactDetailsScreen
@@ -134,6 +137,7 @@ import com.clros.ui.theme.resolveDarkTheme
 import com.clros.update.AppUpdateManager
 import com.clros.update.AppUpdateNotifier
 import com.clros.update.InstallLaunchResult
+import com.clros.util.DeviceCapabilities
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -495,6 +499,12 @@ private fun CLrosSipApp(
     val scheduledCalls by viewModel.scheduledCalls.collectAsStateWithLifecycle()
     val playbackState by viewModel.playbackState.collectAsStateWithLifecycle()
     val callState by viewModel.callState.collectAsStateWithLifecycle()
+    val callerIdSessionState by viewModel.callerIdSessionState.collectAsStateWithLifecycle()
+    val callerIdEntries by viewModel.callerIdEntries.collectAsStateWithLifecycle()
+    val callerIdCacheIndex by viewModel.callerIdCacheIndex.collectAsStateWithLifecycle()
+    val callerIdOtpStage by viewModel.callerIdOtpStage.collectAsStateWithLifecycle()
+    val callerIdLookupState by viewModel.callerIdLookupState.collectAsStateWithLifecycle()
+    val isCallDetailCallerIdLoading by viewModel.isCallDetailCallerIdLoading.collectAsStateWithLifecycle()
     val appUpdateState by AppUpdateManager.uiState.collectAsStateWithLifecycle()
 
     val snackbarHostState = remember { SnackbarHostState() }
@@ -534,6 +544,26 @@ private fun CLrosSipApp(
         contract = ActivityResultContracts.StartActivityForResult()
     ) {
         scheduleOverlayPermissionSync(finalizePendingAfterWindow = true)
+    }
+
+    // Dedicated ActivityResult launcher for Android 10+ Default Caller ID & Spam App role
+    val callScreeningRoleLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult()
+    ) {
+        viewModel.refreshCallScreeningRoleState()
+    }
+
+    fun requestCallScreeningRole() {
+        val intent = DeviceCapabilities.createCallScreeningRoleIntent(context)
+        if (intent == null) {
+            viewModel.notifyMessage(context.getString(R.string.caller_id_role_unsupported_toast))
+            return
+        }
+        runCatching {
+            callScreeningRoleLauncher.launch(intent)
+        }.onFailure {
+            viewModel.notifyMessage(context.getString(R.string.caller_id_role_open_failed_toast))
+        }
     }
 
     // Legacy storage permission launcher used strictly on Android 8-9 (API 26-28) for Download/Clros
@@ -892,6 +922,7 @@ private fun CLrosSipApp(
             if (event == Lifecycle.Event.ON_RESUME) {
                 scheduleOverlayPermissionSync(finalizePendingAfterWindow = true)
                 viewModel.refreshTelecomEnvironment()
+                viewModel.refreshCallScreeningRoleState()
                 viewModel.refreshSimRecordingCapability()
                 viewModel.refreshDeviceContacts()
                 viewModel.refreshNoiseCancellationPreference()
@@ -1313,7 +1344,9 @@ private fun CLrosSipApp(
         !uiState.showUsageStatisticsScreen &&
         !uiState.showCallLogImporterScreen &&
         !uiState.showCallRecordingScreen &&
+        !uiState.showBalanceOverviewScreen &&
         !uiState.showBalanceSettingsScreen &&
+        !uiState.showCallerIdSpamScreen &&
         !uiState.showScheduledCallsScreen &&
         !uiState.showAppInfoScreen &&
         uiState.callDetailNumber == null &&
@@ -1354,6 +1387,11 @@ private fun CLrosSipApp(
             ?: contacts.firstOrNull { c ->
                 c.phoneNumbers.any { DialerRepository.numbersMatch(it.number, target) }
             }?.name
+    }
+    val callDetailCallerIdEntry = remember(callerIdCacheIndex, uiState.callDetailNumber, callerIdSessionState.countryIso) {
+        val target = uiState.callDetailNumber ?: return@remember null
+        CallerIdUtils.lookupCandidateKeys(target, callerIdSessionState.countryIso)
+            .firstNotNullOfOrNull { callerIdCacheIndex[it] }
     }
     val selectedContact = remember(contacts, uiState.contactDetailId) {
         val targetId = uiState.contactDetailId ?: return@remember null
@@ -1527,6 +1565,7 @@ private fun CLrosSipApp(
                     onDismissSipSwipeHint = viewModel::dismissSipSwipeHint,
                     onToggleAccountPaused = viewModel::toggleSipAccountPaused,
                     onOpenCallingAccounts = { viewModel.openCallingAccountsScreen(fromSettings = false) },
+                    onOpenBalance = { viewModel.openBalanceOverviewScreen(openSettingsShell = false) },
                     onOpenSettings = viewModel::openSettingsScreen,
                     hasAppUpdate = appUpdateState.isUpdateAvailable,
                     upcomingScheduledCallsCount = upcomingScheduledCallsCount,
@@ -1555,6 +1594,9 @@ private fun CLrosSipApp(
                     onDismissUnsupportedBalanceNotice = viewModel::dismissUnsupportedBalanceNotice,
                     onImportPendingCdrLogs = viewModel::importPendingSipCdrLogs,
                     onDismissCdrImportBanner = viewModel::dismissCdrImportBanner,
+                    callerIdCacheIndex = callerIdCacheIndex,
+                    callerIdCountryIso = callerIdSessionState.countryIso,
+                    onPrefetchUnknownRecents = viewModel::prefetchUnknownRecents,
                     onNotify = viewModel::notifyMessage
                 )
 
@@ -1592,6 +1634,9 @@ private fun CLrosSipApp(
                             onTogglePlayRecording = viewModel::togglePlayRecording,
                             onSeekRecording = viewModel::seekRecording,
                             onDismissReceiverTip = viewModel::dismissReceiverModeTip,
+                            callerIdEntry = callDetailCallerIdEntry,
+                            isCallerIdLookupLoading = isCallDetailCallerIdLoading,
+                            onLookupCallerId = viewModel::lookupCallerIdForCallDetail,
                             onNotify = viewModel::notifyMessage
                         )
                     }
@@ -1688,6 +1733,9 @@ private fun CLrosSipApp(
                         onToggleNoiseCancellation = viewModel::setNoiseCancellationEnabled,
                         simBalanceEnabled = simBalanceEnabled,
                         onOpenBalanceSettings = viewModel::openBalanceSettingsScreen,
+                        onOpenBalanceOverview = { viewModel.openBalanceOverviewScreen(openSettingsShell = true) },
+                        callerIdSessionState = callerIdSessionState,
+                        onOpenCallerIdSpam = viewModel::openCallerIdSpamScreen,
                         upcomingScheduledCallsCount = upcomingScheduledCallsCount,
                         onOpenScheduledCalls = { viewModel.openScheduledCallsScreen(openSettingsShell = true) },
                         onOpenFloatingOverlay = viewModel::openFloatingOverlayScreen,
@@ -1731,7 +1779,36 @@ private fun CLrosSipApp(
                     )
                 }
 
-                // Balance Settings Screen (Universal SIP balance + SIM balance options)
+                // Unified Balance Overview Hub (SIM balances + SIP balances + top-right Balance Settings shortcut)
+                AnimatedVisibility(
+                    visible = uiState.showBalanceOverviewScreen,
+                    enter = AppMotion.screenEnter(reducedMotion),
+                    exit = AppMotion.screenExit(reducedMotion)
+                ) {
+                    BalanceOverviewScreen(
+                        callingMode = uiState.callingMode,
+                        sipFeatureEnabled = uiState.effectiveSipEnabled,
+                        accounts = configuredAccounts,
+                        accountStates = accountStates,
+                        billingStates = billingStates,
+                        universalSipBalanceEnabled = universalSipBalanceEnabled,
+                        mizuBalanceStates = mizuBalanceStates,
+                        simBalanceEnabled = simBalanceEnabled,
+                        simBalanceStates = simBalanceStates,
+                        onBack = viewModel::closeBalanceOverviewScreen,
+                        onOpenBalanceSettings = viewModel::openBalanceSettingsScreen,
+                        onRefreshSimBalance = { storageKey ->
+                            runWithSimBalanceUssdPermissions(PendingSimBalanceAction.RefreshSim(storageKey))
+                        },
+                        onOpenSimBalanceDetail = viewModel::openSimBalanceDetail,
+                        onRetrySipBalance = viewModel::retryAccountBalance,
+                        onOpenSipBalanceOptIn = viewModel::openBalanceOptInPrompt,
+                        onOpenSipBalanceUnavailable = viewModel::openBalanceUnavailableDialog,
+                        onOpenMizuBalanceDialog = viewModel::openMizuBalanceDialog
+                    )
+                }
+
+                // Balance Settings Screen (Universal SIP balance + SIM balance toggles & SIM setup)
                 AnimatedVisibility(
                     visible = uiState.showBalanceSettingsScreen,
                     enter = AppMotion.screenEnter(reducedMotion),
@@ -1759,6 +1836,41 @@ private fun CLrosSipApp(
                             runWithSimBalanceUssdPermissions(PendingSimBalanceAction.RefreshSim(storageKey))
                         },
                         onOpenSimBalanceDetail = viewModel::openSimBalanceDetail
+                    )
+                }
+
+                // Caller ID & Spam Screen (Default screening role, OTP sign-in, spam handling, manual lookup & cache)
+                AnimatedVisibility(
+                    visible = uiState.showCallerIdSpamScreen,
+                    enter = AppMotion.screenEnter(reducedMotion),
+                    exit = AppMotion.screenExit(reducedMotion)
+                ) {
+                    CallerIdSpamScreen(
+                        sessionState = callerIdSessionState,
+                        otpStage = callerIdOtpStage,
+                        lookupState = callerIdLookupState,
+                        cachedEntries = callerIdEntries,
+                        supportsCallScreeningRole = uiState.supportsCallScreeningRole,
+                        isDefaultCallScreeningApp = uiState.isDefaultCallScreeningApp,
+                        onRefreshCallScreeningRole = viewModel::refreshCallScreeningRoleState,
+                        onRequestCallScreeningRole = ::requestCallScreeningRole,
+                        onSelectCountry = viewModel::selectCallerIdCountry,
+                        onRequestOtp = viewModel::requestCallerIdOtp,
+                        onVerifyOtp = viewModel::verifyCallerIdOtp,
+                        onSignOut = viewModel::signOutCallerId,
+                        onSetAutoLookupEnabled = viewModel::setCallerIdAutoLookup,
+                        onSetSpamHandlingMode = viewModel::setSpamHandlingMode,
+                        onLookupNumber = viewModel::lookupCallerIdManual,
+                        onCallNumber = { number ->
+                            if (uiState.callingMode == AppCallingMode.DEFAULT_DIALER_PLUS_SIP) {
+                                viewModel.initiateSmartCall(number, null)
+                            } else {
+                                runWithSipMicPermission(PendingCallAction.SmartCall(number, null))
+                            }
+                        },
+                        onDeleteCachedEntry = viewModel::deleteCallerIdCacheEntry,
+                        onClearCache = viewModel::clearCallerIdCache,
+                        onBack = viewModel::closeCallerIdSpamScreen
                     )
                 }
 
@@ -2293,7 +2405,9 @@ private fun CLrosSipApp(
             !uiState.showUsageStatisticsScreen &&
             !uiState.showCallLogImporterScreen &&
             !uiState.showCallRecordingScreen &&
+            !uiState.showBalanceOverviewScreen &&
             !uiState.showBalanceSettingsScreen &&
+            !uiState.showCallerIdSpamScreen &&
             !uiState.showScheduledCallsScreen &&
             !uiState.showAppInfoScreen &&
             uiState.callDetailNumber == null &&

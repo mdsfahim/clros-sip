@@ -476,14 +476,14 @@ fun ActiveCallScreen(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
-                val isSpamCaller = remember(state.remoteNumber) {
-                    runCatching {
+                val isSpamCaller = remember(state.remoteNumber, state.isSuspectedSpam) {
+                    state.isSuspectedSpam || runCatching {
                         SecureSessionStore(context.applicationContext).isNumberMarkedSpam(state.remoteNumber)
                     }.getOrDefault(false)
                 }
-                val avatarSpec = remember(hasContactName, state.displayName, isSpamCaller) {
+                val avatarSpec = remember(hasContactName, state.displayName, isSpamCaller, state.isCallerIdName) {
                     CallerAvatarResolver.resolve(
-                        isSavedContact = hasContactName,
+                        isSavedContact = hasContactName && !state.isCallerIdName,
                         displayName = state.displayName,
                         isBlockedOrSpam = isSpamCaller
                     )
@@ -494,8 +494,70 @@ fun ActiveCallScreen(
                     size = avatarSize,
                     photoBitmap = contactBitmap,
                     contentDescriptionText = "Caller avatar",
-                    modifier = Modifier.border(1.dp, c.outline, CircleShape)
+                    modifier = Modifier.border(
+                        width = if (isSpamCaller) 2.dp else 1.dp,
+                        color = if (isSpamCaller) c.destructive else c.outline,
+                        shape = CircleShape
+                    )
                 )
+
+                if (isSpamCaller) {
+                    Spacer(modifier = Modifier.height(AppSpacing.s50))
+                    Surface(
+                        shape = CircleShape,
+                        color = c.destructiveSoft,
+                        border = BorderStroke(1.dp, c.destructive.copy(alpha = 0.45f)),
+                        modifier = Modifier.testTag("active_call_spam_banner")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = AppSpacing.s100, vertical = 3.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(AppSpacing.s50)
+                        ) {
+                            Icon(
+                                imageVector = PhosphorIcons.Prohibit,
+                                contentDescription = null,
+                                tint = c.destructive,
+                                modifier = Modifier.size(14.dp)
+                            )
+                            Text(
+                                text = buildString {
+                                    append(stringResource(R.string.caller_id_spam_banner_title))
+                                    if (state.spamScore > 0 || state.spamType.isNotBlank()) {
+                                        append(" • ")
+                                        append(com.clros.callerid.CallerIdUtils.formatSpamSubtitle(state.spamType, state.spamScore))
+                                    }
+                                },
+                                style = t.caption3,
+                                color = c.destructive,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                } else if (state.isCallerIdName) {
+                    Spacer(modifier = Modifier.height(AppSpacing.s50))
+                    Surface(
+                        shape = CircleShape,
+                        color = c.mintSoft,
+                        modifier = Modifier.testTag("active_call_caller_id_badge")
+                    ) {
+                        Text(
+                            text = buildString {
+                                append(stringResource(R.string.caller_id_badge_label))
+                                if (state.callerIdAddress.isNotBlank()) {
+                                    append(" • ")
+                                    append(state.callerIdAddress)
+                                }
+                            },
+                            style = t.caption3,
+                            color = c.mintOnSoft,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.padding(horizontal = AppSpacing.s100, vertical = 2.dp)
+                        )
+                    }
+                }
 
                 Spacer(modifier = Modifier.height(afterAvatarSpace))
 
@@ -508,7 +570,7 @@ fun ActiveCallScreen(
                         state.isKeypadVisible -> t.title1
                         else -> t.monoHeading
                     },
-                    color = c.inkPrimary,
+                    color = if (isSpamCaller) c.destructive else c.inkPrimary,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     textAlign = TextAlign.Center,

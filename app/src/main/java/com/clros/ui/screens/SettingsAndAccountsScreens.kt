@@ -99,6 +99,9 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import com.clros.BuildConfig
 import com.clros.R
+import com.clros.callerid.CALLER_ID_FEATURE_ENABLED
+import com.clros.callerid.CallerIdSessionState
+import com.clros.callerid.SpamHandlingMode
 import com.clros.sip.AppCallingMode
 import com.clros.sip.CallNotificationBuilder
 import com.clros.sip.MAX_SIP_ACCOUNTS
@@ -174,6 +177,9 @@ fun SettingsScreen(
     onToggleNoiseCancellation: (Boolean) -> Unit = {},
     simBalanceEnabled: Boolean = false,
     onOpenBalanceSettings: () -> Unit = {},
+    onOpenBalanceOverview: () -> Unit = onOpenBalanceSettings,
+    callerIdSessionState: CallerIdSessionState = CallerIdSessionState(),
+    onOpenCallerIdSpam: () -> Unit = {},
     upcomingScheduledCallsCount: Int = 0,
     onOpenScheduledCalls: () -> Unit = {},
     onOpenFloatingOverlay: () -> Unit,
@@ -532,7 +538,7 @@ fun SettingsScreen(
                     iconTint = if (anyBalanceEnabled) c.mintOnSoft else c.inkSecondary,
                     title = stringResource(R.string.settings_balance_title),
                     subtitle = balanceSubtitle,
-                    onClick = onOpenBalanceSettings,
+                    onClick = onOpenBalanceOverview,
                     testTag = "settings_balance_row",
                     trailing = {
                         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -560,6 +566,78 @@ fun SettingsScreen(
                                 tint = c.inkTertiary,
                                 modifier = Modifier.size(18.dp)
                             )
+                        }
+                    }
+                )
+
+                // 2c2. Caller ID & Spam -> marked Coming soon & disabled while turned off
+                val callerIdActive = CALLER_ID_FEATURE_ENABLED &&
+                    callerIdSessionState.isLoggedIn &&
+                    callerIdSessionState.autoLookupEnabled
+                val callerIdSubtitle = when {
+                    !CALLER_ID_FEATURE_ENABLED -> stringResource(R.string.settings_caller_id_subtitle_coming_soon)
+                    !callerIdSessionState.isLoggedIn -> stringResource(R.string.settings_caller_id_subtitle_sign_in)
+                    !callerIdSessionState.autoLookupEnabled -> stringResource(R.string.settings_caller_id_subtitle_off)
+                    else -> {
+                        val modeLabel = when (callerIdSessionState.spamHandlingMode) {
+                            SpamHandlingMode.WARN -> stringResource(R.string.caller_id_spam_warn_title)
+                            SpamHandlingMode.SILENCE -> stringResource(R.string.caller_id_spam_silence_title)
+                            SpamHandlingMode.AUTO_BLOCK -> stringResource(R.string.caller_id_spam_block_title)
+                        }
+                        stringResource(R.string.settings_caller_id_subtitle_active, modeLabel)
+                    }
+                }
+                val callerIdBadgeText = when {
+                    !CALLER_ID_FEATURE_ENABLED -> stringResource(R.string.settings_caller_id_badge_coming_soon)
+                    !callerIdSessionState.isLoggedIn -> stringResource(R.string.settings_caller_id_badge_setup)
+                    callerIdSessionState.autoLookupEnabled -> stringResource(R.string.settings_caller_id_badge_active)
+                    else -> stringResource(R.string.settings_caller_id_badge_off)
+                }
+                SettingsRowCard(
+                    icon = PhosphorIcons.ShieldCheck,
+                    iconBg = if (callerIdActive) c.mintSoft else c.surfaceMuted,
+                    iconTint = when {
+                        !CALLER_ID_FEATURE_ENABLED -> c.inkTertiary
+                        callerIdActive -> c.mintOnSoft
+                        else -> c.inkSecondary
+                    },
+                    title = stringResource(R.string.settings_caller_id_title),
+                    subtitle = callerIdSubtitle,
+                    enabled = CALLER_ID_FEATURE_ENABLED,
+                    onClick = if (CALLER_ID_FEATURE_ENABLED) onOpenCallerIdSpam else ({}),
+                    testTag = "settings_caller_id_row",
+                    trailing = {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Surface(
+                                shape = CircleShape,
+                                color = when {
+                                    !CALLER_ID_FEATURE_ENABLED -> c.surfaceMuted
+                                    callerIdActive -> c.mintSoft
+                                    callerIdSessionState.isLoggedIn -> c.warningSoft
+                                    else -> c.surfaceMuted
+                                }
+                            ) {
+                                Text(
+                                    text = callerIdBadgeText,
+                                    style = t.caption3,
+                                    color = when {
+                                        !CALLER_ID_FEATURE_ENABLED -> c.inkTertiary
+                                        callerIdActive -> c.mintOnSoft
+                                        callerIdSessionState.isLoggedIn -> c.warning
+                                        else -> c.inkSecondary
+                                    },
+                                    modifier = Modifier.padding(horizontal = AppSpacing.s75, vertical = AppSpacing.s50)
+                                )
+                            }
+                            if (CALLER_ID_FEATURE_ENABLED) {
+                                Spacer(modifier = Modifier.width(AppSpacing.s75))
+                                Icon(
+                                    imageVector = PhosphorIcons.CaretRight,
+                                    contentDescription = null,
+                                    tint = c.inkTertiary,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
                         }
                     }
                 )

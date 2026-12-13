@@ -3,6 +3,13 @@
 All notable changes to **CLros Phone** are documented in this file.
 The GitHub Release workflow automatically pulls the matching version section below for minimal release notes.
 
+## [1.2.6.1]
+
+### Highlights
+- **Redesigned Balance Section:** Combined live **SIM balances** and **SIP balances** into a unified **Balance** overview screen with a dedicated top-right **Settings** shortcut for Universal SIP Balance, SIM Balance, and SIM setup controls.
+- **Faster Balance Access from the Dialer:** Added a **Balance** shortcut directly inside the SIP status pill popup right beneath **Account settings** for one-tap balance checks.
+- **Caller ID & Spam Protection:** Added **Settings → Caller ID & Spam** with default Caller ID & Spam app setup (Android 10+), OTP sign-in, local caching, saved-contact skipping, unknown caller lookup, manual search, and **Warn only**, **Silence spam**, and **Auto-block spam** options.
+
 ## [1.2.6]
 
 ### Highlights

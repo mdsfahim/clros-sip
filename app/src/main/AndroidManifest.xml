@@ -153,6 +153,16 @@
             </intent-filter>
         </service>
 
+        <!-- Native Telecom CallScreeningService required for Android Default Caller ID & Spam role (ROLE_CALL_SCREENING) -->
+        <service
+            android:name=".telecom.CLrosCallScreeningService"
+            android:exported="true"
+            android:permission="android.permission.BIND_SCREENING_SERVICE">
+            <intent-filter>
+                <action android:name="android.telecom.CallScreeningService" />
+            </intent-filter>
+        </service>
+
         <!-- Self-managed Telecom ConnectionService for natural full-volume SIP call ringing & routing -->
         <service
             android:name=".sip.SipConnectionService"

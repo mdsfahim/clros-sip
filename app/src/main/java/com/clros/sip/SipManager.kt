@@ -30,6 +30,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import org.linphone.core.AVPFMode
 import org.linphone.core.Account
 import org.linphone.core.AudioDevice
@@ -604,7 +605,8 @@ class SipManager private constructor(context: Context) {
                         runCatching { call.decline(Reason.Declined) }
                         return
                     }
-                    val isBlocked = SecureSessionStore(appContext).isNumberBlocked(remoteNum) ||
+                    val sessionStore = SecureSessionStore(appContext)
+                    val isBlocked = sessionStore.isNumberBlocked(remoteNum) ||
                         TelecomHelper.isNumberSystemBlocked(appContext, remoteNum)
                     if (isBlocked) {
                         SecureLogger.i(TAG, "Auto-declining blocked incoming SIP call from $remoteNum")
@@ -612,6 +614,22 @@ class SipManager private constructor(context: Context) {
                         runCatching { call.decline(Reason.Declined) }
                         return
                     }
+                    val callerIdRepo = com.clros.callerid.CallerIdRepository.getInstance(appContext)
+                    val spamMode = callerIdRepo.getSpamHandlingMode()
+                    val locallyMarkedSpam = sessionStore.isNumberMarkedSpam(remoteNum)
+                    val hasSavedContact = remoteDisplay.isNotBlank()
+                    val cachedCallerId = if (hasSavedContact) null else callerIdRepo.findCachedSync(remoteNum)
+                    val initiallySpam = locallyMarkedSpam || (cachedCallerId?.isSpam == true)
+                    if (!hasSavedContact && initiallySpam && spamMode == com.clros.callerid.SpamHandlingMode.AUTO_BLOCK) {
+                        SecureLogger.i(TAG, "Auto-declining confirmed spam incoming SIP call from $remoteNum")
+                        markCallTerminated(call)
+                        runCatching { call.decline(Reason.Declined) }
+                        return
+                    }
+                    val effectiveDisplay = remoteDisplay.ifBlank { cachedCallerId?.callerName.orEmpty() }
+                    val isFromCallerId = !hasSavedContact && cachedCallerId != null
+                    val shouldSilenceSpam = !hasSavedContact && initiallySpam && spamMode == com.clros.callerid.SpamHandlingMode.SILENCE
+
                     val existing = _callState.value
                     val hasOtherLiveSipCall = trackedCalls.any { it !== call && isSipCallLive(it) }
                     val isSameIncoming = activeCall == call && existing.phase == CallPhase.INCOMING_RINGING
@@ -621,7 +639,7 @@ class SipManager private constructor(context: Context) {
                     ensureCallMeta(
                         call = call,
                         fallbackNumber = remoteNum,
-                        fallbackDisplay = remoteDisplay,
+                        fallbackDisplay = effectiveDisplay,
                         fallbackPhoto = photoUri,
                         fallbackSlot = slot,
                         fallbackLabel = accLabel,
@@ -630,6 +648,9 @@ class SipManager private constructor(context: Context) {
                     activeCall = call
                     if (!isSameIncoming && !hasOtherLiveSipCall) {
                         audioRouter.prepareForIncomingRing(core, call)
+                        if (shouldSilenceSpam) {
+                            silenceIncomingRinger()
+                        }
                     }
                     if (!hasOtherLiveSipCall) {
                         callWasConnected = false
@@ -655,15 +676,20 @@ class SipManager private constructor(context: Context) {
                         SipTelecomBridge.reportIncomingCall(
                             context = appContext,
                             remoteNumber = remoteNum,
-                            displayName = remoteDisplay
+                            displayName = effectiveDisplay
                         )
                     }
                     _callState.value = if (hasOtherLiveSipCall) {
                         existing.copy(
                             phase = CallPhase.INCOMING_RINGING,
                             remoteNumber = remoteNum,
-                            displayName = remoteDisplay,
+                            displayName = effectiveDisplay,
                             photoUri = photoUri,
+                            isCallerIdName = isFromCallerId,
+                            callerIdAddress = cachedCallerId?.address.orEmpty(),
+                            isSuspectedSpam = initiallySpam,
+                            spamType = cachedCallerId?.spamType.orEmpty(),
+                            spamScore = cachedCallerId?.spamScore ?: 0,
                             accountSlot = slot,
                             accountLabel = accLabel,
                             isIncoming = true,
@@ -677,15 +703,20 @@ class SipManager private constructor(context: Context) {
                             callSessionId = if (isSameIncoming && existing.callSessionId != 0L) existing.callSessionId else CallSessionIdGenerator.next(),
                             callStartedAtMillis = if (isSameIncoming && existing.callStartedAtMillis > 0L) existing.callStartedAtMillis else incomingRingStartMillis,
                             remoteNumber = remoteNum,
-                            displayName = remoteDisplay,
+                            displayName = effectiveDisplay,
                             photoUri = photoUri,
+                            isCallerIdName = isFromCallerId,
+                            callerIdAddress = cachedCallerId?.address.orEmpty(),
+                            isSuspectedSpam = initiallySpam,
+                            spamType = cachedCallerId?.spamType.orEmpty(),
+                            spamScore = cachedCallerId?.spamScore ?: 0,
                             accountSlot = slot,
                             accountLabel = accLabel,
                             isIncoming = true,
                             isNoiseCancellationEnabled = noiseCancellationEnabled,
                             isMinimized = if (isSameIncoming) existing.isMinimized else incomingFlags.isMinimized,
                             showFloatingOverlay = if (isSameIncoming) existing.showFloatingOverlay else incomingFlags.showFloatingOverlay,
-                            isRingerMuted = if (isSameIncoming) existing.isRingerMuted else false,
+                            isRingerMuted = if (isSameIncoming) existing.isRingerMuted else shouldSilenceSpam,
                             recordingStandby = if (isSameIncoming) existing.recordingStandby else autoRecordEnabled,
                             statusDetail = "Incoming SIP call",
                             networkQuality = initialNetworkQuality()
@@ -696,11 +727,55 @@ class SipManager private constructor(context: Context) {
                     if ((!isSameIncoming && openFullScreenImmediately) || hasOtherLiveSipCall) {
                         CallActivity.launch(appContext)
                     }
+                    if (!hasSavedContact && cachedCallerId == null && remoteNum.isNotBlank()) {
+                        val targetCallRef = call
+                        scope.launch(Dispatchers.IO) {
+                            val lookedUp = callerIdRepo.lookupIfUnknownForCall(remoteNum) ?: return@launch
+                            val activeMode = callerIdRepo.getSpamHandlingMode()
+                            withContext(Dispatchers.Main) {
+                                if (lookedUp.isSpam && activeMode == com.clros.callerid.SpamHandlingMode.AUTO_BLOCK &&
+                                    isSipCallLive(targetCallRef) &&
+                                    (targetCallRef.state == Call.State.IncomingReceived || targetCallRef.state == Call.State.IncomingEarlyMedia)
+                                ) {
+                                    markCallTerminated(targetCallRef)
+                                    runCatching { targetCallRef.decline(Reason.Declined) }
+                                    return@withContext
+                                }
+                                if (lookedUp.isSpam && activeMode == com.clros.callerid.SpamHandlingMode.SILENCE &&
+                                    _callState.value.phase == CallPhase.INCOMING_RINGING &&
+                                    _callState.value.remoteNumber == remoteNum
+                                ) {
+                                    silenceIncomingRinger()
+                                }
+                                _callState.update { cur ->
+                                    if (cur.isActive && !cur.isSimCall && cur.remoteNumber == remoteNum && cur.displayName.isBlank()) {
+                                        cur.copy(
+                                            displayName = lookedUp.callerName,
+                                            isCallerIdName = true,
+                                            callerIdAddress = lookedUp.address,
+                                            isSuspectedSpam = cur.isSuspectedSpam || lookedUp.isSpam,
+                                            spamType = lookedUp.spamType,
+                                            spamScore = lookedUp.spamScore,
+                                            isRingerMuted = cur.isRingerMuted || (lookedUp.isSpam && activeMode == com.clros.callerid.SpamHandlingMode.SILENCE)
+                                        )
+                                    } else {
+                                        cur
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
 
                 Call.State.OutgoingInit -> {
+                    val callerIdRepo = com.clros.callerid.CallerIdRepository.getInstance(appContext)
+                    val hasSavedContact = remoteDisplay.isNotBlank()
+                    val cachedCallerId = if (hasSavedContact) null else callerIdRepo.findCachedSync(remoteNum)
+                    val effectiveDisplay = remoteDisplay.ifBlank { cachedCallerId?.callerName.orEmpty() }
+                    val isFromCallerId = !hasSavedContact && cachedCallerId != null
+                    val locallyMarkedSpam = SecureSessionStore(appContext).isNumberMarkedSpam(remoteNum)
                     trackedCalls.add(call)
-                    ensureCallMeta(call, fallbackNumber = remoteNum, fallbackDisplay = remoteDisplay, isIncoming = false)
+                    ensureCallMeta(call, fallbackNumber = remoteNum, fallbackDisplay = effectiveDisplay, isIncoming = false)
                     activeCall = call
                     val hasOtherLive = trackedCalls.any { it !== call && isSipCallLive(it) }
                     if (!hasOtherLive) {
@@ -722,13 +797,37 @@ class SipManager private constructor(context: Context) {
                             callSessionId = if (it.callSessionId != 0L) it.callSessionId else CallSessionIdGenerator.next(),
                             callStartedAtMillis = if (it.callStartedAtMillis > 0L) it.callStartedAtMillis else System.currentTimeMillis(),
                             remoteNumber = remoteNum,
-                            displayName = remoteDisplay,
+                            displayName = effectiveDisplay,
+                            isCallerIdName = isFromCallerId,
+                            callerIdAddress = cachedCallerId?.address.orEmpty(),
+                            isSuspectedSpam = locallyMarkedSpam || (cachedCallerId?.isSpam == true),
+                            spamType = cachedCallerId?.spamType.orEmpty(),
+                            spamScore = cachedCallerId?.spamScore ?: 0,
                             isIncoming = false,
                             isNoiseCancellationEnabled = noiseCancellationEnabled,
                             statusDetail = "Calling…"
                         )
                     }
                     syncMultiCallUiState(core)
+                    if (!hasSavedContact && cachedCallerId == null && remoteNum.isNotBlank()) {
+                        scope.launch(Dispatchers.IO) {
+                            val lookedUp = callerIdRepo.lookupIfUnknownForCall(remoteNum) ?: return@launch
+                            _callState.update { cur ->
+                                if (cur.isActive && !cur.isSimCall && cur.remoteNumber == remoteNum && cur.displayName.isBlank()) {
+                                    cur.copy(
+                                        displayName = lookedUp.callerName,
+                                        isCallerIdName = true,
+                                        callerIdAddress = lookedUp.address,
+                                        isSuspectedSpam = cur.isSuspectedSpam || lookedUp.isSpam,
+                                        spamType = lookedUp.spamType,
+                                        spamScore = lookedUp.spamScore
+                                    )
+                                } else {
+                                    cur
+                                }
+                            }
+                        }
+                    }
                 }
 
                 Call.State.OutgoingProgress -> {

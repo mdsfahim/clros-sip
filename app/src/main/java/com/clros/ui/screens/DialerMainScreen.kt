@@ -216,7 +216,11 @@ fun DialerMainScreen(
     onDismissSipSwipeHint: () -> Unit,
     onToggleAccountPaused: (String) -> Unit,
     onOpenCallingAccounts: () -> Unit,
+    onOpenBalance: () -> Unit = {},
     onOpenSettings: () -> Unit,
+    callerIdCacheIndex: Map<String, com.clros.callerid.CallerIdEntry> = emptyMap(),
+    callerIdCountryIso: String = "BD",
+    onPrefetchUnknownRecents: (List<String>) -> Unit = {},
     hasAppUpdate: Boolean = false,
     upcomingScheduledCallsCount: Int = 0,
     onOpenScheduledCalls: () -> Unit = {},
@@ -795,6 +799,47 @@ fun DialerMainScreen(
                                                 modifier = Modifier.size(16.dp)
                                             )
                                         }
+
+                                        HorizontalDivider(color = c.outline)
+
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .heightIn(min = 52.dp)
+                                                .pressScale()
+                                                .clickable {
+                                                    accountPopupExpanded = false
+                                                    onOpenBalance()
+                                                }
+                                                .padding(
+                                                    horizontal = AppSpacing.s200,
+                                                    vertical = AppSpacing.s100
+                                                )
+                                                .testTag("popup_balance_button"),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(AppSpacing.s100)
+                                        ) {
+                                            Icon(
+                                                imageVector = PhosphorIcons.Wallet,
+                                                contentDescription = null,
+                                                tint = c.mintOnSoft,
+                                                modifier = Modifier.size(20.dp)
+                                            )
+                                            Text(
+                                                text = stringResource(R.string.popup_balance_action),
+                                                style = t.body5,
+                                                color = c.inkPrimary,
+                                                modifier = Modifier.weight(1f),
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                            Icon(
+                                                imageVector = PhosphorIcons.CaretRight,
+                                                contentDescription = null,
+                                                tint = c.inkTertiary,
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                        }
                                     }
                                 }
                             }
@@ -1017,6 +1062,9 @@ fun DialerMainScreen(
                                         logs = filteredCallLogs,
                                         contacts = contacts,
                                         spamNumbers = uiState.spamNumbers,
+                                        callerIdCacheIndex = callerIdCacheIndex,
+                                        callerIdCountryIso = callerIdCountryIso,
+                                        onPrefetchUnknownRecents = onPrefetchUnknownRecents,
                                         burstStats = burstStats,
                                         missedCount = missedCount,
                                         activeFilter = uiState.callHistoryFilter,
@@ -1586,6 +1634,9 @@ private fun PhoneRecentsTabContent(
     logs: List<CallLogEntity>,
     contacts: List<ContactItem>,
     spamNumbers: Set<String>,
+    callerIdCacheIndex: Map<String, com.clros.callerid.CallerIdEntry> = emptyMap(),
+    callerIdCountryIso: String = "BD",
+    onPrefetchUnknownRecents: (List<String>) -> Unit = {},
     burstStats: Map<String, CallerBurstStats>,
     missedCount: Int,
     activeFilter: CallHistoryFilter,
@@ -1640,6 +1691,24 @@ private fun PhoneRecentsTabContent(
             }
         }
         lookup
+    }
+
+    val unknownHandlesForPrefetch = remember(logs, contactByCanonicalKey) {
+        logs.asSequence()
+            .filter { log ->
+                val key = BangladeshNumberUtils.canonicalKey(log.number)
+                val hasContact = key.isNotEmpty() && contactByCanonicalKey.containsKey(key)
+                !hasContact && log.displayName.isNullOrBlank()
+            }
+            .map { it.number }
+            .distinct()
+            .take(25)
+            .toList()
+    }
+    LaunchedEffect(unknownHandlesForPrefetch) {
+        if (unknownHandlesForPrefetch.isNotEmpty()) {
+            onPrefetchUnknownRecents(unknownHandlesForPrefetch)
+        }
     }
 
     // Group by calendar day, then consolidate calls for the same saved contact (across all of
@@ -1958,18 +2027,29 @@ private fun PhoneRecentsTabContent(
                     items(dayGroups, key = { it.groupKey }) { group ->
                         val log = group.latestLog
                         val isSelected = group.allLogIds.isNotEmpty() && group.allLogIds.all { selectedIds.contains(it) }
-                        val resolvedName = group.matchedContact?.name?.takeIf { it.isNotBlank() }
+                        val savedContactName = group.matchedContact?.name?.takeIf { it.isNotBlank() }
                             ?: log.displayName?.takeIf { it.isNotBlank() }
+                        val callerIdEntry = remember(log.number, savedContactName, callerIdCacheIndex, callerIdCountryIso) {
+                            if (!savedContactName.isNullOrBlank() || callerIdCacheIndex.isEmpty()) {
+                                null
+                            } else {
+                                com.clros.callerid.CallerIdUtils
+                                    .lookupCandidateKeys(log.number, callerIdCountryIso)
+                                    .firstNotNullOfOrNull { callerIdCacheIndex[it] }
+                            }
+                        }
+                        val resolvedName = savedContactName ?: callerIdEntry?.callerName?.takeIf { it.isNotBlank() }
+                        val isFromCallerId = savedContactName.isNullOrBlank() && callerIdEntry != null
                         val hasDisplayName = !resolvedName.isNullOrBlank()
                         val title = resolvedName ?: log.number
                         val canonicalKey = remember(log.number) {
                             BangladeshNumberUtils.canonicalKey(log.number).ifBlank { log.number.trim() }
                         }
-                        val isMarkedSpam = spamNumbers.contains(canonicalKey)
+                        val isMarkedSpam = spamNumbers.contains(canonicalKey) || (callerIdEntry?.isSpam == true)
                         val stats = burstStats[canonicalKey]
-                        val avatarSpec = remember(hasDisplayName, resolvedName, isMarkedSpam, stats) {
+                        val avatarSpec = remember(savedContactName, resolvedName, isMarkedSpam, stats) {
                             CallerAvatarResolver.resolve(
-                                isSavedContact = hasDisplayName,
+                                isSavedContact = !savedContactName.isNullOrBlank(),
                                 displayName = resolvedName,
                                 isBlockedOrSpam = isMarkedSpam,
                                 recentCallCount24h = stats?.totalCalls24h ?: 0,
@@ -2026,6 +2106,8 @@ private fun PhoneRecentsTabContent(
                                 resolvedName = resolvedName,
                                 title = title,
                                 hasDisplayName = hasDisplayName,
+                                isFromCallerId = isFromCallerId,
+                                isSpamCaller = isMarkedSpam,
                                 avatarSpec = avatarSpec,
                                 carrierOrCountry = carrierOrCountry,
                                 formattedTime = formattedTime,
@@ -2048,6 +2130,8 @@ private fun RecentCallLogRowContent(
     resolvedName: String?,
     title: String,
     hasDisplayName: Boolean,
+    isFromCallerId: Boolean = false,
+    isSpamCaller: Boolean = false,
     avatarSpec: CallerAvatarSpec,
     carrierOrCountry: String?,
     formattedTime: String,
@@ -2157,7 +2241,7 @@ private fun RecentCallLogRowContent(
                 Text(
                     text = title,
                     style = if (hasDisplayName) t.body3 else t.monoBodySm,
-                    color = if (isMissed) c.destructive else c.inkPrimary,
+                    color = if (isMissed || isSpamCaller) c.destructive else c.inkPrimary,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f, fill = false)
@@ -2166,10 +2250,37 @@ private fun RecentCallLogRowContent(
                     Text(
                         text = "(${group.callCount})",
                         style = t.monoCaption,
-                        color = if (isMissed) c.destructive else c.inkSecondary,
+                        color = if (isMissed || isSpamCaller) c.destructive else c.inkSecondary,
                         maxLines = 1,
                         softWrap = false
                     )
+                }
+                if (isSpamCaller) {
+                    Surface(
+                        shape = CircleShape,
+                        color = c.destructiveSoft,
+                        modifier = Modifier.testTag("call_log_spam_badge_${log.id}")
+                    ) {
+                        Text(
+                            text = stringResource(R.string.caller_id_spam_badge),
+                            style = t.caption3,
+                            color = c.destructive,
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
+                        )
+                    }
+                } else if (isFromCallerId) {
+                    Surface(
+                        shape = CircleShape,
+                        color = c.mintSoft,
+                        modifier = Modifier.testTag("call_log_caller_id_badge_${log.id}")
+                    ) {
+                        Text(
+                            text = stringResource(R.string.caller_id_badge_label),
+                            style = t.caption3,
+                            color = c.mintOnSoft,
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
+                        )
+                    }
                 }
             }
             Spacer(modifier = Modifier.height(3.dp))

@@ -119,3 +119,22 @@ interface ScheduledCallDao {
     @Query("DELETE FROM scheduled_calls WHERE id = :id")
     suspend fun deleteById(id: Long)
 }
+
+@Dao
+interface CallerIdCacheDao {
+    @Query("SELECT * FROM caller_id_cache ORDER BY updatedAtMs DESC")
+    fun observeAll(): Flow<List<CallerIdCacheEntity>>
+
+    @Query("SELECT * FROM caller_id_cache WHERE normalizedKey IN (:keys) LIMIT 1")
+    suspend fun getByAnyKey(keys: List<String>): CallerIdCacheEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(entity: CallerIdCacheEntity)
+
+    @Query("DELETE FROM caller_id_cache WHERE normalizedKey = :normalizedKey")
+    suspend fun deleteByKey(normalizedKey: String)
+
+    @Query("DELETE FROM caller_id_cache")
+    suspend fun clearAll()
+}
+

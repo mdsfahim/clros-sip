@@ -1693,13 +1693,34 @@ object SimCallBridge {
             current.callStartedAtMillis
         }
 
+        val appCtx = appContext
+        val hasSavedSimContact = !primaryIsConference && displayName.isNotBlank()
+        val cachedSimCallerId = if (!primaryIsConference && !hasSavedSimContact && number.isNotBlank() && appCtx != null) {
+            runCatching { com.clros.callerid.CallerIdRepository.getInstance(appCtx).findCachedSync(number) }.getOrNull()
+        } else {
+            null
+        }
+        val locallyMarkedSimSpam = if (!primaryIsConference && number.isNotBlank() && appCtx != null) {
+            runCatching { SecureSessionStore(appCtx).isNumberMarkedSpam(number) }.getOrDefault(false)
+        } else {
+            false
+        }
+        val effectiveSimDisplayName = displayName.ifBlank { cachedSimCallerId?.callerName.orEmpty() }
+        val isFromCallerId = !hasSavedSimContact && cachedSimCallerId != null
+        val effectiveSimSpam = locallyMarkedSimSpam || (cachedSimCallerId?.isSpam == true)
+
         _callState.value = current.copy(
             phase = phase,
             callSessionId = resolvedSessionId,
             callStartedAtMillis = resolvedStartMillis,
             remoteNumber = number,
-            displayName = displayName,
+            displayName = effectiveSimDisplayName,
             photoUri = photoUri,
+            isCallerIdName = isFromCallerId,
+            callerIdAddress = cachedSimCallerId?.address.orEmpty(),
+            isSuspectedSpam = effectiveSimSpam,
+            spamType = cachedSimCallerId?.spamType.orEmpty(),
+            spamScore = cachedSimCallerId?.spamScore ?: 0,
             accountSlot = resolvedSlot,
             accountLabel = accountHandleLabel,
             isIncoming = isIncomingDirection,
@@ -1732,6 +1753,27 @@ object SimCallBridge {
             ),
             conference = conferenceState
         )
+
+        if (!primaryIsConference && !hasSavedSimContact && cachedSimCallerId == null && number.isNotBlank() && appCtx != null) {
+            scope.launch(Dispatchers.IO) {
+                val repo = com.clros.callerid.CallerIdRepository.getInstance(appCtx)
+                val lookedUp = repo.lookupIfUnknownForCall(number) ?: return@launch
+                _callState.update { cur ->
+                    if (cur.isActive && cur.isSimCall && cur.remoteNumber == number && cur.displayName.isBlank()) {
+                        cur.copy(
+                            displayName = lookedUp.callerName,
+                            isCallerIdName = true,
+                            callerIdAddress = lookedUp.address,
+                            isSuspectedSpam = cur.isSuspectedSpam || lookedUp.isSpam,
+                            spamType = lookedUp.spamType,
+                            spamScore = lookedUp.spamScore
+                        )
+                    } else {
+                        cur
+                    }
+                }
+            }
+        }
 
         autoRecordRecorder?.let { recorder ->
             launchSimRecordingSession(

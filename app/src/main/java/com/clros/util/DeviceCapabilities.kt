@@ -49,4 +49,45 @@ object DeviceCapabilities {
     /** System Blocked Numbers manager requires cellular telephony hardware and a resolvable Telecom intent. */
     fun supportsSystemBlocklist(context: Context): Boolean =
         hasCellularTelephony(context) && TelecomHelper.createSystemBlocklistIntent(context) != null
+
+    /** Android 10 (API 29+) RoleManager supports ROLE_CALL_SCREENING for Default Caller ID & Spam apps. */
+    fun supportsCallScreeningRole(
+        context: Context,
+        sdkInt: Int = Build.VERSION.SDK_INT
+    ): Boolean {
+        if (sdkInt < Build.VERSION_CODES.Q || !hasCellularTelephony(context)) return false
+        return runCatching {
+            val roleManager = context.getSystemService(android.app.role.RoleManager::class.java)
+            roleManager?.isRoleAvailable(android.app.role.RoleManager.ROLE_CALL_SCREENING) == true
+        }.getOrDefault(false)
+    }
+
+    fun isDefaultCallScreeningApp(
+        context: Context,
+        sdkInt: Int = Build.VERSION.SDK_INT
+    ): Boolean {
+        if (sdkInt < Build.VERSION_CODES.Q) return false
+        return runCatching {
+            val roleManager = context.getSystemService(android.app.role.RoleManager::class.java)
+            roleManager?.isRoleHeld(android.app.role.RoleManager.ROLE_CALL_SCREENING) == true
+        }.getOrDefault(false)
+    }
+
+    fun createCallScreeningRoleIntent(
+        context: Context,
+        sdkInt: Int = Build.VERSION.SDK_INT
+    ): android.content.Intent? {
+        if (sdkInt < Build.VERSION_CODES.Q) return null
+        return runCatching {
+            val roleManager = context.getSystemService(android.app.role.RoleManager::class.java)
+            if (roleManager != null &&
+                roleManager.isRoleAvailable(android.app.role.RoleManager.ROLE_CALL_SCREENING)
+            ) {
+                roleManager.createRequestRoleIntent(android.app.role.RoleManager.ROLE_CALL_SCREENING)
+            } else {
+                null
+            }
+        }.getOrNull()
+    }
 }
+

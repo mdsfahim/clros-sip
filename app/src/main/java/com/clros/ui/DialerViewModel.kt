@@ -12,6 +12,16 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.clros.BuildConfig
 import com.clros.R
+import com.clros.callerid.CALLER_ID_FEATURE_ENABLED
+import com.clros.callerid.CallerIdEntry
+import com.clros.callerid.CallerIdLookupState
+import com.clros.callerid.CallerIdOtpSendResult
+import com.clros.callerid.CallerIdOtpStage
+import com.clros.callerid.CallerIdOtpVerifyResult
+import com.clros.callerid.CallerIdRepository
+import com.clros.callerid.CallerIdSessionState
+import com.clros.callerid.CallerIdUtils
+import com.clros.callerid.SpamHandlingMode
 import com.clros.data.BangladeshNumberUtils
 import com.clros.data.CallRecordingPlayer
 import com.clros.data.CallUsageFilter
@@ -121,6 +131,7 @@ import com.clros.ui.theme.AppColorSource
 import com.clros.ui.theme.AppCustomColorShade
 import com.clros.ui.theme.AppThemeMode
 import com.clros.ui.theme.ThemePreferenceController
+import com.clros.util.DeviceCapabilities
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -214,7 +225,11 @@ data class DialerUiState(
     val usageStatsFilter: CallUsageFilter = CallUsageFilter.ALL,
     val showCallLogImporterScreen: Boolean = false,
     val showCallRecordingScreen: Boolean = false,
+    val showBalanceOverviewScreen: Boolean = false,
     val showBalanceSettingsScreen: Boolean = false,
+    val showCallerIdSpamScreen: Boolean = false,
+    val supportsCallScreeningRole: Boolean = false,
+    val isDefaultCallScreeningApp: Boolean = false,
     val showScheduledCallsScreen: Boolean = false,
     val showAppInfoScreen: Boolean = false,
     val showOverlayPermissionDialog: Boolean = false,
@@ -330,6 +345,19 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
     private var simPostCallBalanceJob: Job? = null
     private var simUssdBatchJob: Job? = null
 
+    // Truecaller-style Caller ID & Spam protection state
+    private val callerIdRepository = CallerIdRepository.getInstance(application)
+    val callerIdSessionState: StateFlow<CallerIdSessionState> = callerIdRepository.sessionState
+    val callerIdEntries: StateFlow<List<CallerIdEntry>> = callerIdRepository.entries
+    val callerIdCacheIndex: StateFlow<Map<String, CallerIdEntry>> = callerIdRepository.cacheIndex
+    private val _callerIdOtpStage = MutableStateFlow<CallerIdOtpStage>(CallerIdOtpStage.Idle)
+    val callerIdOtpStage: StateFlow<CallerIdOtpStage> = _callerIdOtpStage.asStateFlow()
+    private val _callerIdLookupState = MutableStateFlow<CallerIdLookupState>(CallerIdLookupState.Idle)
+    val callerIdLookupState: StateFlow<CallerIdLookupState> = _callerIdLookupState.asStateFlow()
+    private val _isCallDetailCallerIdLoading = MutableStateFlow(false)
+    val isCallDetailCallerIdLoading: StateFlow<Boolean> = _isCallDetailCallerIdLoading.asStateFlow()
+    private var recentsPrefetchJob: Job? = null
+
     val callLogs: StateFlow<List<CallLogEntity>> = repository.callLogs.stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5000L),
@@ -417,7 +445,9 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
             displayNameHistory = sessionStore.getDisplayNameHistory(),
             serverSuggestionHistory = sessionStore.getServerSuggestionHistory(),
             screenPrivacyLockEnabled = sessionStore.isScreenPrivacyLockEnabled(),
-            showProviderNameOnNotification = sessionStore.isShowProviderNameOnNotification()
+            showProviderNameOnNotification = sessionStore.isShowProviderNameOnNotification(),
+            supportsCallScreeningRole = DeviceCapabilities.supportsCallScreeningRole(application),
+            isDefaultCallScreeningApp = DeviceCapabilities.isDefaultCallScreeningApp(application)
         )
     )
     val uiState: StateFlow<DialerUiState> = _uiState.asStateFlow()
@@ -1115,7 +1145,9 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
                 showCallingAccountsScreen = false,
                 showAudioCodecsScreen = false,
                 showCallRecordingScreen = false,
+                showBalanceOverviewScreen = false,
                 showBalanceSettingsScreen = false,
+                showCallerIdSpamScreen = false,
                 showScheduledCallsScreen = false,
                 callDetailNumber = null,
                 contactDetailId = null
@@ -1505,6 +1537,8 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun openSettingsScreen() {
+        refreshCallScreeningRoleState()
+        callerIdRepository.refreshSessionState()
         _uiState.update {
             it.copy(
                 showSettingsScreen = true,
@@ -1514,7 +1548,9 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
                 showCallingAccountsScreen = false,
                 showAudioCodecsScreen = false,
                 showCallRecordingScreen = false,
+                showBalanceOverviewScreen = false,
                 showBalanceSettingsScreen = false,
+                showCallerIdSpamScreen = false,
                 showScheduledCallsScreen = false,
                 showAppInfoScreen = false,
                 isDialpadOpen = false
@@ -1534,9 +1570,46 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
                 showUsageStatisticsScreen = false,
                 showCallLogImporterScreen = false,
                 showCallRecordingScreen = false,
+                showBalanceOverviewScreen = false,
                 showBalanceSettingsScreen = false,
+                showCallerIdSpamScreen = false,
                 showScheduledCallsScreen = false,
                 showAppInfoScreen = false
+            )
+        }
+        clearMissedCallBadgesIfViewingRecents()
+    }
+
+    fun openBalanceOverviewScreen(openSettingsShell: Boolean = false) {
+        _uiState.update {
+            it.copy(
+                showSettingsScreen = openSettingsShell || it.showSettingsScreen,
+                showBalanceOverviewScreen = true,
+                showBalanceSettingsScreen = false,
+                showCallerIdSpamScreen = false,
+                showThemeSettingsScreen = false,
+                showFloatingOverlayScreen = false,
+                showFloatingOverlayStyleScreen = false,
+                showCallingAccountsScreen = false,
+                showAudioCodecsScreen = false,
+                showCallLogImporterScreen = false,
+                showCallRecordingScreen = false,
+                showScheduledCallsScreen = false,
+                showAppInfoScreen = false,
+                callDetailNumber = if (!openSettingsShell) null else it.callDetailNumber,
+                contactDetailId = if (!openSettingsShell) null else it.contactDetailId,
+                isDialpadOpen = false
+            )
+        }
+        syncBillingStatesWithAccounts(_configuredAccounts.value)
+        syncSimBalanceStatesWithActiveSims(_activeSims.value)
+    }
+
+    fun closeBalanceOverviewScreen() {
+        _uiState.update {
+            it.copy(
+                showBalanceOverviewScreen = false,
+                showBalanceSettingsScreen = false
             )
         }
         clearMissedCallBadgesIfViewingRecents()
@@ -1545,8 +1618,8 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
     fun openBalanceSettingsScreen() {
         _uiState.update {
             it.copy(
-                showSettingsScreen = true,
                 showBalanceSettingsScreen = true,
+                showCallerIdSpamScreen = false,
                 showThemeSettingsScreen = false,
                 showFloatingOverlayScreen = false,
                 showFloatingOverlayStyleScreen = false,
@@ -1566,12 +1639,43 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
         clearMissedCallBadgesIfViewingRecents()
     }
 
+    fun openCallerIdSpamScreen() {
+        if (!CALLER_ID_FEATURE_ENABLED) return
+        refreshCallScreeningRoleState()
+        callerIdRepository.refreshSessionState()
+        _uiState.update {
+            it.copy(
+                showSettingsScreen = true,
+                showCallerIdSpamScreen = true,
+                showBalanceOverviewScreen = false,
+                showBalanceSettingsScreen = false,
+                showThemeSettingsScreen = false,
+                showFloatingOverlayScreen = false,
+                showFloatingOverlayStyleScreen = false,
+                showCallingAccountsScreen = false,
+                showAudioCodecsScreen = false,
+                showCallLogImporterScreen = false,
+                showCallRecordingScreen = false,
+                showScheduledCallsScreen = false,
+                showAppInfoScreen = false,
+                isDialpadOpen = false
+            )
+        }
+    }
+
+    fun closeCallerIdSpamScreen() {
+        _uiState.update { it.copy(showCallerIdSpamScreen = false) }
+        clearMissedCallBadgesIfViewingRecents()
+    }
+
     fun openScheduledCallsScreen(openSettingsShell: Boolean = true) {
         _uiState.update {
             it.copy(
                 showSettingsScreen = openSettingsShell || it.showSettingsScreen,
                 showScheduledCallsScreen = true,
+                showBalanceOverviewScreen = false,
                 showBalanceSettingsScreen = false,
+                showCallerIdSpamScreen = false,
                 showThemeSettingsScreen = false,
                 showFloatingOverlayScreen = false,
                 showFloatingOverlayStyleScreen = false,
@@ -1604,7 +1708,9 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
                 showAudioCodecsScreen = false,
                 showCallLogImporterScreen = false,
                 showCallRecordingScreen = false,
+                showBalanceOverviewScreen = false,
                 showBalanceSettingsScreen = false,
+                showCallerIdSpamScreen = false,
                 showScheduledCallsScreen = false,
                 isDialpadOpen = false
             )
@@ -1626,7 +1732,9 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
                 showCallingAccountsScreen = false,
                 showAudioCodecsScreen = false,
                 showCallRecordingScreen = false,
+                showBalanceOverviewScreen = false,
                 showBalanceSettingsScreen = false,
+                showCallerIdSpamScreen = false,
                 showAppInfoScreen = false,
                 isDialpadOpen = false
             )
@@ -1649,7 +1757,9 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
                 showCallingAccountsScreen = false,
                 showAudioCodecsScreen = false,
                 showCallRecordingScreen = false,
+                showBalanceOverviewScreen = false,
                 showBalanceSettingsScreen = false,
+                showCallerIdSpamScreen = false,
                 showAppInfoScreen = false,
                 isDialpadOpen = false
             )
@@ -1769,7 +1879,9 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
                 showFloatingOverlayScreen = false,
                 showFloatingOverlayStyleScreen = false,
                 showCallRecordingScreen = false,
+                showBalanceOverviewScreen = false,
                 showBalanceSettingsScreen = false,
+                showCallerIdSpamScreen = false,
                 showAppInfoScreen = false,
                 isDialpadOpen = false
             )
@@ -1896,7 +2008,9 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
                 showFloatingOverlayScreen = false,
                 showFloatingOverlayStyleScreen = false,
                 showCallingAccountsScreen = false,
+                showBalanceOverviewScreen = false,
                 showBalanceSettingsScreen = false,
+                showCallerIdSpamScreen = false,
                 showAppInfoScreen = false
             )
         }
@@ -2308,7 +2422,9 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
                 showUsageStatisticsScreen = false,
                 showCallLogImporterScreen = false,
                 showCallRecordingScreen = false,
+                showBalanceOverviewScreen = false,
                 showBalanceSettingsScreen = false,
+                showCallerIdSpamScreen = false,
                 showAppInfoScreen = false,
                 pendingAccountPickerTarget = null
             )
@@ -2504,7 +2620,9 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
                 !state.showUsageStatisticsScreen &&
                 !state.showCallLogImporterScreen &&
                 !state.showCallRecordingScreen &&
+                !state.showBalanceOverviewScreen &&
                 !state.showBalanceSettingsScreen &&
+                !state.showCallerIdSpamScreen &&
                 !state.showScheduledCallsScreen &&
                 !state.showAppInfoScreen &&
                 state.callDetailNumber == null &&
@@ -6199,6 +6317,201 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
         simUssdBatchJob?.cancel()
     }
 
+    // --- Truecaller-style Caller ID & Spam Protection ---
+
+    fun refreshCallScreeningRoleState() {
+        val supported = DeviceCapabilities.supportsCallScreeningRole(appContext)
+        val isDefault = DeviceCapabilities.isDefaultCallScreeningApp(appContext)
+        _uiState.update {
+            it.copy(
+                supportsCallScreeningRole = supported,
+                isDefaultCallScreeningApp = isDefault
+            )
+        }
+    }
+
+    fun selectCallerIdCountry(iso: String, dialingCode: Int) {
+        callerIdRepository.setCountrySelection(iso, dialingCode)
+    }
+
+    fun requestCallerIdOtp(phoneNumber: String, iso: String, dialingCode: Int) {
+        viewModelScope.launch {
+            _callerIdOtpStage.value = CallerIdOtpStage.SendingOtp
+            val result = withContext(Dispatchers.IO) {
+                callerIdRepository.requestOtp(phoneNumber, iso, dialingCode)
+            }
+            when (result) {
+                is CallerIdOtpSendResult.Sent -> {
+                    _callerIdOtpStage.value = CallerIdOtpStage.OtpSent(
+                        method = result.method,
+                        parsedPhoneNumber = result.parsedPhoneNumber,
+                        message = appContext.getString(R.string.caller_id_otp_sent_message)
+                    )
+                    _messages.emit(appContext.getString(R.string.caller_id_otp_sent_message))
+                }
+                is CallerIdOtpSendResult.AlreadyLoggedIn -> {
+                    _callerIdOtpStage.value = CallerIdOtpStage.Idle
+                    _messages.emit(appContext.getString(R.string.caller_id_signed_in_toast))
+                }
+                is CallerIdOtpSendResult.Failure -> {
+                    _callerIdOtpStage.value = CallerIdOtpStage.Error(result.message)
+                    _messages.emit(result.message)
+                }
+            }
+        }
+    }
+
+    fun verifyCallerIdOtp(otpCode: String) {
+        viewModelScope.launch {
+            _callerIdOtpStage.value = CallerIdOtpStage.VerifyingOtp
+            val result = withContext(Dispatchers.IO) {
+                callerIdRepository.verifyOtp(otpCode)
+            }
+            when (result) {
+                is CallerIdOtpVerifyResult.Verified -> {
+                    _callerIdOtpStage.value = CallerIdOtpStage.Idle
+                    _messages.emit(appContext.getString(R.string.caller_id_signed_in_toast))
+                }
+                is CallerIdOtpVerifyResult.Failure -> {
+                    _callerIdOtpStage.value = CallerIdOtpStage.OtpSent(message = result.message)
+                    _messages.emit(result.message)
+                }
+            }
+        }
+    }
+
+    fun signOutCallerId() {
+        callerIdRepository.signOut()
+        _callerIdOtpStage.value = CallerIdOtpStage.Idle
+        _callerIdLookupState.value = CallerIdLookupState.Idle
+        viewModelScope.launch {
+            _messages.emit(appContext.getString(R.string.caller_id_signed_out_toast))
+        }
+    }
+
+    fun setCallerIdAutoLookup(enabled: Boolean) {
+        callerIdRepository.setAutoLookupEnabled(enabled)
+    }
+
+    fun setSpamHandlingMode(mode: SpamHandlingMode) {
+        callerIdRepository.setSpamHandlingMode(mode)
+    }
+
+    fun lookupCallerIdManual(query: String, forceRefresh: Boolean = false) {
+        val trimmed = query.trim()
+        if (trimmed.isEmpty()) {
+            _callerIdLookupState.value = CallerIdLookupState.Error(
+                appContext.getString(R.string.caller_id_invalid_number_error)
+            )
+            return
+        }
+        viewModelScope.launch {
+            _callerIdLookupState.value = CallerIdLookupState.Loading(trimmed)
+            val result = withContext(Dispatchers.IO) {
+                callerIdRepository.lookupWithCache(
+                    rawHandle = trimmed,
+                    forceRefresh = forceRefresh,
+                    fastScreeningBudget = false
+                )
+            }
+            _callerIdLookupState.value = when (result) {
+                is CallerIdRepository.CallerIdLookupResult.Success -> {
+                    CallerIdLookupState.Result(entry = result.entry, fromCache = result.fromCache)
+                }
+                is CallerIdRepository.CallerIdLookupResult.NotFound -> {
+                    CallerIdLookupState.NotFound(query = trimmed, message = result.message)
+                }
+                is CallerIdRepository.CallerIdLookupResult.Error -> {
+                    CallerIdLookupState.Error(result.message)
+                }
+            }
+        }
+    }
+
+    fun lookupCallerIdForCallDetail(number: String, forceRefresh: Boolean = false) {
+        val trimmed = number.trim()
+        if (trimmed.isEmpty() || _isCallDetailCallerIdLoading.value) return
+        viewModelScope.launch {
+            _isCallDetailCallerIdLoading.value = true
+            try {
+                val result = withContext(Dispatchers.IO) {
+                    callerIdRepository.lookupWithCache(
+                        rawHandle = trimmed,
+                        forceRefresh = forceRefresh,
+                        fastScreeningBudget = false
+                    )
+                }
+                when (result) {
+                    is CallerIdRepository.CallerIdLookupResult.Success -> {
+                        val prefix = if (result.entry.isSpam) "Suspected Spam: " else "Caller ID: "
+                        _messages.emit("$prefix${result.entry.callerName}")
+                    }
+                    is CallerIdRepository.CallerIdLookupResult.NotFound -> {
+                        _messages.emit(result.message)
+                    }
+                    is CallerIdRepository.CallerIdLookupResult.Error -> {
+                        _messages.emit(result.message)
+                    }
+                }
+            } finally {
+                _isCallDetailCallerIdLoading.value = false
+            }
+        }
+    }
+
+    fun prefetchUnknownRecents(visibleHandles: List<String>) {
+        if (!CALLER_ID_FEATURE_ENABLED) return
+        val session = callerIdRepository.sessionState.value
+        if (!session.isLoggedIn || !session.autoLookupEnabled || visibleHandles.isEmpty()) return
+        val currentContacts = contacts.value
+        val candidates = CallerIdRepository.selectUnknownHandlesForPrefetch(
+            visibleHandles = visibleHandles,
+            countryIso = session.countryIso,
+            isLoggedIn = session.isLoggedIn,
+            autoLookupEnabled = session.autoLookupEnabled,
+            isContact = { handle ->
+                currentContacts.any { c ->
+                    c.phoneNumbers.any { DialerRepository.numbersMatch(it.number, handle) } ||
+                        DialerRepository.numbersMatch(c.phoneNumber, handle)
+                }
+            },
+            isCached = { handle -> callerIdRepository.findCachedSync(handle) != null },
+            isRecentlyAttempted = { handle -> callerIdRepository.isRecentlyAttemptedInSession(handle) }
+        ).take(8)
+        if (candidates.isEmpty()) return
+
+        recentsPrefetchJob?.cancel()
+        recentsPrefetchJob = viewModelScope.launch(Dispatchers.IO) {
+            for ((index, handle) in candidates.withIndex()) {
+                val latestSession = callerIdRepository.sessionState.value
+                if (!latestSession.isLoggedIn || !latestSession.autoLookupEnabled) break
+                callerIdRepository.lookupIfUnknownForCall(
+                    rawHandle = handle,
+                    fastScreeningBudget = false
+                )
+                if (index < candidates.lastIndex) {
+                    delay(280L)
+                }
+            }
+        }
+    }
+
+    fun deleteCallerIdCacheEntry(normalizedKey: String) {
+        viewModelScope.launch(Dispatchers.IO) {
+            callerIdRepository.deleteCachedEntry(normalizedKey)
+        }
+    }
+
+    fun clearCallerIdCache() {
+        viewModelScope.launch(Dispatchers.IO) {
+            callerIdRepository.clearCache()
+            withContext(Dispatchers.Main) {
+                _callerIdLookupState.value = CallerIdLookupState.Idle
+                _messages.emit(appContext.getString(R.string.caller_id_cache_cleared_toast))
+            }
+        }
+    }
+
     fun notifyMessage(text: String) {
         viewModelScope.launch { _messages.emit(text) }
     }
@@ -6215,7 +6528,9 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
                 !state.showUsageStatisticsScreen &&
                 !state.showCallLogImporterScreen &&
                 !state.showCallRecordingScreen &&
+                !state.showBalanceOverviewScreen &&
                 !state.showBalanceSettingsScreen &&
+                !state.showCallerIdSpamScreen &&
                 !state.showScheduledCallsScreen &&
                 !state.showAppInfoScreen &&
                 state.callDetailNumber == null &&

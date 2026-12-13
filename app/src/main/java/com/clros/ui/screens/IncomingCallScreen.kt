@@ -203,14 +203,14 @@ fun IncomingCallScreen(
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
                 // 96dp wave-motif caller avatar
-                val isSpamCaller = remember(state.remoteNumber) {
-                    runCatching {
+                val isSpamCaller = remember(state.remoteNumber, state.isSuspectedSpam) {
+                    state.isSuspectedSpam || runCatching {
                         SecureSessionStore(context.applicationContext).isNumberMarkedSpam(state.remoteNumber)
                     }.getOrDefault(false)
                 }
                 val avatarSpec = remember(hasContactName, state.displayName, isSpamCaller) {
                     CallerAvatarResolver.resolve(
-                        isSavedContact = hasContactName,
+                        isSavedContact = hasContactName && !state.isCallerIdName,
                         displayName = state.displayName,
                         isBlockedOrSpam = isSpamCaller
                     )
@@ -221,28 +221,105 @@ fun IncomingCallScreen(
                     size = 96.dp,
                     photoBitmap = contactBitmap,
                     contentDescriptionText = "Caller avatar",
-                    modifier = Modifier.border(1.dp, c.outline, CircleShape)
+                    modifier = Modifier.border(
+                        width = if (isSpamCaller) 2.dp else 1.dp,
+                        color = if (isSpamCaller) c.destructive else c.outline,
+                        shape = CircleShape
+                    )
                 )
 
-                Spacer(modifier = Modifier.height(AppSpacing.s300))
+                if (isSpamCaller) {
+                    Spacer(modifier = Modifier.height(AppSpacing.s100))
+                    Surface(
+                        shape = RoundedCornerShape(AppRadius.xl),
+                        color = c.destructiveSoft,
+                        border = BorderStroke(1.dp, c.destructive.copy(alpha = 0.45f)),
+                        modifier = Modifier.testTag("incoming_call_spam_banner")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = AppSpacing.s100, vertical = AppSpacing.s50),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(AppSpacing.s50)
+                        ) {
+                            Icon(
+                                imageVector = PhosphorIcons.Prohibit,
+                                contentDescription = null,
+                                tint = c.destructive,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Text(
+                                text = buildString {
+                                    append(stringResource(R.string.caller_id_spam_banner_title))
+                                    if (state.spamScore > 0 || state.spamType.isNotBlank()) {
+                                        append(" • ")
+                                        append(com.clros.callerid.CallerIdUtils.formatSpamSubtitle(state.spamType, state.spamScore))
+                                    }
+                                },
+                                style = t.caption3,
+                                color = c.destructive,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                } else if (state.isCallerIdName) {
+                    Spacer(modifier = Modifier.height(AppSpacing.s100))
+                    Surface(
+                        shape = CircleShape,
+                        color = c.mintSoft,
+                        modifier = Modifier.testTag("incoming_call_caller_id_badge")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = AppSpacing.s100, vertical = AppSpacing.s25),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(AppSpacing.s25)
+                        ) {
+                            Icon(
+                                imageVector = PhosphorIcons.ShieldCheck,
+                                contentDescription = null,
+                                tint = c.mintOnSoft,
+                                modifier = Modifier.size(14.dp)
+                            )
+                            Text(
+                                text = stringResource(R.string.caller_id_badge_label),
+                                style = t.caption3,
+                                color = c.mintOnSoft
+                            )
+                        }
+                    }
+                }
 
-                // Contact Name (or Phone Number if unsaved)
+                Spacer(modifier = Modifier.height(AppSpacing.s200))
+
+                // Contact Name / Caller ID Name (or Phone Number if unsaved)
                 Text(
                     text = primaryTitle,
                     style = if (hasContactName) t.heading4 else t.monoHeading,
-                    color = c.inkPrimary,
+                    color = if (isSpamCaller) c.destructive else c.inkPrimary,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     textAlign = TextAlign.Center,
                     modifier = Modifier.testTag("incoming_call_title")
                 )
 
-                // Phone Number subtitle (shown whenever saved contact has a number, or carrier badge below)
+                // Phone Number subtitle (shown whenever saved contact or Caller ID resolved a name)
                 if (hasContactName && state.remoteNumber.isNotBlank()) {
                     Spacer(modifier = Modifier.height(AppSpacing.s75))
                     Text(
                         text = state.remoteNumber,
                         style = t.monoBody,
+                        color = c.inkSecondary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        textAlign = TextAlign.Center
+                    )
+                }
+
+                if (state.callerIdAddress.isNotBlank()) {
+                    Spacer(modifier = Modifier.height(AppSpacing.s50))
+                    Text(
+                        text = state.callerIdAddress,
+                        style = t.caption4,
                         color = c.inkSecondary,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,

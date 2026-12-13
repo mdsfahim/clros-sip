@@ -13,9 +13,10 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         LocalContactEntity::class,
         CallRecordingEntity::class,
         CallNoteEntity::class,
-        ScheduledCallEntity::class
+        ScheduledCallEntity::class,
+        CallerIdCacheEntity::class
     ],
-    version = 4,
+    version = 5,
     exportSchema = false
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -24,6 +25,7 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun callRecordingDao(): CallRecordingDao
     abstract fun callNoteDao(): CallNoteDao
     abstract fun scheduledCallDao(): ScheduledCallDao
+    abstract fun callerIdCacheDao(): CallerIdCacheDao
 
     companion object {
         @Volatile
@@ -91,6 +93,27 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        private val MIGRATION_4_5 = object : Migration(4, 5) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `caller_id_cache` (
+                        `normalizedKey` TEXT NOT NULL,
+                        `displayNumber` TEXT NOT NULL,
+                        `callerName` TEXT NOT NULL,
+                        `imageUrl` TEXT NOT NULL,
+                        `address` TEXT NOT NULL,
+                        `isSpam` INTEGER NOT NULL,
+                        `spamType` TEXT NOT NULL,
+                        `spamScore` INTEGER NOT NULL,
+                        `updatedAtMs` INTEGER NOT NULL,
+                        PRIMARY KEY(`normalizedKey`)
+                    )
+                    """.trimIndent()
+                )
+            }
+        }
+
         fun getInstance(context: Context): AppDatabase {
             return INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
@@ -98,7 +121,7 @@ abstract class AppDatabase : RoomDatabase() {
                     AppDatabase::class.java,
                     "clros_sip_dialer.db"
                 )
-                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
                     .build()
                     .also { INSTANCE = it }
             }

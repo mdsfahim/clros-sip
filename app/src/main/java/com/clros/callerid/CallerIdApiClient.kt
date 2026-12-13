@@ -1,0 +1,417 @@
+package com.clros.callerid
+
+import android.content.Context
+import android.net.Uri
+import android.os.Build
+import com.clros.BuildConfig
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import org.json.JSONArray
+import org.json.JSONObject
+import java.nio.charset.StandardCharsets
+import java.util.concurrent.TimeUnit
+
+sealed interface CallerIdOtpSendResult {
+    data class Sent(
+        val requestId: String,
+        val method: String,
+        val parsedPhoneNumber: String,
+        val message: String
+    ) : CallerIdOtpSendResult
+
+    data class AlreadyLoggedIn(val installationId: String) : CallerIdOtpSendResult
+    data class Failure(val message: String) : CallerIdOtpSendResult
+}
+
+sealed interface CallerIdOtpVerifyResult {
+    data class Verified(val installationId: String) : CallerIdOtpVerifyResult
+    data class Failure(val message: String) : CallerIdOtpVerifyResult
+}
+
+sealed interface CallerIdApiLookupResult {
+    data class Success(val entry: CallerIdEntry) : CallerIdApiLookupResult
+    data class NotFound(val message: String) : CallerIdApiLookupResult
+    data class Unauthorized(val message: String) : CallerIdApiLookupResult
+    data class RateLimited(val message: String) : CallerIdApiLookupResult
+    data class Failure(val message: String) : CallerIdApiLookupResult
+}
+
+class CallerIdApiClient(
+    context: Context,
+    private val client: OkHttpClient = OkHttpClient.Builder()
+        .connectTimeout(12, TimeUnit.SECONDS)
+        .readTimeout(18, TimeUnit.SECONDS)
+        .writeTimeout(12, TimeUnit.SECONDS)
+        .build(),
+    private val screeningClient: OkHttpClient = OkHttpClient.Builder()
+        .connectTimeout(2, TimeUnit.SECONDS)
+        .readTimeout(2500, TimeUnit.MILLISECONDS)
+        .writeTimeout(2, TimeUnit.SECONDS)
+        .build()
+) {
+    private val appContext = context.applicationContext
+
+    fun hasValidClientSecret(): Boolean {
+        val secret = readClientSecret()
+        return secret.isNotEmpty() && secret != CLIENT_SECRET_PLACEHOLDER
+    }
+
+    private fun readClientSecret(): String {
+        return runCatching { BuildConfig.TRUECALLER_CLIENT_SECRET.trim() }.getOrDefault("")
+    }
+
+    suspend fun requestOtp(
+        nationalDigits: String,
+        dialingCode: Int,
+        countryIso: String
+    ): CallerIdOtpSendResult = withContext(Dispatchers.IO) {
+        val secret = readClientSecret()
+        if (secret.isEmpty() || secret == CLIENT_SECRET_PLACEHOLDER) {
+            return@withContext CallerIdOtpSendResult.Failure(
+                "Caller ID client secret is not configured in build secrets."
+            )
+        }
+        if (!CallerIdUtils.isInternetAvailable(appContext)) {
+            return@withContext CallerIdOtpSendResult.Failure("No internet connection.")
+        }
+
+        runCatching {
+            val appObj = JSONObject()
+                .put("buildVersion", 5)
+                .put("majorVersion", 11)
+                .put("minorVersion", 7)
+                .put("store", "GOOGLE_PLAY")
+
+            val deviceObj = JSONObject()
+                .put("deviceId", CallerIdUtils.getDeviceId(appContext))
+                .put("language", "en")
+                .put("manufacturer", Build.MANUFACTURER)
+                .put("model", Build.MODEL)
+                .put("osName", "Android")
+                .put("osVersion", "10")
+                .put("mobileServices", JSONArray().put("GMS"))
+
+            val installationDetails = JSONObject()
+                .put("app", appObj)
+                .put("device", deviceObj)
+                .put("language", "en")
+
+            val payload = JSONObject()
+                .put("countryCode", countryIso.uppercase())
+                .put("dialingCode", dialingCode)
+                .put("installationDetails", installationDetails)
+                .put("phoneNumber", nationalDigits)
+                .put("region", "region-2")
+                .put("sequenceNo", 2)
+
+            val request = Request.Builder()
+                .url(SEND_OTP_URL)
+                .post(payload.toString().toRequestBody(JSON_MEDIA_TYPE))
+                .addHeader("content-type", "application/json; charset=UTF-8")
+                .addHeader("accept-encoding", "gzip")
+                .addHeader("user-agent", ONBOARDING_USER_AGENT)
+                .addHeader("clientsecret", secret)
+                .build()
+
+            client.newCall(request).execute().use { response ->
+                val text = decodeBody(response.body?.bytes())
+                if (!response.isSuccessful) {
+                    return@withContext CallerIdOtpSendResult.Failure(
+                        extractHttpErrorMessage(response.code, text, "Could not send OTP.")
+                    )
+                }
+                val json = JSONObject(text)
+                if (!json.has("status")) {
+                    return@withContext CallerIdOtpSendResult.Failure("Unexpected server response.")
+                }
+                when (val status = json.getInt("status")) {
+                    1, 9 -> {
+                        val requestId = json.optString("requestId", "")
+                        if (requestId.isBlank()) {
+                            CallerIdOtpSendResult.Failure("Missing OTP request reference from server.")
+                        } else {
+                            CallerIdOtpSendResult.Sent(
+                                requestId = requestId,
+                                method = json.optString("method", ""),
+                                parsedPhoneNumber = json.optString("parsedPhoneNumber", ""),
+                                message = json.optString("message", "")
+                            )
+                        }
+                    }
+                    3 -> {
+                        val installId = json.optString("installationId", "")
+                        if (installId.isNotBlank()) {
+                            CallerIdOtpSendResult.AlreadyLoggedIn(installId)
+                        } else {
+                            CallerIdOtpSendResult.Failure("Missing session token in response.")
+                        }
+                    }
+                    5, 6 -> CallerIdOtpSendResult.Failure(
+                        json.optString("message", "Too many OTP requests. Please try again in 1 hour.")
+                    )
+                    else -> CallerIdOtpSendResult.Failure(
+                        json.optString("message", "Unable to send OTP (status $status).")
+                    )
+                }
+            }
+        }.getOrElse { err ->
+            CallerIdOtpSendResult.Failure(friendlyNetworkError(err, "Failed to send OTP."))
+        }
+    }
+
+    suspend fun verifyOtp(
+        otp: String,
+        requestId: String,
+        nationalDigits: String,
+        dialingCode: Int,
+        countryIso: String
+    ): CallerIdOtpVerifyResult = withContext(Dispatchers.IO) {
+        val secret = readClientSecret()
+        if (secret.isEmpty() || secret == CLIENT_SECRET_PLACEHOLDER) {
+            return@withContext CallerIdOtpVerifyResult.Failure(
+                "Caller ID client secret is not configured in build secrets."
+            )
+        }
+        if (!CallerIdUtils.isInternetAvailable(appContext)) {
+            return@withContext CallerIdOtpVerifyResult.Failure("No internet connection.")
+        }
+
+        val payload = JSONObject()
+            .put("token", otp.trim())
+            .put("requestId", requestId)
+            .put("phoneNumber", nationalDigits)
+            .put("dialingCode", dialingCode)
+            .put("countryCode", countryIso.uppercase())
+
+        runCatching {
+            val (code, text) = postOnboardingJson(VERIFY_OTP_URL, payload, secret)
+            if (code !in 200..299) {
+                return@withContext CallerIdOtpVerifyResult.Failure(
+                    extractHttpErrorMessage(code, text, "OTP verification failed.")
+                )
+            }
+            val json = JSONObject(text)
+            if (!json.has("status")) {
+                return@withContext CallerIdOtpVerifyResult.Failure("Unexpected verification response.")
+            }
+            when (val status = json.getInt("status")) {
+                2 -> {
+                    if (json.optBoolean("suspended", false)) {
+                        CallerIdOtpVerifyResult.Failure("This Caller ID account has been suspended.")
+                    } else {
+                        val installId = json.optString("installationId", "")
+                        if (installId.isNotBlank()) {
+                            CallerIdOtpVerifyResult.Verified(installId)
+                        } else {
+                            CallerIdOtpVerifyResult.Failure("Session token missing in response.")
+                        }
+                    }
+                }
+                11, 40101 -> CallerIdOtpVerifyResult.Failure("Invalid OTP code. Check and try again.")
+                7 -> CallerIdOtpVerifyResult.Failure("OTP retry limit exceeded. Request a new code.")
+                17 -> {
+                    val (completeCode, completeText) = postOnboardingJson(COMPLETE_ONBOARDING_URL, payload, secret)
+                    if (completeCode !in 200..299) {
+                        CallerIdOtpVerifyResult.Failure("Onboarding completion failed (HTTP $completeCode).")
+                    } else {
+                        val completeObj = JSONObject(completeText)
+                        val installId = completeObj.optString("installationId", "")
+                        if (installId.isNotBlank()) {
+                            CallerIdOtpVerifyResult.Verified(installId)
+                        } else {
+                            CallerIdOtpVerifyResult.Failure("Could not complete account setup.")
+                        }
+                    }
+                }
+                else -> CallerIdOtpVerifyResult.Failure(
+                    json.optString("message", "Verification failed (status $status).")
+                )
+            }
+        }.getOrElse { err ->
+            CallerIdOtpVerifyResult.Failure(friendlyNetworkError(err, "OTP verification failed."))
+        }
+    }
+
+    suspend fun lookupNumber(
+        rawHandle: String,
+        apiKey: String,
+        countryIso: String,
+        fastScreeningBudget: Boolean = false
+    ): CallerIdApiLookupResult = withContext(Dispatchers.IO) {
+        if (apiKey.isBlank()) {
+            return@withContext CallerIdApiLookupResult.Unauthorized("Sign in to Caller ID first.")
+        }
+        val phoneNumber = CallerIdUtils.extractNumberFromSipOrSim(rawHandle)
+        if (!CallerIdUtils.isLookupablePhoneNumber(phoneNumber)) {
+            return@withContext CallerIdApiLookupResult.Failure("Enter a valid phone number.")
+        }
+        if (!CallerIdUtils.isInternetAvailable(appContext)) {
+            return@withContext CallerIdApiLookupResult.Failure("No internet connection.")
+        }
+
+        val url = "$SEARCH_URL?q=${Uri.encode(phoneNumber)}" +
+            "&countryCode=${Uri.encode(countryIso.uppercase())}" +
+            "&type=4&locAddr=&encoding=json"
+
+        val request = Request.Builder()
+            .url(url)
+            .addHeader("accept", "application/json")
+            .addHeader("authorization", "Bearer $apiKey")
+            .addHeader("accept-encoding", "gzip")
+            .addHeader("user-agent", SEARCH_USER_AGENT)
+            .build()
+
+        val httpClient = if (fastScreeningBudget) screeningClient else client
+
+        runCatching {
+            httpClient.newCall(request).execute().use { response ->
+                when (response.code) {
+                    401 -> return@withContext CallerIdApiLookupResult.Unauthorized(
+                        "Session expired. Sign in again with OTP."
+                    )
+                    429 -> return@withContext CallerIdApiLookupResult.RateLimited(
+                        "Lookup rate limit reached. Try again shortly."
+                    )
+                }
+                if (!response.isSuccessful) {
+                    return@withContext CallerIdApiLookupResult.Failure("Lookup failed (HTTP ${response.code}).")
+                }
+                val bytes = response.body?.bytes()
+                    ?: return@withContext CallerIdApiLookupResult.Failure("Empty response from server.")
+                val jsonStr = if (CallerIdUtils.isGzipEncoded(bytes)) {
+                    CallerIdUtils.decompressGzip(bytes)
+                } else {
+                    String(bytes, StandardCharsets.UTF_8)
+                }
+                parseSearchResponse(jsonStr, rawHandle, phoneNumber, countryIso)
+            }
+        }.getOrElse { err ->
+            CallerIdApiLookupResult.Failure(friendlyNetworkError(err, "Lookup failed."))
+        }
+    }
+
+    private fun postOnboardingJson(url: String, payload: JSONObject, secret: String): Pair<Int, String> {
+        val request = Request.Builder()
+            .url(url)
+            .post(payload.toString().toRequestBody(JSON_MEDIA_TYPE))
+            .addHeader("content-type", "application/json; charset=UTF-8")
+            .addHeader("accept-encoding", "gzip")
+            .addHeader("user-agent", ONBOARDING_USER_AGENT)
+            .addHeader("clientsecret", secret)
+            .build()
+
+        client.newCall(request).execute().use { response ->
+            val text = decodeBody(response.body?.bytes())
+            return response.code to text
+        }
+    }
+
+    private fun decodeBody(bytes: ByteArray?): String {
+        if (bytes == null || bytes.isEmpty()) return ""
+        return if (CallerIdUtils.isGzipEncoded(bytes)) {
+            CallerIdUtils.decompressGzip(bytes)
+        } else {
+            String(bytes, StandardCharsets.UTF_8)
+        }
+    }
+
+    private fun extractHttpErrorMessage(code: Int, rawBody: String, fallback: String): String {
+        val jsonMsg = runCatching {
+            val obj = JSONObject(rawBody)
+            obj.optString("message", "").ifBlank { obj.optString("error", "") }
+        }.getOrNull()?.trim().orEmpty()
+        return when {
+            code == 429 -> jsonMsg.ifBlank { "Too many requests. Please try again later." }
+            jsonMsg.isNotEmpty() -> "$jsonMsg (HTTP $code)"
+            else -> "$fallback (HTTP $code)"
+        }
+    }
+
+    private fun friendlyNetworkError(err: Throwable, fallback: String): String {
+        return when (err) {
+            is java.net.SocketTimeoutException -> "Request timed out. Check your connection."
+            is java.net.UnknownHostException -> "Cannot reach Caller ID server. Check internet."
+            else -> err.message?.take(140)?.takeIf { it.isNotBlank() } ?: fallback
+        }
+    }
+
+    companion object {
+        private const val CLIENT_SECRET_PLACEHOLDER = "your_truecaller_client_secret_here"
+        private const val SEND_OTP_URL = "https://account-asia-south1.truecaller.com/v2/sendOnboardingOtp"
+        private const val VERIFY_OTP_URL = "https://account-asia-south1.truecaller.com/v1/verifyOnboardingOtp"
+        private const val COMPLETE_ONBOARDING_URL = "https://account-noneu.truecaller.com/v1/completeOnboarding"
+        private const val SEARCH_URL = "https://search5-noneu.truecaller.com/v2/search"
+        private const val ONBOARDING_USER_AGENT = "Truecaller/11.75.5 (Android;10)"
+        private const val SEARCH_USER_AGENT = "Truecaller/14.16.6 (Android;14)"
+        private val JSON_MEDIA_TYPE = "application/json; charset=UTF-8".toMediaType()
+
+        internal fun parseSearchResponse(
+            jsonStr: String,
+            rawHandle: String,
+            extractedPhone: String,
+            defaultRegionIso: String
+        ): CallerIdApiLookupResult {
+            val root = runCatching { JSONObject(jsonStr) }.getOrNull()
+                ?: return CallerIdApiLookupResult.Failure("Invalid server response.")
+            val data = root.optJSONArray("data")
+            if (data == null || data.length() == 0) {
+                return CallerIdApiLookupResult.NotFound("No Caller ID record found for $extractedPhone")
+            }
+            val first = data.optJSONObject(0)
+                ?: return CallerIdApiLookupResult.NotFound("No Caller ID record found for $extractedPhone")
+            val callerName = first.optString("name", "").trim()
+            val imageUrl = first.optString("image", "").trim()
+
+            var address = ""
+            val addresses = first.optJSONArray("addresses")
+            if (addresses != null && addresses.length() > 0) {
+                val addr = addresses.optJSONObject(0)
+                if (addr != null) {
+                    val city = addr.optString("city", "").trim()
+                    val cc = addr.optString("countryCode", "").trim()
+                    val countryName = if (cc.isNotEmpty()) CallerIdUtils.getCountryNameByIso(cc) else ""
+                    address = when {
+                        city.isNotEmpty() && countryName.isNotEmpty() -> "$city, $countryName"
+                        city.isNotEmpty() -> city
+                        countryName.isNotEmpty() -> countryName
+                        else -> ""
+                    }
+                }
+            }
+
+            val spamObj = first.optJSONObject("spamInfo")
+            val spamScore = spamObj?.optInt("spamScore", 0) ?: first.optInt("spamScore", 0)
+            val spamType = spamObj?.optString("spamType", "").orEmpty()
+                .ifBlank { first.optString("spamType", "") }
+            val isSpam = spamObj != null || spamScore > 0 || spamType.isNotBlank()
+
+            if (callerName.isBlank() && !isSpam) {
+                return CallerIdApiLookupResult.NotFound("No caller name available for $extractedPhone")
+            }
+
+            val effectiveName = callerName.ifBlank { "Suspected Spam" }
+            val canonical = CallerIdUtils.canonicalKey(extractedPhone.ifBlank { rawHandle }, defaultRegionIso)
+            val phonesArray = first.optJSONArray("phones")
+            val formattedE164 = phonesArray?.optJSONObject(0)?.optString("e164Format", "").orEmpty()
+            val displayNum = formattedE164.ifBlank { extractedPhone.ifBlank { rawHandle } }
+
+            return CallerIdApiLookupResult.Success(
+                CallerIdEntry(
+                    normalizedKey = canonical,
+                    displayNumber = displayNum,
+                    callerName = effectiveName,
+                    imageUrl = imageUrl,
+                    address = address,
+                    isSpam = isSpam,
+                    spamType = spamType,
+                    spamScore = spamScore,
+                    updatedAtMs = System.currentTimeMillis()
+                )
+            )
+        }
+    }
+}
