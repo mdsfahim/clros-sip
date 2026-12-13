@@ -13,6 +13,7 @@
 -keep class com.clros.MainActivity { *; }
 -keep class com.clros.CallActivity { *; }
 -keep class com.clros.telecom.CLrosInCallService { *; }
+-keep class com.clros.telecom.CLrosCallScreeningService { *; }
 -keep class com.clros.telecom.MissedCallNotificationReceiver { *; }
 -keep class com.clros.telecom.SimCallActionReceiver { *; }
 -keep class com.clros.sip.SipConnectionService { *; }
@@ -37,6 +38,11 @@
 -dontwarn com.google.crypto.tink.**
 -dontwarn com.google.errorprone.annotations.**
 -dontwarn javax.annotation.**
+
+# OkHttp optional JVM TLS platform providers (unused on Android runtime)
+-dontwarn org.bouncycastle.jsse.**
+-dontwarn org.conscrypt.**
+-dontwarn org.openjsse.**
 
 # Kotlin Coroutines
 -keepnames class kotlinx.coroutines.internal.MainDispatcherFactory {}

@@ -68,6 +68,13 @@ class SipManager private constructor(context: Context) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val audioRouter = CallAudioRouter(appContext)
     private val dtmfPlayer = DtmfTonePlayer()
+    private val sipDtmfQueue = SerializedDtmfQueue(
+        scope = scope,
+        toneDurationMs = 0L,
+        interDigitPauseMs = DtmfDialPolicy.SIP_INTER_DIGIT_SPACING_MS,
+        onStartTone = { digit -> dispatchSingleSipDtmf(digit) },
+        onStopTone = { runCatching { core?.stopDtmf() } }
+    )
 
     private var core: Core? = null
     private var activeCall: Call? = null
@@ -1336,6 +1343,7 @@ class SipManager private constructor(context: Context) {
             created.isMediaEncryptionMandatory = false
             created.avpfMode = AVPFMode.Disabled
             created.useRfc2833ForDtmf = true
+            created.useInfoForDtmf = false
             created.isEchoCancellationEnabled = noiseCancellationEnabled
             created.isMicEnabled = false
             created.micGainDb = 0f
@@ -2728,7 +2736,9 @@ class SipManager private constructor(context: Context) {
 
     private fun applySavedAudioCodecsToCore(linphoneCore: Core) {
         val saved = SecureSessionStore(appContext).getAudioCodecPreferences()
-        val rawPayloads = runCatching { linphoneCore.audioPayloadTypes.toList() }.getOrDefault(emptyList())
+        val allPayloads = runCatching { linphoneCore.audioPayloadTypes.toList() }.getOrDefault(emptyList())
+        // Never expose or disable RFC 2833/4733 telephone-event payloads as user-selectable voice codecs
+        val rawPayloads = allPayloads.filterNot { DtmfDialPolicy.isTelephoneEventMime(it.mimeType) }
         if (rawPayloads.isEmpty()) {
             _audioCodecs.value = saved ?: defaultAudioCodecCatalog()
             return
@@ -2812,7 +2822,7 @@ class SipManager private constructor(context: Context) {
 
             orderedItems.forEach { item ->
                 val payload = byId[item.id]
-                if (payload != null && placed.add(item.id)) {
+                if (payload != null && !DtmfDialPolicy.isTelephoneEventMime(payload.mimeType) && placed.add(item.id)) {
                     payload.enable(item.enabled)
                     reordered.add(payload)
                 }
@@ -2820,6 +2830,9 @@ class SipManager private constructor(context: Context) {
             rawPayloads.forEach { payload ->
                 val key = payloadKey(payload)
                 if (placed.add(key)) {
+                    if (DtmfDialPolicy.isTelephoneEventMime(payload.mimeType)) {
+                        payload.enable(true)
+                    }
                     reordered.add(payload)
                 }
             }
@@ -3587,6 +3600,9 @@ class SipManager private constructor(context: Context) {
     }
 
     private fun resetCallStateToIdle() {
+        sipDtmfQueue.clearAndStop()
+        dtmfPlayer.stop()
+        runCatching { core?.stopDtmf() }
         stopCallTimer()
         stopRingbackTone()
         cancelAudioRouteReinforcement()
@@ -3631,18 +3647,86 @@ class SipManager private constructor(context: Context) {
         }
     }
 
+    private fun isCallReadyForDtmf(call: Call?): Boolean {
+        if (call == null) return false
+        return when (runCatching { call.state }.getOrNull()) {
+            Call.State.StreamsRunning,
+            Call.State.Connected,
+            Call.State.OutgoingEarlyMedia,
+            Call.State.EarlyUpdating,
+            Call.State.Updating,
+            Call.State.UpdatedByRemote -> true
+            else -> false
+        }
+    }
+
+    private fun resolveDtmfTargetCall(linphoneCore: Core): Call? {
+        if (isCallReadyForDtmf(activeCall)) return activeCall
+        val currentCoreCall = runCatching { linphoneCore.currentCall }.getOrNull()
+        if (isCallReadyForDtmf(currentCoreCall)) return currentCoreCall
+        trackedCalls.firstOrNull { isCallReadyForDtmf(it) }?.let { return it }
+        runCatching { linphoneCore.calls.firstOrNull { isCallReadyForDtmf(it) } }.getOrNull()?.let { return it }
+        return activeCall?.takeIf { isSipCallLive(it) }
+            ?: currentCoreCall?.takeIf { isSipCallLive(it) }
+            ?: liveTrackedCalls().firstOrNull()
+    }
+
+    private fun dispatchSingleSipDtmf(digit: Char): Boolean {
+        val linphoneCore = core ?: return false
+        val targetCall = resolveDtmfTargetCall(linphoneCore) ?: return false
+        val rfcStatus = runCatching {
+            linphoneCore.useRfc2833ForDtmf = true
+            linphoneCore.useInfoForDtmf = false
+            targetCall.sendDtmf(digit)
+        }.getOrDefault(-1)
+
+        if (rfcStatus == 0) {
+            return true
+        }
+
+        // Fallback to SIP INFO if the remote gateway did not negotiate RFC 2833 telephone-event
+        val infoStatus = try {
+            linphoneCore.useRfc2833ForDtmf = false
+            linphoneCore.useInfoForDtmf = true
+            runCatching { targetCall.sendDtmf(digit) }.getOrDefault(-1)
+        } finally {
+            runCatching {
+                linphoneCore.useRfc2833ForDtmf = true
+                linphoneCore.useInfoForDtmf = false
+            }
+        }
+        if (infoStatus != 0) {
+            SecureLogger.w(TAG, "SIP DTMF failed via both RFC 2833 ($rfcStatus) and SIP INFO ($infoStatus)")
+        }
+        return infoStatus == 0
+    }
+
     fun sendDtmf(digit: Char) {
+        val normalized = DtmfDialPolicy.normalizeDtmfDigit(digit) ?: return
         runOnMain {
-            dtmfPlayer.playDigit(digit)
             val current = _callState.value
+            val playedThroughLinphone = if (current.isActive && core != null) {
+                runCatching {
+                    core?.stopDtmf()
+                    core?.playDtmf(normalized, DtmfDialPolicy.SIP_LOCAL_TONE_DURATION_MS)
+                    true
+                }.getOrDefault(false)
+            } else {
+                false
+            }
+            if (!playedThroughLinphone) {
+                dtmfPlayer.playDigit(normalized, inVoiceCall = current.isActive)
+            }
             if (!current.isActive) return@runOnMain
-            runCatching { activeCall?.sendDtmf(digit) }
-            _callState.update { it.copy(dtmfEntered = (it.dtmfEntered + digit).takeLast(24)) }
+            sipDtmfQueue.enqueue(normalized)
+            _callState.update {
+                it.copy(dtmfEntered = DtmfDialPolicy.appendEnteredDigit(it.dtmfEntered, normalized))
+            }
         }
     }
 
     fun playKeypadTone(digit: Char) {
-        dtmfPlayer.playDigit(digit)
+        dtmfPlayer.playDigit(digit, inVoiceCall = false)
     }
 
     fun toggleInCallKeypad() {
@@ -3892,6 +3976,7 @@ class SipManager private constructor(context: Context) {
     fun shutdown() {
         runOnMain {
             unregisterNetworkMonitoring()
+            sipDtmfQueue.clearAndStop()
             stopCallTimer()
             stopRingbackTone()
             cancelAudioRouteReinforcement()

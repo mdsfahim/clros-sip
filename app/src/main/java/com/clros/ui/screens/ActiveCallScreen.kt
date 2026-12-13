@@ -1445,6 +1445,7 @@ private fun InCallDtmfPad(
 ) {
     val c = LocalAppColors.current
     val t = LocalAppTextStyles.current
+    val haptics = LocalHapticFeedback.current
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -1458,7 +1459,8 @@ private fun InCallDtmfPad(
             style = t.monoBodySm,
             color = if (dtmfEntered.isEmpty()) c.inkTertiary else c.inkPrimary,
             maxLines = 1,
-            overflow = TextOverflow.Ellipsis
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.testTag("in_call_dtmf_display")
         )
         InCallDtmfRows.forEach { row ->
             Row(
@@ -1471,7 +1473,11 @@ private fun InCallDtmfPad(
                             .size(52.dp)
                             .pressScale()
                             .clip(CircleShape)
-                            .clickable { onDigitPress(digit) }
+                            .semantics { contentDescription = "DTMF key $digit" }
+                            .clickable {
+                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onDigitPress(digit)
+                            }
                             .testTag("in_call_dtmf_$digit"),
                         shape = CircleShape,
                         color = c.surfaceMuted,

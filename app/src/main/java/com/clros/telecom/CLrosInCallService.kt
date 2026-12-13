@@ -28,11 +28,13 @@ import com.clros.sip.CallUiState
 import com.clros.sip.CompletedRecordingEvent
 import com.clros.sip.ConferenceActionCheck
 import com.clros.sip.ConferenceParticipant
+import com.clros.sip.DtmfDialPolicy
 import com.clros.sip.DtmfTonePlayer
 import com.clros.sip.FloatingOverlayStyle
 import com.clros.sip.FloatingOverlayThemeMode
 import com.clros.sip.NetworkQualityTier
 import com.clros.sip.OverlayPermissionChecker
+import com.clros.sip.SerializedDtmfQueue
 import com.clros.sip.SipManager
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -435,6 +437,31 @@ object SimCallBridge {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val dtmfPlayer = DtmfTonePlayer()
+    private var activeDtmfCall: Call? = null
+    private val simDtmfQueue = SerializedDtmfQueue(
+        scope = scope,
+        toneDurationMs = DtmfDialPolicy.SIM_TONE_DURATION_MS,
+        interDigitPauseMs = DtmfDialPolicy.SIM_INTER_DIGIT_PAUSE_MS,
+        onStartTone = { digit ->
+            val target = resolveDtmfTargetCall()
+            if (target == null) {
+                false
+            } else {
+                activeDtmfCall = target
+                runCatching {
+                    target.playDtmfTone(digit)
+                    true
+                }.getOrDefault(false)
+            }
+        },
+        onStopTone = {
+            val target = activeDtmfCall ?: currentCall
+            activeDtmfCall = null
+            if (target != null) {
+                runCatching { target.stopDtmfTone() }
+            }
+        }
+    )
 
     private var appContext: Context? = null
     private var simRecorder: SimCallRecorder? = null
@@ -575,6 +602,10 @@ object SimCallBridge {
     fun detachService(service: CLrosInCallService) {
         if (serviceRef === service) {
             serviceRef = null
+            if (trackedCalls.isEmpty()) {
+                simDtmfQueue.clearAndStop()
+                dtmfPlayer.release()
+            }
         }
     }
 
@@ -647,6 +678,8 @@ object SimCallBridge {
     }
 
     fun clearForSipOnlyMode() {
+        simDtmfQueue.clearAndStop()
+        dtmfPlayer.stop()
         val snapshot = _callState.value
         finalizeSimRecordingIfNeeded(snapshot, emitToast = false)
         finalizeSimNoteIfNeeded(snapshot)
@@ -670,6 +703,8 @@ object SimCallBridge {
     }
 
     private fun teardownSimSessionToIdle() {
+        simDtmfQueue.clearAndStop()
+        dtmfPlayer.stop()
         val snapshot = _callState.value
         recordMissedSimRingIfNeeded(snapshot)
         finalizeSimRecordingIfNeeded(snapshot, emitToast = false)
@@ -855,18 +890,35 @@ object SimCallBridge {
         }
     }
 
+    private fun isCallReadyForDtmf(call: Call?): Boolean {
+        if (call == null || isCallEnded(call)) return false
+        return when (readCallState(call)) {
+            Call.STATE_ACTIVE,
+            Call.STATE_DIALING,
+            Call.STATE_CONNECTING -> true
+            else -> false
+        }
+    }
+
+    private fun resolveDtmfTargetCall(): Call? {
+        if (isCallReadyForDtmf(currentCall)) return currentCall
+        trackedCalls.firstOrNull { isCallReadyForDtmf(it) }?.let { return it }
+        return currentCall?.takeIf { !isCallEnded(it) }
+    }
+
     fun sendDtmf(digit: Char) {
-        dtmfPlayer.playDigit(digit)
-        currentCall?.let { call ->
-            runCatching {
-                call.playDtmfTone(digit)
-                scope.launch {
-                    delay(140L)
-                    runCatching { call.stopDtmfTone() }
+        val normalized = DtmfDialPolicy.normalizeDtmfDigit(digit) ?: return
+        dtmfPlayer.playDigit(normalized, inVoiceCall = true)
+        if (_callState.value.isActive) {
+            simDtmfQueue.enqueue(normalized)
+            _callState.update {
+                if (it.isActive) {
+                    it.copy(dtmfEntered = DtmfDialPolicy.appendEnteredDigit(it.dtmfEntered, normalized))
+                } else {
+                    it
                 }
             }
         }
-        _callState.update { if (it.isActive) it.copy(dtmfEntered = (it.dtmfEntered + digit).takeLast(24)) else it }
     }
 
     fun toggleKeypad() {
@@ -1733,6 +1785,8 @@ object SimCallBridge {
             recordingSourceLabel = recordingSrcLabel,
             isMinimized = minimized,
             showFloatingOverlay = showOverlay,
+            isKeypadVisible = if (isFreshCall) false else current.isKeypadVisible,
+            dtmfEntered = if (isFreshCall) "" else current.dtmfEntered,
             statusDetail = when (phase) {
                 CallPhase.INCOMING_RINGING -> "Incoming SIM call"
                 CallPhase.OUTGOING_CALLING -> "Calling via $accountHandleLabel…"
