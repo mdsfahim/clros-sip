@@ -3,6 +3,13 @@
 All notable changes to **CLros Phone** are documented in this file.
 The GitHub Release workflow automatically pulls the matching version section below for minimal release notes.
 
+## [1.2.7]
+
+### Highlights
+- **Redesigned Caller ID & Spam Protection Hub:** Rebuilt **Settings → Caller ID & Spam** with a status hero banner, inline auto-lookup toggle, compact 3-tile spam mode switcher (**Warn**, **Silence**, **Auto-block**), expandable saved lookups drawer, and top-bar sign-out.
+- **Keyboard-Safe Instant Number Search:** Promoted manual number lookup directly below the protection banner when signed in with proper keyboard lift, auto-scroll on focus, and automatic keyboard dismissal on submit so results appear immediately.
+- **Reliable SIM & SIP DTMF Dialing:** Serialized rapid in-call DTMF tones with proper duration and inter-digit pauses so carrier and VoIP IVR menus register every digit cleanly, kept SIP `telephone-event` permanently enabled with automatic SIP INFO fallback, and routed local keypad feedback through active call audio with haptic feedback.
+
 ## [1.2.6.1]
 
 ### Highlights
