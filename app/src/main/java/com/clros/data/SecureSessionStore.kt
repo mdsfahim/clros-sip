@@ -375,13 +375,20 @@ class SecureSessionStore(context: Context) {
     }
 
     /**
-     * Explicit opt-in preference for the floating call popup overlay.
-     * Strictly defaults to `false` on fresh installs / reinstalls and requires verified Android
-     * overlay permission — can NEVER return `true` when system permission is off, stale, or revoked.
+     * Persisted user opt-in preference for the floating call popup overlay.
+     * Defaults to `false` on fresh installs and is only mutated by explicit user actions (never
+     * automatically cleared on transient permission delays or APK updates).
      */
     fun isFloatingOverlayEnabled(): Boolean {
-        if (!prefs.getBoolean(KEY_FLOATING_OVERLAY_ENABLED, false)) return false
-        return OverlayPermissionChecker.hasVerifiedOverlayPermission(appContext)
+        return prefs.getBoolean(KEY_FLOATING_OVERLAY_ENABLED, false)
+    }
+
+    /**
+     * Convenience helper returning `true` only when the user has opted in AND Android currently
+     * grants verified overlay permission.
+     */
+    fun isFloatingOverlayEffectivelyActive(): Boolean {
+        return isFloatingOverlayEnabled() && OverlayPermissionChecker.hasVerifiedOverlayPermission(appContext)
     }
 
     fun setFloatingOverlayEnabled(enabled: Boolean) {
@@ -1392,11 +1399,34 @@ class SecureSessionStore(context: Context) {
             sharedEncryptedPrefs?.let { return it }
             return synchronized(prefsLock) {
                 sharedEncryptedPrefs?.let { return@synchronized it }
-                val created = try {
-                    buildEncryptedPrefs(appContext)
-                } catch (_: Exception) {
-                    appContext.deleteSharedPreferences(PREFS_FILE_NAME)
-                    buildEncryptedPrefs(appContext)
+                val created = run {
+                    var lastError: Throwable? = null
+                    var result: SharedPreferences? = null
+                    for (attempt in 0 until 3) {
+                        try {
+                            result = buildEncryptedPrefs(appContext)
+                            break
+                        } catch (t: Throwable) {
+                            lastError = t
+                            if (attempt < 2) {
+                                runCatching { Thread.sleep(40L) }
+                            }
+                        }
+                    }
+                    result ?: run {
+                        // Only wipe if unrecoverable Keystore/AEAD corruption persisted across retries
+                        if (lastError is java.security.GeneralSecurityException ||
+                            lastError?.cause is java.security.GeneralSecurityException
+                        ) {
+                            runCatching { appContext.deleteSharedPreferences(PREFS_FILE_NAME) }
+                            buildEncryptedPrefs(appContext)
+                        } else {
+                            runCatching { buildEncryptedPrefs(appContext) }.getOrElse {
+                                runCatching { appContext.deleteSharedPreferences(PREFS_FILE_NAME) }
+                                buildEncryptedPrefs(appContext)
+                            }
+                        }
+                    }
                 }
                 sharedEncryptedPrefs = created
                 created

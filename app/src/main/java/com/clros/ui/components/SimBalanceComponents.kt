@@ -638,6 +638,12 @@ fun SimOperatorPickerDialog(
                                         style = t.caption5,
                                         color = c.inkSecondary
                                     )
+                                } else if (detectedOp.isUnderDevelopment) {
+                                    Text(
+                                        text = stringResource(R.string.sim_balance_airtel_desc, detectedOp.displayName),
+                                        style = t.caption5,
+                                        color = c.inkSecondary
+                                    )
                                 } else if (detectedOp.showsModeToggleRow) {
                                     SimBalanceModeToggleRow(
                                         operator = detectedOp,

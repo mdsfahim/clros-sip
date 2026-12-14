@@ -105,8 +105,10 @@ import com.clros.sip.SIP_DEFAULT_PORT
 import com.clros.telecom.OemRecordingHelper
 import com.clros.ui.components.CallerAvatarResolver
 import com.clros.ui.components.CallerWaveAvatar
+import com.clros.ui.components.CarrierSignalStatusCard
 import com.clros.ui.components.ConferenceManagePill
 import com.clros.ui.components.ConferenceParticipantsSheet
+import com.clros.ui.components.NetworkDiagnosticsGraphCard
 import com.clros.ui.components.SecondaryCallBanner
 import com.clros.ui.theme.AppMotion
 import com.clros.ui.theme.AppRadius
@@ -1780,6 +1782,7 @@ private fun NetworkQualityDetailsSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
                 .navigationBarsPadding()
                 .padding(horizontal = AppSpacing.s300, vertical = AppSpacing.s75),
             verticalArrangement = Arrangement.spacedBy(AppSpacing.s200)
@@ -1839,7 +1842,17 @@ private fun NetworkQualityDetailsSheet(
                 }
             }
 
-            if (!isSimCall) {
+            if (isSimCall) {
+                CarrierSignalStatusCard(
+                    quality = quality,
+                    liveNetwork = liveNetwork
+                )
+            } else {
+                NetworkDiagnosticsGraphCard(
+                    quality = quality,
+                    reducedMotion = reducedMotion
+                )
+
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(AppSpacing.s100)

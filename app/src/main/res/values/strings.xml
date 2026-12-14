@@ -94,6 +94,17 @@
     <string name="network_metric_bandwidth">Bitrate (up / down)</string>
     <string name="network_metric_codec">Audio codec</string>
     <string name="network_metric_transport">Network</string>
+    <string name="network_diagnostics_chart_title">Live stream timeline</string>
+    <string name="network_diagnostics_chart_collecting">Collecting live stream samples…</string>
+    <string name="network_diagnostics_window_label">Last 60s</string>
+    <string name="network_diagnostics_filter_all">All</string>
+    <string name="network_diagnostics_filter_latency">Latency</string>
+    <string name="network_diagnostics_filter_jitter">Jitter</string>
+    <string name="network_diagnostics_filter_loss">Loss</string>
+    <string name="network_diagnostics_sim_title">Carrier signal status</string>
+    <string name="network_diagnostics_sim_body">Packet metrics unavailable on SIM calls.</string>
+    <string name="network_diagnostics_sim_signal_bars">Signal level</string>
+    <string name="network_diagnostics_chart_cd">Real-time SIP network diagnostics graph</string>
     <string name="action_speaker">Speaker</string>
     <string name="action_keypad">Keypad</string>
     <string name="action_record">Record</string>
@@ -197,6 +208,8 @@
     <string name="floating_overlay_enable_active_desc">Shows a compact call pill over other apps while a call is ringing or minimized</string>
     <string name="floating_overlay_enable_off_desc">Turned off • Uses standard Android call notifications</string>
     <string name="floating_overlay_enable_needs_perm_desc">Grant Display over other apps below to turn on</string>
+    <string name="floating_overlay_enable_saved_paused_desc">Saved ON • Grant Display over other apps below to resume automatically</string>
+    <string name="settings_overlay_saved_paused_desc">Saved ON • Needs Display over other apps</string>
     <string name="floating_overlay_perm_checker_title">Permission checker</string>
     <string name="floating_overlay_perm_granted">Granted</string>
     <string name="floating_overlay_perm_not_granted">Not granted</string>
@@ -445,8 +458,8 @@
     <string name="sim_balance_unsupported_desc">This SIM network is not supported for balance checks.</string>
     <string name="sim_balance_online_signin_hint">Sign in to %1$s after saving to view live balance details.</string>
     <string name="sim_balance_section_title">SIM cards</string>
-    <string name="sim_balance_airtel_badge">Under development</string>
-    <string name="sim_balance_airtel_desc">%1$s SIM balance support is currently under development and will be enabled in an upcoming update.</string>
+    <string name="sim_balance_airtel_badge">Unavailable</string>
+    <string name="sim_balance_airtel_desc">%1$s (Cirkle) SIM balance checking is currently unavailable.</string>
     <string name="sim_balance_checking">Checking…</string>
     <string name="sim_balance_tap_to_check">Tap to check</string>
     <string name="sim_balance_sign_in_short">Sign in</string>

@@ -33,14 +33,19 @@ import com.clros.sip.ConferenceActionCheck
 import com.clros.sip.ConferenceParticipant
 import com.clros.sip.FloatingOverlayStyle
 import com.clros.sip.FloatingOverlayThemeMode
+import com.clros.sip.CallNetworkQuality
+import com.clros.sip.DiagnosticMetricFilter
 import com.clros.sip.MAX_SIP_ACCOUNTS
+import com.clros.sip.NetworkDiagnosticsGraphPolicy
 import com.clros.sip.NetworkQualityTier
+import com.clros.sip.NetworkTelemetrySample
 import com.clros.sip.OfflineMissedCheckDecision
 import com.clros.sip.OfflineMissedCheckSafetyState
 import com.clros.sip.OverlayAppOpsStatus
 import com.clros.sip.OverlayButtonRenderState
 import com.clros.sip.OverlayPermissionChecker
 import com.clros.sip.OverlayPermissionSignals
+import com.clros.sip.OverlayPreferenceReconciler
 import com.clros.sip.OverlayProbeResult
 import com.clros.sip.OverlaySwipeGestureEvaluator
 import com.clros.security.AppCryptoVault
@@ -67,6 +72,7 @@ import com.clros.simbalance.SimBalanceCheckMethod
 import com.clros.simbalance.SimBalanceMode
 import com.clros.simbalance.SimBalanceParser
 import com.clros.simbalance.SimBalancePolicy
+import com.clros.simbalance.SimBalanceUiState
 import com.clros.simbalance.cirkle.CirkleApiClient
 import com.clros.simbalance.cirkle.CirkleBalanceParser
 import com.clros.simbalance.cirkle.CirkleHttpHelper
@@ -3641,10 +3647,13 @@ class ExampleUnitTest {
         // Airtel must NEVER be misclassified as Robi even if carrier string mentions Robi-Airtel
         assertEquals(BdSimOperator.AIRTEL, BdSimOperator.detect("Airtel", "SIM 1"))
         assertEquals(BdSimOperator.AIRTEL, BdSimOperator.detect("Robi-Airtel", "Airtel BD"))
-        assertFalse(BdSimOperator.AIRTEL.isUnderDevelopment)
+        assertTrue(BdSimOperator.AIRTEL.isUnderDevelopment)
         assertTrue(BdSimOperator.AIRTEL.isSupportedForCheck)
-        assertTrue(BdSimOperator.AIRTEL.usesApiOtpLogin)
+        assertFalse(BdSimOperator.AIRTEL.isOnlineLoginAvailable)
+        assertFalse(BdSimOperator.AIRTEL.usesApiOtpLogin)
         assertEquals(SimBalanceCheckMethod.CIRKLE_API, BdSimOperator.AIRTEL.checkMethod)
+        assertEquals(SimBalanceCheckMethod.NONE, BdSimOperator.AIRTEL.resolveCheckMethod(SimBalanceMode.ONLINE_API))
+        assertEquals(SimBalanceCheckMethod.NONE, BdSimOperator.AIRTEL.resolveCheckMethod(SimBalanceMode.OFFLINE_USSD))
 
         val robi = BdSimOperator.detect("Robi", "Robi Axiata")
         assertEquals(BdSimOperator.ROBI, robi)
@@ -3836,7 +3845,7 @@ class ExampleUnitTest {
         assertFalse(
             SimBalancePolicy.canAutoRefreshPostCall(
                 enabled = true,
-                operator = BdSimOperator.AIRTEL,
+                operator = BdSimOperator.BANGLALINK,
                 lastAutoRefreshMillis = 0L,
                 nowMillis = now,
                 hasActiveCall = false,
@@ -3844,6 +3853,17 @@ class ExampleUnitTest {
             )
         )
         assertTrue(
+            SimBalancePolicy.canAutoRefreshPostCall(
+                enabled = true,
+                operator = BdSimOperator.BANGLALINK,
+                lastAutoRefreshMillis = 0L,
+                nowMillis = now,
+                hasActiveCall = false,
+                isSignedInForApi = true
+            )
+        )
+        // Airtel (Cirkle) is parked/unavailable and never auto-refreshes post-call
+        assertFalse(
             SimBalancePolicy.canAutoRefreshPostCall(
                 enabled = true,
                 operator = BdSimOperator.AIRTEL,
@@ -4380,10 +4400,24 @@ class ExampleUnitTest {
         assertEquals(SimBalanceMode.ONLINE_API, BdSimOperator.BANGLALINK.effectiveMode(SimBalanceMode.OFFLINE_USSD))
         assertEquals(SimBalanceCheckMethod.MYBL_API, BdSimOperator.BANGLALINK.resolveCheckMethod(SimBalanceMode.OFFLINE_USSD))
 
+        // Airtel (Cirkle) is parked as unavailable while retaining carrier metadata
+        assertTrue(BdSimOperator.AIRTEL.isUnderDevelopment)
+        assertFalse(BdSimOperator.AIRTEL.isOnlineLoginAvailable)
+        assertFalse(BdSimOperator.AIRTEL.supportsOnlineApi)
         assertFalse(BdSimOperator.AIRTEL.supportsDualMode)
         assertFalse(BdSimOperator.AIRTEL.showsModeToggleRow)
-        assertEquals(SimBalanceMode.ONLINE_API, BdSimOperator.AIRTEL.effectiveMode(SimBalanceMode.OFFLINE_USSD))
-        assertEquals(SimBalanceCheckMethod.CIRKLE_API, BdSimOperator.AIRTEL.resolveCheckMethod(SimBalanceMode.OFFLINE_USSD))
+        assertEquals(SimBalanceCheckMethod.NONE, BdSimOperator.AIRTEL.resolveCheckMethod(SimBalanceMode.OFFLINE_USSD))
+        assertEquals(SimBalanceCheckMethod.NONE, BdSimOperator.AIRTEL.resolveCheckMethod(SimBalanceMode.ONLINE_API))
+        assertEquals(
+            "",
+            SimBalanceUiState(
+                storageKey = "sub_1",
+                slotIndex = 0,
+                subscriptionId = 1,
+                carrierLabel = "Airtel",
+                operator = BdSimOperator.AIRTEL
+            ).activeModeLabel
+        )
 
         assertFalse(BdSimOperator.UNSUPPORTED.supportsDualMode)
         assertEquals(SimBalanceCheckMethod.NONE, BdSimOperator.UNSUPPORTED.resolveCheckMethod(SimBalanceMode.ONLINE_API))
@@ -4677,6 +4711,232 @@ class ExampleUnitTest {
         )
         assertEquals(2, confState.participantCount)
         assertEquals("Rahim, 01711000002", confState.summaryNames)
+    }
+
+    @Test
+    fun appUpdatePolicy_nonApiWebParsersAndChangelogHighlights() {
+        // Host allowlist permits raw.githubusercontent.com for CHANGELOG.md and blocks untrusted hosts
+        assertTrue(AppUpdatePolicy.isAllowedGitHubUrl(AppUpdatePolicy.LATEST_RELEASE_WEB_URL))
+        assertTrue(AppUpdatePolicy.isAllowedGitHubUrl(AppUpdatePolicy.RELEASES_ATOM_URL))
+        assertTrue(AppUpdatePolicy.isAllowedGitHubUrl(AppUpdatePolicy.rawChangelogUrl("v1.2.8")))
+        assertTrue(AppUpdatePolicy.isAllowedGitHubUrl(AppUpdatePolicy.expandedAssetsUrl("v1.2.8")))
+        assertFalse(AppUpdatePolicy.isAllowedGitHubUrl("https://evil.example.com/mdsfahim/clros-sip/releases/tag/v1.2.8"))
+
+        // Redirect Location tag extraction
+        assertEquals(
+            "v1.2.8",
+            AppUpdatePolicy.extractTagFromReleaseRedirectUrl(
+                "https://github.com/mdsfahim/clros-sip/releases/tag/v1.2.8"
+            )
+        )
+        assertEquals(
+            "1.2.8",
+            AppUpdatePolicy.extractTagFromReleaseRedirectUrl(
+                "/mdsfahim/clros-sip/releases/tag/1.2.8?from=latest"
+            )
+        )
+        assertNull(
+            AppUpdatePolicy.extractTagFromReleaseRedirectUrl(
+                "https://untrusted.example.com/mdsfahim/clros-sip/releases/tag/v1.2.8"
+            )
+        )
+
+        // Atom feed newest stable tag selection ignores beta/rc pre-releases
+        val atomXml = """
+            <feed xmlns="http://www.w3.org/2005/Atom">
+              <entry><link rel="alternate" href="https://github.com/mdsfahim/clros-sip/releases/tag/v1.2.9-beta1"/></entry>
+              <entry><link rel="alternate" href="https://github.com/mdsfahim/clros-sip/releases/tag/v1.2.8"/></entry>
+              <entry><link rel="alternate" href="https://github.com/mdsfahim/clros-sip/releases/tag/v1.2.7.4"/></entry>
+            </feed>
+        """.trimIndent()
+        assertEquals("v1.2.8", AppUpdatePolicy.extractNewestStableTagFromAtom(atomXml))
+
+        // Expanded assets HTML parsing matches exact ABI APK and its .sha256
+        val expandedHtml = """
+            <ul>
+              <li><a href="/mdsfahim/clros-sip/releases/download/v1.2.8/CLros-Phone-v1.2.8-arm64-v8a-release.apk">arm64</a></li>
+              <li><a href="/mdsfahim/clros-sip/releases/download/v1.2.8/sha256-CLros-Phone-v1.2.8-arm64-v8a-release.apk.sha256">sha64</a></li>
+              <li><a href="/mdsfahim/clros-sip/releases/download/v1.2.8/CLros-Phone-v1.2.8-universal-release.apk">uni</a></li>
+              <li><a href="/mdsfahim/clros-sip/releases/download/v1.2.8/sha256-CLros-Phone-v1.2.8-universal-release.apk.sha256">shauni</a></li>
+            </ul>
+        """.trimIndent()
+        val parsedArm64 = AppUpdatePolicy.parseExpandedAssetsHtml(
+            html = expandedHtml,
+            tagName = "v1.2.8",
+            installedVariant = InstalledApkVariant.ARM64_V8A
+        )
+        assertNotNull(parsedArm64)
+        assertEquals("CLros-Phone-v1.2.8-arm64-v8a-release.apk", parsedArm64!!.apkAssetName)
+        assertEquals(
+            "https://github.com/mdsfahim/clros-sip/releases/download/v1.2.8/CLros-Phone-v1.2.8-arm64-v8a-release.apk",
+            parsedArm64.apkDownloadUrl
+        )
+        assertEquals(
+            "https://github.com/mdsfahim/clros-sip/releases/download/v1.2.8/sha256-CLros-Phone-v1.2.8-arm64-v8a-release.apk.sha256",
+            parsedArm64.sha256AssetUrl
+        )
+
+        // CHANGELOG.md section extraction returns only the requested version's highlights
+        val changelog = """
+            # Changelog
+
+            ## [1.2.8]
+
+            ### Highlights
+            - **Rate-Limit-Free App Update Checker:** Checks public non-API endpoints first.
+            - **Airtel (Cirkle) Unavailable:** Marked unavailable in Balance screens.
+
+            ## [1.2.7.4]
+
+            ### Highlights
+            - **Old Item:** Should not leak into 1.2.8 highlights.
+        """.trimIndent()
+        val notes = AppUpdatePolicy.extractChangelogSection(changelog, "1.2.8")
+        assertTrue(notes.contains("• Rate-Limit-Free App Update Checker:"))
+        assertTrue(notes.contains("• Airtel (Cirkle) Unavailable:"))
+        assertFalse(notes.contains("Old Item"))
+
+        // Content-Range header total byte parser
+        assertEquals(18_432_112L, AppUpdatePolicy.parseContentRangeTotalBytes("bytes 0-0/18432112"))
+        assertEquals(0L, AppUpdatePolicy.parseContentRangeTotalBytes(null))
+
+        // Deterministic candidate APK filenames for zero-API HEAD fallback
+        assertEquals(
+            listOf("CLros-Phone-v1.2.8-arm64-v8a-release.apk"),
+            AppUpdatePolicy.candidateApkAssetNames("v1.2.8", InstalledApkVariant.ARM64_V8A)
+        )
+        assertEquals(
+            listOf(
+                "CLros-Phone-v1.2.8-universal-release.apk",
+                "CLros-Phone-1.2.8-universal-release.apk"
+            ),
+            AppUpdatePolicy.candidateApkAssetNames("1.2.8", InstalledApkVariant.UNIVERSAL)
+        )
+    }
+
+    @Test
+    fun networkDiagnosticsGraphPolicy_rollingBufferScalingAndSummary() {
+        // Appending 70 distinct seconds retains only the newest 60 samples
+        var history = emptyList<NetworkTelemetrySample>()
+        for (sec in 0 until 70) {
+            history = NetworkDiagnosticsGraphPolicy.appendSample(
+                history = history,
+                sample = NetworkTelemetrySample(
+                    elapsedSeconds = sec,
+                    rttMs = 30 + sec,
+                    jitterMs = 5 + (sec % 12),
+                    packetLossPercent = if (sec % 20 == 0) 1.5f else 0f
+                )
+            )
+        }
+        assertEquals(NetworkDiagnosticsGraphPolicy.MAX_HISTORY_SAMPLES, history.size)
+        assertEquals(10, history.first().elapsedSeconds)
+        assertEquals(69, history.last().elapsedSeconds)
+
+        // Same-second updates replace the latest point instead of duplicating X ticks
+        val updatedSameSec = NetworkDiagnosticsGraphPolicy.appendSample(
+            history = history,
+            sample = NetworkTelemetrySample(elapsedSeconds = 69, rttMs = 250, jitterMs = 42, packetLossPercent = 2.5f)
+        )
+        assertEquals(NetworkDiagnosticsGraphPolicy.MAX_HISTORY_SAMPLES, updatedSameSec.size)
+        assertEquals(250, updatedSameSec.last().rttMs)
+        assertEquals(42, updatedSameSec.last().jitterMs)
+        assertEquals(2.5f, updatedSameSec.last().packetLossPercent, 0.001f)
+
+        // Merging snapshot preserves existing history when shouldRecordSample is false
+        val previous = CallNetworkQuality(qualityHistory = updatedSameSec)
+        val snap = CallNetworkQuality(rttMs = 95, jitterMs = 11, packetLossPercent = 0.2f)
+        val skipped = NetworkDiagnosticsGraphPolicy.withMergedSnapshot(
+            previous = previous,
+            snapshot = snap,
+            elapsedSeconds = 70,
+            shouldRecordSample = false
+        )
+        assertEquals(69, skipped.qualityHistory.last().elapsedSeconds)
+        assertEquals(95, skipped.rttMs)
+
+        // Dynamic Y-axis ceilings snap cleanly above peaks
+        val sampleSet = listOf(
+            NetworkTelemetrySample(1, rttMs = 45, jitterMs = 8, packetLossPercent = 0.0f),
+            NetworkTelemetrySample(2, rttMs = 140, jitterMs = 55, packetLossPercent = 3.2f)
+        )
+        assertEquals(1f, NetworkDiagnosticsGraphPolicy.computeYAxisCeil(sampleSet, DiagnosticMetricFilter.ALL), 0.001f)
+        assertEquals(200f, NetworkDiagnosticsGraphPolicy.computeYAxisCeil(sampleSet, DiagnosticMetricFilter.LATENCY), 0.001f)
+        assertEquals(100f, NetworkDiagnosticsGraphPolicy.computeYAxisCeil(sampleSet, DiagnosticMetricFilter.JITTER), 0.001f)
+        assertEquals(5f, NetworkDiagnosticsGraphPolicy.computeYAxisCeil(sampleSet, DiagnosticMetricFilter.PACKET_LOSS), 0.001f)
+
+        // Normalized points stay clamped inside [0f, 1f]
+        assertEquals(
+            0.70f,
+            NetworkDiagnosticsGraphPolicy.normalizeMetricValue(sampleSet[1], DiagnosticMetricFilter.LATENCY, 200f),
+            0.001f
+        )
+        assertEquals(
+            0.55f,
+            NetworkDiagnosticsGraphPolicy.normalizeMetricValue(sampleSet[1], DiagnosticMetricFilter.JITTER, 100f),
+            0.001f
+        )
+        assertEquals(
+            0.64f,
+            NetworkDiagnosticsGraphPolicy.normalizeMetricValue(sampleSet[1], DiagnosticMetricFilter.PACKET_LOSS, 5f),
+            0.001f
+        )
+
+        // Metric summary stats & duration formatting
+        val jitterSummary = NetworkDiagnosticsGraphPolicy.summarizeMetric(sampleSet, DiagnosticMetricFilter.JITTER)
+        assertEquals(55f, jitterSummary.current, 0.001f)
+        assertEquals(31.5f, jitterSummary.avg, 0.001f)
+        assertEquals(55f, jitterSummary.peak, 0.001f)
+        assertEquals("1:09", NetworkDiagnosticsGraphPolicy.formatDurationTick(69))
+    }
+
+    @Test
+    fun overlayPreferenceReconciler_preservesSavedOptInAcrossDenialsAndAutoResumesWhenGranted() {
+        // Post-APK-update or transient AppOps delay: saved opt-in must NOT be wiped to false
+        val pausedDuringUpdate = OverlayPreferenceReconciler.reconcile(
+            storedUserOptIn = true,
+            hasVerifiedPermission = false,
+            pendingOverlayOptIn = false,
+            clearPendingIfDenied = true
+        )
+        assertTrue(pausedDuringUpdate.persistedUserOptIn)
+        assertFalse(pausedDuringUpdate.runtimeActive)
+        assertFalse(pausedDuringUpdate.shouldNotifyEnableLater)
+
+        // Once Android commits or restores permission, runtime overlay auto-resumes with no re-toggle
+        val autoResumed = OverlayPreferenceReconciler.reconcile(
+            storedUserOptIn = pausedDuringUpdate.persistedUserOptIn,
+            hasVerifiedPermission = true,
+            pendingOverlayOptIn = pausedDuringUpdate.nextPendingOptIn,
+            clearPendingIfDenied = true
+        )
+        assertTrue(autoResumed.persistedUserOptIn)
+        assertTrue(autoResumed.runtimeActive)
+        assertFalse(autoResumed.shouldNotifyEnabled)
+
+        // Brand-new user cancelling permission grant stays opted out
+        val firstTimeDenied = OverlayPreferenceReconciler.reconcile(
+            storedUserOptIn = false,
+            hasVerifiedPermission = false,
+            pendingOverlayOptIn = true,
+            clearPendingIfDenied = true
+        )
+        assertFalse(firstTimeDenied.persistedUserOptIn)
+        assertFalse(firstTimeDenied.runtimeActive)
+        assertFalse(firstTimeDenied.nextPendingOptIn)
+        assertTrue(firstTimeDenied.shouldNotifyEnableLater)
+
+        // Brand-new user granting permission promotes opt-in to active and notifies once
+        val firstTimeGranted = OverlayPreferenceReconciler.reconcile(
+            storedUserOptIn = false,
+            hasVerifiedPermission = true,
+            pendingOverlayOptIn = true,
+            clearPendingIfDenied = false
+        )
+        assertTrue(firstTimeGranted.persistedUserOptIn)
+        assertTrue(firstTimeGranted.runtimeActive)
+        assertFalse(firstTimeGranted.nextPendingOptIn)
+        assertTrue(firstTimeGranted.shouldNotifyEnabled)
     }
 }
 

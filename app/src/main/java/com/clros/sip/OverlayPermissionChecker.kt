@@ -51,6 +51,57 @@ data class OverlayPermissionSignals(
 )
 
 /**
+ * Pure state-reconciliation outcome for Floating Call Overlay preferences and runtime activation.
+ *
+ * Ensures [persistedUserOptIn] is NEVER automatically erased to `false` when Android delays,
+ * restricts, or revokes `SYSTEM_ALERT_WINDOW` (e.g., across an APK update or OEM startup lag),
+ * while [runtimeActive] remains strictly gated by both user opt-in and verified OS permission.
+ */
+data class OverlayReconcileDecision(
+    val persistedUserOptIn: Boolean,
+    val runtimeActive: Boolean,
+    val nextPendingOptIn: Boolean,
+    val shouldNotifyEnabled: Boolean,
+    val shouldNotifyEnableLater: Boolean
+)
+
+/**
+ * Pure, unit-testable state machine governing Floating Call Overlay opt-in preservation and
+ * automatic resumption once OS permission is verified.
+ */
+object OverlayPreferenceReconciler {
+
+    fun reconcile(
+        storedUserOptIn: Boolean,
+        hasVerifiedPermission: Boolean,
+        pendingOverlayOptIn: Boolean,
+        clearPendingIfDenied: Boolean
+    ): OverlayReconcileDecision {
+        return if (hasVerifiedPermission) {
+            val nextOptIn = storedUserOptIn || pendingOverlayOptIn
+            OverlayReconcileDecision(
+                persistedUserOptIn = nextOptIn,
+                runtimeActive = nextOptIn,
+                nextPendingOptIn = false,
+                shouldNotifyEnabled = pendingOverlayOptIn,
+                shouldNotifyEnableLater = false
+            )
+        } else {
+            val nextPending = if (clearPendingIfDenied) false else pendingOverlayOptIn
+            // Never overwrite storedUserOptIn to false when OS permission is temporarily
+            // unavailable/delayed/revoked; only pause runtime display until permission returns.
+            OverlayReconcileDecision(
+                persistedUserOptIn = storedUserOptIn,
+                runtimeActive = false,
+                nextPendingOptIn = nextPending,
+                shouldNotifyEnabled = false,
+                shouldNotifyEnableLater = clearPendingIfDenied && pendingOverlayOptIn && !storedUserOptIn
+            )
+        }
+    }
+}
+
+/**
  * Single source of truth for verifying Android "Display over other apps" (`SYSTEM_ALERT_WINDOW`)
  * permission across the app, Settings UI, and background call services.
  *

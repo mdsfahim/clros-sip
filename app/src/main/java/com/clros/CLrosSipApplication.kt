@@ -75,7 +75,7 @@ class CLrosSipApplication : Application() {
         SimCallBridge.setNoiseCancellationEnabled(noiseCancel)
 
         val overlayEnabled = sessionStore.isFloatingOverlayEnabled() &&
-            OverlayPermissionChecker.hasVerifiedOverlayPermission(applicationContext, forceLiveProbe = true)
+            OverlayPermissionChecker.hasVerifiedOverlayPermission(applicationContext, forceLiveProbe = false)
         CallOverlayController.setRuntimeOptIn(overlayEnabled)
         CallOverlayController.setRuntimeStyle(sessionStore.getFloatingOverlayStyle())
         CallOverlayController.setRuntimeThemeMode(sessionStore.getFloatingOverlayThemeMode())

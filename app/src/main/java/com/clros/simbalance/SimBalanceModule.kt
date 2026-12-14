@@ -110,11 +110,12 @@ enum class BdSimOperator(
         displayName = "Airtel",
         shortLabel = "Airtel",
         balanceUssd = "",
-        isUnderDevelopment = false,
+        isUnderDevelopment = true,
         isSupportedForCheck = true,
         checkMethod = SimBalanceCheckMethod.CIRKLE_API,
         onlineCheckMethod = SimBalanceCheckMethod.CIRKLE_API,
-        onlineProviderLabel = "Cirkle"
+        onlineProviderLabel = "Cirkle",
+        isOnlineLoginAvailable = false
     ),
     UNSUPPORTED(
         displayName = "Unsupported",
@@ -430,7 +431,7 @@ data class SimBalanceUiState(
 
     val activeModeLabel: String
         get() = when {
-            !operator.isSupportedForCheck -> ""
+            !operator.isSupportedForCheck || operator.isUnderDevelopment -> ""
             isOnlineApiMode -> "Online (${operator.onlineProviderLabel.ifBlank { operator.shortLabel }})"
             else -> "Offline (USSD ${operator.balanceUssd})"
         }

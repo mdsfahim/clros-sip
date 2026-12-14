@@ -141,6 +141,26 @@ enum class NetworkQualityTier(val label: String, val defaultBars: Int) {
     DISCONNECTED("Offline", 0)
 }
 
+enum class DiagnosticMetricFilter(val shortLabel: String) {
+    ALL("All"),
+    LATENCY("Latency"),
+    JITTER("Jitter"),
+    PACKET_LOSS("Loss")
+}
+
+data class NetworkTelemetrySample(
+    val elapsedSeconds: Int,
+    val rttMs: Int,
+    val jitterMs: Int,
+    val packetLossPercent: Float
+)
+
+data class MetricSummaryStats(
+    val current: Float,
+    val avg: Float,
+    val peak: Float
+)
+
 data class CallNetworkQuality(
     val tier: NetworkQualityTier = NetworkQualityTier.MEASURING,
     val bars: Int = 0,
@@ -153,8 +173,151 @@ data class CallNetworkQuality(
     val codecLabel: String = "UDP Audio",
     val networkTransport: String = "Checking…",
     val isWifiCalling: Boolean = false,
-    val encryptionLabel: String = ""
+    val encryptionLabel: String = "",
+    val qualityHistory: List<NetworkTelemetrySample> = emptyList()
 )
+
+/**
+ * Pure rolling-buffer and normalization helpers for the active SIP call diagnostics graph.
+ */
+object NetworkDiagnosticsGraphPolicy {
+
+    const val MAX_HISTORY_SAMPLES = 60
+    const val ALL_MODE_LATENCY_CEIL_MS = 400f
+    const val ALL_MODE_JITTER_CEIL_MS = 100f
+    const val ALL_MODE_LOSS_CEIL_PCT = 10f
+
+    fun appendSample(
+        history: List<NetworkTelemetrySample>,
+        sample: NetworkTelemetrySample,
+        maxSamples: Int = MAX_HISTORY_SAMPLES
+    ): List<NetworkTelemetrySample> {
+        val safeMax = maxSamples.coerceAtLeast(1)
+        val sanitized = NetworkTelemetrySample(
+            elapsedSeconds = sample.elapsedSeconds.coerceAtLeast(0),
+            rttMs = sample.rttMs.coerceIn(0, 9999),
+            jitterMs = sample.jitterMs.coerceIn(0, 9999),
+            packetLossPercent = if (sample.packetLossPercent.isFinite()) {
+                sample.packetLossPercent.coerceIn(0f, 100f)
+            } else {
+                0f
+            }
+        )
+        val updated = if (history.lastOrNull()?.elapsedSeconds == sanitized.elapsedSeconds) {
+            history.dropLast(1) + sanitized
+        } else {
+            history + sanitized
+        }
+        return if (updated.size > safeMax) {
+            updated.takeLast(safeMax)
+        } else {
+            updated
+        }
+    }
+
+    fun withMergedSnapshot(
+        previous: CallNetworkQuality,
+        snapshot: CallNetworkQuality,
+        elapsedSeconds: Int,
+        shouldRecordSample: Boolean,
+        maxSamples: Int = MAX_HISTORY_SAMPLES
+    ): CallNetworkQuality {
+        val nextHistory = if (shouldRecordSample) {
+            appendSample(
+                history = previous.qualityHistory,
+                sample = NetworkTelemetrySample(
+                    elapsedSeconds = elapsedSeconds,
+                    rttMs = snapshot.rttMs,
+                    jitterMs = snapshot.jitterMs,
+                    packetLossPercent = snapshot.packetLossPercent
+                ),
+                maxSamples = maxSamples
+            )
+        } else {
+            previous.qualityHistory
+        }
+        return snapshot.copy(qualityHistory = nextHistory)
+    }
+
+    fun computeYAxisCeil(
+        history: List<NetworkTelemetrySample>,
+        filter: DiagnosticMetricFilter
+    ): Float = when (filter) {
+        DiagnosticMetricFilter.ALL -> 1f
+        DiagnosticMetricFilter.LATENCY -> {
+            val peak = history.maxOfOrNull { it.rttMs.toFloat() } ?: 0f
+            when {
+                peak <= 100f -> 120f
+                peak <= 180f -> 200f
+                peak <= 270f -> 300f
+                peak <= 380f -> 400f
+                peak <= 550f -> 600f
+                peak <= 900f -> 1000f
+                else -> (kotlin.math.ceil(peak / 200.0) * 200.0).toFloat().coerceAtLeast(1000f)
+            }
+        }
+        DiagnosticMetricFilter.JITTER -> {
+            val peak = history.maxOfOrNull { it.jitterMs.toFloat() } ?: 0f
+            when {
+                peak <= 32f -> 40f
+                peak <= 52f -> 60f
+                peak <= 85f -> 100f
+                peak <= 130f -> 150f
+                peak <= 180f -> 200f
+                else -> (kotlin.math.ceil(peak / 50.0) * 50.0).toFloat().coerceAtLeast(200f)
+            }
+        }
+        DiagnosticMetricFilter.PACKET_LOSS -> {
+            val peak = history.maxOfOrNull { it.packetLossPercent } ?: 0f
+            when {
+                peak <= 4f -> 5f
+                peak <= 8.5f -> 10f
+                peak <= 17f -> 20f
+                peak <= 45f -> 50f
+                else -> 100f
+            }
+        }
+    }
+
+    fun normalizeMetricValue(
+        sample: NetworkTelemetrySample,
+        metric: DiagnosticMetricFilter,
+        yAxisCeil: Float
+    ): Float {
+        if (yAxisCeil <= 0f) return 0f
+        return when (metric) {
+            DiagnosticMetricFilter.LATENCY -> (sample.rttMs.toFloat() / yAxisCeil).coerceIn(0f, 1f)
+            DiagnosticMetricFilter.JITTER -> (sample.jitterMs.toFloat() / yAxisCeil).coerceIn(0f, 1f)
+            DiagnosticMetricFilter.PACKET_LOSS -> (sample.packetLossPercent / yAxisCeil).coerceIn(0f, 1f)
+            DiagnosticMetricFilter.ALL -> normalizeMetricValue(sample, DiagnosticMetricFilter.LATENCY, ALL_MODE_LATENCY_CEIL_MS)
+        }
+    }
+
+    fun summarizeMetric(
+        history: List<NetworkTelemetrySample>,
+        metric: DiagnosticMetricFilter
+    ): MetricSummaryStats {
+        if (history.isEmpty()) return MetricSummaryStats(0f, 0f, 0f)
+        val values = history.map { sample ->
+            when (metric) {
+                DiagnosticMetricFilter.LATENCY -> sample.rttMs.toFloat()
+                DiagnosticMetricFilter.JITTER -> sample.jitterMs.toFloat()
+                DiagnosticMetricFilter.PACKET_LOSS -> sample.packetLossPercent
+                DiagnosticMetricFilter.ALL -> sample.rttMs.toFloat()
+            }
+        }
+        return MetricSummaryStats(
+            current = values.last(),
+            avg = values.average().toFloat(),
+            peak = values.maxOrNull() ?: 0f
+        )
+    }
+
+    fun formatDurationTick(elapsedSeconds: Int): String {
+        val safe = elapsedSeconds.coerceAtLeast(0)
+        return "%d:%02d".format(safe / 60, safe % 60)
+    }
+}
 
 object CallSessionIdGenerator {
     private val counter = java.util.concurrent.atomic.AtomicLong(1L)

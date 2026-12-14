@@ -6,6 +6,8 @@ import android.os.Process
 import org.json.JSONArray
 import org.json.JSONObject
 import java.net.URI
+import java.net.URLDecoder
+import java.net.URLEncoder
 import java.util.Locale
 import java.util.zip.ZipFile
 
@@ -141,12 +143,25 @@ sealed interface InstallLaunchResult {
 }
 
 /**
+ * APK and optional SHA-256 checksum download URLs extracted from GitHub's non-API web release page.
+ */
+data class ParsedWebReleaseAssets(
+    val apkAssetName: String,
+    val apkDownloadUrl: String,
+    val sha256AssetUrl: String?
+)
+
+/**
  * Pure version parsing, GitHub release filtering, host allowlist validation, and SHA-256 helpers.
  */
 object AppUpdatePolicy {
 
     const val GITHUB_REPO_OWNER = "mdsfahim"
     const val GITHUB_REPO_NAME = "clros-sip"
+    const val LATEST_RELEASE_WEB_URL =
+        "https://github.com/$GITHUB_REPO_OWNER/$GITHUB_REPO_NAME/releases/latest"
+    const val RELEASES_ATOM_URL =
+        "https://github.com/$GITHUB_REPO_OWNER/$GITHUB_REPO_NAME/releases.atom"
     const val LATEST_RELEASE_API_URL =
         "https://api.github.com/repos/$GITHUB_REPO_OWNER/$GITHUB_REPO_NAME/releases/latest"
     const val RELEASES_LIST_API_URL =
@@ -157,14 +172,43 @@ object AppUpdatePolicy {
     private val STABLE_VERSION_REGEX = Regex("^[0-9]+(?:\\.[0-9]+)*$")
     private val NUMERIC_PREFIX_REGEX = Regex("^([0-9]+(?:\\.[0-9]+)*)(.*)$")
     private val SHA256_HEX_REGEX = Regex("(?i)\\b([0-9a-f]{64})\\b")
+    private val RELEASE_TAG_PATH_REGEX = Regex("/releases/tag/([^\"'<>\\s/?#]+)")
+    private val HREF_DOWNLOAD_REGEX = Regex(
+        """href\s*=\s*["']([^"']*?/releases/download/[^"']+)["']""",
+        RegexOption.IGNORE_CASE
+    )
+    private val CHANGELOG_SECTION_HEADER_REGEX = Regex(
+        """^##\s+\[?v?([0-9]+(?:\.[0-9]+)*)\]?(?:\s|$|\(|-|—|:)""",
+        RegexOption.IGNORE_CASE
+    )
+    private val CONTENT_RANGE_TOTAL_REGEX = Regex("""/\s*([0-9]+)\s*$""")
 
     private val ALLOWED_GITHUB_HOSTS = setOf(
         "api.github.com",
         "github.com",
+        "raw.githubusercontent.com",
         "objects.githubusercontent.com",
         "release-assets.githubusercontent.com",
         "github-releases.githubusercontent.com"
     )
+
+    fun expandedAssetsUrl(tagName: String): String =
+        "https://github.com/$GITHUB_REPO_OWNER/$GITHUB_REPO_NAME/releases/expanded_assets/${encodePathSegment(tagName)}"
+
+    fun releaseTagHtmlUrl(tagName: String): String =
+        "https://github.com/$GITHUB_REPO_OWNER/$GITHUB_REPO_NAME/releases/tag/${encodePathSegment(tagName)}"
+
+    fun releaseDownloadUrl(tagName: String, assetFileName: String): String =
+        "https://github.com/$GITHUB_REPO_OWNER/$GITHUB_REPO_NAME/releases/download/${encodePathSegment(tagName)}/${encodePathSegment(assetFileName)}"
+
+    fun rawChangelogUrl(ref: String): String =
+        "https://raw.githubusercontent.com/$GITHUB_REPO_OWNER/$GITHUB_REPO_NAME/${encodePathSegment(ref)}/CHANGELOG.md"
+
+    private fun encodePathSegment(raw: String): String =
+        URLEncoder.encode(raw.trim(), "UTF-8").replace("+", "%20")
+
+    private fun decodePathSegment(raw: String): String =
+        runCatching { URLDecoder.decode(raw, "UTF-8") }.getOrDefault(raw).trim()
 
     fun normalizeVersion(raw: String): String {
         val trimmed = raw.trim()
@@ -385,6 +429,7 @@ object AppUpdatePolicy {
             val clean = line
                 .removePrefix("- ")
                 .removePrefix("* ")
+                .removePrefix("• ")
                 .replace("**", "")
                 .replace("`", "")
                 .trim()
@@ -394,6 +439,221 @@ object AppUpdatePolicy {
             if (kept.size >= 6) break
         }
         return kept.joinToString("\n")
+    }
+
+    /**
+     * Extracts the release tag from a GitHub `/releases/latest` HTTP redirect `Location` value
+     * (either full `https://github.com/.../releases/tag/<tag>` or relative path).
+     */
+    fun extractTagFromReleaseRedirectUrl(locationUrl: String): String? {
+        val trimmed = locationUrl.trim()
+        if (trimmed.isEmpty()) return null
+        if (trimmed.contains("://") && !isAllowedGitHubUrl(trimmed)) return null
+        val match = RELEASE_TAG_PATH_REGEX.find(trimmed) ?: return null
+        val rawTag = match.groupValues.getOrNull(1)?.trim().orEmpty()
+        if (rawTag.isEmpty()) return null
+        val decoded = decodePathSegment(rawTag)
+        if (decoded.isEmpty() || decoded.contains('/')) return null
+        return decoded
+    }
+
+    /**
+     * Extracts the newest strictly stable release tag from GitHub's public `releases.atom` feed
+     * without hitting `api.github.com`.
+     */
+    fun extractNewestStableTagFromAtom(atomXml: String): String? {
+        if (atomXml.isBlank()) return null
+        var bestTag: String? = null
+        for (match in RELEASE_TAG_PATH_REGEX.findAll(atomXml)) {
+            val rawTag = match.groupValues.getOrNull(1)?.trim().orEmpty()
+            if (rawTag.isEmpty()) continue
+            val tag = decodePathSegment(rawTag)
+            if (tag.isEmpty() || tag.contains('/') || !isStableVersionTag(tag)) continue
+            val currentBest = bestTag
+            if (currentBest == null || isNewerVersion(tag, currentBest)) {
+                bestTag = tag
+            }
+        }
+        return bestTag
+    }
+
+    /**
+     * Parses GitHub's non-API `/releases/expanded_assets/<tag>` HTML fragment to find the exact
+     * APK asset and optional `.sha256` checksum URL matching [installedVariant].
+     */
+    fun parseExpandedAssetsHtml(
+        html: String,
+        tagName: String,
+        installedVariant: InstalledApkVariant
+    ): ParsedWebReleaseAssets? {
+        if (html.isBlank()) return null
+        val versionName = normalizeVersion(tagName)
+        var matchedApkName: String? = null
+        var matchedApkUrl: String? = null
+        val shaAssets = mutableListOf<Pair<String, String>>()
+
+        for (match in HREF_DOWNLOAD_REGEX.findAll(html)) {
+            val rawHref = match.groupValues.getOrNull(1)
+                ?.replace("&amp;", "&")
+                ?.trim()
+                .orEmpty()
+            if (rawHref.isEmpty()) continue
+            val fullUrl = when {
+                rawHref.startsWith("https://", ignoreCase = true) -> rawHref
+                rawHref.startsWith("/") -> "https://github.com$rawHref"
+                else -> continue
+            }
+            if (!isAllowedGitHubUrl(fullUrl)) continue
+
+            val pathOnly = fullUrl.substringBefore('?').substringBefore('#')
+            val fileName = decodePathSegment(pathOnly.substringAfterLast('/'))
+            if (fileName.isEmpty()) continue
+
+            val lower = fileName.lowercase(Locale.US)
+            if (lower.endsWith(".sha256")) {
+                shaAssets.add(fileName to fullUrl)
+            } else if (lower.endsWith(".apk") && matchesVariantApk(lower, installedVariant)) {
+                if (matchedApkName == null) {
+                    matchedApkName = fileName
+                    matchedApkUrl = fullUrl
+                }
+            }
+        }
+
+        val apkName = matchedApkName ?: return null
+        val apkUrl = matchedApkUrl ?: return null
+        val exactShaName = "sha256-$apkName.sha256".lowercase(Locale.US)
+        val matchedShaUrl = shaAssets.firstOrNull { (name, _) ->
+            name.lowercase(Locale.US) == exactShaName || name.lowercase(Locale.US).contains(apkName.lowercase(Locale.US))
+        }?.second ?: shaAssets.firstOrNull { (name, _) ->
+            name.lowercase(Locale.US).contains(installedVariant.assetToken)
+        }?.second
+
+        return ParsedWebReleaseAssets(
+            apkAssetName = sanitizeApkFileName(apkName, versionName, installedVariant),
+            apkDownloadUrl = apkUrl,
+            sha256AssetUrl = matchedShaUrl
+        )
+    }
+
+    /**
+     * Deterministic APK filenames published by CLros Phone release workflows, used as a zero-API
+     * `HEAD` fallback if GitHub's `expanded_assets` HTML markup ever changes.
+     */
+    fun candidateApkAssetNames(tagName: String, variant: InstalledApkVariant): List<String> {
+        val normalized = normalizeVersion(tagName)
+        val trimmedTag = tagName.trim()
+        return buildList {
+            if (normalized.isNotEmpty()) {
+                add("CLros-Phone-v$normalized-${variant.assetToken}-release.apk")
+            }
+            if (trimmedTag.isNotEmpty()) {
+                add("CLros-Phone-$trimmedTag-${variant.assetToken}-release.apk")
+            }
+        }.distinct()
+    }
+
+    /**
+     * Extracts and formats the highlights for [versionName] from `CHANGELOG.md`
+     * (e.g., matching `## [1.2.8]` through the next `## ` heading).
+     */
+    fun extractChangelogSection(changelogMarkdown: String, versionName: String): String {
+        val targetVersion = normalizeVersion(versionName)
+        if (changelogMarkdown.isBlank() || targetVersion.isEmpty()) return ""
+
+        val lines = changelogMarkdown.replace("\r\n", "\n").lines()
+        val sectionLines = mutableListOf<String>()
+        var collecting = false
+
+        for (raw in lines) {
+            val trimmed = raw.trim()
+            if (trimmed.startsWith("## ")) {
+                if (collecting) break
+                val match = CHANGELOG_SECTION_HEADER_REGEX.find(trimmed)
+                val headerVersion = match?.groupValues?.getOrNull(1)?.let { normalizeVersion(it) }
+                if (headerVersion != null && headerVersion.equals(targetVersion, ignoreCase = true)) {
+                    collecting = true
+                }
+                continue
+            }
+            if (collecting) {
+                sectionLines.add(raw)
+            }
+        }
+
+        return formatReleaseHighlights(sectionLines.joinToString("\n"))
+    }
+
+    /**
+     * Parses the total byte length from an HTTP `Content-Range` header (e.g. `bytes 0-0/18432112`).
+     */
+    fun parseContentRangeTotalBytes(contentRangeHeader: String?): Long {
+        if (contentRangeHeader.isNullOrBlank()) return 0L
+        return CONTENT_RANGE_TOTAL_REGEX.find(contentRangeHeader.trim())
+            ?.groupValues
+            ?.getOrNull(1)
+            ?.toLongOrNull()
+            ?.coerceAtLeast(0L)
+            ?: 0L
+    }
+
+    /**
+     * Serializes a resolved [GitHubReleaseInfo] into a compact GitHub-Release-compatible JSON
+     * payload so cached startup hydration and [selectNewestStableRelease] work identically for
+     * both non-API web checks and REST API fallbacks.
+     */
+    fun buildReleaseCacheJson(release: GitHubReleaseInfo): String {
+        val assets = JSONArray().apply {
+            put(
+                JSONObject().apply {
+                    put("name", release.apkAssetName)
+                    put("browser_download_url", release.apkDownloadUrl)
+                    put("size", release.apkSizeBytes.coerceAtLeast(0L))
+                }
+            )
+            if (!release.sha256AssetUrl.isNullOrBlank()) {
+                val shaName = release.sha256AssetUrl
+                    .substringBefore('?')
+                    .substringBefore('#')
+                    .substringAfterLast('/')
+                    .ifBlank { "sha256-${release.apkAssetName}.sha256" }
+                put(
+                    JSONObject().apply {
+                        put("name", shaName)
+                        put("browser_download_url", release.sha256AssetUrl)
+                        put("size", 0L)
+                    }
+                )
+            }
+        }
+        return JSONObject().apply {
+            put("tag_name", release.tagName)
+            put("name", release.releaseTitle)
+            put("draft", false)
+            put("prerelease", false)
+            put("html_url", release.htmlUrl)
+            put("body", release.releaseNotes)
+            put("published_at", release.publishedAt)
+            put("assets", assets)
+        }.toString()
+    }
+
+    /**
+     * Builds a minimal GitHub-Release-compatible JSON payload for an up-to-date tag discovered via
+     * the non-API web check.
+     */
+    fun buildUpToDateTagCacheJson(tagName: String): String {
+        val versionName = normalizeVersion(tagName)
+        return JSONObject().apply {
+            put("tag_name", tagName)
+            put("name", "CLros Phone v$versionName")
+            put("draft", false)
+            put("prerelease", false)
+            put("html_url", releaseTagHtmlUrl(tagName))
+            put("body", "")
+            put("published_at", "")
+            put("assets", JSONArray())
+        }.toString()
     }
 
     fun formatByteSize(bytes: Long): String {

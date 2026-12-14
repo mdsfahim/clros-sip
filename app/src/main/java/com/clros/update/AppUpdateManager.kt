@@ -178,7 +178,9 @@ object AppUpdateManager {
             }
 
             val fetchResult = fetchReleasesFromGitHub(
-                cachedEtag = if (force) null else prefs.getString(KEY_CACHED_ETAG, null),
+                installedVersion = currentState.installedVersion,
+                installedVariant = currentState.installedVariant,
+                cachedEtag = prefs.getString(KEY_CACHED_ETAG, null),
                 cachedJson = prefs.getString(KEY_CACHED_JSON, null)
             )
 
@@ -504,10 +506,47 @@ object AppUpdateManager {
         data class Failure(val userMessage: String) : GitHubFetchOutcome
     }
 
+    private sealed interface WebFetchOutcome {
+        data class Resolved(val rawJson: String) : WebFetchOutcome
+        data object Unresolved : WebFetchOutcome
+        data class NetworkFailure(val message: String) : WebFetchOutcome
+    }
+
+    private sealed interface WebTagProbeResult {
+        data class Found(val tagName: String) : WebTagProbeResult
+        data object NotFound : WebTagProbeResult
+        data object NetworkError : WebTagProbeResult
+    }
+
+    private data class AssetProbeResult(
+        val exists: Boolean,
+        val sizeBytes: Long = 0L
+    )
+
+    /**
+     * Checks GitHub's non-API public web endpoints first (redirect + Atom feed + expanded assets +
+     * raw `CHANGELOG.md`) to avoid unauthenticated `api.github.com` 60 req/hr IP rate limits.
+     * Falls back to `api.github.com` only if the non-API path cannot resolve a valid release/asset.
+     */
     private fun fetchReleasesFromGitHub(
+        installedVersion: String,
+        installedVariant: InstalledApkVariant,
         cachedEtag: String?,
         cachedJson: String?
     ): GitHubFetchOutcome {
+        when (val webOutcome = fetchLatestReleaseViaWeb(installedVersion, installedVariant)) {
+            is WebFetchOutcome.Resolved -> {
+                return GitHubFetchOutcome.Success(rawJson = webOutcome.rawJson, etag = cachedEtag)
+            }
+            is WebFetchOutcome.NetworkFailure -> {
+                return GitHubFetchOutcome.Failure(webOutcome.message)
+            }
+            WebFetchOutcome.Unresolved -> Unit
+        }
+
+        // Optional REST API fallback (only when non-API resolution couldn't resolve release/assets).
+        // Always send cached ETag even on manual checks so unchanged releases return 304 without
+        // consuming unauthenticated API quota.
         val latestOutcome = executeGitHubGet(
             url = AppUpdatePolicy.LATEST_RELEASE_API_URL,
             ifNoneMatch = cachedEtag
@@ -518,8 +557,6 @@ object AppUpdateManager {
         }
 
         if (latestOutcome is RawHttpOutcome.Ok) {
-            val installedVersion = _uiState.value.installedVersion
-            val installedVariant = _uiState.value.installedVariant
             val parsed = AppUpdatePolicy.selectNewestStableRelease(
                 rawJson = latestOutcome.body,
                 currentVersion = installedVersion,
@@ -537,6 +574,11 @@ object AppUpdateManager {
             if (parsed != null || latestLooksStable) {
                 return GitHubFetchOutcome.Success(rawJson = latestOutcome.body, etag = latestOutcome.etag)
             }
+        }
+
+        // Never fire a second API call when already rate-limited (HTTP 403/429).
+        if (latestOutcome is RawHttpOutcome.Failed && latestOutcome.isRateLimited) {
+            return GitHubFetchOutcome.Failure(latestOutcome.message)
         }
 
         // Fallback to /releases list (e.g., if latest release was a pre-release or 404)
@@ -557,10 +599,282 @@ object AppUpdateManager {
         }
     }
 
+    private fun fetchLatestReleaseViaWeb(
+        installedVersion: String,
+        installedVariant: InstalledApkVariant
+    ): WebFetchOutcome {
+        val redirectProbe = probeLatestStableTagFromWebRedirect()
+        val latestStableTag = when (redirectProbe) {
+            is WebTagProbeResult.Found -> redirectProbe.tagName
+            WebTagProbeResult.NetworkError -> {
+                return WebFetchOutcome.NetworkFailure(
+                    "Unable to reach GitHub. Check your internet connection."
+                )
+            }
+            WebTagProbeResult.NotFound -> {
+                when (val atomProbe = fetchNewestStableTagFromAtomFeed()) {
+                    is WebTagProbeResult.Found -> atomProbe.tagName
+                    WebTagProbeResult.NetworkError -> {
+                        return WebFetchOutcome.NetworkFailure(
+                            "Unable to reach GitHub. Check your internet connection."
+                        )
+                    }
+                    WebTagProbeResult.NotFound -> null
+                }
+            }
+        } ?: return WebFetchOutcome.Unresolved
+
+        val versionName = AppUpdatePolicy.normalizeVersion(latestStableTag)
+        if (!AppUpdatePolicy.isNewerVersion(versionName, installedVersion)) {
+            return WebFetchOutcome.Resolved(
+                AppUpdatePolicy.buildUpToDateTagCacheJson(latestStableTag)
+            )
+        }
+
+        // Discover the matching architecture APK and optional SHA-256 asset without api.github.com.
+        var resolvedAssets: ParsedWebReleaseAssets? = fetchExpandedAssetsHtml(latestStableTag)
+            ?.let { html ->
+                AppUpdatePolicy.parseExpandedAssetsHtml(
+                    html = html,
+                    tagName = latestStableTag,
+                    installedVariant = installedVariant
+                )
+            }
+        var apkSizeBytes = 0L
+
+        if (resolvedAssets == null) {
+            for (candidateName in AppUpdatePolicy.candidateApkAssetNames(latestStableTag, installedVariant)) {
+                val apkUrl = AppUpdatePolicy.releaseDownloadUrl(latestStableTag, candidateName)
+                val probe = probeRemoteAssetMetadata(apkUrl)
+                if (probe.exists) {
+                    apkSizeBytes = probe.sizeBytes
+                    val shaName = "sha256-$candidateName.sha256"
+                    val shaUrlCandidate = AppUpdatePolicy.releaseDownloadUrl(latestStableTag, shaName)
+                    val shaUrl = if (probeRemoteAssetMetadata(shaUrlCandidate).exists) {
+                        shaUrlCandidate
+                    } else {
+                        null
+                    }
+                    resolvedAssets = ParsedWebReleaseAssets(
+                        apkAssetName = AppUpdatePolicy.sanitizeApkFileName(
+                            rawName = candidateName,
+                            fallbackVersion = versionName,
+                            variant = installedVariant
+                        ),
+                        apkDownloadUrl = apkUrl,
+                        sha256AssetUrl = shaUrl
+                    )
+                    break
+                }
+            }
+        }
+
+        val assets = resolvedAssets ?: return WebFetchOutcome.Unresolved
+        if (apkSizeBytes <= 0L) {
+            apkSizeBytes = probeRemoteAssetMetadata(assets.apkDownloadUrl).sizeBytes
+        }
+
+        val highlights = fetchChangelogHighlights(
+            tagName = latestStableTag,
+            versionName = versionName
+        )
+
+        val releaseInfo = GitHubReleaseInfo(
+            tagName = latestStableTag,
+            versionName = versionName,
+            releaseTitle = "CLros Phone v$versionName",
+            releaseNotes = highlights,
+            publishedAt = "",
+            apkAssetName = assets.apkAssetName,
+            apkDownloadUrl = assets.apkDownloadUrl,
+            apkSizeBytes = apkSizeBytes,
+            sha256AssetUrl = assets.sha256AssetUrl,
+            htmlUrl = AppUpdatePolicy.releaseTagHtmlUrl(latestStableTag),
+            variant = installedVariant
+        )
+        return WebFetchOutcome.Resolved(AppUpdatePolicy.buildReleaseCacheJson(releaseInfo))
+    }
+
+    private fun probeLatestStableTagFromWebRedirect(): WebTagProbeResult {
+        val methods = listOf("HEAD", "GET")
+        var hadHttpResponse = false
+        for (method in methods) {
+            val result = runCatching {
+                val url = AppUpdatePolicy.LATEST_RELEASE_WEB_URL
+                if (!AppUpdatePolicy.isAllowedGitHubUrl(url)) {
+                    return WebTagProbeResult.NotFound
+                }
+                val conn = (URL(url).openConnection() as HttpURLConnection).apply {
+                    instanceFollowRedirects = false
+                    requestMethod = method
+                    connectTimeout = CONNECT_TIMEOUT_MS
+                    readTimeout = READ_TIMEOUT_MS
+                    setRequestProperty("User-Agent", "CLrosPhone/${BuildConfig.VERSION_NAME} (Android)")
+                    setRequestProperty("Accept", "text/html,application/xhtml+xml")
+                }
+                try {
+                    val code = conn.responseCode
+                    hadHttpResponse = true
+                    if (code == HttpURLConnection.HTTP_MOVED_PERM ||
+                        code == HttpURLConnection.HTTP_MOVED_TEMP ||
+                        code == HttpURLConnection.HTTP_SEE_OTHER ||
+                        code == 307 ||
+                        code == 308
+                    ) {
+                        val location = conn.getHeaderField("Location")?.trim().orEmpty()
+                        val tag = AppUpdatePolicy.extractTagFromReleaseRedirectUrl(location)
+                        if (tag != null && AppUpdatePolicy.isStableVersionTag(tag)) {
+                            WebTagProbeResult.Found(tag)
+                        } else {
+                            WebTagProbeResult.NotFound
+                        }
+                    } else if (method == "HEAD" && (code == 405 || code == 501)) {
+                        null // Retry once with GET
+                    } else {
+                        WebTagProbeResult.NotFound
+                    }
+                } finally {
+                    conn.disconnect()
+                }
+            }
+            if (result.isFailure) {
+                return WebTagProbeResult.NetworkError
+            }
+            val value = result.getOrNull()
+            if (value != null) return value
+        }
+        return if (hadHttpResponse) WebTagProbeResult.NotFound else WebTagProbeResult.NetworkError
+    }
+
+    private fun fetchNewestStableTagFromAtomFeed(): WebTagProbeResult {
+        return runCatching {
+            val conn = openValidatedHttpsConnection(
+                initialUrl = AppUpdatePolicy.RELEASES_ATOM_URL,
+                acceptHeader = "application/atom+xml, application/xml, text/xml",
+                ifNoneMatch = null
+            )
+            try {
+                if (conn.responseCode in 200..299) {
+                    val xml = conn.inputStream.bufferedReader().use { it.readText() }
+                    val tag = AppUpdatePolicy.extractNewestStableTagFromAtom(xml)
+                    if (tag != null) WebTagProbeResult.Found(tag) else WebTagProbeResult.NotFound
+                } else {
+                    WebTagProbeResult.NotFound
+                }
+            } finally {
+                conn.disconnect()
+            }
+        }.getOrElse {
+            WebTagProbeResult.NetworkError
+        }
+    }
+
+    private fun fetchExpandedAssetsHtml(tagName: String): String? {
+        return runCatching {
+            val conn = openValidatedHttpsConnection(
+                initialUrl = AppUpdatePolicy.expandedAssetsUrl(tagName),
+                acceptHeader = "text/html,application/xhtml+xml",
+                ifNoneMatch = null
+            )
+            try {
+                if (conn.responseCode in 200..299) {
+                    conn.inputStream.bufferedReader().use { it.readText() }
+                } else {
+                    null
+                }
+            } finally {
+                conn.disconnect()
+            }
+        }.getOrNull()
+    }
+
+    private fun probeRemoteAssetMetadata(assetUrl: String): AssetProbeResult {
+        if (!AppUpdatePolicy.isAllowedGitHubUrl(assetUrl)) return AssetProbeResult(exists = false)
+        val headProbe = runCatching {
+            val conn = openValidatedHttpsConnection(
+                initialUrl = assetUrl,
+                acceptHeader = "application/octet-stream, */*",
+                ifNoneMatch = null,
+                method = "HEAD"
+            )
+            try {
+                val code = conn.responseCode
+                when {
+                    code in 200..299 -> AssetProbeResult(
+                        exists = true,
+                        sizeBytes = conn.contentLengthLong.coerceAtLeast(0L)
+                    )
+                    code == 403 || code == 405 || code == 501 -> null // CDN may disallow HEAD; retry 1-byte Range GET
+                    else -> AssetProbeResult(exists = false)
+                }
+            } finally {
+                conn.disconnect()
+            }
+        }.getOrNull()
+        if (headProbe != null) return headProbe
+
+        return runCatching {
+            val conn = openValidatedHttpsConnection(
+                initialUrl = assetUrl,
+                acceptHeader = "application/octet-stream, */*",
+                ifNoneMatch = null,
+                method = "GET",
+                rangeHeader = "bytes=0-0"
+            )
+            try {
+                val code = conn.responseCode
+                if (code == HttpURLConnection.HTTP_PARTIAL || code in 200..299) {
+                    val totalFromRange = AppUpdatePolicy.parseContentRangeTotalBytes(
+                        conn.getHeaderField("Content-Range")
+                    )
+                    val totalBytes = if (totalFromRange > 0L) {
+                        totalFromRange
+                    } else if (code == HttpURLConnection.HTTP_OK) {
+                        conn.contentLengthLong.coerceAtLeast(0L)
+                    } else {
+                        0L
+                    }
+                    AssetProbeResult(exists = true, sizeBytes = totalBytes)
+                } else {
+                    AssetProbeResult(exists = false)
+                }
+            } finally {
+                conn.disconnect()
+            }
+        }.getOrDefault(AssetProbeResult(exists = false))
+    }
+
+    private fun fetchChangelogHighlights(tagName: String, versionName: String): String {
+        val candidateRefs = listOf(tagName, "main").distinct()
+        for (ref in candidateRefs) {
+            val markdown = runCatching {
+                val conn = openValidatedHttpsConnection(
+                    initialUrl = AppUpdatePolicy.rawChangelogUrl(ref),
+                    acceptHeader = "text/plain, text/markdown",
+                    ifNoneMatch = null
+                )
+                try {
+                    if (conn.responseCode in 200..299) {
+                        conn.inputStream.bufferedReader().use { it.readText() }
+                    } else {
+                        null
+                    }
+                } finally {
+                    conn.disconnect()
+                }
+            }.getOrNull()
+            if (!markdown.isNullOrBlank()) {
+                val extracted = AppUpdatePolicy.extractChangelogSection(markdown, versionName)
+                if (extracted.isNotBlank()) return extracted
+            }
+        }
+        return ""
+    }
+
     private sealed interface RawHttpOutcome {
         data class Ok(val body: String, val etag: String?) : RawHttpOutcome
         data object NotModified : RawHttpOutcome
-        data class Failed(val message: String) : RawHttpOutcome
+        data class Failed(val message: String, val isRateLimited: Boolean = false) : RawHttpOutcome
     }
 
     private fun executeGitHubGet(url: String, ifNoneMatch: String?): RawHttpOutcome {
@@ -579,7 +893,10 @@ object AppUpdateManager {
                         val etag = conn.getHeaderField("ETag")?.trim()
                         RawHttpOutcome.Ok(body = body, etag = etag)
                     }
-                    403 -> RawHttpOutcome.Failed("GitHub API rate limit reached. Please try again later.")
+                    403, 429 -> RawHttpOutcome.Failed(
+                        message = "GitHub API rate limit reached. Please try again later.",
+                        isRateLimited = true
+                    )
                     404 -> RawHttpOutcome.Failed("No published release found yet.")
                     else -> RawHttpOutcome.Failed("GitHub returned HTTP $code.")
                 }
@@ -619,7 +936,9 @@ object AppUpdateManager {
     private fun openValidatedHttpsConnection(
         initialUrl: String,
         acceptHeader: String,
-        ifNoneMatch: String?
+        ifNoneMatch: String?,
+        method: String = "GET",
+        rangeHeader: String? = null
     ): HttpURLConnection {
         var currentUrl = initialUrl
         var redirects = 0
@@ -629,13 +948,16 @@ object AppUpdateManager {
             }
             val conn = (URL(currentUrl).openConnection() as HttpURLConnection).apply {
                 instanceFollowRedirects = false
-                requestMethod = "GET"
+                requestMethod = method
                 connectTimeout = CONNECT_TIMEOUT_MS
                 readTimeout = READ_TIMEOUT_MS
                 setRequestProperty("User-Agent", "CLrosPhone/${BuildConfig.VERSION_NAME} (Android)")
                 setRequestProperty("Accept", acceptHeader)
                 if (redirects == 0 && !ifNoneMatch.isNullOrBlank()) {
                     setRequestProperty("If-None-Match", ifNoneMatch)
+                }
+                if (!rangeHeader.isNullOrBlank()) {
+                    setRequestProperty("Range", rangeHeader)
                 }
             }
 

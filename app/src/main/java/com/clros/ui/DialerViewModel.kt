@@ -101,6 +101,7 @@ import com.clros.sip.MizuBalanceStore
 import com.clros.sip.MizuBalanceUiState
 import com.clros.sip.MizuSipBalanceSignal
 import com.clros.sip.OverlayPermissionChecker
+import com.clros.sip.OverlayPreferenceReconciler
 import com.clros.sip.PrefsBalanceRefreshTimestampStore
 import com.clros.sip.SIP_DEFAULT_DOMAIN
 import com.clros.sip.SipAccountBillingUiState
@@ -423,8 +424,10 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
     val loginState: StateFlow<LoginUiState> = _loginState.asStateFlow()
 
     private val initialOverlayGranted =
-        OverlayPermissionChecker.hasVerifiedOverlayPermission(application, forceLiveProbe = true)
-    private val initialOverlayEnabled = initialOverlayGranted && sessionStore.isFloatingOverlayEnabled()
+        OverlayPermissionChecker.hasVerifiedOverlayPermission(application, forceLiveProbe = false)
+    private val initialOverlayUserOptIn = sessionStore.isFloatingOverlayEnabled().also { optIn ->
+        CallOverlayController.setRuntimeOptIn(initialOverlayGranted && optIn)
+    }
     private val initialOverlayStyle = sessionStore.getFloatingOverlayStyle().also {
         CallOverlayController.setRuntimeStyle(it)
     }
@@ -439,7 +442,7 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
             isDefaultDialer = sessionStore.getCallingMode() == AppCallingMode.DEFAULT_DIALER_PLUS_SIP &&
                 TelecomHelper.isDefaultDialer(application),
             hasOverlayPermission = initialOverlayGranted,
-            isFloatingOverlayEnabled = initialOverlayEnabled,
+            isFloatingOverlayEnabled = initialOverlayUserOptIn,
             floatingOverlayStyle = initialOverlayStyle,
             floatingOverlayThemeMode = initialOverlayThemeMode,
             autoRecordCalls = sessionStore.isAutoRecordEnabled(),
@@ -806,10 +809,10 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
 
         val hasOverlay = OverlayPermissionChecker.hasVerifiedOverlayPermission(
             appContext,
-            forceLiveProbe = true
+            forceLiveProbe = false
         )
-        val overlayOptIn = hasOverlay && sessionStore.isFloatingOverlayEnabled()
-        CallOverlayController.setRuntimeOptIn(overlayOptIn)
+        val overlayUserOptIn = sessionStore.isFloatingOverlayEnabled()
+        CallOverlayController.setRuntimeOptIn(hasOverlay && overlayUserOptIn)
 
         val isDefault = isSimMode && TelecomHelper.isDefaultDialer(appContext)
         val showRestoreDefaultBanner = computeDefaultDialerBannerVisible(resolvedMode, isDefault)
@@ -827,7 +830,7 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
                 showSetDefaultDialerBanner = showRestoreDefaultBanner,
                 isLoggedIn = shouldEnterMain,
                 hasOverlayPermission = hasOverlay,
-                isFloatingOverlayEnabled = overlayOptIn,
+                isFloatingOverlayEnabled = overlayUserOptIn,
                 showSipSwipeHint = resolvedMode == AppCallingMode.DEFAULT_DIALER_PLUS_SIP &&
                     effectiveSipEnabled &&
                     !sessionStore.hasSeenSipSwipeHint(),
@@ -975,7 +978,9 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
             appContext,
             forceLiveProbe = true
         )
-        val needsFirstSetupOverlayCheck = if (hasOverlay) {
+        val overlayUserOptIn = sessionStore.isFloatingOverlayEnabled()
+        CallOverlayController.setRuntimeOptIn(hasOverlay && overlayUserOptIn)
+        val needsFirstSetupOverlayCheck = if (hasOverlay || overlayUserOptIn) {
             sessionStore.markOverlayPromptShown()
             false
         } else {
@@ -992,7 +997,7 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
                 pendingSetupOverlayCheck = needsFirstSetupOverlayCheck,
                 isLoggedIn = true,
                 hasOverlayPermission = hasOverlay,
-                isFloatingOverlayEnabled = hasOverlay && sessionStore.isFloatingOverlayEnabled(),
+                isFloatingOverlayEnabled = overlayUserOptIn,
                 activeTab = if (openDialpadWithHint) DialerTab.PHONE else it.activeTab,
                 isDialpadOpen = if (openDialpadWithHint) true else it.isDialpadOpen,
                 showSipSwipeHint = if (sipEnabled) (shouldShowHint || it.showSipSwipeHint) else false,
@@ -1034,11 +1039,13 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
             appContext,
             forceLiveProbe = true
         )
+        val overlayUserOptIn = sessionStore.isFloatingOverlayEnabled()
+        CallOverlayController.setRuntimeOptIn(hasOverlay && overlayUserOptIn)
         val needsFirstSetupOverlayCheck = if (!hasSipAccounts) {
             // Defer floating overlay check until after the user saves a SIP account
             // and completes runtime permissions (mic, notifications, contacts).
             false
-        } else if (hasOverlay) {
+        } else if (hasOverlay || overlayUserOptIn) {
             sessionStore.markOverlayPromptShown()
             false
         } else {
@@ -1054,7 +1061,7 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
                 pendingSetupOverlayCheck = needsFirstSetupOverlayCheck,
                 isLoggedIn = hasSipAccounts,
                 hasOverlayPermission = hasOverlay,
-                isFloatingOverlayEnabled = hasOverlay && sessionStore.isFloatingOverlayEnabled(),
+                isFloatingOverlayEnabled = overlayUserOptIn,
                 showSipSwipeHint = false,
                 isDialpadOpen = false,
                 pendingAccountPickerTarget = null,
@@ -1123,12 +1130,13 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
 
         // Persist immediately so this prompt can NEVER loop on mode switch or activity resume
         sessionStore.markOverlayPromptShown()
+        val savedOptIn = sessionStore.isFloatingOverlayEnabled()
         _uiState.update {
             it.copy(
                 pendingSetupOverlayCheck = false,
                 hasOverlayPermission = false,
-                isFloatingOverlayEnabled = false,
-                showOverlayPermissionDialog = true
+                isFloatingOverlayEnabled = savedOptIn,
+                showOverlayPermissionDialog = !savedOptIn
             )
         }
     }
@@ -1282,7 +1290,9 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
             appContext,
             forceLiveProbe = true
         )
-        val needsFirstSetupOverlayCheck = if (hasOverlay) {
+        val overlayUserOptIn = sessionStore.isFloatingOverlayEnabled()
+        CallOverlayController.setRuntimeOptIn(hasOverlay && overlayUserOptIn)
+        val needsFirstSetupOverlayCheck = if (hasOverlay || overlayUserOptIn) {
             sessionStore.markOverlayPromptShown()
             false
         } else {
@@ -1295,7 +1305,7 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
                 callingMode = effectiveMode,
                 isLoggedIn = true,
                 hasOverlayPermission = hasOverlay,
-                isFloatingOverlayEnabled = hasOverlay && sessionStore.isFloatingOverlayEnabled(),
+                isFloatingOverlayEnabled = overlayUserOptIn,
                 pendingSetupOverlayCheck = needsFirstSetupOverlayCheck,
                 showOverlayPermissionDialog = false,
                 displayNameHistory = sessionStore.getDisplayNameHistory(),
@@ -1349,14 +1359,15 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
                 _messages.emit("Floating Call Overlay enabled")
             }
         } else {
-            // Never flip toggle ON when Android system permission is not granted
+            // Preserve any existing opt-in without forcing true for brand-new ungranted setups
+            // until Android confirms permission, and prompt user to grant Display over other apps.
+            val existingOptIn = sessionStore.isFloatingOverlayEnabled()
             pendingOverlayOptIn = true
-            sessionStore.setFloatingOverlayEnabled(false)
             CallOverlayController.setRuntimeOptIn(false)
             _uiState.update {
                 it.copy(
                     hasOverlayPermission = false,
-                    isFloatingOverlayEnabled = false,
+                    isFloatingOverlayEnabled = existingOptIn,
                     showOverlayPermissionDialog = true
                 )
             }
@@ -1372,9 +1383,9 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
     /**
      * Reconciles live Android [Settings.canDrawOverlays] truth with app preference.
      *
-     * On OPPO ColorOS and Android 10–15 devices, AppOps can take 300–1200ms after returning from
-     * Android Settings to commit `OPSTR_SYSTEM_ALERT_WINDOW`. Keeping [pendingOverlayOptIn] alive
-     * until [clearPendingIfDenied] is true prevents the toggle from staying stuck OFF after grant.
+     * Never erases a saved Floating Call Overlay opt-in when OS permission is temporarily delayed,
+     * restricted after an APK update, or unavailable on background checks — automatically resuming
+     * runtime activation as soon as permission is verified again.
      */
     fun syncOverlayPermission(
         clearPendingIfDenied: Boolean = false,
@@ -1384,46 +1395,46 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
             appContext,
             forceLiveProbe = forceLiveProbe
         )
+        val storedOptIn = sessionStore.isFloatingOverlayEnabled()
+        val decision = OverlayPreferenceReconciler.reconcile(
+            storedUserOptIn = storedOptIn,
+            hasVerifiedPermission = hasPermission,
+            pendingOverlayOptIn = pendingOverlayOptIn,
+            clearPendingIfDenied = clearPendingIfDenied
+        )
+        pendingOverlayOptIn = decision.nextPendingOptIn
+
         if (hasPermission) {
-            val wasPending = pendingOverlayOptIn
-            pendingOverlayOptIn = false
-            if (wasPending) {
+            if (decision.persistedUserOptIn) {
                 sessionStore.markOverlayPromptShown()
                 sessionStore.markFloatingOverlaySuggestionShown()
-                sessionStore.setFloatingOverlayEnabled(true)
+                if (!storedOptIn) {
+                    sessionStore.setFloatingOverlayEnabled(true)
+                }
             }
-            val effectiveEnabled = sessionStore.isFloatingOverlayEnabled()
-            if (effectiveEnabled) {
-                sessionStore.markFloatingOverlaySuggestionShown()
-            }
-            CallOverlayController.setRuntimeOptIn(effectiveEnabled)
+            CallOverlayController.setRuntimeOptIn(decision.runtimeActive)
             _uiState.update {
                 it.copy(
                     hasOverlayPermission = true,
-                    isFloatingOverlayEnabled = effectiveEnabled,
+                    isFloatingOverlayEnabled = decision.persistedUserOptIn,
                     showOverlayPermissionDialog = false
                 )
             }
             refreshFeatureSuggestion()
-            if (wasPending) {
+            if (decision.shouldNotifyEnabled) {
                 viewModelScope.launch {
                     _messages.emit("Floating Call Overlay enabled")
                 }
             }
         } else {
-            val hadPending = pendingOverlayOptIn
-            if (clearPendingIfDenied) {
-                pendingOverlayOptIn = false
-            }
-            sessionStore.setFloatingOverlayEnabled(false)
             CallOverlayController.setRuntimeOptIn(false)
             _uiState.update {
                 it.copy(
                     hasOverlayPermission = false,
-                    isFloatingOverlayEnabled = false
+                    isFloatingOverlayEnabled = decision.persistedUserOptIn
                 )
             }
-            if (clearPendingIfDenied && hadPending) {
+            if (decision.shouldNotifyEnableLater) {
                 viewModelScope.launch {
                     _messages.emit(appContext.getString(R.string.overlay_enable_later_message))
                 }
@@ -1447,12 +1458,13 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
         pendingOverlayOptIn = false
         pendingFirstOpenOverlayPrompt = false
         sessionStore.markOverlayPromptShown()
-        sessionStore.setFloatingOverlayEnabled(false)
-        CallOverlayController.setRuntimeOptIn(false)
+        val preservedOptIn = sessionStore.isFloatingOverlayEnabled()
+        val hasOverlay = OverlayPermissionChecker.hasVerifiedOverlayPermission(appContext)
+        CallOverlayController.setRuntimeOptIn(hasOverlay && preservedOptIn)
         _uiState.update {
             it.copy(
-                hasOverlayPermission = OverlayPermissionChecker.hasVerifiedOverlayPermission(appContext),
-                isFloatingOverlayEnabled = false,
+                hasOverlayPermission = hasOverlay,
+                isFloatingOverlayEnabled = preservedOptIn,
                 showOverlayPermissionDialog = false
             )
         }
@@ -1490,12 +1502,14 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
             }
         } else {
             val hasOverlay = OverlayPermissionChecker.hasVerifiedOverlayPermission(appContext)
+            val savedOptIn = sessionStore.isFloatingOverlayEnabled()
+            CallOverlayController.setRuntimeOptIn(hasOverlay && savedOptIn)
             _uiState.value = DialerUiState(
                 callingMode = currentMode,
                 isDefaultDialer = false,
                 isLoggedIn = false,
                 hasOverlayPermission = hasOverlay,
-                isFloatingOverlayEnabled = hasOverlay && _uiState.value.isFloatingOverlayEnabled,
+                isFloatingOverlayEnabled = savedOptIn,
                 hasContactsPermission = _uiState.value.hasContactsPermission,
                 autoRecordCalls = _uiState.value.autoRecordCalls,
                 themeMode = _uiState.value.themeMode,

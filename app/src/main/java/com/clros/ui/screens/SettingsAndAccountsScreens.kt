@@ -678,6 +678,7 @@ fun SettingsScreen(
 
                 // 3. Floating call overlay -> opens dedicated Floating Overlay section
                 val overlayActive = supportsOverlay && hasOverlayPermission && isFloatingOverlayEnabled
+                val overlaySavedPaused = supportsOverlay && !hasOverlayPermission && isFloatingOverlayEnabled
                 val overlayBadgeLabel = when {
                     !supportsOverlay -> stringResource(R.string.device_feature_unavailable_badge)
                     !hasOverlayPermission -> "Permission"
@@ -686,11 +687,20 @@ fun SettingsScreen(
                 }
                 SettingsRowCard(
                     icon = PhosphorIcons.Stack,
-                    iconBg = if (overlayActive) c.mintSoft else c.surfaceMuted,
-                    iconTint = if (overlayActive) c.mintOnSoft else c.inkSecondary,
+                    iconBg = when {
+                        overlayActive -> c.mintSoft
+                        overlaySavedPaused -> c.warningSoft
+                        else -> c.surfaceMuted
+                    },
+                    iconTint = when {
+                        overlayActive -> c.mintOnSoft
+                        overlaySavedPaused -> c.warning
+                        else -> c.inkSecondary
+                    },
                     title = stringResource(R.string.settings_overlay_title),
                     subtitle = when {
                         !supportsOverlay -> stringResource(R.string.device_feature_overlay_unsupported)
+                        overlaySavedPaused -> stringResource(R.string.settings_overlay_saved_paused_desc)
                         !hasOverlayPermission -> "Permission check & interactive preview"
                         overlayActive -> "Active • Top floating call pill"
                         else -> "Off • Tap to enable or preview"

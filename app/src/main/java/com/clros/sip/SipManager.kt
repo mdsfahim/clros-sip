@@ -1268,7 +1268,17 @@ class SipManager private constructor(context: Context) {
             if (callStats.type != StreamType.Audio) return
             val computed = buildNetworkQualitySnapshot(call, callStats)
             _callState.update { state ->
-                if (!state.isActive) state else state.copy(networkQuality = computed)
+                if (!state.isActive) {
+                    state
+                } else {
+                    state.copy(
+                        networkQuality = mergeNetworkQualityWithHistory(
+                            state = state,
+                            snapshot = computed,
+                            elapsedSeconds = computeTelemetryElapsedSeconds(state, state.durationSeconds)
+                        )
+                    )
+                }
             }
         }
     }
@@ -4014,13 +4024,32 @@ class SipManager private constructor(context: Context) {
                     if (!state.isActive) {
                         state
                     } else if (state.phase == CallPhase.CONNECTED && !state.isOnHold) {
+                        val nextDuration = state.durationSeconds + 1
+                        val nextQuality = if (liveQuality != null) {
+                            mergeNetworkQualityWithHistory(
+                                state = state,
+                                snapshot = liveQuality,
+                                elapsedSeconds = computeTelemetryElapsedSeconds(state, nextDuration)
+                            )
+                        } else {
+                            state.networkQuality
+                        }
                         state.copy(
-                            durationSeconds = state.durationSeconds + 1,
+                            durationSeconds = nextDuration,
                             recordingSeconds = if (state.isRecording) state.recordingSeconds + 1 else state.recordingSeconds,
-                            networkQuality = liveQuality ?: state.networkQuality
+                            networkQuality = nextQuality
                         )
                     } else {
-                        state.copy(networkQuality = liveQuality ?: state.networkQuality)
+                        val nextQuality = if (liveQuality != null) {
+                            mergeNetworkQualityWithHistory(
+                                state = state,
+                                snapshot = liveQuality,
+                                elapsedSeconds = computeTelemetryElapsedSeconds(state, state.durationSeconds)
+                            )
+                        } else {
+                            state.networkQuality
+                        }
+                        state.copy(networkQuality = nextQuality)
                     }
                 }
             }
@@ -4030,6 +4059,33 @@ class SipManager private constructor(context: Context) {
     private fun stopCallTimer() {
         timerJob?.cancel()
         timerJob = null
+    }
+
+    private fun computeTelemetryElapsedSeconds(state: CallUiState, durationSec: Int): Int {
+        val sinceStartSec = if (state.callStartedAtMillis > 0L) {
+            ((System.currentTimeMillis() - state.callStartedAtMillis) / 1000L).toInt().coerceAtLeast(0)
+        } else {
+            0
+        }
+        return maxOf(durationSec.coerceAtLeast(0), sinceStartSec)
+    }
+
+    private fun mergeNetworkQualityWithHistory(
+        state: CallUiState,
+        snapshot: CallNetworkQuality,
+        elapsedSeconds: Int
+    ): CallNetworkQuality {
+        val shouldRecord = state.phase == CallPhase.CONNECTED ||
+            state.phase == CallPhase.ON_HOLD ||
+            snapshot.rttMs > 0 ||
+            snapshot.jitterMs > 0 ||
+            snapshot.packetLossPercent > 0f
+        return NetworkDiagnosticsGraphPolicy.withMergedSnapshot(
+            previous = state.networkQuality,
+            snapshot = snapshot,
+            elapsedSeconds = elapsedSeconds,
+            shouldRecordSample = shouldRecord
+        )
     }
 
     private fun initialNetworkQuality(): CallNetworkQuality {

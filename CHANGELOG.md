@@ -3,6 +3,12 @@
 All notable changes to **CLros Phone** are documented in this file.
 The GitHub Release workflow automatically pulls the matching version section below for minimal release notes.
 
+## [1.2.8]
+
+### Highlights
+- **Rate-Limit-Free App Update Checker:** Upgraded the in-app GitHub updater to check public non-API release endpoints first and pull release highlights directly from `CHANGELOG.md`, preventing shared-IP GitHub API rate-limit errors while keeping conditional ETag API fallback only when needed.
+- **Airtel (Cirkle) SIM Balance Marked Unavailable:** Temporarily marked Airtel (Cirkle) SIM balance checking as **Unavailable** in SIM setup and Balance screens while preserving automatic Airtel SIM network detection.
+
 ## [1.2.7.4]
 
 ### Highlights

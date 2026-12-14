@@ -94,29 +94,57 @@ object MissedCallNotifier {
 
     private fun getSecurePrefs(appCtx: Context): SharedPreferences {
         encryptedPrefsCache?.let { return it }
-        val created = runCatching {
-            val masterKey = MasterKey.Builder(appCtx)
-                .setKeyScheme(MasterKey.KeyScheme.AES256_GCM)
-                .build()
-            EncryptedSharedPreferences.create(
-                appCtx,
-                PREFS_NAME,
-                masterKey,
-                EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,
-                EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM
-            )
-        }.getOrElse {
-            runCatching { appCtx.deleteSharedPreferences(PREFS_NAME) }
-            val masterKey = MasterKey.Builder(appCtx)
-                .setKeyScheme(MasterKey.KeyScheme.AES256_GCM)
-                .build()
-            EncryptedSharedPreferences.create(
-                appCtx,
-                PREFS_NAME,
-                masterKey,
-                EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,
-                EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM
-            )
+        val created = run {
+            var lastError: Throwable? = null
+            var result: SharedPreferences? = null
+            for (attempt in 0 until 3) {
+                try {
+                    val masterKey = MasterKey.Builder(appCtx)
+                        .setKeyScheme(MasterKey.KeyScheme.AES256_GCM)
+                        .build()
+                    result = EncryptedSharedPreferences.create(
+                        appCtx,
+                        PREFS_NAME,
+                        masterKey,
+                        EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,
+                        EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM
+                    )
+                    break
+                } catch (t: Throwable) {
+                    lastError = t
+                    if (attempt < 2) {
+                        runCatching { Thread.sleep(40L) }
+                    }
+                }
+            }
+            result ?: run {
+                if (lastError is java.security.GeneralSecurityException ||
+                    lastError?.cause is java.security.GeneralSecurityException
+                ) {
+                    runCatching { appCtx.deleteSharedPreferences(PREFS_NAME) }
+                }
+                val masterKey = MasterKey.Builder(appCtx)
+                    .setKeyScheme(MasterKey.KeyScheme.AES256_GCM)
+                    .build()
+                runCatching {
+                    EncryptedSharedPreferences.create(
+                        appCtx,
+                        PREFS_NAME,
+                        masterKey,
+                        EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,
+                        EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM
+                    )
+                }.getOrElse {
+                    runCatching { appCtx.deleteSharedPreferences(PREFS_NAME) }
+                    EncryptedSharedPreferences.create(
+                        appCtx,
+                        PREFS_NAME,
+                        masterKey,
+                        EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,
+                        EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM
+                    )
+                }
+            }
         }
         encryptedPrefsCache = created
         return created

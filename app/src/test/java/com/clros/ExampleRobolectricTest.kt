@@ -11,6 +11,7 @@ import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.hasAnyDescendant
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -40,11 +41,15 @@ import com.clros.simbalance.teletalk.TeletalkBalanceSummary
 import com.clros.simbalance.teletalk.TeletalkHtmlParser
 import com.clros.simbalance.teletalk.TeletalkLineAccount
 import com.clros.sip.CallConferenceState
+import com.clros.sip.CallNetworkQuality
 import com.clros.sip.CallOverlayStyleViews
 import com.clros.sip.CallPhase
 import com.clros.sip.CallUiState
 import com.clros.sip.ConferenceParticipant
 import com.clros.sip.FloatingOverlayStyle
+import com.clros.sip.FloatingOverlayThemeMode
+import com.clros.sip.NetworkQualityTier
+import com.clros.sip.NetworkTelemetrySample
 import com.clros.telecom.ScheduledCallReminderManager
 import com.clros.telecom.TelecomSimInfo
 import com.clros.ui.components.SimBalanceDetailDialog
@@ -53,6 +58,7 @@ import com.clros.ui.components.SimOperatorPickerDialog
 import com.clros.ui.screens.ActiveCallScreen
 import com.clros.ui.screens.AppUpdateInfoCard
 import com.clros.ui.screens.AppUpdatePopupDialog
+import com.clros.ui.screens.FloatingOverlaySettingsScreen
 import com.clros.ui.screens.ScheduleFilterIconButton
 import com.clros.ui.screens.SettingsUpdateHighlightCard
 import com.clros.ui.screens.TopSettingsOrUpdateIconButton
@@ -304,6 +310,45 @@ class ExampleRobolectricTest {
         currentVersion = "1.2.3beta",
         installedVariant = InstalledApkVariant.ARM64_V8A
       )?.versionName
+    )
+  }
+
+  @Test
+  fun `non-API cache json builders round-trip cleanly through selectNewestStableRelease`() {
+    val notes = "• Rate-Limit-Free App Update Checker: Checks public web endpoints first.\n• Airtel (Cirkle) Unavailable: Marked unavailable in Balance screens."
+    val shaUrl = "https://github.com/mdsfahim/clros-sip/releases/download/v1.2.8/sha256-CLros-Phone-v1.2.8-arm64-v8a-release.apk.sha256"
+    val release = GitHubReleaseInfo(
+      tagName = "v1.2.8",
+      versionName = "1.2.8",
+      releaseTitle = "CLros Phone v1.2.8",
+      releaseNotes = notes,
+      publishedAt = "",
+      apkAssetName = "CLros-Phone-v1.2.8-arm64-v8a-release.apk",
+      apkDownloadUrl = "https://github.com/mdsfahim/clros-sip/releases/download/v1.2.8/CLros-Phone-v1.2.8-arm64-v8a-release.apk",
+      apkSizeBytes = 18_432_112L,
+      sha256AssetUrl = shaUrl,
+      htmlUrl = AppUpdatePolicy.releaseTagHtmlUrl("v1.2.8"),
+      variant = InstalledApkVariant.ARM64_V8A
+    )
+    val cachedJson = AppUpdatePolicy.buildReleaseCacheJson(release)
+    val roundTripped = AppUpdatePolicy.selectNewestStableRelease(
+      rawJson = cachedJson,
+      currentVersion = "1.2.7.4",
+      installedVariant = InstalledApkVariant.ARM64_V8A
+    )
+    assertNotNull(roundTripped)
+    assertEquals("v1.2.8", roundTripped!!.tagName)
+    assertEquals(18_432_112L, roundTripped.apkSizeBytes)
+    assertEquals(notes, roundTripped.releaseNotes)
+    assertEquals(shaUrl, roundTripped.sha256AssetUrl)
+
+    val upToDateJson = AppUpdatePolicy.buildUpToDateTagCacheJson("v1.2.8")
+    assertNull(
+      AppUpdatePolicy.selectNewestStableRelease(
+        rawJson = upToDateJson,
+        currentVersion = "1.2.8",
+        installedVariant = InstalledApkVariant.ARM64_V8A
+      )
     )
   }
 
@@ -1246,6 +1291,146 @@ class ExampleRobolectricTest {
     val notification = shadowNm.getNotification(AppUpdateNotifier.NOTIFICATION_ID)
     assertNotNull("Update notification must exist", notification)
     assertEquals(R.drawable.ic_stat_app_update, notification.smallIcon.resId)
+  }
+
+  @Test
+  @Config(qualifiers = "w411dp-h891dp-xxhdpi")
+  fun `activeCallScreen opens network diagnostics graph with filter pills on SIP call`() {
+    val sipState = CallUiState(
+      phase = CallPhase.CONNECTED,
+      callSessionId = 42L,
+      remoteNumber = "01711000001",
+      displayName = "Alice VoIP",
+      isSimCall = false,
+      durationSeconds = 18,
+      networkQuality = CallNetworkQuality(
+        tier = NetworkQualityTier.GOOD,
+        bars = 3,
+        mosScore = 4.1f,
+        rttMs = 64,
+        jitterMs = 12,
+        packetLossPercent = 0.5f,
+        uploadKbps = 48,
+        downloadKbps = 48,
+        codecLabel = "OPUS 48kHz",
+        qualityHistory = listOf(
+          NetworkTelemetrySample(elapsedSeconds = 15, rttMs = 48, jitterMs = 8, packetLossPercent = 0.0f),
+          NetworkTelemetrySample(elapsedSeconds = 16, rttMs = 55, jitterMs = 10, packetLossPercent = 0.2f),
+          NetworkTelemetrySample(elapsedSeconds = 17, rttMs = 64, jitterMs = 12, packetLossPercent = 0.5f)
+        )
+      )
+    )
+
+    composeTestRule.setContent {
+      CLrosSipTheme {
+        ActiveCallScreen(
+          state = sipState,
+          onToggleMute = {},
+          onToggleHold = {},
+          onToggleSpeaker = {},
+          onToggleKeypad = {},
+          onToggleRecording = {},
+          onAddCall = {},
+          onSendDtmf = {},
+          onMinimize = {},
+          onHangup = {}
+        )
+      }
+    }
+
+    composeTestRule.onNodeWithTag("active_call_network_quality_badge")
+      .assertIsDisplayed()
+      .performClick()
+    composeTestRule.waitForIdle()
+
+    composeTestRule.onNodeWithTag("network_quality_details_sheet").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("network_diagnostics_graph_card").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("network_diagnostics_canvas").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("diagnostics_scale_label").assert(hasText("Normalized"))
+
+    composeTestRule.onNodeWithTag("diagnostics_filter_latency").performClick()
+    composeTestRule.onNodeWithTag("diagnostics_scale_label").assert(hasText("0–120 ms"))
+
+    composeTestRule.onNodeWithTag("diagnostics_filter_jitter").performClick()
+    composeTestRule.onNodeWithTag("diagnostics_scale_label").assert(hasText("0–40 ms"))
+
+    composeTestRule.onNodeWithTag("diagnostics_filter_loss").performClick()
+    composeTestRule.onNodeWithTag("diagnostics_scale_label").assert(hasText("0–5%"))
+
+    // Existing telemetry cards remain intact inside the sheet
+    composeTestRule.onNodeWithTag("metric_latency_value").performScrollTo().assertIsDisplayed()
+    composeTestRule.onNodeWithTag("metric_packet_loss_value").performScrollTo().assertIsDisplayed()
+    composeTestRule.onNodeWithTag("metric_jitter_value").performScrollTo().assertIsDisplayed()
+  }
+
+  @Test
+  @Config(qualifiers = "w411dp-h891dp-xxhdpi")
+  fun `activeCallScreen hides RTP graph and shows carrier signal status card on SIM call`() {
+    val simState = CallUiState(
+      phase = CallPhase.CONNECTED,
+      callSessionId = 43L,
+      remoteNumber = "01711000002",
+      displayName = "Bob SIM",
+      isSimCall = true,
+      durationSeconds = 25,
+      networkQuality = CallNetworkQuality(
+        tier = NetworkQualityTier.EXCELLENT,
+        bars = 4
+      )
+    )
+
+    composeTestRule.setContent {
+      CLrosSipTheme {
+        ActiveCallScreen(
+          state = simState,
+          onToggleMute = {},
+          onToggleHold = {},
+          onToggleSpeaker = {},
+          onToggleKeypad = {},
+          onToggleRecording = {},
+          onAddCall = {},
+          onSendDtmf = {},
+          onMinimize = {},
+          onHangup = {}
+        )
+      }
+    }
+
+    composeTestRule.onNodeWithTag("active_call_network_quality_badge")
+      .assertIsDisplayed()
+      .performClick()
+    composeTestRule.waitForIdle()
+
+    composeTestRule.onNodeWithTag("network_quality_details_sheet").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("carrier_signal_status_card").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("network_diagnostics_graph_card").assertDoesNotExist()
+    composeTestRule.onNodeWithTag("metric_latency_value").assertDoesNotExist()
+  }
+
+  @Test
+  fun `floatingOverlaySettingsScreen preserves switch ON and shows awaiting permission guidance`() {
+    var toggledTo: Boolean? = null
+    composeTestRule.setContent {
+      CLrosSipTheme {
+        FloatingOverlaySettingsScreen(
+          hasOverlayPermission = false,
+          isFloatingOverlayEnabled = true,
+          selectedStyle = FloatingOverlayStyle.CLASSIC_PILL,
+          selectedThemeMode = FloatingOverlayThemeMode.SYSTEM,
+          onBack = {},
+          onToggleFloatingOverlay = { toggledTo = it },
+          onRequestOverlayPermission = {},
+          onRecheckPermission = {},
+          onOpenOverlayStyle = {}
+        )
+      }
+    }
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("floating_overlay_enable_switch", useUnmergedTree = true).assertIsOn()
+    composeTestRule.onNodeWithText("Saved ON • Grant Display over other apps below to resume automatically")
+      .assertIsDisplayed()
+    composeTestRule.onNodeWithTag("floating_overlay_enable_card").performClick()
+    assertEquals(false, toggledTo)
   }
 
   private fun collectVisibleTexts(view: View): List<String> {

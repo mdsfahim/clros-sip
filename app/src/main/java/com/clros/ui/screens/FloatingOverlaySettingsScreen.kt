@@ -198,6 +198,7 @@ fun FloatingOverlaySettingsScreen(
     val reducedMotion = remember(context) { AppMotion.isReducedMotion(context) }
 
     val overlayActive = hasOverlayPermission && isFloatingOverlayEnabled
+    val overlaySavedPaused = !hasOverlayPermission && isFloatingOverlayEnabled
     val cardRadius = AppRadius.xxl
     val nestedIconRadius = AppRadius.nested(cardRadius, AppSpacing.s200).coerceAtLeast(AppRadius.md)
 
@@ -268,12 +269,20 @@ fun FloatingOverlaySettingsScreen(
             ) {
                 // 1. Enable toggle card (top)
                 val enableIconBg by animateColorAsState(
-                    targetValue = if (overlayActive) c.mintSoft else c.surfaceMuted,
+                    targetValue = when {
+                        overlayActive -> c.mintSoft
+                        overlaySavedPaused -> c.warningSoft
+                        else -> c.surfaceMuted
+                    },
                     animationSpec = AppMotion.stateSpec(),
                     label = "overlay_enable_icon_bg"
                 )
                 val enableIconTint by animateColorAsState(
-                    targetValue = if (overlayActive) c.mintOnSoft else c.inkSecondary,
+                    targetValue = when {
+                        overlayActive -> c.mintOnSoft
+                        overlaySavedPaused -> c.warning
+                        else -> c.inkSecondary
+                    },
                     animationSpec = AppMotion.stateSpec(),
                     label = "overlay_enable_icon_tint"
                 )
@@ -283,14 +292,21 @@ fun FloatingOverlaySettingsScreen(
                         .testTag("floating_overlay_enable_card"),
                     shape = RoundedCornerShape(cardRadius),
                     color = c.surface,
-                    border = BorderStroke(1.dp, if (overlayActive) c.mint.copy(alpha = 0.45f) else c.outline)
+                    border = BorderStroke(
+                        1.dp,
+                        when {
+                            overlayActive -> c.mint.copy(alpha = 0.45f)
+                            overlaySavedPaused -> c.warning.copy(alpha = 0.45f)
+                            else -> c.outline
+                        }
+                    )
                 ) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
                             .heightIn(min = 76.dp)
                             .toggleable(
-                                value = overlayActive,
+                                value = isFloatingOverlayEnabled,
                                 role = Role.Switch,
                                 onValueChange = { desired -> onToggleFloatingOverlay(desired) }
                             )
@@ -322,6 +338,7 @@ fun FloatingOverlaySettingsScreen(
                             Text(
                                 text = when {
                                     overlayActive -> stringResource(R.string.floating_overlay_enable_active_desc)
+                                    overlaySavedPaused -> stringResource(R.string.floating_overlay_enable_saved_paused_desc)
                                     !hasOverlayPermission -> stringResource(R.string.floating_overlay_enable_needs_perm_desc)
                                     else -> stringResource(R.string.floating_overlay_enable_off_desc)
                                 },
@@ -331,12 +348,12 @@ fun FloatingOverlaySettingsScreen(
                         }
                         Spacer(modifier = Modifier.width(AppSpacing.s75))
                         Switch(
-                            checked = overlayActive,
+                            checked = isFloatingOverlayEnabled,
                             onCheckedChange = null,
                             modifier = Modifier.testTag("floating_overlay_enable_switch"),
                             colors = SwitchDefaults.colors(
                                 checkedThumbColor = c.onAccent,
-                                checkedTrackColor = c.mint,
+                                checkedTrackColor = if (overlayActive) c.mint else c.warning,
                                 uncheckedThumbColor = c.surface,
                                 uncheckedTrackColor = c.surfaceRaised,
                                 uncheckedBorderColor = c.outline
