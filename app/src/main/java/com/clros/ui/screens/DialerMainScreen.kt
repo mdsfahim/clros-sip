@@ -51,6 +51,8 @@ import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.InlineTextContent
+import androidx.compose.foundation.text.appendInlineContent
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -100,6 +102,9 @@ import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.Placeholder
+import androidx.compose.ui.text.PlaceholderVerticalAlign
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -1621,6 +1626,8 @@ private data class RecentSpotlightHoldState(
     val resolvedName: String?,
     val title: String,
     val hasDisplayName: Boolean,
+    val isFromCallerId: Boolean = false,
+    val secondaryCallerIdName: String = "",
     val isMarkedSpam: Boolean,
     val avatarSpec: CallerAvatarSpec,
     val carrierOrCountry: String?,
@@ -2029,8 +2036,8 @@ private fun PhoneRecentsTabContent(
                         val isSelected = group.allLogIds.isNotEmpty() && group.allLogIds.all { selectedIds.contains(it) }
                         val savedContactName = group.matchedContact?.name?.takeIf { it.isNotBlank() }
                             ?: log.displayName?.takeIf { it.isNotBlank() }
-                        val callerIdEntry = remember(log.number, savedContactName, callerIdCacheIndex, callerIdCountryIso) {
-                            if (!savedContactName.isNullOrBlank() || callerIdCacheIndex.isEmpty()) {
+                        val callerIdEntry = remember(log.number, callerIdCacheIndex, callerIdCountryIso) {
+                            if (callerIdCacheIndex.isEmpty()) {
                                 null
                             } else {
                                 com.clros.callerid.CallerIdUtils
@@ -2040,12 +2047,21 @@ private fun PhoneRecentsTabContent(
                         }
                         val resolvedName = savedContactName ?: callerIdEntry?.callerName?.takeIf { it.isNotBlank() }
                         val isFromCallerId = savedContactName.isNullOrBlank() && callerIdEntry != null
+                        val secondaryCallerIdName = if (!savedContactName.isNullOrBlank()) {
+                            callerIdEntry?.callerName?.trim().orEmpty()
+                        } else {
+                            ""
+                        }
                         val hasDisplayName = !resolvedName.isNullOrBlank()
                         val title = resolvedName ?: log.number
                         val canonicalKey = remember(log.number) {
                             BangladeshNumberUtils.canonicalKey(log.number).ifBlank { log.number.trim() }
                         }
-                        val isMarkedSpam = spamNumbers.contains(canonicalKey) || (callerIdEntry?.isSpam == true)
+                        val isMarkedSpam = if (!savedContactName.isNullOrBlank()) {
+                            spamNumbers.contains(canonicalKey)
+                        } else {
+                            spamNumbers.contains(canonicalKey) || (callerIdEntry?.isSpam == true)
+                        }
                         val stats = burstStats[canonicalKey]
                         val avatarSpec = remember(savedContactName, resolvedName, isMarkedSpam, stats) {
                             CallerAvatarResolver.resolve(
@@ -2087,6 +2103,8 @@ private fun PhoneRecentsTabContent(
                                                     resolvedName = resolvedName,
                                                     title = title,
                                                     hasDisplayName = hasDisplayName,
+                                                    isFromCallerId = isFromCallerId,
+                                                    secondaryCallerIdName = secondaryCallerIdName,
                                                     isMarkedSpam = isMarkedSpam,
                                                     avatarSpec = avatarSpec,
                                                     carrierOrCountry = carrierOrCountry,
@@ -2107,6 +2125,7 @@ private fun PhoneRecentsTabContent(
                                 title = title,
                                 hasDisplayName = hasDisplayName,
                                 isFromCallerId = isFromCallerId,
+                                secondaryCallerIdName = secondaryCallerIdName,
                                 isSpamCaller = isMarkedSpam,
                                 avatarSpec = avatarSpec,
                                 carrierOrCountry = carrierOrCountry,
@@ -2131,6 +2150,7 @@ private fun RecentCallLogRowContent(
     title: String,
     hasDisplayName: Boolean,
     isFromCallerId: Boolean = false,
+    secondaryCallerIdName: String = "",
     isSpamCaller: Boolean = false,
     avatarSpec: CallerAvatarSpec,
     carrierOrCountry: String?,
@@ -2233,55 +2253,131 @@ private fun RecentCallLogRowContent(
 
         Spacer(modifier = Modifier.width(12.dp))
 
+        val callerIdBadgeLabel = stringResource(R.string.caller_id_badge_label)
         Column(modifier = Modifier.weight(1f)) {
             Row(
-                verticalAlignment = Alignment.CenterVertically,
+                verticalAlignment = Alignment.Top,
                 horizontalArrangement = Arrangement.spacedBy(AppSpacing.s50)
             ) {
-                Text(
-                    text = title,
-                    style = if (hasDisplayName) t.body3 else t.monoBodySm,
-                    color = if (isMissed || isSpamCaller) c.destructive else c.inkPrimary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f, fill = false)
-                )
+                if (isFromCallerId && !isSpamCaller) {
+                    val titleAnnotated = remember(title) {
+                        buildAnnotatedString {
+                            appendInlineContent("caller_id_shield", "[ID]")
+                            append(" ")
+                            append(title)
+                        }
+                    }
+                    val titleInlineContent = remember(log.id, c.mintSoft, c.mintOnSoft, callerIdBadgeLabel) {
+                        mapOf(
+                            "caller_id_shield" to InlineTextContent(
+                                Placeholder(
+                                    width = 16.sp,
+                                    height = 16.sp,
+                                    placeholderVerticalAlign = PlaceholderVerticalAlign.Center
+                                )
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .clip(CircleShape)
+                                        .background(c.mintSoft)
+                                        .testTag("call_log_caller_id_badge_${log.id}"),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = PhosphorIcons.ShieldCheck,
+                                        contentDescription = callerIdBadgeLabel,
+                                        tint = c.mintOnSoft,
+                                        modifier = Modifier.size(11.dp)
+                                    )
+                                }
+                            }
+                        )
+                    }
+                    Text(
+                        text = titleAnnotated,
+                        inlineContent = titleInlineContent,
+                        style = t.body3.copy(lineHeight = 19.sp),
+                        color = if (isMissed) c.destructive else c.inkPrimary,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false)
+                    )
+                } else {
+                    Text(
+                        text = title,
+                        style = if (hasDisplayName) t.body3.copy(lineHeight = 19.sp) else t.monoBodySm,
+                        color = if (isMissed || isSpamCaller) c.destructive else c.inkPrimary,
+                        maxLines = if (isFromCallerId) 2 else 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false)
+                    )
+                }
                 if (group.callCount > 1) {
                     Text(
                         text = "(${group.callCount})",
                         style = t.monoCaption,
                         color = if (isMissed || isSpamCaller) c.destructive else c.inkSecondary,
                         maxLines = 1,
-                        softWrap = false
+                        softWrap = false,
+                        modifier = Modifier.padding(top = 2.dp)
                     )
                 }
                 if (isSpamCaller) {
                     Surface(
                         shape = CircleShape,
                         color = c.destructiveSoft,
-                        modifier = Modifier.testTag("call_log_spam_badge_${log.id}")
+                        modifier = Modifier
+                            .padding(top = 1.dp)
+                            .testTag("call_log_spam_badge_${log.id}")
                     ) {
                         Text(
                             text = stringResource(R.string.caller_id_spam_badge),
                             style = t.caption3,
                             color = c.destructive,
-                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
-                        )
-                    }
-                } else if (isFromCallerId) {
-                    Surface(
-                        shape = CircleShape,
-                        color = c.mintSoft,
-                        modifier = Modifier.testTag("call_log_caller_id_badge_${log.id}")
-                    ) {
-                        Text(
-                            text = stringResource(R.string.caller_id_badge_label),
-                            style = t.caption3,
-                            color = c.mintOnSoft,
+                            maxLines = 1,
+                            softWrap = false,
                             modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
                         )
                     }
                 }
+            }
+            if (secondaryCallerIdName.isNotBlank()) {
+                Spacer(modifier = Modifier.height(2.dp))
+                val secondaryAnnotated = remember(secondaryCallerIdName) {
+                    buildAnnotatedString {
+                        appendInlineContent("secondary_caller_id_shield", "[ID]")
+                        append(" ")
+                        append(secondaryCallerIdName)
+                    }
+                }
+                val secondaryInlineContent = remember(c.mintOnSoft, callerIdBadgeLabel) {
+                    mapOf(
+                        "secondary_caller_id_shield" to InlineTextContent(
+                            Placeholder(
+                                width = 13.sp,
+                                height = 13.sp,
+                                placeholderVerticalAlign = PlaceholderVerticalAlign.Center
+                            )
+                        ) {
+                            Icon(
+                                imageVector = PhosphorIcons.ShieldCheck,
+                                contentDescription = callerIdBadgeLabel,
+                                tint = c.mintOnSoft,
+                                modifier = Modifier.fillMaxSize()
+                            )
+                        }
+                    )
+                }
+                Text(
+                    text = secondaryAnnotated,
+                    inlineContent = secondaryInlineContent,
+                    style = t.caption5.copy(lineHeight = 16.sp),
+                    color = c.mintOnSoft,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.testTag("call_log_truecaller_name_${log.id}")
+                )
             }
             Spacer(modifier = Modifier.height(3.dp))
             Row(
@@ -2609,6 +2705,9 @@ private fun RecentSpotlightHoldOverlay(
                     resolvedName = state.resolvedName,
                     title = state.title,
                     hasDisplayName = state.hasDisplayName,
+                    isFromCallerId = state.isFromCallerId,
+                    secondaryCallerIdName = state.secondaryCallerIdName,
+                    isSpamCaller = state.isMarkedSpam,
                     avatarSpec = state.avatarSpec,
                     carrierOrCountry = state.carrierOrCountry,
                     formattedTime = state.formattedTime,

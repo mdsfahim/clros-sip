@@ -2,30 +2,20 @@ package com.clros.security
 
 import android.util.Log
 import com.clros.BuildConfig
+import com.clros.diagnostics.DiagnosticErrorLogger
 
 /**
  * Centralized redacted logger for CLros Phone monitors, SIP telemetry, and billing checkups.
  *
- * - Strips bearer tokens, passwords, and long phone numbers before writing to logcat.
- * - Suppresses debug and info messages in release builds to avoid leaking call/monitor state.
+ * - Strips bearer tokens, passwords, SIP usernames, and phone numbers before writing to logcat
+ *   or to the local problem-only diagnostic error log.
+ * - Suppresses debug and info messages in release builds and never records them in error logs.
  */
 object SecureLogger {
 
-    private val bearerRegex = Regex("Bearer\\s+[A-Za-z0-9._\\-+/=]+", RegexOption.IGNORE_CASE)
-    private val secretKeyRegex = Regex(
-        """("(?:password|token|authorization|secret|balance)"\s*:\s*)("[^"]*"|[0-9.\-]+)""",
-        RegexOption.IGNORE_CASE
-    )
-    private val phoneDigitsRegex = Regex("""(?<!\d)\+?\d{7,15}(?!\d)""")
-
     fun sanitize(message: String): String {
         if (message.isEmpty()) return message
-        var out = bearerRegex.replace(message, "Bearer <redacted>")
-        out = secretKeyRegex.replace(out, "$1\"<redacted>\"")
-        out = phoneDigitsRegex.replace(out) { match ->
-            AppCryptoVault.redactPhoneOrUser(match.value)
-        }
-        return out
+        return DiagnosticErrorLogger.sanitizeText(message)
     }
 
     fun d(tag: String, message: String) {
@@ -40,6 +30,7 @@ object SecureLogger {
 
     fun w(tag: String, message: String, throwable: Throwable? = null) {
         val safe = sanitize(message)
+        DiagnosticErrorLogger.recordWarning(tag, safe, throwable)
         runCatching {
             if (throwable != null && BuildConfig.DEBUG) {
                 Log.w(tag, safe, throwable)
@@ -53,6 +44,7 @@ object SecureLogger {
 
     fun e(tag: String, message: String, throwable: Throwable? = null) {
         val safe = sanitize(message)
+        DiagnosticErrorLogger.recordError(tag, safe, throwable)
         runCatching {
             if (throwable != null && BuildConfig.DEBUG) {
                 Log.e(tag, safe, throwable)

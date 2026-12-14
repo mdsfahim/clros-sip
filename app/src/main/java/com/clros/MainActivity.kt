@@ -112,6 +112,7 @@ import com.clros.ui.screens.CallingAccountsScreen
 import com.clros.ui.screens.CallingModeScreen
 import com.clros.ui.screens.ContactDetailsScreen
 import com.clros.ui.screens.DeleteContactConfirmDialog
+import com.clros.ui.screens.DiagnosticLogsScreen
 import com.clros.ui.screens.DialerMainScreen
 import com.clros.ui.screens.EditContactDialog
 import com.clros.ui.screens.FloatingOverlaySettingsScreen
@@ -481,6 +482,7 @@ private fun CLrosSipApp(
     val mizuBalanceDialogAccountId by viewModel.mizuBalanceDialogAccountId.collectAsStateWithLifecycle()
     val simBalanceEnabled by viewModel.simBalanceEnabled.collectAsStateWithLifecycle()
     val simBalanceStates by viewModel.simBalanceStates.collectAsStateWithLifecycle()
+    val balanceRefreshCooldowns by viewModel.balanceRefreshCooldowns.collectAsStateWithLifecycle()
     val simBalanceSetupStep by viewModel.simBalanceSetupStep.collectAsStateWithLifecycle()
     val simOperatorDrafts by viewModel.simOperatorDrafts.collectAsStateWithLifecycle()
     val simModeDrafts by viewModel.simModeDrafts.collectAsStateWithLifecycle()
@@ -1335,7 +1337,15 @@ private fun CLrosSipApp(
     }
 
     // Handle system Back gestures cleanly for Dialpad and minimized T9 search
+    var showDiagnosticLogsScreen by remember { mutableStateOf(false) }
+    LaunchedEffect(uiState.showSettingsScreen) {
+        if (!uiState.showSettingsScreen) {
+            showDiagnosticLogsScreen = false
+        }
+    }
+
     val isOnMainDialerRoot = !uiState.showSettingsScreen &&
+        !showDiagnosticLogsScreen &&
         !uiState.showThemeSettingsScreen &&
         !uiState.showFloatingOverlayScreen &&
         !uiState.showFloatingOverlayStyleScreen &&
@@ -1742,8 +1752,21 @@ private fun CLrosSipApp(
                         onOpenBlocklist = ::openSystemBlocklist,
                         onOpenAdditionalSettings = ::openSystemCallSettings,
                         appUpdateState = appUpdateState,
+                        onOpenDiagnosticLogs = { showDiagnosticLogsScreen = true },
                         onOpenAppInfo = viewModel::openAppInfoScreen,
                         onToggleScreenPrivacyLock = viewModel::setScreenPrivacyLockEnabled,
+                        onNotify = viewModel::notifyMessage
+                    )
+                }
+
+                // Diagnostic Error & Crash Logs Sub-Screen
+                AnimatedVisibility(
+                    visible = showDiagnosticLogsScreen,
+                    enter = AppMotion.screenEnter(reducedMotion),
+                    exit = AppMotion.screenExit(reducedMotion)
+                ) {
+                    DiagnosticLogsScreen(
+                        onBack = { showDiagnosticLogsScreen = false },
                         onNotify = viewModel::notifyMessage
                     )
                 }
@@ -1804,7 +1827,9 @@ private fun CLrosSipApp(
                         onRetrySipBalance = viewModel::retryAccountBalance,
                         onOpenSipBalanceOptIn = viewModel::openBalanceOptInPrompt,
                         onOpenSipBalanceUnavailable = viewModel::openBalanceUnavailableDialog,
-                        onOpenMizuBalanceDialog = viewModel::openMizuBalanceDialog
+                        onOpenMizuBalanceDialog = viewModel::openMizuBalanceDialog,
+                        refreshCooldownUntilByKey = balanceRefreshCooldowns,
+                        onCooldownsExpired = viewModel::pruneExpiredBalanceRefreshCooldowns
                     )
                 }
 
@@ -2410,6 +2435,7 @@ private fun CLrosSipApp(
             !uiState.showCallerIdSpamScreen &&
             !uiState.showScheduledCallsScreen &&
             !uiState.showAppInfoScreen &&
+            !showDiagnosticLogsScreen &&
             uiState.callDetailNumber == null &&
             uiState.contactDetailId == null &&
             !uiState.isDialpadOpen &&

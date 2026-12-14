@@ -72,6 +72,8 @@ import androidx.compose.runtime.setValue
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -186,6 +188,7 @@ fun SettingsScreen(
     onOpenBlocklist: () -> Unit,
     onOpenAdditionalSettings: () -> Unit,
     appUpdateState: com.clros.update.AppUpdateUiState = com.clros.update.AppUpdateUiState(),
+    onOpenDiagnosticLogs: () -> Unit = {},
     onOpenAppInfo: () -> Unit = {},
     onToggleScreenPrivacyLock: (Boolean) -> Unit = {},
     onNotify: (String) -> Unit = {},
@@ -985,6 +988,144 @@ fun SettingsScreen(
                         }
                     }
                 }
+
+                // Error & Crash Logs row -> opens dedicated problem-only DiagnosticLogsScreen
+                val diagnosticLogsEnabled by com.clros.diagnostics.DiagnosticErrorLogger.isEnabled.collectAsStateWithLifecycle()
+                val diagnosticLogEntries by com.clros.diagnostics.DiagnosticErrorLogger.entries.collectAsStateWithLifecycle()
+                val diagnosticLogCount = diagnosticLogEntries.size
+                val hasCrashOrError = diagnosticLogEntries.any {
+                    it.severity == com.clros.diagnostics.DiagnosticLogSeverity.CRASH ||
+                        it.severity == com.clros.diagnostics.DiagnosticLogSeverity.ERROR
+                }
+                val diagnosticSubtitle = when {
+                    !diagnosticLogsEnabled -> stringResource(R.string.settings_diagnostic_logs_subtitle_off)
+                    diagnosticLogCount == 0 -> stringResource(R.string.settings_diagnostic_logs_subtitle_on_empty)
+                    else -> stringResource(R.string.settings_diagnostic_logs_subtitle_on_count, diagnosticLogCount)
+                }
+                SettingsRowCard(
+                    icon = PhosphorIcons.Note,
+                    iconBg = when {
+                        !diagnosticLogsEnabled -> c.surfaceMuted
+                        hasCrashOrError -> c.destructiveSoft
+                        diagnosticLogCount > 0 -> c.warningSoft
+                        else -> c.mintSoft
+                    },
+                    iconTint = when {
+                        !diagnosticLogsEnabled -> c.inkSecondary
+                        hasCrashOrError -> c.destructive
+                        diagnosticLogCount > 0 -> c.warning
+                        else -> c.mintOnSoft
+                    },
+                    title = stringResource(R.string.settings_diagnostic_logs_title),
+                    subtitle = diagnosticSubtitle,
+                    onClick = onOpenDiagnosticLogs,
+                    testTag = "settings_diagnostic_logs_row",
+                    trailing = {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Surface(
+                                shape = CircleShape,
+                                color = when {
+                                    !diagnosticLogsEnabled -> c.surfaceMuted
+                                    hasCrashOrError -> c.destructiveSoft
+                                    diagnosticLogCount > 0 -> c.warningSoft
+                                    else -> c.mintSoft
+                                }
+                            ) {
+                                Text(
+                                    text = when {
+                                        !diagnosticLogsEnabled -> stringResource(R.string.settings_diagnostic_logs_badge_off)
+                                        diagnosticLogCount > 0 -> "$diagnosticLogCount"
+                                        else -> stringResource(R.string.settings_diagnostic_logs_badge_on)
+                                    },
+                                    style = if (diagnosticLogsEnabled && diagnosticLogCount > 0) t.monoCaption else t.caption3,
+                                    color = when {
+                                        !diagnosticLogsEnabled -> c.inkSecondary
+                                        hasCrashOrError -> c.destructive
+                                        diagnosticLogCount > 0 -> c.warning
+                                        else -> c.mintOnSoft
+                                    },
+                                    modifier = Modifier.padding(horizontal = AppSpacing.s75, vertical = AppSpacing.s50)
+                                )
+                            }
+                            Spacer(modifier = Modifier.width(AppSpacing.s75))
+                            Icon(
+                                imageVector = PhosphorIcons.CaretRight,
+                                contentDescription = null,
+                                tint = c.inkTertiary,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    }
+                )
+
+                // Error & Crash Logs row -> opens dedicated problem-only DiagnosticLogsScreen
+                val diagnosticLogsEnabled by com.clros.diagnostics.DiagnosticErrorLogger.isEnabled.collectAsStateWithLifecycle()
+                val diagnosticLogEntries by com.clros.diagnostics.DiagnosticErrorLogger.entries.collectAsStateWithLifecycle()
+                val diagnosticLogCount = diagnosticLogEntries.size
+                val hasCrashOrError = diagnosticLogEntries.any {
+                    it.severity == com.clros.diagnostics.DiagnosticLogSeverity.CRASH ||
+                        it.severity == com.clros.diagnostics.DiagnosticLogSeverity.ERROR
+                }
+                val diagnosticSubtitle = when {
+                    !diagnosticLogsEnabled -> stringResource(R.string.settings_diagnostic_logs_subtitle_off)
+                    diagnosticLogCount == 0 -> stringResource(R.string.settings_diagnostic_logs_subtitle_on_empty)
+                    else -> stringResource(R.string.settings_diagnostic_logs_subtitle_on_count, diagnosticLogCount)
+                }
+                SettingsRowCard(
+                    icon = PhosphorIcons.Note,
+                    iconBg = when {
+                        !diagnosticLogsEnabled -> c.surfaceMuted
+                        hasCrashOrError -> c.destructiveSoft
+                        diagnosticLogCount > 0 -> c.warningSoft
+                        else -> c.mintSoft
+                    },
+                    iconTint = when {
+                        !diagnosticLogsEnabled -> c.inkSecondary
+                        hasCrashOrError -> c.destructive
+                        diagnosticLogCount > 0 -> c.warning
+                        else -> c.mintOnSoft
+                    },
+                    title = stringResource(R.string.settings_diagnostic_logs_title),
+                    subtitle = diagnosticSubtitle,
+                    onClick = onOpenDiagnosticLogs,
+                    testTag = "settings_diagnostic_logs_row",
+                    trailing = {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Surface(
+                                shape = CircleShape,
+                                color = when {
+                                    !diagnosticLogsEnabled -> c.surfaceMuted
+                                    hasCrashOrError -> c.destructiveSoft
+                                    diagnosticLogCount > 0 -> c.warningSoft
+                                    else -> c.mintSoft
+                                }
+                            ) {
+                                Text(
+                                    text = when {
+                                        !diagnosticLogsEnabled -> stringResource(R.string.settings_diagnostic_logs_badge_off)
+                                        diagnosticLogCount > 0 -> "$diagnosticLogCount"
+                                        else -> stringResource(R.string.settings_diagnostic_logs_badge_on)
+                                    },
+                                    style = if (diagnosticLogsEnabled && diagnosticLogCount > 0) t.monoCaption else t.caption3,
+                                    color = when {
+                                        !diagnosticLogsEnabled -> c.inkSecondary
+                                        hasCrashOrError -> c.destructive
+                                        diagnosticLogCount > 0 -> c.warning
+                                        else -> c.mintOnSoft
+                                    },
+                                    modifier = Modifier.padding(horizontal = AppSpacing.s75, vertical = AppSpacing.s50)
+                                )
+                            }
+                            Spacer(modifier = Modifier.width(AppSpacing.s75))
+                            Icon(
+                                imageVector = PhosphorIcons.CaretRight,
+                                contentDescription = null,
+                                tint = c.inkTertiary,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    }
+                )
 
                 // Bottom App info button opening dedicated App Info section
                 Surface(

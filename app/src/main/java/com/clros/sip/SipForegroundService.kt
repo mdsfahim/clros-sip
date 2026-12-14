@@ -77,6 +77,8 @@ class SipForegroundService : Service() {
     private var lastCallPhase: CallPhase = CallPhase.IDLE
     private var lastServiceKey: String? = null
     private var lastCallKey: String? = null
+    private var hasEnteredForeground: Boolean = false
+    private var hasEnteredForeground: Boolean = false
 
     private val hardwareSilenceReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
@@ -119,7 +121,15 @@ class SipForegroundService : Service() {
         overlayController = CallOverlayController(
             context = this,
             onAnswer = {
-                sipManager.answerCall()
+                if (com.clros.telecom.SimCallBridge.callState.value.isActive) {
+                    com.clros.telecom.CrossCallCoordinator.answerCrossCallAndHoldCurrent(
+                        context = applicationContext,
+                        sipManager = sipManager,
+                        targetLine = com.clros.telecom.ActiveCallLineType.SIP
+                    )
+                } else {
+                    sipManager.answerCall()
+                }
             },
             onDeclineOrHangup = {
                 sipManager.hangup()
@@ -157,7 +167,15 @@ class SipForegroundService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
             ACTION_ANSWER -> {
-                sipManager.answerCall()
+                if (com.clros.telecom.SimCallBridge.callState.value.isActive) {
+                    com.clros.telecom.CrossCallCoordinator.answerCrossCallAndHoldCurrent(
+                        context = applicationContext,
+                        sipManager = sipManager,
+                        targetLine = com.clros.telecom.ActiveCallLineType.SIP
+                    )
+                } else {
+                    sipManager.answerCall()
+                }
             }
 
             ACTION_DECLINE, ACTION_HANGUP -> {
@@ -254,12 +272,20 @@ class SipForegroundService : Service() {
                 Triple(optIn, dismissed, visual)
             }
 
+            val crossCallGateFlow = combine(
+                com.clros.telecom.SimCallBridge.callState,
+                com.clros.telecom.CrossCallCoordinator.preferredFocusedLine
+            ) { simCall, preferredLine ->
+                simCall.isActive to preferredLine
+            }
+
             combine(
                 sipManager.accountStatus,
                 sipManager.callState,
                 overlayGateFlow,
-                SipTelecomBridge.incomingUiReadyToken
-            ) { account, call, gate, telecomReadyToken ->
+                SipTelecomBridge.incomingUiReadyToken,
+                crossCallGateFlow
+            ) { account, call, gate, telecomReadyToken, crossGate ->
                 SipPresentationSnapshot(
                     account = account,
                     call = call,
@@ -267,7 +293,9 @@ class SipForegroundService : Service() {
                     popupDismissed = gate.second,
                     overlayStyle = gate.third.first,
                     overlayThemeMode = gate.third.second,
-                    telecomIncomingUiReady = telecomReadyToken != null
+                    telecomIncomingUiReady = telecomReadyToken != null,
+                    simCallActive = crossGate.first,
+                    preferredFocusedLine = crossGate.second
                 )
             }.collect { snap ->
                 updateOverlayAndNotifications(
@@ -277,7 +305,9 @@ class SipForegroundService : Service() {
                     popupDismissed = snap.popupDismissed,
                     overlayStyle = snap.overlayStyle,
                     overlayThemeMode = snap.overlayThemeMode,
-                    telecomIncomingUiReady = snap.telecomIncomingUiReady
+                    telecomIncomingUiReady = snap.telecomIncomingUiReady,
+                    simCallActive = snap.simCallActive,
+                    preferredFocusedLine = snap.preferredFocusedLine
                 )
             }
         }
@@ -302,7 +332,9 @@ class SipForegroundService : Service() {
         popupDismissed: Boolean,
         overlayStyle: FloatingOverlayStyle,
         overlayThemeMode: FloatingOverlayThemeMode,
-        telecomIncomingUiReady: Boolean
+        telecomIncomingUiReady: Boolean,
+        simCallActive: Boolean,
+        preferredFocusedLine: com.clros.telecom.ActiveCallLineType
     ) {
         val lockedOrOff = CallNotificationBuilder.isDeviceLockedOrScreenOff(this)
 
@@ -310,9 +342,15 @@ class SipForegroundService : Service() {
             incomingPopupShownForCall = false
         }
 
-        // 1. Fixed top floating call popup ONLY when CallOverlayPresentationPolicy permits it
+        // 1. Fixed top floating call popup ONLY when CallOverlayPresentationPolicy AND
+        // CrossCallCoordinator permit SIP to own the overlay window (prevents dual SIM+SIP popups)
         val systemOverlayGranted = overlayController.canDrawOverlays()
-        val showOverlay = CallOverlayPresentationPolicy.shouldDisplayFloatingOverlay(
+        val crossOverlayAllowed = com.clros.telecom.CrossCallCoordinator.shouldSipShowOverlay(
+            simActive = simCallActive,
+            sipActive = call.isActive,
+            preferredLine = preferredFocusedLine
+        )
+        val showOverlay = crossOverlayAllowed && CallOverlayPresentationPolicy.shouldDisplayFloatingOverlay(
             call = call,
             systemOverlayGranted = systemOverlayGranted,
             userOptedIn = overlayOptIn,
@@ -339,13 +377,13 @@ class SipForegroundService : Service() {
 
         when (call.phase) {
             CallPhase.INCOMING_RINGING -> {
-                val useFullScreen = lockedOrOff && !call.isMinimized
+                val useFullScreen = lockedOrOff && !call.isMinimized && !simCallActive
                 // Keep quiet shade channel if overlay is active OR if user swiped up the floating popup
                 // (prevents dropping a duplicate banner and prevents interrupting ringtone).
                 val suppressedBannerAfterSwipe = popupDismissed && incomingPopupShownForCall
-                val useBannerChannel = lockedOrOff || (!overlayActive && !suppressedBannerAfterSwipe)
+                val useBannerChannel = !simCallActive && (lockedOrOff || (!overlayActive && !suppressedBannerAfterSwipe))
 
-                val callKey = "INCOMING|${call.remoteNumber}|${call.title}|${call.accountSlot}|$useBannerChannel|$useFullScreen"
+                val callKey = "INCOMING|${call.remoteNumber}|${call.title}|${call.accountSlot}|$useBannerChannel|$useFullScreen|$simCallActive"
                 if (callKey != lastCallKey) {
                     lastCallKey = callKey
                     lastServiceKey = null
@@ -377,7 +415,9 @@ class SipForegroundService : Service() {
                     runCatching { notificationManager.cancel(SERVICE_NOTIFICATION_ID) }
                 }
 
-                if (!call.isRingerMuted) {
+                // Never hijack active cellular SIM voice audio with SIP ringtone playback;
+                // the CallActivity cross-call switcher banner & notification handle alerting cleanly.
+                if (!call.isRingerMuted && !simCallActive) {
                     if (telecomIncomingUiReady) {
                         startIncomingRinging()
                     }
@@ -678,22 +718,79 @@ class SipForegroundService : Service() {
         } else {
             0
         }
+        val safeFallback = fallbackNotification ?: buildMinimalSafeServiceNotification()
         try {
             ServiceCompat.startForeground(this, notificationId, notification, serviceType)
+            hasEnteredForeground = true
         } catch (se: SecurityException) {
+            com.clros.security.SecureLogger.w(
+                TAG,
+                "Foreground phoneCall promotion blocked (${se.javaClass.simpleName})",
+                se
+            )
             if (fallbackNotification != null) {
-                Log.w(TAG, "Foreground phoneCall promotion blocked during call; posting fallback notification", se)
-                runCatching { notificationManager.notify(notificationId, fallbackNotification) }
+                val promotedFallback = runCatching {
+                    ServiceCompat.startForeground(this, notificationId, fallbackNotification, serviceType)
+                    hasEnteredForeground = true
+                    true
+                }.getOrDefault(false)
+                if (!promotedFallback) {
+                    runCatching { notificationManager.notify(notificationId, fallbackNotification) }
+                    if (!hasEnteredForeground) {
+                        stopSelf()
+                    }
+                }
             } else {
-                Log.w(TAG, "Foreground phoneCall permission not yet active; stopping safely", se)
-                stopSelf()
+                if (!hasEnteredForeground) {
+                    stopSelf()
+                }
             }
         } catch (t: Throwable) {
-            Log.e(TAG, "Failed to enter foreground state", t)
-            if (fallbackNotification != null) {
-                runCatching { notificationManager.notify(notificationId, fallbackNotification) }
+            com.clros.security.SecureLogger.e(
+                TAG,
+                "Failed to enter foreground state (${t.javaClass.simpleName})",
+                t
+            )
+            // Retry once with minimal non-RemoteViews notification in case a custom notification view failed
+            val promotedFallback = runCatching {
+                ServiceCompat.startForeground(this, notificationId, safeFallback, serviceType)
+                hasEnteredForeground = true
+                true
+            }.onFailure { fallbackErr ->
+                com.clros.security.SecureLogger.e(
+                    TAG,
+                    "Fallback foreground promotion also failed (${fallbackErr.javaClass.simpleName})",
+                    fallbackErr
+                )
+            }.getOrDefault(false)
+
+            if (!promotedFallback) {
+                if (fallbackNotification != null) {
+                    runCatching { notificationManager.notify(notificationId, fallbackNotification) }
+                }
+                // CRITICAL: If startForeground() has never succeeded after startForegroundService(),
+                // stopSelf() immediately to prevent fatal ForegroundServiceDidNotStartInTimeException.
+                if (!hasEnteredForeground) {
+                    stopSelf()
+                }
             }
         }
+    }
+
+    private fun buildMinimalSafeServiceNotification(): Notification {
+        val openAppIntent = CallNotificationBuilder.createOpenActivityPendingIntent(
+            context = this,
+            requestCode = REQ_OPEN_APP,
+            openCallUi = false
+        )
+        return NotificationCompat.Builder(this, CallNotificationBuilder.CHANNEL_SERVICE_ID)
+            .setSmallIcon(R.drawable.ic_sip_status_online)
+            .setContentTitle(getString(R.string.provider_name))
+            .setContentText("Calling service active")
+            .setOngoing(true)
+            .setSilent(true)
+            .setContentIntent(openAppIntent)
+            .build()
     }
 
     private fun buildServiceNotificationKey(account: SipAccountStatus): String {
@@ -1032,7 +1129,9 @@ class SipForegroundService : Service() {
         val popupDismissed: Boolean,
         val overlayStyle: FloatingOverlayStyle,
         val overlayThemeMode: FloatingOverlayThemeMode,
-        val telecomIncomingUiReady: Boolean
+        val telecomIncomingUiReady: Boolean,
+        val simCallActive: Boolean,
+        val preferredFocusedLine: com.clros.telecom.ActiveCallLineType
     )
 
     companion object {
@@ -1122,8 +1221,8 @@ class SipForegroundService : Service() {
             val intent = Intent(context, SipForegroundService::class.java)
             runCatching {
                 ContextCompat.startForegroundService(context, intent)
-            }.onFailure {
-                Log.w(TAG, "Unable to start SipForegroundService", it)
+            }.onFailure { err ->
+                com.clros.security.SecureLogger.w(TAG, "Unable to start SipForegroundService", err)
             }
         }
 

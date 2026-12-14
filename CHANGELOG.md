@@ -3,6 +3,13 @@
 All notable changes to **CLros Phone** are documented in this file.
 The GitHub Release workflow automatically pulls the matching version section below for minimal release notes.
 
+## [1.2.7.3]
+
+### Highlights
+- **Universal Caller ID for Saved & Unsaved Calls:** Identifies both saved Contacts and unsaved numbers across incoming and outgoing SIM and SIP calls—showing the Caller ID name cleanly underneath saved contact names on the call screen, floating call popup, Recents, and Call Details, backed by a local 7-day auto-refresh cache.
+- **Reliable Caller ID Sessions & Same-Number OTP Re-Login:** Fixed session expiration and re-authentication loops by rotating device identifiers on sign-out and expired sessions, validating tokens before saving, and pacing background lookups so signing back in with the same number always sends a fresh OTP cleanly.
+- **Balance Refresh Protection:** Added per-card 60-second cooldown and rolling 6-refreshes-per-hour protection across all SIP and SIM balance cards with a subtle live countdown state and wait-time toast feedback to safeguard carrier and SIP accounts.
+
 ## [1.2.7.2]
 
 ### Highlights

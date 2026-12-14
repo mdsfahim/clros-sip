@@ -4,9 +4,13 @@ import android.app.Application
 import com.clros.callerid.CallerIdApiClient
 import com.clros.callerid.CallerIdApiLookupResult
 import com.clros.callerid.CallerIdEntry
+import com.clros.callerid.CallerIdPrefs
 import com.clros.callerid.CallerIdRepository
 import com.clros.callerid.CallerIdUtils
 import com.clros.callerid.SpamHandlingMode
+import com.clros.sip.CallOverlayController
+import com.clros.sip.CallPhase
+import com.clros.sip.CallUiState
 import com.clros.telecom.CLrosCallScreeningService
 import com.clros.telecom.CLrosCallScreeningService.Companion.ScreeningDecision
 import org.junit.Assert.assertEquals
@@ -219,5 +223,79 @@ class CallerIdUnitTest {
         assertEquals("abc123_XYZ", CallerIdApiClient.normalizeClientSecret("  \"abc123_XYZ\" \r\n"))
         assertEquals("abc123_XYZ", CallerIdApiClient.normalizeClientSecret("'abc123_XYZ'"))
         assertTrue(CallerIdApiClient.isValidClientSecret("  \"abc123_XYZ\"\n"))
+    }
+
+    @Test
+    fun callerIdCacheEntryEnforcesSevenDayFreshnessWindow() {
+        val baseTime = 1_700_000_000_000L
+        val entry = CallerIdEntry(
+            normalizedKey = "+8801712345678",
+            displayNumber = "+8801712345678",
+            callerName = "Tanvir Ahmed",
+            updatedAtMs = baseTime
+        )
+
+        // Fresh at 6 days 23 hours
+        val justBeforeSevenDays = baseTime + CallerIdEntry.CACHE_TTL_MS - 3_600_000L
+        assertTrue(entry.isFresh(justBeforeSevenDays))
+
+        // Stale at exactly 7 days
+        val atSevenDays = baseTime + CallerIdEntry.CACHE_TTL_MS
+        assertFalse(entry.isFresh(atSevenDays))
+    }
+
+    @Test
+    fun selectHandlesForPrefetchIncludesSavedContactsWhenEnabledAndSkipsFreshCache() {
+        val selected = CallerIdRepository.selectHandlesForPrefetch(
+            visibleHandles = listOf("01711111111", "01822222222", "+8801711111111", "01933333333"),
+            countryIso = "BD",
+            isLoggedIn = true,
+            autoLookupEnabled = true,
+            includeSavedContacts = true,
+            isContact = { it == "01711111111" },
+            isFreshlyCached = { it == "01822222222" },
+            isRecentlyAttempted = { false }
+        )
+        // Saved contact 01711111111 is included (deduplicated against +8801711111111),
+        // freshly cached 01822222222 is skipped, uncached 01933333333 is included.
+        assertEquals(listOf("01711111111", "01933333333"), selected)
+    }
+
+    @Test
+    fun savedContactCallStateAndFloatingOverlayExposeTruecallerNameWithoutDuplicatingUnsaved() {
+        val savedCall = CallUiState(
+            phase = CallPhase.OUTGOING_CALLING,
+            remoteNumber = "+8801712345678",
+            displayName = "Mom",
+            isCallerIdName = false,
+            callerIdName = "Fatema Begum",
+            callerIdAddress = "Dhaka, Bangladesh"
+        )
+        assertEquals("Mom", savedCall.title)
+        assertEquals("Fatema Begum", savedCall.secondaryCallerIdName)
+        assertTrue(CallOverlayController.formatMetaSubtitle(savedCall).contains("ID · Fatema Begum"))
+        assertTrue(CallOverlayController.formatTerminalMetaLine(savedCall).contains("ID:Fatema Begum"))
+
+        val unsavedCall = CallUiState(
+            phase = CallPhase.INCOMING_RINGING,
+            remoteNumber = "+8801799999999",
+            displayName = "Rahim Uddin",
+            isCallerIdName = true,
+            callerIdName = "Rahim Uddin"
+        )
+        assertEquals("Rahim Uddin", unsavedCall.title)
+        assertEquals("", unsavedCall.secondaryCallerIdName)
+        assertFalse(CallOverlayController.formatMetaSubtitle(unsavedCall).contains("ID · "))
+    }
+
+    @Test
+    fun generatedOnboardingDeviceIdsAreSixteenCharAlphanumericAndDistinct() {
+        val id1 = CallerIdPrefs.generateRandomDeviceId()
+        val id2 = CallerIdPrefs.generateRandomDeviceId()
+        assertEquals(16, id1.length)
+        assertEquals(16, id2.length)
+        assertTrue(id1.all { it in '0'..'9' || it in 'a'..'z' })
+        assertTrue(id2.all { it in '0'..'9' || it in 'a'..'z' })
+        assertTrue(id1 != id2)
     }
 }

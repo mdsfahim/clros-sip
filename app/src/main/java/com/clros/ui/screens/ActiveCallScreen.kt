@@ -577,6 +577,46 @@ fun ActiveCallScreen(
                     modifier = Modifier.testTag("active_call_title")
                 )
 
+                if (state.secondaryCallerIdName.isNotBlank()) {
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Surface(
+                        shape = CircleShape,
+                        color = c.mintSoft,
+                        modifier = Modifier.testTag("active_call_truecaller_name")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = AppSpacing.s100, vertical = 2.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(AppSpacing.s25)
+                        ) {
+                            Icon(
+                                imageVector = PhosphorIcons.ShieldCheck,
+                                contentDescription = null,
+                                tint = c.mintOnSoft,
+                                modifier = Modifier.size(13.dp)
+                            )
+                            Text(
+                                text = buildString {
+                                    append(
+                                        stringResource(
+                                            R.string.caller_id_truename_pill_format,
+                                            state.secondaryCallerIdName
+                                        )
+                                    )
+                                    if (!state.isKeypadVisible && state.callerIdAddress.isNotBlank()) {
+                                        append(" • ")
+                                        append(state.callerIdAddress)
+                                    }
+                                },
+                                style = t.caption3,
+                                color = c.mintOnSoft,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                }
+
                 if (hasContactName && state.remoteNumber.isNotBlank()) {
                     Spacer(modifier = Modifier.height(2.dp))
                     Row(
@@ -1970,25 +2010,45 @@ private fun rememberLiveDeviceNetworkStatus(context: Context): LiveDeviceNetwork
     var status by remember(context) { mutableStateOf(readCurrentNetworkStatus(context)) }
 
     DisposableEffect(context) {
-        val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+        val cm = runCatching {
+            context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+        }.getOrNull()
         if (cm == null) {
             return@DisposableEffect onDispose {}
         }
+        val mainHandler = android.os.Handler(android.os.Looper.getMainLooper())
+        var isActive = true
+        val refreshOnMain = {
+            mainHandler.post {
+                if (isActive) {
+                    status = readCurrentNetworkStatus(context)
+                }
+            }
+        }
         val callback = object : ConnectivityManager.NetworkCallback() {
             override fun onAvailable(network: Network) {
-                status = readCurrentNetworkStatus(context)
+                refreshOnMain()
             }
 
             override fun onLost(network: Network) {
-                status = readCurrentNetworkStatus(context)
+                refreshOnMain()
             }
 
             override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) {
-                status = readCurrentNetworkStatus(context)
+                refreshOnMain()
             }
         }
         runCatching { cm.registerDefaultNetworkCallback(callback) }
+            .onFailure { err ->
+                com.clros.security.SecureLogger.w(
+                    "ActiveCallScreen",
+                    "Unable to register network callback during call",
+                    err
+                )
+            }
         onDispose {
+            isActive = false
+            mainHandler.removeCallbacksAndMessages(null)
             runCatching { cm.unregisterNetworkCallback(callback) }
         }
     }
@@ -2005,25 +2065,29 @@ private fun rememberLiveDeviceNetworkStatus(context: Context): LiveDeviceNetwork
 
 @SuppressLint("MissingPermission")
 private fun readCurrentNetworkStatus(context: Context): LiveDeviceNetworkStatus {
-    val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
-    val active = cm?.activeNetwork
-    val caps = active?.let { cm.getNetworkCapabilities(it) }
-    val hasInternet = caps?.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) == true
+    val caps = runCatching {
+        val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+        val active = cm?.activeNetwork
+        active?.let { cm.getNetworkCapabilities(it) }
+    }.getOrNull()
+    val hasInternet = runCatching {
+        caps?.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) == true
+    }.getOrDefault(false)
 
     val transport = when {
         !hasInternet || caps == null -> "Offline"
-        caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) -> "WiFi"
-        caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) -> "Cellular"
-        caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) -> "Ethernet"
+        runCatching { caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) }.getOrDefault(false) -> "WiFi"
+        runCatching { caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) }.getOrDefault(false) -> "Cellular"
+        runCatching { caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) }.getOrDefault(false) -> "Ethernet"
         else -> "Network"
     }
 
     val wifiSignalLevel = if (
         Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q &&
         caps != null &&
-        caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)
+        runCatching { caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) }.getOrDefault(false)
     ) {
-        val rssi = caps.signalStrength
+        val rssi = runCatching { caps.signalStrength }.getOrDefault(NetworkCapabilities.SIGNAL_STRENGTH_UNSPECIFIED)
         if (rssi != NetworkCapabilities.SIGNAL_STRENGTH_UNSPECIFIED && rssi < 0) {
             when {
                 rssi >= -55 -> 4

@@ -593,9 +593,14 @@ class SipManager private constructor(context: Context) {
                 return
             }
 
-            val remoteNum = call.remoteAddress.username?.takeIf { it.isNotBlank() }
-                ?: call.remoteAddress.asStringUriOnly()
-            val remoteDisplay = call.remoteAddress.displayName?.takeIf { it.isNotBlank() }
+            val remoteAddr = runCatching { call.remoteAddress }.getOrNull()
+            val remoteNum = runCatching {
+                remoteAddr?.username?.takeIf { it.isNotBlank() }
+                    ?: remoteAddr?.asStringUriOnly()
+            }.getOrNull().orEmpty()
+            val remoteDisplay = runCatching {
+                remoteAddr?.displayName?.takeIf { it.isNotBlank() }
+            }.getOrNull()
                 ?: resolvedNameLookup?.invoke(remoteNum)
                 ?: callMetaById[sipCallParticipantId(call)]?.displayName?.takeIf { it.isNotBlank() }
                 ?: _callState.value.displayName.takeIf { _callState.value.remoteNumber == remoteNum }
@@ -625,8 +630,12 @@ class SipManager private constructor(context: Context) {
                     val spamMode = callerIdRepo.getSpamHandlingMode()
                     val locallyMarkedSpam = sessionStore.isNumberMarkedSpam(remoteNum)
                     val hasSavedContact = remoteDisplay.isNotBlank()
-                    val cachedCallerId = if (hasSavedContact) null else callerIdRepo.findCachedSync(remoteNum)
-                    val initiallySpam = locallyMarkedSpam || (cachedCallerId?.isSpam == true)
+                    val cachedCallerId = callerIdRepo.findCachedSync(remoteNum)
+                    val initiallySpam = if (hasSavedContact) {
+                        locallyMarkedSpam
+                    } else {
+                        locallyMarkedSpam || (cachedCallerId?.isSpam == true)
+                    }
                     if (!hasSavedContact && initiallySpam && spamMode == com.clros.callerid.SpamHandlingMode.AUTO_BLOCK) {
                         SecureLogger.i(TAG, "Auto-declining confirmed spam incoming SIP call from $remoteNum")
                         markCallTerminated(call)
@@ -639,6 +648,7 @@ class SipManager private constructor(context: Context) {
 
                     val existing = _callState.value
                     val hasOtherLiveSipCall = trackedCalls.any { it !== call && isSipCallLive(it) }
+                    val hasActiveSimCall = com.clros.telecom.SimCallBridge.callState.value.isActive
                     val isSameIncoming = activeCall == call && existing.phase == CallPhase.INCOMING_RINGING
                     trackedCalls.add(call)
                     val (slot, accLabel) = resolveIncomingAccountInfo(call)
@@ -653,7 +663,11 @@ class SipManager private constructor(context: Context) {
                         isIncoming = true
                     )
                     activeCall = call
-                    if (!isSameIncoming && !hasOtherLiveSipCall) {
+                    com.clros.telecom.CrossCallCoordinator.onLineBecameActive(
+                        line = com.clros.telecom.ActiveCallLineType.SIP,
+                        otherLineActive = hasActiveSimCall
+                    )
+                    if (!isSameIncoming && !hasOtherLiveSipCall && !hasActiveSimCall) {
                         audioRouter.prepareForIncomingRing(core, call)
                         if (shouldSilenceSpam) {
                             silenceIncomingRinger()
@@ -679,7 +693,9 @@ class SipManager private constructor(context: Context) {
                         isDeviceLockedOrScreenOff = openFullScreenImmediately
                     )
                     if (!isSameIncoming && !hasOtherLiveSipCall) {
-                        CallOverlayController.resetPopupDismissed()
+                        if (!hasActiveSimCall) {
+                            CallOverlayController.resetPopupDismissed()
+                        }
                         SipTelecomBridge.reportIncomingCall(
                             context = appContext,
                             remoteNumber = remoteNum,
@@ -693,10 +709,11 @@ class SipManager private constructor(context: Context) {
                             displayName = effectiveDisplay,
                             photoUri = photoUri,
                             isCallerIdName = isFromCallerId,
+                            callerIdName = cachedCallerId?.callerName.orEmpty(),
                             callerIdAddress = cachedCallerId?.address.orEmpty(),
                             isSuspectedSpam = initiallySpam,
-                            spamType = cachedCallerId?.spamType.orEmpty(),
-                            spamScore = cachedCallerId?.spamScore ?: 0,
+                            spamType = if (hasSavedContact) "" else cachedCallerId?.spamType.orEmpty(),
+                            spamScore = if (hasSavedContact) 0 else (cachedCallerId?.spamScore ?: 0),
                             accountSlot = slot,
                             accountLabel = accLabel,
                             isIncoming = true,
@@ -713,17 +730,18 @@ class SipManager private constructor(context: Context) {
                             displayName = effectiveDisplay,
                             photoUri = photoUri,
                             isCallerIdName = isFromCallerId,
+                            callerIdName = cachedCallerId?.callerName.orEmpty(),
                             callerIdAddress = cachedCallerId?.address.orEmpty(),
                             isSuspectedSpam = initiallySpam,
-                            spamType = cachedCallerId?.spamType.orEmpty(),
-                            spamScore = cachedCallerId?.spamScore ?: 0,
+                            spamType = if (hasSavedContact) "" else cachedCallerId?.spamType.orEmpty(),
+                            spamScore = if (hasSavedContact) 0 else (cachedCallerId?.spamScore ?: 0),
                             accountSlot = slot,
                             accountLabel = accLabel,
                             isIncoming = true,
                             isNoiseCancellationEnabled = noiseCancellationEnabled,
-                            isMinimized = if (isSameIncoming) existing.isMinimized else incomingFlags.isMinimized,
-                            showFloatingOverlay = if (isSameIncoming) existing.showFloatingOverlay else incomingFlags.showFloatingOverlay,
-                            isRingerMuted = if (isSameIncoming) existing.isRingerMuted else shouldSilenceSpam,
+                            isMinimized = if (isSameIncoming) existing.isMinimized else if (hasActiveSimCall) false else incomingFlags.isMinimized,
+                            showFloatingOverlay = if (isSameIncoming) existing.showFloatingOverlay else if (hasActiveSimCall) false else incomingFlags.showFloatingOverlay,
+                            isRingerMuted = if (isSameIncoming) existing.isRingerMuted else (shouldSilenceSpam || hasActiveSimCall),
                             recordingStandby = if (isSameIncoming) existing.recordingStandby else autoRecordEnabled,
                             statusDetail = "Incoming SIP call",
                             networkQuality = initialNetworkQuality()
@@ -731,40 +749,51 @@ class SipManager private constructor(context: Context) {
                     }
                     syncMultiCallUiState(core)
                     SipForegroundService.start(appContext)
-                    if ((!isSameIncoming && openFullScreenImmediately) || hasOtherLiveSipCall) {
+                    if ((!isSameIncoming && openFullScreenImmediately) || hasOtherLiveSipCall || hasActiveSimCall) {
                         CallActivity.launch(appContext)
                     }
-                    if (!hasSavedContact && cachedCallerId == null && remoteNum.isNotBlank()) {
+                    val needsIncomingCallerIdLookup = cachedCallerId == null || !cachedCallerId.isFresh()
+                    if (needsIncomingCallerIdLookup && remoteNum.isNotBlank()) {
                         val targetCallRef = call
                         scope.launch(Dispatchers.IO) {
-                            val lookedUp = callerIdRepo.lookupIfUnknownForCall(remoteNum) ?: return@launch
+                            val lookedUp = callerIdRepo.lookupForCall(remoteNum) ?: return@launch
                             val activeMode = callerIdRepo.getSpamHandlingMode()
                             withContext(Dispatchers.Main) {
-                                if (lookedUp.isSpam && activeMode == com.clros.callerid.SpamHandlingMode.AUTO_BLOCK &&
+                                val currentNativeState = runCatching { targetCallRef.state }.getOrNull()
+                                if (!hasSavedContact && lookedUp.isSpam && activeMode == com.clros.callerid.SpamHandlingMode.AUTO_BLOCK &&
                                     isSipCallLive(targetCallRef) &&
-                                    (targetCallRef.state == Call.State.IncomingReceived || targetCallRef.state == Call.State.IncomingEarlyMedia)
+                                    (currentNativeState == Call.State.IncomingReceived || currentNativeState == Call.State.IncomingEarlyMedia)
                                 ) {
                                     markCallTerminated(targetCallRef)
                                     runCatching { targetCallRef.decline(Reason.Declined) }
                                     return@withContext
                                 }
-                                if (lookedUp.isSpam && activeMode == com.clros.callerid.SpamHandlingMode.SILENCE &&
+                                if (!hasSavedContact && lookedUp.isSpam && activeMode == com.clros.callerid.SpamHandlingMode.SILENCE &&
                                     _callState.value.phase == CallPhase.INCOMING_RINGING &&
                                     _callState.value.remoteNumber == remoteNum
                                 ) {
                                     silenceIncomingRinger()
                                 }
                                 _callState.update { cur ->
-                                    if (cur.isActive && !cur.isSimCall && cur.remoteNumber == remoteNum && cur.displayName.isBlank()) {
-                                        cur.copy(
-                                            displayName = lookedUp.callerName,
-                                            isCallerIdName = true,
-                                            callerIdAddress = lookedUp.address,
-                                            isSuspectedSpam = cur.isSuspectedSpam || lookedUp.isSpam,
-                                            spamType = lookedUp.spamType,
-                                            spamScore = lookedUp.spamScore,
-                                            isRingerMuted = cur.isRingerMuted || (lookedUp.isSpam && activeMode == com.clros.callerid.SpamHandlingMode.SILENCE)
-                                        )
+                                    if (cur.isActive && !cur.isSimCall && cur.remoteNumber == remoteNum) {
+                                        val isUnsavedDisplay = cur.displayName.isBlank() || cur.isCallerIdName
+                                        if (isUnsavedDisplay) {
+                                            cur.copy(
+                                                displayName = lookedUp.callerName,
+                                                isCallerIdName = true,
+                                                callerIdName = lookedUp.callerName,
+                                                callerIdAddress = lookedUp.address,
+                                                isSuspectedSpam = cur.isSuspectedSpam || lookedUp.isSpam,
+                                                spamType = lookedUp.spamType,
+                                                spamScore = lookedUp.spamScore,
+                                                isRingerMuted = cur.isRingerMuted || (lookedUp.isSpam && activeMode == com.clros.callerid.SpamHandlingMode.SILENCE)
+                                            )
+                                        } else {
+                                            cur.copy(
+                                                callerIdName = lookedUp.callerName,
+                                                callerIdAddress = lookedUp.address
+                                            )
+                                        }
                                     } else {
                                         cur
                                     }
@@ -777,10 +806,15 @@ class SipManager private constructor(context: Context) {
                 Call.State.OutgoingInit -> {
                     val callerIdRepo = com.clros.callerid.CallerIdRepository.getInstance(appContext)
                     val hasSavedContact = remoteDisplay.isNotBlank()
-                    val cachedCallerId = if (hasSavedContact) null else callerIdRepo.findCachedSync(remoteNum)
+                    val cachedCallerId = callerIdRepo.findCachedSync(remoteNum)
                     val effectiveDisplay = remoteDisplay.ifBlank { cachedCallerId?.callerName.orEmpty() }
                     val isFromCallerId = !hasSavedContact && cachedCallerId != null
                     val locallyMarkedSpam = SecureSessionStore(appContext).isNumberMarkedSpam(remoteNum)
+                    val effectiveOutgoingSpam = if (hasSavedContact) {
+                        locallyMarkedSpam
+                    } else {
+                        locallyMarkedSpam || (cachedCallerId?.isSpam == true)
+                    }
                     trackedCalls.add(call)
                     ensureCallMeta(call, fallbackNumber = remoteNum, fallbackDisplay = effectiveDisplay, isIncoming = false)
                     activeCall = call
@@ -804,31 +838,42 @@ class SipManager private constructor(context: Context) {
                             callSessionId = if (it.callSessionId != 0L) it.callSessionId else CallSessionIdGenerator.next(),
                             callStartedAtMillis = if (it.callStartedAtMillis > 0L) it.callStartedAtMillis else System.currentTimeMillis(),
                             remoteNumber = remoteNum,
-                            displayName = effectiveDisplay,
-                            isCallerIdName = isFromCallerId,
-                            callerIdAddress = cachedCallerId?.address.orEmpty(),
-                            isSuspectedSpam = locallyMarkedSpam || (cachedCallerId?.isSpam == true),
-                            spamType = cachedCallerId?.spamType.orEmpty(),
-                            spamScore = cachedCallerId?.spamScore ?: 0,
+                            displayName = effectiveDisplay.ifBlank { it.displayName },
+                            isCallerIdName = isFromCallerId || (it.displayName.isNotBlank() && it.isCallerIdName && !hasSavedContact),
+                            callerIdName = cachedCallerId?.callerName.orEmpty().ifBlank { it.callerIdName },
+                            callerIdAddress = cachedCallerId?.address.orEmpty().ifBlank { it.callerIdAddress },
+                            isSuspectedSpam = effectiveOutgoingSpam,
+                            spamType = if (hasSavedContact) "" else cachedCallerId?.spamType.orEmpty(),
+                            spamScore = if (hasSavedContact) 0 else (cachedCallerId?.spamScore ?: 0),
                             isIncoming = false,
                             isNoiseCancellationEnabled = noiseCancellationEnabled,
                             statusDetail = "Calling…"
                         )
                     }
                     syncMultiCallUiState(core)
-                    if (!hasSavedContact && cachedCallerId == null && remoteNum.isNotBlank()) {
+                    val needsOutgoingCallerIdLookup = cachedCallerId == null || !cachedCallerId.isFresh()
+                    if (needsOutgoingCallerIdLookup && remoteNum.isNotBlank()) {
                         scope.launch(Dispatchers.IO) {
-                            val lookedUp = callerIdRepo.lookupIfUnknownForCall(remoteNum) ?: return@launch
+                            val lookedUp = callerIdRepo.lookupForCall(remoteNum) ?: return@launch
                             _callState.update { cur ->
-                                if (cur.isActive && !cur.isSimCall && cur.remoteNumber == remoteNum && cur.displayName.isBlank()) {
-                                    cur.copy(
-                                        displayName = lookedUp.callerName,
-                                        isCallerIdName = true,
-                                        callerIdAddress = lookedUp.address,
-                                        isSuspectedSpam = cur.isSuspectedSpam || lookedUp.isSpam,
-                                        spamType = lookedUp.spamType,
-                                        spamScore = lookedUp.spamScore
-                                    )
+                                if (cur.isActive && !cur.isSimCall && cur.remoteNumber == remoteNum) {
+                                    val isUnsavedDisplay = cur.displayName.isBlank() || cur.isCallerIdName
+                                    if (isUnsavedDisplay) {
+                                        cur.copy(
+                                            displayName = lookedUp.callerName,
+                                            isCallerIdName = true,
+                                            callerIdName = lookedUp.callerName,
+                                            callerIdAddress = lookedUp.address,
+                                            isSuspectedSpam = cur.isSuspectedSpam || lookedUp.isSpam,
+                                            spamType = lookedUp.spamType,
+                                            spamScore = lookedUp.spamScore
+                                        )
+                                    } else {
+                                        cur.copy(
+                                            callerIdName = lookedUp.callerName,
+                                            callerIdAddress = lookedUp.address
+                                        )
+                                    }
                                 } else {
                                     cur
                                 }
@@ -852,7 +897,7 @@ class SipManager private constructor(context: Context) {
                         it.copy(
                             phase = CallPhase.OUTGOING_CALLING,
                             remoteNumber = remoteNum,
-                            displayName = remoteDisplay,
+                            displayName = it.displayName.ifBlank { remoteDisplay },
                             isIncoming = false,
                             statusDetail = "Ringing…"
                         )
@@ -883,7 +928,7 @@ class SipManager private constructor(context: Context) {
                         it.copy(
                             phase = CallPhase.OUTGOING_CALLING,
                             remoteNumber = remoteNum,
-                            displayName = remoteDisplay,
+                            displayName = it.displayName.ifBlank { remoteDisplay },
                             isIncoming = false,
                             statusDetail = "Ringing…"
                         )
@@ -908,7 +953,7 @@ class SipManager private constructor(context: Context) {
                         it.copy(
                             phase = CallPhase.OUTGOING_CALLING,
                             remoteNumber = remoteNum,
-                            displayName = remoteDisplay,
+                            displayName = it.displayName.ifBlank { remoteDisplay },
                             isIncoming = false,
                             isNoiseCancellationEnabled = noiseCancellationEnabled,
                             statusDetail = "Ringing…"
@@ -955,11 +1000,12 @@ class SipManager private constructor(context: Context) {
                         nowRecording = startNativeRecording(call)
                     }
 
+                    val micMutedSafe = runCatching { call.microphoneMuted }.getOrDefault(false)
                     _callState.update {
                         it.copy(
                             phase = CallPhase.CONNECTED,
                             isOnHold = false,
-                            isMuted = call.microphoneMuted,
+                            isMuted = micMutedSafe,
                             isRecording = nowRecording,
                             recordingStandby = if (nowRecording) false else it.recordingStandby,
                             recordingSourceLabel = if (nowRecording) "SIP Two-Way" else it.recordingSourceLabel,
@@ -1051,7 +1097,8 @@ class SipManager private constructor(context: Context) {
                             }
                         }
 
-                        if (activeCall === call || activeCall == null || !isSipCallLive(activeCall!!)) {
+                        val currentActive = activeCall
+                        if (currentActive === call || currentActive == null || !isSipCallLive(currentActive)) {
                             val nextPrimary = pickPreferredPrimaryCall(remainingLive)
                             activeCall = nextPrimary
                             // Auto-resume sole remaining locally-paused call if the other leg hung up
@@ -1068,6 +1115,13 @@ class SipManager private constructor(context: Context) {
                     }
 
                     // Final call ended — full session teardown
+                    if (state == Call.State.Error) {
+                        val nativeReason = runCatching { call.reason?.name }.getOrNull() ?: "UNKNOWN"
+                        SecureLogger.e(
+                            TAG,
+                            "SIP call ended with error (reason=$nativeReason, detail=${message.ifBlank { "none" }})"
+                        )
+                    }
                     val isTrackedCall = activeCall === call || wasInTracked
                     val isRealActive = isTrackedCall || (activeCall == null && snapshot.isActive && !wasAlreadyTerminated)
 
@@ -1077,7 +1131,7 @@ class SipManager private constructor(context: Context) {
                     }
 
                     val declinedLocally = callWasDeclinedLocally ||
-                        (!callWasConnected && snapshot.isIncoming && call.reason == Reason.Declined)
+                        (!callWasConnected && snapshot.isIncoming && runCatching { call.reason == Reason.Declined }.getOrDefault(false))
 
                     if (isTrackedCall || (activeCall == null && core.callsNb == 0)) {
                         finalizeRecordingIfNeeded(call, snapshot, emitToast = false)
@@ -1963,51 +2017,68 @@ class SipManager private constructor(context: Context) {
                 else -> "sip:$cleaned@$domain"
             }
 
-            val remoteAddress = linphoneCore.interpretUrl(sipUri)
+            val remoteAddress = runCatching { linphoneCore.interpretUrl(sipUri) }
+                .onFailure { err -> SecureLogger.e(TAG, "Failed parsing SIP destination URI", err) }
+                .getOrNull()
             if (remoteAddress == null) {
                 _feedbackMessages.tryEmit("Invalid SIP destination: $cleaned")
                 return@runOnMain
             }
 
-            val callParams = linphoneCore.createCallParams(null)
+            val callParams = runCatching { linphoneCore.createCallParams(null) }
+                .onFailure { err -> SecureLogger.e(TAG, "Failed creating SIP call parameters", err) }
+                .getOrNull()
             if (callParams == null) {
                 _feedbackMessages.tryEmit("Unable to prepare call parameters")
                 return@runOnMain
             }
-            callParams.isAudioEnabled = true
-            callParams.isVideoEnabled = false
-            callParams.mediaEncryption = resolveMediaEncryptionForTransport(chosenConfig.transport)
-            callParams.account = chosenLinphoneAccount
 
-            // Pre-bind recording WAV target BEFORE invite so Linphone recording captures both sides cleanly
-            val recFile = createRecordingFile(cleaned)
-            callParams.recordFile = recFile.absolutePath
-            preparedRecordingFile = recFile
-            recordingCapturedAudio = false
-            recordingFinalizedForCall = false
-
-            linphoneCore.reloadSoundDevices()
-            audioRouter.activateCallAudio(
-                core = linphoneCore,
-                call = null,
-                speakerOn = false,
-                micMuted = false
-            )
-
-            terminateLingeringCalls(linphoneCore, preserveCall = null)
+            var recFile: File? = null
             val call = try {
+                callParams.isAudioEnabled = true
+                callParams.isVideoEnabled = false
+                callParams.mediaEncryption = resolveMediaEncryptionForTransport(chosenConfig.transport)
+                callParams.account = chosenLinphoneAccount
+
+                // Pre-bind recording WAV target BEFORE invite so Linphone recording captures both sides cleanly
+                recFile = runCatching { createRecordingFile(cleaned) }.getOrNull()
+                if (recFile != null) {
+                    callParams.recordFile = recFile.absolutePath
+                }
+                preparedRecordingFile = recFile
+                recordingCapturedAudio = false
+                recordingFinalizedForCall = false
+
+                runCatching { linphoneCore.reloadSoundDevices() }
+                audioRouter.activateCallAudio(
+                    core = linphoneCore,
+                    call = null,
+                    speakerOn = false,
+                    micMuted = false
+                )
+
+                terminateLingeringCalls(linphoneCore, preserveCall = null)
                 isPlacingOutgoingCall = true
                 linphoneCore.inviteAddressWithParams(remoteAddress, callParams)
+            } catch (t: Throwable) {
+                SecureLogger.e(TAG, "Outgoing SIP invite threw exception", t)
+                null
             } finally {
                 isPlacingOutgoingCall = false
             }
+
             if (call == null) {
                 audioRouter.releaseCallAudio()
-                cleanupUnusedRecordingFile(recFile)
+                recFile?.let { cleanupUnusedRecordingFile(it) }
                 preparedRecordingFile = null
                 _feedbackMessages.tryEmit("Unable to initiate SIP call")
                 return@runOnMain
             }
+
+            com.clros.telecom.CrossCallCoordinator.onLineBecameActive(
+                line = com.clros.telecom.ActiveCallLineType.SIP,
+                otherLineActive = com.clros.telecom.SimCallBridge.callState.value.isActive
+            )
 
             trackedCalls.clear()
             callMetaById.clear()
@@ -2026,20 +2097,34 @@ class SipManager private constructor(context: Context) {
             activeCall = call
             callWasConnected = false
             callHasEarlyMedia = false
-            audioRouter.applyRoute(
-                core = linphoneCore,
-                call = call,
-                speakerOn = false,
-                micMuted = false
-            )
+            runCatching {
+                audioRouter.applyRoute(
+                    core = linphoneCore,
+                    call = call,
+                    speakerOn = false,
+                    micMuted = false
+                )
+            }
             val outgoingFlags = CallOverlayPresentationPolicy.onOutgoingCallStarted()
+            val cachedPlaceCallerId = runCatching {
+                com.clros.callerid.CallerIdRepository.getInstance(appContext).findCachedSync(cleaned)
+            }.getOrNull()
+            val hasPlaceSavedContact = resolvedName.isNotBlank()
+            val effectivePlaceName = resolvedName.ifBlank { cachedPlaceCallerId?.callerName.orEmpty() }
+            val placeIsCallerId = !hasPlaceSavedContact && cachedPlaceCallerId != null
             _callState.value = CallUiState(
                 phase = CallPhase.OUTGOING_CALLING,
                 callSessionId = CallSessionIdGenerator.next(),
                 callStartedAtMillis = System.currentTimeMillis(),
                 remoteNumber = cleaned,
-                displayName = resolvedName,
+                displayName = effectivePlaceName,
                 photoUri = resolvedPhoto,
+                isCallerIdName = placeIsCallerId,
+                callerIdName = cachedPlaceCallerId?.callerName.orEmpty(),
+                callerIdAddress = cachedPlaceCallerId?.address.orEmpty(),
+                isSuspectedSpam = if (hasPlaceSavedContact) false else (cachedPlaceCallerId?.isSpam == true),
+                spamType = if (hasPlaceSavedContact) "" else cachedPlaceCallerId?.spamType.orEmpty(),
+                spamScore = if (hasPlaceSavedContact) 0 else (cachedPlaceCallerId?.spamScore ?: 0),
                 accountSlot = safeIndex + 1,
                 accountLabel = lineLabel,
                 isIncoming = false,
@@ -2052,7 +2137,7 @@ class SipManager private constructor(context: Context) {
             SipTelecomBridge.reportOutgoingCall(
                 context = appContext,
                 remoteNumber = cleaned,
-                displayName = resolvedName
+                displayName = effectivePlaceName
             )
             SipForegroundService.start(appContext)
             CallActivity.launch(appContext)
@@ -2202,16 +2287,25 @@ class SipManager private constructor(context: Context) {
         }
     }
 
+    @Volatile
+    private var inFlightMultiCallOp: Boolean = false
+
     /**
      * Merges all connected SIP call legs into a local audio-only Linphone conference mixer.
      */
     fun mergeCalls() {
         runOnMain {
+            if (inFlightMultiCallOp) {
+                _feedbackMessages.tryEmit("Call merge already in progress")
+                return@runOnMain
+            }
             val linphoneCore = core
             if (linphoneCore == null) {
                 _feedbackMessages.tryEmit("SIP engine is not ready")
                 return@runOnMain
             }
+            inFlightMultiCallOp = true
+            try {
             val liveCalls = liveTrackedCalls()
             val hasUnanswered = liveCalls.any { isSipDialingOrRinging(it) }
             when (val check = CallConferencePolicy.validateMergeCalls(
@@ -2283,6 +2377,9 @@ class SipManager private constructor(context: Context) {
                 _feedbackMessages.tryEmit("Conference call active")
             } else {
                 _feedbackMessages.tryEmit("Unable to merge SIP calls into conference")
+            }
+            } finally {
+                inFlightMultiCallOp = false
             }
         }
     }
@@ -2942,8 +3039,102 @@ class SipManager private constructor(context: Context) {
                     )
                 }
                 syncMultiCallUiState(linphoneCore)
-            }.onFailure {
+            }.onFailure { err ->
+                SecureLogger.e(TAG, "Unable to change SIP hold state", err)
                 _feedbackMessages.tryEmit("Unable to change hold state")
+            }
+        }
+    }
+
+    /**
+     * Safely holds the active SIP call (or leaves an active SIP conference) and releases VoIP
+     * audio routing so a concurrent cellular SIM call can take audio cleanly without conflicts.
+     */
+    fun holdForCrossCall() {
+        runOnMain {
+            val current = _callState.value
+            if (!current.isActive) return@runOnMain
+            runCatching { beforeCallAudioTransitionListener?.invoke() }
+            stopRingbackTone()
+            cancelAudioRouteReinforcement()
+
+            val linphoneCore = core
+            val liveCalls = liveTrackedCalls()
+            val hasConference = linphoneCore != null && isConferenceLocallyActive(linphoneCore)
+
+            runCatching {
+                if (hasConference && linphoneCore != null && !conferenceHeldLocally) {
+                    val conf = currentConference(linphoneCore)
+                    if (conf != null) conf.leave() else linphoneCore.leaveConference()
+                    conferenceHeldLocally = true
+                }
+                liveCalls.forEach { leg ->
+                    if (isSipCallStreaming(leg)) {
+                        runCatching { leg.pause() }
+                    }
+                }
+                SipTelecomBridge.markHold(true)
+                audioRouter.releaseCallAudio()
+                if (current.phase == CallPhase.CONNECTED || current.phase == CallPhase.OUTGOING_CALLING) {
+                    _callState.update {
+                        if (!it.isActive) it else it.copy(
+                            phase = CallPhase.ON_HOLD,
+                            isOnHold = true,
+                            statusDetail = "On Hold (SIM active)"
+                        )
+                    }
+                }
+                if (linphoneCore != null) {
+                    syncMultiCallUiState(linphoneCore)
+                }
+            }.onFailure { err ->
+                SecureLogger.e(TAG, "Failed holding SIP call for cross-call switch", err)
+            }
+        }
+    }
+
+    /**
+     * Resumes a held SIP call (or re-enters a held SIP conference) and re-acquires VoIP audio
+     * after the concurrent SIM call has been placed on hold.
+     */
+    fun resumeFromCrossCall() {
+        runOnMain {
+            val current = _callState.value
+            if (!current.isActive) return@runOnMain
+            val linphoneCore = core ?: return@runOnMain
+            val liveCalls = liveTrackedCalls()
+            val hasConference = isConferenceLocallyActive(linphoneCore)
+
+            runCatching {
+                audioRouter.activateCallAudio(
+                    core = linphoneCore,
+                    call = activeCall ?: liveCalls.firstOrNull(),
+                    speakerOn = current.isSpeakerOn,
+                    micMuted = current.isMuted,
+                    noiseCancellationEnabled = noiseCancellationEnabled
+                )
+                if (hasConference && conferenceHeldLocally) {
+                    val conf = currentConference(linphoneCore)
+                    if (conf != null) conf.enter() else linphoneCore.enterConference()
+                    conferenceHeldLocally = false
+                } else {
+                    val target = activeCall ?: liveCalls.firstOrNull()
+                    if (target != null && isSipCallPaused(target)) {
+                        target.resume()
+                    }
+                }
+                SipTelecomBridge.markHold(false)
+                _callState.update {
+                    if (!it.isActive) it else it.copy(
+                        phase = CallPhase.CONNECTED,
+                        isOnHold = false,
+                        statusDetail = "SIP • HD Voice"
+                    )
+                }
+                syncMultiCallUiState(linphoneCore)
+            }.onFailure { err ->
+                SecureLogger.e(TAG, "Failed resuming SIP call from cross-call hold", err)
+                _feedbackMessages.tryEmit("Unable to resume SIP call right now")
             }
         }
     }

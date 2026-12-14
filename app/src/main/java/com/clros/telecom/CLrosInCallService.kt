@@ -168,16 +168,21 @@ class CLrosInCallService : InCallService() {
             CallOverlayPresentationPolicy.onOutgoingCallStarted()
         }
 
-        if (!hadExistingSimCall) {
+        CrossCallCoordinator.onLineBecameActive(
+            line = ActiveCallLineType.SIM,
+            otherLineActive = hasActiveSip
+        )
+
+        if (!hadExistingSimCall && !hasActiveSip) {
             CallOverlayController.resetPopupDismissed()
         }
         SimCallBridge.onCallAdded(
             call = call,
-            startMinimized = if (hadExistingSimCall) false else flags.isMinimized,
-            startWithFloatingOverlay = if (hadExistingSimCall) false else flags.showFloatingOverlay
+            startMinimized = if (hadExistingSimCall || hasActiveSip) false else flags.isMinimized,
+            startWithFloatingOverlay = if (hadExistingSimCall || hasActiveSip) false else flags.showFloatingOverlay
         )
 
-        if (!flags.isMinimized || hadExistingSimCall) {
+        if (!flags.isMinimized || hadExistingSimCall || hasActiveSip) {
             CallActivity.launch(this)
         }
     }
@@ -201,19 +206,31 @@ class CLrosInCallService : InCallService() {
 
     private fun observeSimCallPresentation() {
         serviceScope.launch {
+            val overlayVisualFlow = combine(
+                CallOverlayController.runtimeStyle,
+                CallOverlayController.runtimeThemeMode
+            ) { style, themeMode -> style to themeMode }
+
+            val crossCallGateFlow = combine(
+                SipManager.getInstance(applicationContext).callState,
+                CrossCallCoordinator.preferredFocusedLine
+            ) { sipCall, preferredLine -> sipCall.isActive to preferredLine }
+
             combine(
                 SimCallBridge.callState,
                 CallOverlayController.runtimeOptIn,
                 CallOverlayController.popupDismissed,
-                CallOverlayController.runtimeStyle,
-                CallOverlayController.runtimeThemeMode
-            ) { call, overlayOptIn, popupDismissed, overlayStyle, overlayThemeMode ->
+                overlayVisualFlow,
+                crossCallGateFlow
+            ) { call, overlayOptIn, popupDismissed, visual, crossGate ->
                 SimOverlayPresentation(
                     call = call,
                     overlayOptIn = overlayOptIn,
                     popupDismissed = popupDismissed,
-                    overlayStyle = overlayStyle,
-                    overlayThemeMode = overlayThemeMode
+                    overlayStyle = visual.first,
+                    overlayThemeMode = visual.second,
+                    sipCallActive = crossGate.first,
+                    preferredFocusedLine = crossGate.second
                 )
             }.collect { snap ->
                 updateOverlayAndNotification(
@@ -221,7 +238,9 @@ class CLrosInCallService : InCallService() {
                     overlayOptIn = snap.overlayOptIn,
                     popupDismissed = snap.popupDismissed,
                     overlayStyle = snap.overlayStyle,
-                    overlayThemeMode = snap.overlayThemeMode
+                    overlayThemeMode = snap.overlayThemeMode,
+                    sipCallActive = snap.sipCallActive,
+                    preferredFocusedLine = snap.preferredFocusedLine
                 )
             }
         }
@@ -232,7 +251,9 @@ class CLrosInCallService : InCallService() {
         val overlayOptIn: Boolean,
         val popupDismissed: Boolean,
         val overlayStyle: FloatingOverlayStyle,
-        val overlayThemeMode: FloatingOverlayThemeMode
+        val overlayThemeMode: FloatingOverlayThemeMode,
+        val sipCallActive: Boolean,
+        val preferredFocusedLine: ActiveCallLineType
     )
 
     private fun updateOverlayAndNotification(
@@ -240,7 +261,9 @@ class CLrosInCallService : InCallService() {
         overlayOptIn: Boolean,
         popupDismissed: Boolean,
         overlayStyle: FloatingOverlayStyle,
-        overlayThemeMode: FloatingOverlayThemeMode
+        overlayThemeMode: FloatingOverlayThemeMode,
+        sipCallActive: Boolean,
+        preferredFocusedLine: ActiveCallLineType
     ) {
         if (!call.isActive || !call.isSimCall) {
             incomingPopupShownForCall = false
@@ -258,7 +281,12 @@ class CLrosInCallService : InCallService() {
 
         val lockedOrOff = CallNotificationBuilder.isDeviceLockedOrScreenOff(this)
         val systemOverlayGranted = overlayController.canDrawOverlays()
-        val showOverlay = CallOverlayPresentationPolicy.shouldDisplayFloatingOverlay(
+        val crossOverlayAllowed = CrossCallCoordinator.shouldSimShowOverlay(
+            simActive = call.isActive,
+            sipActive = sipCallActive,
+            preferredLine = preferredFocusedLine
+        )
+        val showOverlay = crossOverlayAllowed && CallOverlayPresentationPolicy.shouldDisplayFloatingOverlay(
             call = call,
             systemOverlayGranted = systemOverlayGranted,
             userOptedIn = overlayOptIn,
@@ -282,12 +310,12 @@ class CLrosInCallService : InCallService() {
 
         when (call.phase) {
             CallPhase.INCOMING_RINGING -> {
-                val useFullScreen = lockedOrOff && !call.isMinimized
+                val useFullScreen = lockedOrOff && !call.isMinimized && !sipCallActive
                 // When the floating popup is showing (or was swiped up into the shade), stay on the
                 // quiet shade channel so Android does NOT drop a duplicate heads-up banner.
                 val suppressedBannerAfterSwipe = popupDismissed && incomingPopupShownForCall
-                val useBannerChannel = lockedOrOff || (!overlayActive && !suppressedBannerAfterSwipe)
-                val key = "SIM_IN|${call.remoteNumber}|${call.title}|$useBannerChannel|$useFullScreen"
+                val useBannerChannel = !sipCallActive && (lockedOrOff || (!overlayActive && !suppressedBannerAfterSwipe))
+                val key = "SIM_IN|${call.remoteNumber}|${call.title}|$useBannerChannel|$useFullScreen|$sipCallActive"
                 if (key != lastNotificationKey) {
                     lastNotificationKey = key
                     val answerPending = createSimActionPendingIntent(
@@ -468,6 +496,7 @@ object SimCallBridge {
     private var serviceRef: CLrosInCallService? = null
     private var currentCall: Call? = null
     private var secondaryCall: Call? = null
+    private val trackedCallsLock = Any()
     private val trackedCalls = LinkedHashSet<Call>()
     private var pendingAddCallAtMs: Long = 0L
     private var timerJob: Job? = null
@@ -519,9 +548,11 @@ object SimCallBridge {
         }
 
         override fun onChildrenChanged(call: Call, children: MutableList<Call>?) {
-            children?.forEach { child ->
-                if (trackedCalls.add(child)) {
-                    runCatching { child.registerCallback(this) }
+            synchronized(trackedCallsLock) {
+                children?.forEach { child ->
+                    if (trackedCalls.add(child)) {
+                        runCatching { child.registerCallback(this) }
+                    }
                 }
             }
             syncAllCalls()
@@ -610,7 +641,9 @@ object SimCallBridge {
     }
 
     fun hasActiveDifferentCall(candidate: Call): Boolean {
-        return trackedCalls.any { it !== candidate && !isCallEnded(it) } && _callState.value.isActive
+        return synchronized(trackedCallsLock) {
+            trackedCalls.any { it !== candidate && !isCallEnded(it) }
+        } && _callState.value.isActive
     }
 
     fun isExpectingAdditionalSimCall(): Boolean {
@@ -636,14 +669,17 @@ object SimCallBridge {
         startMinimized: Boolean = false,
         startWithFloatingOverlay: Boolean = false
     ) {
-        val wasIdle = !_callState.value.isActive && trackedCalls.none { !isCallEnded(it) }
-        if (trackedCalls.add(call)) {
-            runCatching { call.registerCallback(callCallback) }
-        }
-        runCatching { call.children }.getOrDefault(emptyList()).forEach { child ->
-            if (trackedCalls.add(child)) {
-                runCatching { child.registerCallback(callCallback) }
+        val wasIdle = synchronized(trackedCallsLock) {
+            val idle = !_callState.value.isActive && trackedCalls.none { !isCallEnded(it) }
+            if (trackedCalls.add(call)) {
+                runCatching { call.registerCallback(callCallback) }
             }
+            runCatching { call.children }.getOrDefault(emptyList()).forEach { child ->
+                if (trackedCalls.add(child)) {
+                    runCatching { child.registerCallback(callCallback) }
+                }
+            }
+            idle
         }
         if (wasIdle) {
             autoRecordTriggeredForCall = false
@@ -668,8 +704,10 @@ object SimCallBridge {
 
     fun onCallRemoved(call: Call) {
         runCatching { call.unregisterCallback(callCallback) }
-        trackedCalls.remove(call)
-        val remainingLive = trackedCalls.any { !isCallEnded(it) }
+        val remainingLive = synchronized(trackedCallsLock) {
+            trackedCalls.remove(call)
+            trackedCalls.any { !isCallEnded(it) }
+        }
         if (!remainingLive) {
             teardownSimSessionToIdle()
         } else {
@@ -683,10 +721,12 @@ object SimCallBridge {
         val snapshot = _callState.value
         finalizeSimRecordingIfNeeded(snapshot, emitToast = false)
         finalizeSimNoteIfNeeded(snapshot)
-        trackedCalls.toList().forEach { call ->
+        val snapshotCalls = synchronized(trackedCallsLock) {
+            trackedCalls.toList().also { trackedCalls.clear() }
+        }
+        snapshotCalls.forEach { call ->
             runCatching { call.unregisterCallback(callCallback) }
         }
-        trackedCalls.clear()
         currentCall = null
         secondaryCall = null
         pendingAddCallAtMs = 0L
@@ -710,10 +750,12 @@ object SimCallBridge {
         finalizeSimRecordingIfNeeded(snapshot, emitToast = false)
         finalizeSimNoteIfNeeded(snapshot)
         emitSimCallEndedIfConnected(snapshot)
-        trackedCalls.toList().forEach { call ->
+        val snapshotCalls = synchronized(trackedCallsLock) {
+            trackedCalls.toList().also { trackedCalls.clear() }
+        }
+        snapshotCalls.forEach { call ->
             runCatching { call.unregisterCallback(callCallback) }
         }
-        trackedCalls.clear()
         currentCall = null
         secondaryCall = null
         pendingAddCallAtMs = 0L
@@ -748,13 +790,26 @@ object SimCallBridge {
     }
 
     fun answer() {
-        val target = trackedCalls.firstOrNull { readCallState(it) == Call.STATE_RINGING } ?: currentCall
+        val ctx = appContext
+        val sipManager = ctx?.let { runCatching { SipManager.getInstance(it) }.getOrNull() }
+        if (sipManager != null && sipManager.callState.value.isActive) {
+            sipManager.holdForCrossCall()
+            CrossCallCoordinator.focusLine(ActiveCallLineType.SIM)
+        }
+        val target = synchronized(trackedCallsLock) {
+            trackedCalls.firstOrNull { readCallState(it) == Call.STATE_RINGING } ?: currentCall
+        }
         runCatching { target?.answer(VideoProfile.STATE_AUDIO_ONLY) }
-            .onFailure { _feedbackMessages.tryEmit("Unable to answer incoming SIM call") }
+            .onFailure { err ->
+                com.clros.security.SecureLogger.e("SimCallBridge", "Unable to answer incoming SIM call", err)
+                _feedbackMessages.tryEmit("Unable to answer incoming SIM call")
+            }
     }
 
     fun hangup() {
-        val call = currentCall ?: trackedCalls.firstOrNull { !isCallEnded(it) } ?: return
+        val call = synchronized(trackedCallsLock) {
+            currentCall ?: trackedCalls.firstOrNull { !isCallEnded(it) }
+        } ?: return
         val state = readCallState(call)
         runCatching {
             if (state == Call.STATE_RINGING) {
@@ -762,7 +817,8 @@ object SimCallBridge {
             } else {
                 call.disconnect()
             }
-        }.onFailure {
+        }.onFailure { err ->
+            com.clros.security.SecureLogger.e("SimCallBridge", "Unable to end SIM call", err)
             _feedbackMessages.tryEmit("Unable to end call right now")
         }
     }
@@ -805,9 +861,42 @@ object SimCallBridge {
         }
         runCatching {
             if (nextHold) call.hold() else call.unhold()
-        }.onFailure {
+        }.onFailure { err ->
+            com.clros.security.SecureLogger.w("SimCallBridge", "Unable to change hold state on SIM line", err)
             _feedbackMessages.tryEmit("Unable to change hold state on this SIM line")
         }
+    }
+
+    /**
+     * Explicitly holds the active SIM call when switching focus to an active/incoming SIP call.
+     */
+    fun holdActiveCallIfConnected(): Boolean {
+        val call = currentCall ?: return false
+        val st = readCallState(call)
+        if (st == Call.STATE_HOLDING) return true
+        if (st != Call.STATE_ACTIVE) return false
+        return runCatching {
+            call.hold()
+            true
+        }.onFailure { err ->
+            com.clros.security.SecureLogger.w("SimCallBridge", "Unable to hold SIM call for cross-call switch", err)
+        }.getOrDefault(false)
+    }
+
+    /**
+     * Explicitly unholds a held SIM call when switching focus back from SIP to SIM.
+     */
+    fun unholdActiveCallIfHeld(): Boolean {
+        val call = currentCall ?: return false
+        val st = readCallState(call)
+        if (st == Call.STATE_ACTIVE) return true
+        if (st != Call.STATE_HOLDING) return false
+        return runCatching {
+            call.unhold()
+            true
+        }.onFailure { err ->
+            com.clros.security.SecureLogger.w("SimCallBridge", "Unable to unhold SIM call for cross-call switch", err)
+        }.getOrDefault(false)
     }
 
     @Suppress("DEPRECATION")
@@ -1318,12 +1407,16 @@ object SimCallBridge {
     }
 
     private fun readCallState(call: Call): Int {
-        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            call.details.state
-        } else {
-            @Suppress("DEPRECATION")
-            call.state
-        }
+        return runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                call.details?.state ?: Call.STATE_DISCONNECTED
+            } else {
+                @Suppress("DEPRECATION")
+                call.state
+            }
+        }.onFailure { err ->
+            com.clros.security.SecureLogger.w("SimCallBridge", "Failed reading Telecom Call state", err)
+        }.getOrDefault(Call.STATE_DISCONNECTED)
     }
 
     private fun isCallEnded(call: Call): Boolean {
@@ -1363,15 +1456,17 @@ object SimCallBridge {
     }
 
     private fun liveTrackedCalls(): List<Call> {
-        // Ensure any Telecom-created child legs are registered in trackedCalls.
-        trackedCalls.toList().forEach { call ->
-            runCatching { call.children }.getOrDefault(emptyList()).forEach { child ->
-                if (trackedCalls.add(child)) {
-                    runCatching { child.registerCallback(callCallback) }
+        return synchronized(trackedCallsLock) {
+            // Ensure any Telecom-created child legs are registered in trackedCalls.
+            trackedCalls.toList().forEach { call ->
+                runCatching { call.children }.getOrDefault(emptyList()).forEach { child ->
+                    if (trackedCalls.add(child)) {
+                        runCatching { child.registerCallback(callCallback) }
+                    }
                 }
             }
+            trackedCalls.filter { !isCallEnded(it) }
         }
-        return trackedCalls.filter { !isCallEnded(it) }
     }
 
     private fun topLevelLiveCalls(liveCalls: List<Call>): List<Call> {
@@ -1747,7 +1842,7 @@ object SimCallBridge {
 
         val appCtx = appContext
         val hasSavedSimContact = !primaryIsConference && displayName.isNotBlank()
-        val cachedSimCallerId = if (!primaryIsConference && !hasSavedSimContact && number.isNotBlank() && appCtx != null) {
+        val cachedSimCallerId = if (!primaryIsConference && number.isNotBlank() && appCtx != null) {
             runCatching { com.clros.callerid.CallerIdRepository.getInstance(appCtx).findCachedSync(number) }.getOrNull()
         } else {
             null
@@ -1759,7 +1854,11 @@ object SimCallBridge {
         }
         val effectiveSimDisplayName = displayName.ifBlank { cachedSimCallerId?.callerName.orEmpty() }
         val isFromCallerId = !hasSavedSimContact && cachedSimCallerId != null
-        val effectiveSimSpam = locallyMarkedSimSpam || (cachedSimCallerId?.isSpam == true)
+        val effectiveSimSpam = if (hasSavedSimContact) {
+            locallyMarkedSimSpam
+        } else {
+            locallyMarkedSimSpam || (cachedSimCallerId?.isSpam == true)
+        }
 
         _callState.value = current.copy(
             phase = phase,
@@ -1769,10 +1868,11 @@ object SimCallBridge {
             displayName = effectiveSimDisplayName,
             photoUri = photoUri,
             isCallerIdName = isFromCallerId,
+            callerIdName = cachedSimCallerId?.callerName.orEmpty(),
             callerIdAddress = cachedSimCallerId?.address.orEmpty(),
             isSuspectedSpam = effectiveSimSpam,
-            spamType = cachedSimCallerId?.spamType.orEmpty(),
-            spamScore = cachedSimCallerId?.spamScore ?: 0,
+            spamType = if (hasSavedSimContact) "" else cachedSimCallerId?.spamType.orEmpty(),
+            spamScore = if (hasSavedSimContact) 0 else (cachedSimCallerId?.spamScore ?: 0),
             accountSlot = resolvedSlot,
             accountLabel = accountHandleLabel,
             isIncoming = isIncomingDirection,
@@ -1808,20 +1908,30 @@ object SimCallBridge {
             conference = conferenceState
         )
 
-        if (!primaryIsConference && !hasSavedSimContact && cachedSimCallerId == null && number.isNotBlank() && appCtx != null) {
+        val needsSimCallerIdLookup = cachedSimCallerId == null || !cachedSimCallerId.isFresh()
+        if (!primaryIsConference && needsSimCallerIdLookup && number.isNotBlank() && appCtx != null) {
             scope.launch(Dispatchers.IO) {
                 val repo = com.clros.callerid.CallerIdRepository.getInstance(appCtx)
-                val lookedUp = repo.lookupIfUnknownForCall(number) ?: return@launch
+                val lookedUp = repo.lookupForCall(number) ?: return@launch
                 _callState.update { cur ->
-                    if (cur.isActive && cur.isSimCall && cur.remoteNumber == number && cur.displayName.isBlank()) {
-                        cur.copy(
-                            displayName = lookedUp.callerName,
-                            isCallerIdName = true,
-                            callerIdAddress = lookedUp.address,
-                            isSuspectedSpam = cur.isSuspectedSpam || lookedUp.isSpam,
-                            spamType = lookedUp.spamType,
-                            spamScore = lookedUp.spamScore
-                        )
+                    if (cur.isActive && cur.isSimCall && cur.remoteNumber == number) {
+                        val isUnsavedDisplay = cur.displayName.isBlank() || cur.isCallerIdName
+                        if (isUnsavedDisplay) {
+                            cur.copy(
+                                displayName = lookedUp.callerName,
+                                isCallerIdName = true,
+                                callerIdName = lookedUp.callerName,
+                                callerIdAddress = lookedUp.address,
+                                isSuspectedSpam = cur.isSuspectedSpam || lookedUp.isSpam,
+                                spamType = lookedUp.spamType,
+                                spamScore = lookedUp.spamScore
+                            )
+                        } else {
+                            cur.copy(
+                                callerIdName = lookedUp.callerName,
+                                callerIdAddress = lookedUp.address
+                            )
+                        }
                     } else {
                         cur
                     }

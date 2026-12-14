@@ -6,4 +6,7 @@
     <external-files-path
         name="app_downloads_clros"
         path="Download/Clros/" />
+    <cache-path
+        name="diagnostic_logs"
+        path="diagnostic_logs/" />
 </paths>

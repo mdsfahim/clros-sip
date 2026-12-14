@@ -399,6 +399,37 @@ fun CallDetailsScreen(
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.testTag("call_detail_title")
                         )
+                        if (hasSavedContactName && callerIdEntry != null && callerIdEntry.callerName.isNotBlank()) {
+                            Spacer(modifier = Modifier.height(4.dp))
+                            Surface(
+                                shape = CircleShape,
+                                color = c.mintSoft,
+                                modifier = Modifier.testTag("call_detail_truecaller_name")
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = PhosphorIcons.ShieldCheck,
+                                        contentDescription = null,
+                                        tint = c.mintOnSoft,
+                                        modifier = Modifier.size(13.dp)
+                                    )
+                                    Text(
+                                        text = stringResource(
+                                            R.string.caller_id_truename_pill_format,
+                                            callerIdEntry.callerName
+                                        ),
+                                        style = t.caption3,
+                                        color = c.mintOnSoft,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                        }
                         if (!effectiveDisplayName.isNullOrBlank()) {
                             Spacer(modifier = Modifier.height(2.dp))
                             Text(
@@ -407,7 +438,7 @@ fun CallDetailsScreen(
                                 color = c.inkSecondary
                             )
                         }
-                        if (!hasSavedContactName && callerIdEntry != null && callerIdEntry.address.isNotBlank()) {
+                        if (callerIdEntry != null && callerIdEntry.address.isNotBlank()) {
                             Spacer(modifier = Modifier.height(2.dp))
                             Text(
                                 text = callerIdEntry.address,
@@ -482,7 +513,6 @@ fun CallDetailsScreen(
                             }
                         }
                         if (com.clros.callerid.CALLER_ID_FEATURE_ENABLED &&
-                            !hasSavedContactName &&
                             com.clros.callerid.CallerIdUtils.isLookupablePhoneNumber(number)
                         ) {
                             Spacer(modifier = Modifier.height(8.dp))

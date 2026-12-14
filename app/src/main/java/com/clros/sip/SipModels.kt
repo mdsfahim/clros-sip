@@ -169,6 +169,7 @@ data class CallUiState(
     val displayName: String = "",
     val photoUri: String? = null,
     val isCallerIdName: Boolean = false,
+    val callerIdName: String = "",
     val callerIdAddress: String = "",
     val isSuspectedSpam: Boolean = false,
     val spamType: String = "",
@@ -204,6 +205,13 @@ data class CallUiState(
 
     val title: String
         get() = displayName.ifBlank { remoteNumber.ifBlank { "Unknown" } }
+
+    /**
+     * Truecaller name shown underneath a saved contact's primary title on call screens and floating popups.
+     * Blank for unsaved callers because their Truecaller name is already displayed as [title].
+     */
+    val secondaryCallerIdName: String
+        get() = if (!isCallerIdName && displayName.isNotBlank()) callerIdName.trim() else ""
 
     fun formattedDuration(): String {
         val hours = durationSeconds / 3600

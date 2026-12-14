@@ -67,7 +67,8 @@ class CallerIdApiClient(
     suspend fun requestOtp(
         nationalDigits: String,
         dialingCode: Int,
-        countryIso: String
+        countryIso: String,
+        deviceId: String = CallerIdPrefs.generateRandomDeviceId()
     ): CallerIdOtpSendResult = withContext(Dispatchers.IO) {
         val secret = readClientSecret()
         if (!isValidClientSecret(secret)) {
@@ -86,8 +87,9 @@ class CallerIdApiClient(
                 .put("minorVersion", 7)
                 .put("store", "GOOGLE_PLAY")
 
+            val effectiveDeviceId = deviceId.trim().ifBlank { CallerIdPrefs.generateRandomDeviceId() }
             val deviceObj = JSONObject()
-                .put("deviceId", CallerIdUtils.getDeviceId(appContext))
+                .put("deviceId", effectiveDeviceId)
                 .put("language", "en")
                 .put("manufacturer", Build.MANUFACTURER)
                 .put("model", Build.MODEL)
@@ -171,7 +173,7 @@ class CallerIdApiClient(
         countryIso: String
     ): CallerIdOtpVerifyResult = withContext(Dispatchers.IO) {
         val secret = readClientSecret()
-        if (secret.isEmpty() || secret == CLIENT_SECRET_PLACEHOLDER) {
+        if (!isValidClientSecret(secret)) {
             return@withContext CallerIdOtpVerifyResult.Failure(
                 "Caller ID client secret is not configured in build secrets."
             )
@@ -269,25 +271,29 @@ class CallerIdApiClient(
 
         runCatching {
             httpClient.newCall(request).execute().use { response ->
+                val rawBytes = response.body?.bytes()
+                val text = decodeBody(rawBytes)
                 when (response.code) {
-                    401 -> return@withContext CallerIdApiLookupResult.Unauthorized(
+                    401, 403 -> return@withContext CallerIdApiLookupResult.Unauthorized(
                         "Session expired. Sign in again with OTP."
                     )
                     429 -> return@withContext CallerIdApiLookupResult.RateLimited(
-                        "Lookup rate limit reached. Try again shortly."
+                        extractHttpErrorMessage(
+                            response.code,
+                            text,
+                            "Lookup rate limit reached. Try again shortly."
+                        )
                     )
                 }
                 if (!response.isSuccessful) {
-                    return@withContext CallerIdApiLookupResult.Failure("Lookup failed (HTTP ${response.code}).")
+                    return@withContext CallerIdApiLookupResult.Failure(
+                        extractHttpErrorMessage(response.code, text, "Lookup failed.")
+                    )
                 }
-                val bytes = response.body?.bytes()
-                    ?: return@withContext CallerIdApiLookupResult.Failure("Empty response from server.")
-                val jsonStr = if (CallerIdUtils.isGzipEncoded(bytes)) {
-                    CallerIdUtils.decompressGzip(bytes)
-                } else {
-                    String(bytes, StandardCharsets.UTF_8)
+                if (text.isBlank()) {
+                    return@withContext CallerIdApiLookupResult.Failure("Empty response from server.")
                 }
-                parseSearchResponse(jsonStr, rawHandle, phoneNumber, countryIso)
+                parseSearchResponse(text, rawHandle, phoneNumber, countryIso)
             }
         }.getOrElse { err ->
             CallerIdApiLookupResult.Failure(friendlyNetworkError(err, "Lookup failed."))

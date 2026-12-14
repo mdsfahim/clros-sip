@@ -89,20 +89,52 @@ class CallerIdRepository internal constructor(
         prefs.saveNumber(normalized)
         refreshSessionState()
 
-        return when (val result = apiClient.requestOtp(normalized, dialingCode, iso)) {
+        val initialDeviceId = if (prefs.shouldForceFreshOtp()) {
+            prefs.rotateDeviceId()
+        } else {
+            prefs.getOrCreateDeviceId()
+        }
+        var result = apiClient.requestOtp(normalized, dialingCode, iso, deviceId = initialDeviceId)
+
+        // If Truecaller responds with status=3 (AlreadyLoggedIn), rotate deviceId once to force
+        // a genuine fresh OTP instead of blindly reusing a stale/revoked session token.
+        if (result is CallerIdOtpSendResult.AlreadyLoggedIn) {
+            val rotatedDeviceId = prefs.rotateDeviceId()
+            val retryResult = apiClient.requestOtp(normalized, dialingCode, iso, deviceId = rotatedDeviceId)
+            result = retryResult
+        }
+
+        return when (val finalResult = result) {
             is CallerIdOtpSendResult.Sent -> {
-                prefs.saveOtpRequestId(result.requestId)
+                prefs.saveOtpRequestId(finalResult.requestId)
                 refreshSessionState()
-                result
+                finalResult
             }
             is CallerIdOtpSendResult.AlreadyLoggedIn -> {
-                prefs.saveApiKey(result.installationId)
-                negativeSessionCacheMs.clear()
-                rateLimitUntilMs = 0L
-                refreshSessionState()
-                result
+                // Probe-validate any returned status=3 token before persisting so a dead token
+                // is never silently saved as an active session.
+                val probeHandle = "+$dialingCode$normalized"
+                val probe = apiClient.lookupNumber(
+                    rawHandle = probeHandle,
+                    apiKey = finalResult.installationId,
+                    countryIso = iso,
+                    fastScreeningBudget = false
+                )
+                if (probe is CallerIdApiLookupResult.Unauthorized) {
+                    prefs.clearSession()
+                    refreshSessionState()
+                    CallerIdOtpSendResult.Failure(
+                        "Previous Caller ID session expired. Tap Send OTP again for a fresh code."
+                    )
+                } else {
+                    prefs.saveApiKey(finalResult.installationId)
+                    negativeSessionCacheMs.clear()
+                    rateLimitUntilMs = 0L
+                    refreshSessionState()
+                    finalResult
+                }
             }
-            is CallerIdOtpSendResult.Failure -> result
+            is CallerIdOtpSendResult.Failure -> finalResult
         }
     }
 
@@ -161,37 +193,46 @@ class CallerIdRepository internal constructor(
     }
 
     /**
-     * Resolves a number from Room cache first; only queries API if missing (or [forceRefresh] is true),
-     * deduplicating concurrent requests for the same canonical number.
+     * Resolves a number from Room cache first using a 7-day freshness TTL.
+     * - Fresh cached entry (< 7 days) and ![forceRefresh] -> returns immediately from cache.
+     * - Stale cached entry (>= 7 days) -> attempts a live Truecaller refresh; if offline or rate-limited,
+     *   gracefully falls back to the existing cached entry so names never disappear.
+     * - Deduplicates concurrent network requests for the same canonical number.
      */
     suspend fun lookupWithCache(
         rawHandle: String,
         forceRefresh: Boolean = false,
-        fastScreeningBudget: Boolean = false
+        fastScreeningBudget: Boolean = false,
+        nowMs: Long = System.currentTimeMillis()
     ): CallerIdLookupResult {
         val iso = prefs.getCountryIso()
         val candidates = CallerIdUtils.lookupCandidateKeys(rawHandle, iso)
         val primaryKey = candidates.firstOrNull()
             ?: return CallerIdLookupResult.Error("Enter a valid phone number.")
 
-        if (!forceRefresh) {
-            findCachedSync(rawHandle)?.let {
-                return CallerIdLookupResult.Success(it, fromCache = true)
-            }
-            if (candidates.isNotEmpty()) {
-                runCatching { dao.getByAnyKey(candidates) }.getOrNull()?.let {
-                    return CallerIdLookupResult.Success(CallerIdEntry.fromEntity(it), fromCache = true)
-                }
-            }
+        val existingCached = findCachedSync(rawHandle) ?: if (candidates.isNotEmpty()) {
+            runCatching { dao.getByAnyKey(candidates) }.getOrNull()?.let { CallerIdEntry.fromEntity(it) }
+        } else {
+            null
+        }
+
+        if (!forceRefresh && existingCached != null && existingCached.isFresh(nowMs)) {
+            return CallerIdLookupResult.Success(existingCached, fromCache = true)
         }
 
         if (!prefs.isLoggedIn()) {
+            if (!forceRefresh && existingCached != null) {
+                return CallerIdLookupResult.Success(existingCached, fromCache = true)
+            }
             return CallerIdLookupResult.Error("Sign in to Caller ID with OTP first.")
         }
         if (!CallerIdUtils.isLookupablePhoneNumber(rawHandle)) {
             return CallerIdLookupResult.Error("Enter a valid phone number (7–15 digits).")
         }
-        if (!forceRefresh && System.currentTimeMillis() < rateLimitUntilMs) {
+        if (!forceRefresh && nowMs < rateLimitUntilMs) {
+            if (existingCached != null) {
+                return CallerIdLookupResult.Success(existingCached, fromCache = true)
+            }
             return CallerIdLookupResult.Error("Lookup temporarily paused due to rate limit.")
         }
 
@@ -226,20 +267,38 @@ class CallerIdRepository internal constructor(
                 }
                 is CallerIdApiLookupResult.NotFound -> {
                     negativeSessionCacheMs[primaryKey] = System.currentTimeMillis()
-                    CallerIdLookupResult.NotFound(apiRes.message)
+                    if (!forceRefresh && existingCached != null) {
+                        CallerIdLookupResult.Success(existingCached, fromCache = true)
+                    } else {
+                        CallerIdLookupResult.NotFound(apiRes.message)
+                    }
                 }
                 is CallerIdApiLookupResult.Unauthorized -> {
-                    prefs.saveApiKey("")
+                    // Clear dead session AND rotate deviceId so signing back in with the same
+                    // number triggers a fresh OTP instead of looping on status=3.
+                    prefs.clearSession()
                     refreshSessionState()
-                    CallerIdLookupResult.Error(apiRes.message)
+                    if (!forceRefresh && existingCached != null) {
+                        CallerIdLookupResult.Success(existingCached, fromCache = true)
+                    } else {
+                        CallerIdLookupResult.Error(apiRes.message)
+                    }
                 }
                 is CallerIdApiLookupResult.RateLimited -> {
                     rateLimitUntilMs = System.currentTimeMillis() + RATE_LIMIT_COOLDOWN_MS
-                    CallerIdLookupResult.Error(apiRes.message)
+                    if (!forceRefresh && existingCached != null) {
+                        CallerIdLookupResult.Success(existingCached, fromCache = true)
+                    } else {
+                        CallerIdLookupResult.Error(apiRes.message)
+                    }
                 }
                 is CallerIdApiLookupResult.Failure -> {
-                    negativeSessionCacheMs[primaryKey] = System.currentTimeMillis()
-                    CallerIdLookupResult.Error(apiRes.message)
+                    // Do not poison negative cache on transient network/server errors.
+                    if (!forceRefresh && existingCached != null) {
+                        CallerIdLookupResult.Success(existingCached, fromCache = true)
+                    } else {
+                        CallerIdLookupResult.Error(apiRes.message)
+                    }
                 }
             }
         } finally {
@@ -259,42 +318,69 @@ class CallerIdRepository internal constructor(
         return (System.currentTimeMillis() - lastAttempt) < NEGATIVE_CACHE_TTL_MS
     }
 
+    fun isFreshlyCachedSync(rawHandle: String?, nowMs: Long = System.currentTimeMillis()): Boolean {
+        val cached = findCachedSync(rawHandle) ?: return false
+        return cached.isFresh(nowMs)
+    }
+
     /**
-     * Used during live incoming/outgoing calls, CallScreeningService, and visible history prefetch.
-     * Skips saved contacts, disabled auto-lookup, logged-out state, and recently attempted numbers.
+     * Universal live call lookup used across incoming & outgoing SIM and SIP calls for ALL numbers
+     * (both saved Contacts and unsaved callers).
+     * - Returns immediately from Room cache when fresh (< 7 days).
+     * - Automatically refreshes entries older than 7 days (stale-while-revalidate), preserving
+     *   cached names if offline or rate-limited.
      */
-    suspend fun lookupIfUnknownForCall(
+    suspend fun lookupForCall(
         rawHandle: String,
-        fastScreeningBudget: Boolean = false
+        fastScreeningBudget: Boolean = false,
+        skipSavedContacts: Boolean = false,
+        nowMs: Long = System.currentTimeMillis()
     ): CallerIdEntry? {
         if (!CALLER_ID_FEATURE_ENABLED) return null
         if (!CallerIdUtils.isLookupablePhoneNumber(rawHandle)) return null
-        if (isSavedContact(rawHandle)) return null
+        if (skipSavedContacts && isSavedContact(rawHandle)) return null
 
-        findCachedSync(rawHandle)?.let { return it }
-
-        val candidates = CallerIdUtils.lookupCandidateKeys(rawHandle, prefs.getCountryIso())
-        if (candidates.isNotEmpty()) {
-            runCatching { dao.getByAnyKey(candidates) }.getOrNull()?.let {
-                return CallerIdEntry.fromEntity(it)
+        val cached = findCachedSync(rawHandle) ?: run {
+            val candidates = CallerIdUtils.lookupCandidateKeys(rawHandle, prefs.getCountryIso())
+            if (candidates.isNotEmpty()) {
+                runCatching { dao.getByAnyKey(candidates) }.getOrNull()?.let { CallerIdEntry.fromEntity(it) }
+            } else {
+                null
             }
         }
 
-        if (!prefs.isAutoLookupEnabled() || !prefs.isLoggedIn()) return null
-        if (System.currentTimeMillis() < rateLimitUntilMs) return null
-        if (isRecentlyAttemptedInSession(rawHandle)) return null
+        if (cached != null && cached.isFresh(nowMs)) {
+            return cached
+        }
+
+        if (!prefs.isAutoLookupEnabled() || !prefs.isLoggedIn()) return cached
+        if (nowMs < rateLimitUntilMs) return cached
+        if (cached == null && isRecentlyAttemptedInSession(rawHandle)) return null
 
         return when (
             val res = lookupWithCache(
                 rawHandle = rawHandle,
-                forceRefresh = false,
-                fastScreeningBudget = fastScreeningBudget
+                forceRefresh = cached != null,
+                fastScreeningBudget = fastScreeningBudget,
+                nowMs = nowMs
             )
         ) {
             is CallerIdLookupResult.Success -> res.entry
-            else -> null
+            else -> cached
         }
     }
+
+    /**
+     * Backward-compatible entry point delegating to [lookupForCall] for all numbers (saved and unsaved).
+     */
+    suspend fun lookupIfUnknownForCall(
+        rawHandle: String,
+        fastScreeningBudget: Boolean = false
+    ): CallerIdEntry? = lookupForCall(
+        rawHandle = rawHandle,
+        fastScreeningBudget = fastScreeningBudget,
+        skipSavedContacts = false
+    )
 
     suspend fun upsertEntryForTestOrManual(entry: CallerIdEntry) {
         dao.upsert(entry.toEntity())
@@ -348,14 +434,18 @@ class CallerIdRepository internal constructor(
                 return ResolvedCallerDisplay(
                     name = saved,
                     isFromCallerId = false,
+                    callerIdName = cachedEntry?.callerName.orEmpty(),
                     isSpam = locallyMarkedSpam,
-                    spamScore = if (locallyMarkedSpam) 1 else 0
+                    spamScore = if (locallyMarkedSpam) 1 else 0,
+                    imageUrl = cachedEntry?.imageUrl.orEmpty(),
+                    address = cachedEntry?.address.orEmpty()
                 )
             }
             if (cachedEntry != null) {
                 return ResolvedCallerDisplay(
                     name = cachedEntry.callerName,
                     isFromCallerId = true,
+                    callerIdName = cachedEntry.callerName,
                     isSpam = cachedEntry.isSpam || locallyMarkedSpam,
                     spamScore = cachedEntry.spamScore,
                     spamType = cachedEntry.spamType,
@@ -375,13 +465,14 @@ class CallerIdRepository internal constructor(
             return null
         }
 
-        internal fun selectUnknownHandlesForPrefetch(
+        internal fun selectHandlesForPrefetch(
             visibleHandles: List<String>,
             countryIso: String,
             isLoggedIn: Boolean,
             autoLookupEnabled: Boolean,
+            includeSavedContacts: Boolean,
             isContact: (String) -> Boolean,
-            isCached: (String) -> Boolean,
+            isFreshlyCached: (String) -> Boolean,
             isRecentlyAttempted: (String) -> Boolean
         ): List<String> {
             if (!isLoggedIn || !autoLookupEnabled || visibleHandles.isEmpty()) return emptyList()
@@ -391,13 +482,32 @@ class CallerIdRepository internal constructor(
                 if (!CallerIdUtils.isLookupablePhoneNumber(handle)) continue
                 val canonical = CallerIdUtils.canonicalKey(handle, countryIso)
                 if (!seenCanonicalKeys.add(canonical)) continue
-                if (isContact(handle)) continue
-                if (isCached(handle)) continue
+                if (!includeSavedContacts && isContact(handle)) continue
+                if (isFreshlyCached(handle)) continue
                 if (isRecentlyAttempted(handle)) continue
                 result.add(handle)
             }
             return result
         }
+
+        internal fun selectUnknownHandlesForPrefetch(
+            visibleHandles: List<String>,
+            countryIso: String,
+            isLoggedIn: Boolean,
+            autoLookupEnabled: Boolean,
+            isContact: (String) -> Boolean,
+            isCached: (String) -> Boolean,
+            isRecentlyAttempted: (String) -> Boolean
+        ): List<String> = selectHandlesForPrefetch(
+            visibleHandles = visibleHandles,
+            countryIso = countryIso,
+            isLoggedIn = isLoggedIn,
+            autoLookupEnabled = autoLookupEnabled,
+            includeSavedContacts = false,
+            isContact = isContact,
+            isFreshlyCached = isCached,
+            isRecentlyAttempted = isRecentlyAttempted
+        )
 
         internal fun buildCacheIndex(
             entries: List<CallerIdEntry>,

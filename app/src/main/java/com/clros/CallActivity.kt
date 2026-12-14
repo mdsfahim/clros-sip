@@ -19,11 +19,37 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
@@ -34,7 +60,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import com.clros.data.SecureSessionStore
@@ -44,14 +73,21 @@ import com.clros.sip.CallOverlayPresentationPolicy
 import com.clros.sip.CallPhase
 import com.clros.sip.CallUiState
 import com.clros.sip.SipManager
+import com.clros.telecom.ActiveCallLineType
 import com.clros.telecom.CallProximityController
+import com.clros.telecom.CrossCallCoordinator
 import com.clros.telecom.OemRecordingHelper
 import com.clros.telecom.SimCallBridge
 import com.clros.ui.components.AppBottomSnackbarHost
 import com.clros.ui.components.collectDeduplicatedBottomMessages
 import com.clros.ui.screens.ActiveCallScreen
 import com.clros.ui.screens.IncomingCallScreen
+import com.clros.ui.theme.AppRadius
+import com.clros.ui.theme.AppSpacing
 import com.clros.ui.theme.CLrosSipTheme
+import com.clros.ui.theme.LocalAppColors
+import com.clros.ui.theme.LocalAppTextStyles
+import com.clros.ui.theme.PhosphorIcons
 import com.clros.ui.theme.ThemePreferenceController
 import com.clros.ui.theme.resolveDarkTheme
 import kotlinx.coroutines.flow.combine
@@ -59,6 +95,7 @@ import kotlinx.coroutines.flow.merge
 
 private enum class PendingCallScreenMicAction {
     ANSWER_SIP,
+    ANSWER_CROSS_SIP,
     TOGGLE_RECORDING
 }
 
@@ -297,16 +334,28 @@ private fun StandaloneCallScreenHost(
     val snackbarHostState = remember { SnackbarHostState() }
     var pendingMicAction by remember { mutableStateOf<PendingCallScreenMicAction?>(null) }
 
-    val initialCall = remember {
-        val sim = SimCallBridge.callState.value
-        if (sim.isActive) sim else sipManager.callState.value
+    val initialCrossCall = remember {
+        CrossCallCoordinator.resolveState(
+            simCall = SimCallBridge.callState.value,
+            sipCall = sipManager.callState.value
+        )
     }
-    val combinedCallFlow = remember(sipManager) {
-        combine(sipManager.callState, SimCallBridge.callState) { sipCall, simCall ->
-            if (simCall.isActive) simCall else sipCall
+    val combinedCrossCallFlow = remember(sipManager) {
+        combine(
+            sipManager.callState,
+            SimCallBridge.callState,
+            CrossCallCoordinator.preferredFocusedLine
+        ) { sipCall, simCall, preferredLine ->
+            CrossCallCoordinator.resolveState(
+                simCall = simCall,
+                sipCall = sipCall,
+                preferredLine = preferredLine
+            )
         }
     }
-    val callState by combinedCallFlow.collectAsState(initial = initialCall)
+    val crossCallState by combinedCrossCallFlow.collectAsState(initial = initialCrossCall)
+    val callState = crossCallState.primaryCall
+    val secondaryCall = crossCallState.secondaryCall
 
     val useDarkBars = isAppDark
     SideEffect {
@@ -317,9 +366,9 @@ private fun StandaloneCallScreenHost(
         onCallStateChanged(callState)
     }
 
-    LaunchedEffect(callState.phase) {
+    LaunchedEffect(callState.phase, secondaryCall?.phase) {
         onUpdateAudioStream(callState.phase)
-        if (!callState.isActive) {
+        if (!crossCallState.hasAnyActiveCall) {
             onCallEnded()
         }
     }
@@ -341,6 +390,13 @@ private fun StandaloneCallScreenHost(
         }
         when (action) {
             PendingCallScreenMicAction.ANSWER_SIP -> sipManager.answerCall()
+            PendingCallScreenMicAction.ANSWER_CROSS_SIP -> {
+                CrossCallCoordinator.answerCrossCallAndHoldCurrent(
+                    context = context.applicationContext,
+                    sipManager = sipManager,
+                    targetLine = ActiveCallLineType.SIP
+                )
+            }
             PendingCallScreenMicAction.TOGGLE_RECORDING -> {
                 if (callState.isSimCall) SimCallBridge.toggleRecording() else sipManager.toggleRecording()
             }
@@ -356,6 +412,13 @@ private fun StandaloneCallScreenHost(
         if (granted) {
             when (action) {
                 PendingCallScreenMicAction.ANSWER_SIP -> sipManager.answerCall()
+                PendingCallScreenMicAction.ANSWER_CROSS_SIP -> {
+                    CrossCallCoordinator.answerCrossCallAndHoldCurrent(
+                        context = context.applicationContext,
+                        sipManager = sipManager,
+                        targetLine = ActiveCallLineType.SIP
+                    )
+                }
                 PendingCallScreenMicAction.TOGGLE_RECORDING -> {
                     if (callState.isSimCall) SimCallBridge.toggleRecording() else sipManager.toggleRecording()
                 }
@@ -492,6 +555,88 @@ private fun StandaloneCallScreenHost(
             )
         }
 
+        AnimatedVisibility(
+            visible = secondaryCall != null && secondaryCall.isActive,
+            enter = slideInVertically(initialOffsetY = { -it }) + fadeIn(),
+            exit = slideOutVertically(targetOffsetY = { -it }) + fadeOut(),
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .statusBarsPadding()
+                .padding(horizontal = AppSpacing.s100, vertical = AppSpacing.s75)
+        ) {
+            val sec = secondaryCall
+            if (sec != null && sec.isActive) {
+                val secondaryLine = if (sec.isSimCall) ActiveCallLineType.SIM else ActiveCallLineType.SIP
+                CrossCallSwitcherBanner(
+                    secondaryCall = sec,
+                    onAnswerAndHold = {
+                        if (secondaryLine == ActiveCallLineType.SIP) {
+                            runWithMicPermission(PendingCallScreenMicAction.ANSWER_CROSS_SIP)
+                        } else {
+                            CrossCallCoordinator.answerCrossCallAndHoldCurrent(
+                                context = context.applicationContext,
+                                sipManager = sipManager,
+                                targetLine = ActiveCallLineType.SIM
+                            )
+                        }
+                    },
+                    onSwitch = {
+                        CrossCallCoordinator.switchBetweenLines(
+                            context = context.applicationContext,
+                            sipManager = sipManager
+                        )
+                    },
+                    onEndOrDecline = {
+                        CrossCallCoordinator.declineOrEndSecondaryCall(
+                            sipManager = sipManager,
+                            secondaryLine = secondaryLine
+                        )
+                    }
+                )
+            }
+        }
+
+        AnimatedVisibility(
+            visible = secondaryCall != null && secondaryCall.isActive,
+            enter = slideInVertically(initialOffsetY = { -it }) + fadeIn(),
+            exit = slideOutVertically(targetOffsetY = { -it }) + fadeOut(),
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .statusBarsPadding()
+                .padding(horizontal = AppSpacing.s100, vertical = AppSpacing.s75)
+        ) {
+            val sec = secondaryCall
+            if (sec != null && sec.isActive) {
+                val secondaryLine = if (sec.isSimCall) ActiveCallLineType.SIM else ActiveCallLineType.SIP
+                CrossCallSwitcherBanner(
+                    secondaryCall = sec,
+                    onAnswerAndHold = {
+                        if (secondaryLine == ActiveCallLineType.SIP) {
+                            runWithMicPermission(PendingCallScreenMicAction.ANSWER_CROSS_SIP)
+                        } else {
+                            CrossCallCoordinator.answerCrossCallAndHoldCurrent(
+                                context = context.applicationContext,
+                                sipManager = sipManager,
+                                targetLine = ActiveCallLineType.SIM
+                            )
+                        }
+                    },
+                    onSwitch = {
+                        CrossCallCoordinator.switchBetweenLines(
+                            context = context.applicationContext,
+                            sipManager = sipManager
+                        )
+                    },
+                    onEndOrDecline = {
+                        CrossCallCoordinator.declineOrEndSecondaryCall(
+                            sipManager = sipManager,
+                            secondaryLine = secondaryLine
+                        )
+                    }
+                )
+            }
+        }
+
         AppBottomSnackbarHost(
             hostState = snackbarHostState,
             modifier = Modifier
@@ -499,5 +644,293 @@ private fun StandaloneCallScreenHost(
                 .navigationBarsPadding()
                 .padding(bottom = 12.dp)
         )
+    }
+}
+
+@Composable
+private fun CrossCallSwitcherBanner(
+    secondaryCall: CallUiState,
+    onAnswerAndHold: () -> Unit,
+    onSwitch: () -> Unit,
+    onEndOrDecline: () -> Unit
+) {
+    val c = LocalAppColors.current
+    val t = LocalAppTextStyles.current
+    val isIncoming = secondaryCall.phase == CallPhase.INCOMING_RINGING
+    val lineTag = if (secondaryCall.isSimCall) {
+        secondaryCall.accountLabel.ifBlank { "SIM" }
+    } else {
+        secondaryCall.accountLabel.ifBlank { "SIP" }
+    }
+    val statusText = when (secondaryCall.phase) {
+        CallPhase.INCOMING_RINGING -> "Incoming $lineTag call"
+        CallPhase.ON_HOLD -> "$lineTag • On hold"
+        CallPhase.CONNECTED -> "$lineTag • Active"
+        CallPhase.OUTGOING_CALLING -> "$lineTag • Calling"
+        CallPhase.IDLE -> lineTag
+    }
+
+    Surface(
+        modifier = Modifier
+            .fillMaxWidth()
+            .widthIn(max = 560.dp)
+            .testTag("cross_call_switcher_banner"),
+        shape = RoundedCornerShape(AppRadius.xxl),
+        color = c.surface.copy(alpha = 0.96f),
+        border = BorderStroke(1.dp, if (isIncoming) c.mint else c.outline),
+        shadowElevation = 6.dp
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = AppSpacing.s100, vertical = AppSpacing.s75),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(AppSpacing.s75)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(36.dp)
+                    .clip(CircleShape)
+                    .background(if (isIncoming) c.mintSoft else c.surfaceMuted),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = if (secondaryCall.isSimCall) PhosphorIcons.DeviceMobile else PhosphorIcons.Globe,
+                    contentDescription = null,
+                    tint = if (isIncoming) c.mintOnSoft else c.inkPrimary,
+                    modifier = Modifier.size(18.dp)
+                )
+            }
+
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                Text(
+                    text = secondaryCall.title.ifBlank { secondaryCall.remoteNumber },
+                    style = t.body4,
+                    color = c.inkPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = statusText,
+                    style = t.caption5,
+                    color = if (isIncoming) c.mintOnSoft else c.inkSecondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+
+            if (isIncoming) {
+                IconButton(
+                    onClick = onEndOrDecline,
+                    modifier = Modifier
+                        .size(48.dp)
+                        .clip(CircleShape)
+                        .background(c.destructiveSoft)
+                        .testTag("cross_call_decline_button")
+                ) {
+                    Icon(
+                        imageVector = PhosphorIcons.PhoneDisconnect,
+                        contentDescription = "Decline incoming call",
+                        tint = c.destructive,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+                Button(
+                    onClick = onAnswerAndHold,
+                    shape = CircleShape,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = c.mint,
+                        contentColor = c.onAccent
+                    ),
+                    contentPadding = PaddingValues(horizontal = AppSpacing.s200, vertical = AppSpacing.s50),
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("cross_call_answer_hold_button")
+                ) {
+                    Text(
+                        text = "Answer",
+                        style = t.caption3
+                    )
+                }
+            } else {
+                Button(
+                    onClick = onSwitch,
+                    shape = CircleShape,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = c.mintSoft,
+                        contentColor = c.mintOnSoft
+                    ),
+                    contentPadding = PaddingValues(horizontal = AppSpacing.s125, vertical = AppSpacing.s50),
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("cross_call_switch_button")
+                ) {
+                    Text(
+                        text = "Switch",
+                        style = t.caption3
+                    )
+                }
+                IconButton(
+                    onClick = onEndOrDecline,
+                    modifier = Modifier
+                        .size(48.dp)
+                        .testTag("cross_call_end_secondary_button")
+                ) {
+                    Icon(
+                        imageVector = PhosphorIcons.PhoneDisconnect,
+                        contentDescription = "End secondary call",
+                        tint = c.destructive,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun CrossCallSwitcherBanner(
+    secondaryCall: CallUiState,
+    onAnswerAndHold: () -> Unit,
+    onSwitch: () -> Unit,
+    onEndOrDecline: () -> Unit
+) {
+    val c = LocalAppColors.current
+    val t = LocalAppTextStyles.current
+    val isIncoming = secondaryCall.phase == CallPhase.INCOMING_RINGING
+    val lineTag = if (secondaryCall.isSimCall) {
+        secondaryCall.accountLabel.ifBlank { "SIM" }
+    } else {
+        secondaryCall.accountLabel.ifBlank { "SIP" }
+    }
+    val statusText = when (secondaryCall.phase) {
+        CallPhase.INCOMING_RINGING -> "Incoming $lineTag call"
+        CallPhase.ON_HOLD -> "$lineTag • On hold"
+        CallPhase.CONNECTED -> "$lineTag • Active"
+        CallPhase.OUTGOING_CALLING -> "$lineTag • Calling"
+        CallPhase.IDLE -> lineTag
+    }
+
+    Surface(
+        modifier = Modifier
+            .fillMaxWidth()
+            .widthIn(max = 560.dp)
+            .testTag("cross_call_switcher_banner"),
+        shape = RoundedCornerShape(AppRadius.xxl),
+        color = c.surface.copy(alpha = 0.96f),
+        border = BorderStroke(1.dp, if (isIncoming) c.mint else c.outline),
+        shadowElevation = 6.dp
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = AppSpacing.s100, vertical = AppSpacing.s75),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(AppSpacing.s75)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(36.dp)
+                    .clip(CircleShape)
+                    .background(if (isIncoming) c.mintSoft else c.surfaceMuted),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = if (secondaryCall.isSimCall) PhosphorIcons.DeviceMobile else PhosphorIcons.Globe,
+                    contentDescription = null,
+                    tint = if (isIncoming) c.mintOnSoft else c.inkPrimary,
+                    modifier = Modifier.size(18.dp)
+                )
+            }
+
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                Text(
+                    text = secondaryCall.title.ifBlank { secondaryCall.remoteNumber },
+                    style = t.body4,
+                    color = c.inkPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = statusText,
+                    style = t.caption5,
+                    color = if (isIncoming) c.mintOnSoft else c.inkSecondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+
+            if (isIncoming) {
+                IconButton(
+                    onClick = onEndOrDecline,
+                    modifier = Modifier
+                        .size(48.dp)
+                        .clip(CircleShape)
+                        .background(c.destructiveSoft)
+                        .testTag("cross_call_decline_button")
+                ) {
+                    Icon(
+                        imageVector = PhosphorIcons.PhoneDisconnect,
+                        contentDescription = "Decline incoming call",
+                        tint = c.destructive,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+                Button(
+                    onClick = onAnswerAndHold,
+                    shape = CircleShape,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = c.mint,
+                        contentColor = c.onAccent
+                    ),
+                    contentPadding = PaddingValues(horizontal = AppSpacing.s200, vertical = AppSpacing.s50),
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("cross_call_answer_hold_button")
+                ) {
+                    Text(
+                        text = "Answer",
+                        style = t.caption3
+                    )
+                }
+            } else {
+                Button(
+                    onClick = onSwitch,
+                    shape = CircleShape,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = c.mintSoft,
+                        contentColor = c.mintOnSoft
+                    ),
+                    contentPadding = PaddingValues(horizontal = AppSpacing.s200, vertical = AppSpacing.s50),
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("cross_call_switch_button")
+                ) {
+                    Text(
+                        text = "Switch",
+                        style = t.caption3
+                    )
+                }
+                IconButton(
+                    onClick = onEndOrDecline,
+                    modifier = Modifier
+                        .size(48.dp)
+                        .testTag("cross_call_end_secondary_button")
+                ) {
+                    Icon(
+                        imageVector = PhosphorIcons.PhoneDisconnect,
+                        contentDescription = "End secondary call",
+                        tint = c.destructive,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+            }
+        }
     }
 }

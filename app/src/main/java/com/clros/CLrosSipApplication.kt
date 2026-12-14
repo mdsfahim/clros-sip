@@ -43,13 +43,18 @@ class CLrosSipApplication : Application() {
     override fun onCreate() {
         super.onCreate()
         AppCryptoVault.init(applicationContext)
+        val sessionStore = SecureSessionStore(applicationContext)
+        com.clros.diagnostics.DiagnosticErrorLogger.init(
+            context = applicationContext,
+            enabled = sessionStore.isDiagnosticLoggingEnabled()
+        )
+        com.clros.diagnostics.DiagnosticErrorLogger.installCrashHandler()
         (getSystemService(NotificationManager::class.java))?.let { nm ->
             CallNotificationBuilder.ensureChannels(applicationContext, nm)
         }
         com.clros.update.AppUpdateNotifier.ensureChannel(applicationContext)
         com.clros.update.AppUpdateManager.init(applicationContext)
         com.clros.update.AppUpdateCheckJobService.schedulePeriodicChecks(applicationContext)
-        val sessionStore = SecureSessionStore(applicationContext)
         ScreenPrivacyController.setEnabled(sessionStore.isScreenPrivacyLockEnabled())
         ThemePreferenceController.setThemeMode(sessionStore.getAppThemeMode())
         ThemePreferenceController.setColorSource(sessionStore.getAppColorSource())

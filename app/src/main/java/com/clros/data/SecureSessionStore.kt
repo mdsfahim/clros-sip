@@ -74,6 +74,22 @@ class SecureSessionStore(context: Context) {
         prefs.edit().putBoolean(KEY_SIP_FEATURE_ENABLED, enabled).apply()
     }
 
+    fun isDiagnosticLoggingEnabled(): Boolean {
+        return prefs.getBoolean(KEY_DIAGNOSTIC_LOGGING_ENABLED, true)
+    }
+
+    fun setDiagnosticLoggingEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_DIAGNOSTIC_LOGGING_ENABLED, enabled).apply()
+    }
+
+    fun isDiagnosticLoggingEnabled(): Boolean {
+        return prefs.getBoolean(KEY_DIAGNOSTIC_LOGGING_ENABLED, true)
+    }
+
+    fun setDiagnosticLoggingEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_DIAGNOSTIC_LOGGING_ENABLED, enabled).apply()
+    }
+
     fun hasSeenSipSwipeHint(): Boolean = prefs.getBoolean(KEY_SIP_SWIPE_HINT_SHOWN, false)
 
     fun markSipSwipeHintShown() {
@@ -1369,6 +1385,8 @@ class SecureSessionStore(context: Context) {
         private const val KEY_ROBI_SESSION_PREFIX = "robi_session_v1_"
         private const val KEY_GP_SESSION_PREFIX = "gp_session_v1_"
         private const val KEY_TELETALK_SESSION_PREFIX = "teletalk_session_v1_"
+        private const val KEY_DIAGNOSTIC_LOGGING_ENABLED = "pref_diagnostic_logging_enabled_v1"
+        private const val KEY_DIAGNOSTIC_LOGGING_ENABLED = "pref_diagnostic_logging_enabled_v1"
 
         private const val LEGACY_KEY_USERNAME = "sip_username"
         private const val LEGACY_KEY_PASSWORD = "sip_password"

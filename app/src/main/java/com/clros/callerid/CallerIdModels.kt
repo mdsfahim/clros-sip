@@ -60,6 +60,11 @@ data class CallerIdEntry(
     val spamScore: Int = 0,
     val updatedAtMs: Long = System.currentTimeMillis()
 ) {
+    fun isFresh(nowMs: Long = System.currentTimeMillis(), ttlMs: Long = CACHE_TTL_MS): Boolean {
+        val age = nowMs - updatedAtMs
+        return age in 0L until ttlMs
+    }
+
     fun toEntity(): CallerIdCacheEntity = CallerIdCacheEntity(
         normalizedKey = normalizedKey,
         displayNumber = displayNumber,
@@ -73,6 +78,8 @@ data class CallerIdEntry(
     )
 
     companion object {
+        const val CACHE_TTL_MS: Long = 7L * 24L * 60L * 60L * 1000L
+
         fun fromEntity(entity: CallerIdCacheEntity): CallerIdEntry = CallerIdEntry(
             normalizedKey = entity.normalizedKey,
             displayNumber = entity.displayNumber,
@@ -120,6 +127,7 @@ sealed interface CallerIdLookupState {
 data class ResolvedCallerDisplay(
     val name: String,
     val isFromCallerId: Boolean,
+    val callerIdName: String = "",
     val isSpam: Boolean = false,
     val spamScore: Int = 0,
     val spamType: String = "",

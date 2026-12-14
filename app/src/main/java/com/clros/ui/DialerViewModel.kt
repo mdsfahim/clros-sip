@@ -87,6 +87,7 @@ import com.clros.simbalance.teletalk.TeletalkBalanceSummary
 import com.clros.simbalance.teletalk.TeletalkHtmlParser
 import com.clros.simbalance.teletalk.TeletalkLineAccount
 import com.clros.sip.AppCallingMode
+import com.clros.sip.BalanceRefreshRateLimiter
 import com.clros.sip.CallOverlayController
 import com.clros.sip.CallOverlayPresentationPolicy
 import com.clros.sip.CallUiState
@@ -100,6 +101,7 @@ import com.clros.sip.MizuBalanceStore
 import com.clros.sip.MizuBalanceUiState
 import com.clros.sip.MizuSipBalanceSignal
 import com.clros.sip.OverlayPermissionChecker
+import com.clros.sip.PrefsBalanceRefreshTimestampStore
 import com.clros.sip.SIP_DEFAULT_DOMAIN
 import com.clros.sip.SipAccountBillingUiState
 import com.clros.sip.SipAccountConfig
@@ -344,6 +346,13 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
     private val pendingSimOperatorAuthQueue = ArrayDeque<Pair<String, BdSimOperator>>()
     private var simPostCallBalanceJob: Job? = null
     private var simUssdBatchJob: Job? = null
+
+    // Unified per-card manual balance refresh rate limiter (60s cooldown + 6/hour burst cap)
+    private val balanceRefreshRateLimiter = BalanceRefreshRateLimiter(
+        store = PrefsBalanceRefreshTimestampStore(application)
+    )
+    val balanceRefreshCooldowns: StateFlow<Map<String, Long>> =
+        balanceRefreshRateLimiter.cooldownUntilByKey
 
     // Truecaller-style Caller ID & Spam protection state
     private val callerIdRepository = CallerIdRepository.getInstance(application)
@@ -1601,6 +1610,7 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
                 isDialpadOpen = false
             )
         }
+        balanceRefreshRateLimiter.pruneExpired()
         syncBillingStatesWithAccounts(_configuredAccounts.value)
         syncSimBalanceStatesWithActiveSims(_activeSims.value)
     }
@@ -3632,10 +3642,28 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
         _uiState.update { it.copy(billingPasswordPromptAccountId = null) }
     }
 
+    private fun tryAcquireManualBalanceRefresh(limitKey: String): Boolean {
+        val decision = balanceRefreshRateLimiter.tryAcquire(limitKey)
+        if (decision is BalanceRefreshRateLimiter.Decision.Allowed) {
+            return true
+        }
+        val waitMessage = BalanceRefreshRateLimiter.formatWaitMessage(decision)
+        if (!waitMessage.isNullOrBlank()) {
+            viewModelScope.launch { _messages.emit(waitMessage) }
+        }
+        return false
+    }
+
+    fun pruneExpiredBalanceRefreshCooldowns() {
+        balanceRefreshRateLimiter.pruneExpired()
+    }
+
     fun retryAccountBalance(accountId: String) {
         val current = _billingStates.value[accountId] ?: return
         if (!current.isSupported || !current.canRetry) return
+        if (current.isLoading || inFlightBillingIds.contains(accountId)) return
         val account = _configuredAccounts.value.firstOrNull { it.id == accountId } ?: return
+        if (!tryAcquireManualBalanceRefresh(BalanceRefreshRateLimiter.sipKey(accountId))) return
         sessionStore.setBalanceConsent(accountId, SipBalanceConsent.ENABLED)
         _billingStates.update { map ->
             val state = map[accountId] ?: return@update map
@@ -4315,6 +4343,8 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
         if (!_universalSipBalanceEnabled.value) return
         val account = _configuredAccounts.value.firstOrNull { it.id == accountId } ?: return
         if (!MizuBalanceEngine.isEligibleAccount(account)) return
+        if (_mizuBalanceStates.value[accountId]?.isLoading == true || inFlightMizuBalanceIds.contains(accountId)) return
+        if (!tryAcquireManualBalanceRefresh(BalanceRefreshRateLimiter.mizuKey(accountId))) return
         val url = mizuBalanceStore.getApiUrl(accountId)
         if (url.isBlank()) {
             sipManager.refreshMizuBalanceForAccount(accountId)
@@ -4646,6 +4676,10 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
             }
             return
         }
+        if (item.status == SimBalanceStatus.CHECKING) return
+        if (!tryAcquireManualBalanceRefresh(BalanceRefreshRateLimiter.simKey(storageKey))) return
+        if (item.status == SimBalanceStatus.CHECKING) return
+        if (!tryAcquireManualBalanceRefresh(BalanceRefreshRateLimiter.simKey(storageKey))) return
         viewModelScope.launch {
             executeSimUssdCheck(
                 storageKey = storageKey,
@@ -5308,6 +5342,7 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
                     return
                 }
                 if (item.status == SimBalanceStatus.CHECKING) return
+                if (isManual && !tryAcquireManualBalanceRefresh(BalanceRefreshRateLimiter.simKey(storageKey))) return
                 viewModelScope.launch {
                     executeMyBlBalanceFetch(storageKey, isAutoPostCall = !isManual, openAuthOnUnauthorized = isManual)
                 }
@@ -5319,6 +5354,7 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
                     return
                 }
                 if (item.status == SimBalanceStatus.CHECKING) return
+                if (isManual && !tryAcquireManualBalanceRefresh(BalanceRefreshRateLimiter.simKey(storageKey))) return
                 viewModelScope.launch {
                     executeCirkleBalanceFetch(storageKey, isAutoPostCall = !isManual, openAuthOnUnauthorized = isManual)
                 }
@@ -5330,6 +5366,7 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
                     return
                 }
                 if (item.status == SimBalanceStatus.CHECKING) return
+                if (isManual && !tryAcquireManualBalanceRefresh(BalanceRefreshRateLimiter.simKey(storageKey))) return
                 viewModelScope.launch {
                     executeRobiBalanceFetch(storageKey, isAutoPostCall = !isManual, openAuthOnUnauthorized = isManual)
                 }
@@ -5341,6 +5378,7 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
                     return
                 }
                 if (item.status == SimBalanceStatus.CHECKING) return
+                if (isManual && !tryAcquireManualBalanceRefresh(BalanceRefreshRateLimiter.simKey(storageKey))) return
                 viewModelScope.launch {
                     executeGpBalanceFetch(storageKey, isAutoPostCall = !isManual, openAuthOnUnauthorized = isManual)
                 }
@@ -5352,6 +5390,7 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
                     return
                 }
                 if (item.status == SimBalanceStatus.CHECKING) return
+                if (isManual && !tryAcquireManualBalanceRefresh(BalanceRefreshRateLimiter.simKey(storageKey))) return
                 viewModelScope.launch {
                     executeTeletalkBalanceFetch(storageKey, isAutoPostCall = !isManual, openAuthOnUnauthorized = isManual)
                 }
@@ -5386,6 +5425,9 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
             item.lastUpdatedMillis > 0L &&
             (now - item.lastUpdatedMillis) < SimBalancePolicy.MANUAL_DEBOUNCE_MS
         ) {
+            return
+        }
+        if (isManual && !tryAcquireManualBalanceRefresh(BalanceRefreshRateLimiter.simKey(storageKey))) {
             return
         }
         viewModelScope.launch {
@@ -6464,20 +6506,21 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
         val session = callerIdRepository.sessionState.value
         if (!session.isLoggedIn || !session.autoLookupEnabled || visibleHandles.isEmpty()) return
         val currentContacts = contacts.value
-        val candidates = CallerIdRepository.selectUnknownHandlesForPrefetch(
+        val candidates = CallerIdRepository.selectHandlesForPrefetch(
             visibleHandles = visibleHandles,
             countryIso = session.countryIso,
             isLoggedIn = session.isLoggedIn,
             autoLookupEnabled = session.autoLookupEnabled,
+            includeSavedContacts = true,
             isContact = { handle ->
                 currentContacts.any { c ->
                     c.phoneNumbers.any { DialerRepository.numbersMatch(it.number, handle) } ||
                         DialerRepository.numbersMatch(c.phoneNumber, handle)
                 }
             },
-            isCached = { handle -> callerIdRepository.findCachedSync(handle) != null },
+            isFreshlyCached = { handle -> callerIdRepository.isFreshlyCachedSync(handle) },
             isRecentlyAttempted = { handle -> callerIdRepository.isRecentlyAttemptedInSession(handle) }
-        ).take(8)
+        ).take(4)
         if (candidates.isEmpty()) return
 
         recentsPrefetchJob?.cancel()
@@ -6485,12 +6528,12 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
             for ((index, handle) in candidates.withIndex()) {
                 val latestSession = callerIdRepository.sessionState.value
                 if (!latestSession.isLoggedIn || !latestSession.autoLookupEnabled) break
-                callerIdRepository.lookupIfUnknownForCall(
+                callerIdRepository.lookupForCall(
                     rawHandle = handle,
                     fastScreeningBudget = false
                 )
                 if (index < candidates.lastIndex) {
-                    delay(280L)
+                    delay(1_200L)
                 }
             }
         }

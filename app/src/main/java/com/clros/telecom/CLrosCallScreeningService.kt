@@ -66,13 +66,15 @@ class CLrosCallScreeningService : CallScreeningService() {
                 }
 
                 val locallyMarkedSpam = sessionStore.isNumberMarkedSpam(rawNumber)
-                val cachedEntry = repo.findCachedSync(rawNumber)
+                val cachedEntry = repo.findCachedSync(rawNumber)?.takeIf { it.isFresh() }
                     ?: withTimeoutOrNull(SCREENING_LOOKUP_TIMEOUT_MS) {
-                        repo.lookupIfUnknownForCall(
+                        repo.lookupForCall(
                             rawHandle = rawNumber,
-                            fastScreeningBudget = true
+                            fastScreeningBudget = true,
+                            skipSavedContacts = true
                         )
                     }
+                    ?: repo.findCachedSync(rawNumber)
 
                 val isSpam = locallyMarkedSpam || (cachedEntry?.isSpam == true)
                 val mode = repo.getSpamHandlingMode()

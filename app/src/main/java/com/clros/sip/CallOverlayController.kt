@@ -681,6 +681,9 @@ class CallOverlayController(
 
         fun formatMetaSubtitle(call: CallUiState): String {
             val carrierOrCountry = BangladeshNumberUtils.detectFullOperatorBadge(call.remoteNumber)
+            val trueNameTag = call.secondaryCallerIdName
+                .takeIf { it.isNotBlank() }
+                ?.let { "ID · $it" }
             val prefix = when (call.phase) {
                 CallPhase.INCOMING_RINGING,
                 CallPhase.IDLE -> ""
@@ -688,12 +691,12 @@ class CallOverlayController(
                 CallPhase.ON_HOLD -> "Hold ${call.formattedDuration()}"
                 CallPhase.CONNECTED -> call.formattedDuration()
             }
-            if (prefix.isEmpty()) return carrierOrCountry.orEmpty()
-            return if (!carrierOrCountry.isNullOrBlank()) {
-                "$prefix • $carrierOrCountry"
-            } else {
-                prefix
-            }
+            val parts = listOfNotNull(
+                prefix.takeIf { it.isNotBlank() },
+                trueNameTag,
+                carrierOrCountry?.takeIf { it.isNotBlank() }
+            )
+            return parts.joinToString(" • ")
         }
 
         fun formatTerminalMetaLine(call: CallUiState): String {
@@ -701,7 +704,8 @@ class CallOverlayController(
                 savedNumber = formatMiniNumber(call),
                 slotLabel = formatSlotBadge(call),
                 carrierOrCountry = BangladeshNumberUtils.detectFullOperatorBadge(call.remoteNumber),
-                isRecording = call.isRecording
+                isRecording = call.isRecording,
+                truecallerName = call.secondaryCallerIdName.takeIf { it.isNotBlank() }
             )
         }
 
@@ -709,11 +713,14 @@ class CallOverlayController(
             savedNumber: String?,
             slotLabel: String,
             carrierOrCountry: String?,
-            isRecording: Boolean = false
+            isRecording: Boolean = false,
+            truecallerName: String? = null
         ): String {
             val parts = mutableListOf<String>()
             val num = savedNumber?.trim().orEmpty()
             if (num.isNotEmpty()) parts.add(num)
+            val idName = truecallerName?.trim().orEmpty()
+            if (idName.isNotEmpty()) parts.add("ID:$idName")
             val slot = slotLabel.trim()
             if (slot.isNotEmpty()) parts.add("[$slot]")
             if (isRecording) parts.add("REC")

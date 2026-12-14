@@ -33,7 +33,11 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -49,6 +53,7 @@ import com.clros.R
 import com.clros.simbalance.SimBalanceStatus
 import com.clros.simbalance.SimBalanceUiState
 import com.clros.sip.AppCallingMode
+import com.clros.sip.BalanceRefreshRateLimiter
 import com.clros.sip.MizuBalanceUiState
 import com.clros.sip.SipAccountBillingUiState
 import com.clros.sip.SipAccountConfig
@@ -58,6 +63,7 @@ import com.clros.sip.SipConnectionState
 import com.clros.ui.components.MizuBalanceBadgePill
 import com.clros.ui.components.SimBalanceBadgePill
 import com.clros.ui.components.SipBalanceBadgePill
+import kotlinx.coroutines.delay
 import com.clros.ui.theme.AppRadius
 import com.clros.ui.theme.AppSpacing
 import com.clros.ui.theme.LocalAppColors
@@ -91,6 +97,8 @@ fun BalanceOverviewScreen(
     onOpenSipBalanceOptIn: (String) -> Unit,
     onOpenSipBalanceUnavailable: (String) -> Unit,
     onOpenMizuBalanceDialog: (String) -> Unit,
+    refreshCooldownUntilByKey: Map<String, Long> = emptyMap(),
+    onCooldownsExpired: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     BackHandler(onBack = onBack)
@@ -100,6 +108,20 @@ fun BalanceOverviewScreen(
     val cardRadius = AppRadius.xxl
     val isDefaultMode = callingMode == AppCallingMode.DEFAULT_DIALER_PLUS_SIP
     val stateById = remember(accountStates) { accountStates.associateBy { it.id } }
+    var nowMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
+
+    LaunchedEffect(refreshCooldownUntilByKey) {
+        if (refreshCooldownUntilByKey.isEmpty()) return@LaunchedEffect
+        while (true) {
+            val current = System.currentTimeMillis()
+            nowMs = current
+            if (refreshCooldownUntilByKey.values.none { it > current }) {
+                onCooldownsExpired()
+                break
+            }
+            delay(1_000L)
+        }
+    }
 
     Box(
         modifier = modifier
@@ -215,6 +237,11 @@ fun BalanceOverviewScreen(
                                     !sim.errorMessage.isNullOrBlank() -> sim.errorMessage
                                     else -> sim.carrierLabel
                                 }
+                                val simCooldownRemainingMs = (
+                                    (refreshCooldownUntilByKey[BalanceRefreshRateLimiter.simKey(sim.storageKey)] ?: 0L) - nowMs
+                                ).coerceAtLeast(0L)
+                                val simInCooldown = simCooldownRemainingMs > 0L &&
+                                    sim.status != SimBalanceStatus.CHECKING
                                 Surface(
                                     modifier = Modifier
                                         .fillMaxWidth()
@@ -222,7 +249,7 @@ fun BalanceOverviewScreen(
                                         .clickable { onOpenSimBalanceDetail(sim.storageKey) }
                                         .testTag("balance_hub_sim_card_${sim.slotIndex}"),
                                     shape = RoundedCornerShape(cardRadius),
-                                    color = c.surface,
+                                    color = if (simInCooldown) c.surfaceMuted.copy(alpha = 0.55f) else c.surface,
                                     border = BorderStroke(1.dp, c.outline)
                                 ) {
                                     Row(
@@ -264,6 +291,20 @@ fun BalanceOverviewScreen(
                                                 maxLines = 1,
                                                 overflow = TextOverflow.Ellipsis
                                             )
+                                            AnimatedVisibility(visible = simInCooldown) {
+                                                Text(
+                                                    text = stringResource(
+                                                        R.string.balance_hub_cooldown_format,
+                                                        BalanceRefreshRateLimiter.formatCompactWait(simCooldownRemainingMs)
+                                                    ),
+                                                    style = t.caption3,
+                                                    color = c.inkTertiary,
+                                                    maxLines = 1,
+                                                    modifier = Modifier
+                                                        .padding(top = AppSpacing.s25)
+                                                        .testTag("balance_hub_sim_cooldown_${sim.slotIndex}")
+                                                )
+                                            }
                                         }
                                         SimBalanceBadgePill(
                                             state = sim,
@@ -282,7 +323,7 @@ fun BalanceOverviewScreen(
                                                 Icon(
                                                     imageVector = PhosphorIcons.ArrowsClockwise,
                                                     contentDescription = stringResource(R.string.sim_balance_refresh),
-                                                    tint = c.mintOnSoft,
+                                                    tint = if (simInCooldown) c.inkTertiary else c.mintOnSoft,
                                                     modifier = Modifier.size(18.dp)
                                                 )
                                             }
@@ -334,6 +375,17 @@ fun BalanceOverviewScreen(
                                 val mizu = mizuBalanceStates[acc.id]
                                 val useBuiltInBilling = billing != null && billing.isSupported
                                 val useUniversalBilling = !useBuiltInBilling && universalSipBalanceEnabled && mizu != null
+                                val sipLimitKey = if (useUniversalBilling) {
+                                    BalanceRefreshRateLimiter.mizuKey(acc.id)
+                                } else {
+                                    BalanceRefreshRateLimiter.sipKey(acc.id)
+                                }
+                                val sipCooldownRemainingMs = (
+                                    (refreshCooldownUntilByKey[sipLimitKey] ?: 0L) - nowMs
+                                ).coerceAtLeast(0L)
+                                val sipLoading = (useBuiltInBilling && billing.isLoading) ||
+                                    (useUniversalBilling && mizu.isLoading)
+                                val sipInCooldown = sipCooldownRemainingMs > 0L && !sipLoading
 
                                 Surface(
                                     modifier = Modifier
@@ -353,7 +405,7 @@ fun BalanceOverviewScreen(
                                         }
                                         .testTag("balance_hub_sip_card_${idx + 1}"),
                                     shape = RoundedCornerShape(cardRadius),
-                                    color = c.surface,
+                                    color = if (sipInCooldown) c.surfaceMuted.copy(alpha = 0.55f) else c.surface,
                                     border = BorderStroke(1.dp, c.outline)
                                 ) {
                                     Row(
@@ -395,6 +447,20 @@ fun BalanceOverviewScreen(
                                                 maxLines = 1,
                                                 overflow = TextOverflow.Ellipsis
                                             )
+                                            AnimatedVisibility(visible = sipInCooldown) {
+                                                Text(
+                                                    text = stringResource(
+                                                        R.string.balance_hub_cooldown_format,
+                                                        BalanceRefreshRateLimiter.formatCompactWait(sipCooldownRemainingMs)
+                                                    ),
+                                                    style = t.caption3,
+                                                    color = c.inkTertiary,
+                                                    maxLines = 1,
+                                                    modifier = Modifier
+                                                        .padding(top = AppSpacing.s25)
+                                                        .testTag("balance_hub_sip_cooldown_${idx + 1}")
+                                                )
+                                            }
                                         }
                                         when {
                                             useBuiltInBilling -> {

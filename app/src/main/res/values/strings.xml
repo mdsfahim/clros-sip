@@ -646,21 +646,23 @@
     <string name="caller_id_spam_silence_desc">Mute the ringer on detected spam calls while still showing the warning</string>
     <string name="caller_id_spam_block_title">Auto-block spam calls</string>
     <string name="caller_id_spam_block_desc">Automatically reject confirmed spam calls on SIM and SIP lines</string>
-    <string name="caller_id_auto_lookup_title">Auto-lookup unknown numbers</string>
-    <string name="caller_id_auto_lookup_desc">Automatically identify callers not saved in Contacts on live calls and Recents</string>
+    <string name="caller_id_auto_lookup_title">Auto-lookup all calls</string>
+    <string name="caller_id_auto_lookup_desc">Check incoming and outgoing numbers (saved &amp; unsaved) and auto-refresh cache every 7 days</string>
     <string name="caller_id_search_section">Manual number search</string>
     <string name="caller_id_search_placeholder">Enter phone number to look up</string>
     <string name="caller_id_search_cta">Search</string>
     <string name="caller_id_refresh_cta">Refresh</string>
     <string name="caller_id_lookup_cta">Look up Caller ID</string>
     <string name="caller_id_badge_label">Caller ID</string>
+    <string name="caller_id_truename_pill_format">Caller ID · %1$s</string>
+    <string name="caller_id_truename_compact_format">ID · %1$s</string>
     <string name="caller_id_spam_badge">Spam</string>
     <string name="caller_id_spam_banner_title">Suspected Spam</string>
     <string name="caller_id_cached_pill">Cached</string>
     <string name="caller_id_live_pill">Live</string>
     <string name="caller_id_cache_section_format">Saved cache (%1$d)</string>
     <string name="caller_id_cache_clear_cta">Clear all</string>
-    <string name="caller_id_cache_empty">Looked-up unknown numbers are cached locally here for instant offline matching.</string>
+    <string name="caller_id_cache_empty">Looked-up numbers are cached locally for 7 days for instant offline matching.</string>
     <string name="caller_id_role_unsupported_toast">System Caller ID role is not supported on this device.</string>
     <string name="caller_id_role_open_failed_toast">Could not open Caller ID &amp; Spam role settings.</string>
     <string name="caller_id_otp_sent_message">OTP sent. Enter the code to verify your Caller ID session.</string>
@@ -695,6 +697,35 @@
     <string name="balance_hub_sip_disabled_note">SIP calling is turned off. Enable SIP in Calling accounts to view SIP balances.</string>
     <string name="balance_hub_sip_empty_note">No SIP accounts configured yet. Add a SIP account to track SIP balances here.</string>
     <string name="balance_hub_open_settings_cta">Open settings</string>
+    <string name="balance_hub_cooldown_format">Cooldown · %1$s</string>
     <string name="popup_balance_action">Balance</string>
+
+    <!-- Diagnostic Error & Crash Logs -->
+    <string name="settings_diagnostic_logs_title">Error &amp; crash logs</string>
+    <string name="settings_diagnostic_logs_subtitle_on_empty">On • Only errors &amp; crashes recorded</string>
+    <string name="settings_diagnostic_logs_subtitle_on_count">On • %1$d issue(s) recorded</string>
+    <string name="settings_diagnostic_logs_subtitle_off">Off • Tap to enable or view saved logs</string>
+    <string name="settings_diagnostic_logs_badge_on">On</string>
+    <string name="settings_diagnostic_logs_badge_off">Off</string>
+    <string name="diagnostic_logs_back_cd">Back</string>
+    <string name="diagnostic_logs_toggle_title">Record errors &amp; crashes</string>
+    <string name="diagnostic_logs_toggle_desc">Saves only errors, warnings, and crashes — never normal app activity</string>
+    <string name="diagnostic_logs_share_txt_button">Share as .txt</string>
+    <string name="diagnostic_logs_clear_button">Clear</string>
+    <string name="diagnostic_logs_privacy_note">Phone numbers, SIP usernames, and tokens are automatically masked before saving and sharing.</string>
+    <string name="diagnostic_logs_filter_all">All (%1$d)</string>
+    <string name="diagnostic_logs_filter_crashes">Crashes (%1$d)</string>
+    <string name="diagnostic_logs_filter_errors">Errors (%1$d)</string>
+    <string name="diagnostic_logs_filter_warnings">Warnings (%1$d)</string>
+    <string name="diagnostic_logs_empty_title">No errors or crashes recorded</string>
+    <string name="diagnostic_logs_empty_desc">Everything is running cleanly. If any call error, warning, or crash happens, it will appear here so you can share it as a .txt file.</string>
+    <string name="diagnostic_logs_filter_empty_title">No matching issues</string>
+    <string name="diagnostic_logs_filter_empty_desc">There are no recorded entries under this severity filter.</string>
+    <string name="diagnostic_logs_show_trace">Show stack trace</string>
+    <string name="diagnostic_logs_hide_trace">Hide stack trace</string>
+    <string name="diagnostic_logs_clear_confirm_title">Clear error logs?</string>
+    <string name="diagnostic_logs_clear_confirm_desc">This removes all saved error and crash entries from this device.</string>
+    <string name="diagnostic_logs_cleared_toast">Error logs cleared</string>
+    <string name="diagnostic_logs_share_failed">Unable to share error log file</string>
 </resources>
 

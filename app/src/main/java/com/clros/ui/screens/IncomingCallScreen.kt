@@ -302,6 +302,38 @@ fun IncomingCallScreen(
                     modifier = Modifier.testTag("incoming_call_title")
                 )
 
+                if (state.secondaryCallerIdName.isNotBlank()) {
+                    Spacer(modifier = Modifier.height(AppSpacing.s50))
+                    Surface(
+                        shape = CircleShape,
+                        color = c.mintSoft,
+                        modifier = Modifier.testTag("incoming_call_truecaller_name")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = AppSpacing.s100, vertical = AppSpacing.s25),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(AppSpacing.s25)
+                        ) {
+                            Icon(
+                                imageVector = PhosphorIcons.ShieldCheck,
+                                contentDescription = null,
+                                tint = c.mintOnSoft,
+                                modifier = Modifier.size(14.dp)
+                            )
+                            Text(
+                                text = stringResource(
+                                    R.string.caller_id_truename_pill_format,
+                                    state.secondaryCallerIdName
+                                ),
+                                style = t.caption3,
+                                color = c.mintOnSoft,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                }
+
                 // Phone Number subtitle (shown whenever saved contact or Caller ID resolved a name)
                 if (hasContactName && state.remoteNumber.isNotBlank()) {
                     Spacer(modifier = Modifier.height(AppSpacing.s75))
