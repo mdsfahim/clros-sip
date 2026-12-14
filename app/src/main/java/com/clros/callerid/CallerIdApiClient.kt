@@ -4,6 +4,7 @@ import android.content.Context
 import android.net.Uri
 import android.os.Build
 import com.clros.BuildConfig
+import com.clros.diagnostics.DiagnosticErrorLogger
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.MediaType.Companion.toMediaType
@@ -330,18 +331,32 @@ class CallerIdApiClient(
             val obj = JSONObject(rawBody)
             obj.optString("message", "").ifBlank { obj.optString("error", "") }
         }.getOrNull()?.trim().orEmpty()
-        return when {
+        val rawResult = when {
             code == 429 -> jsonMsg.ifBlank { "Too many requests. Please try again later." }
             jsonMsg.isNotEmpty() -> "$jsonMsg (HTTP $code)"
             else -> "$fallback (HTTP $code)"
         }
+        return DiagnosticErrorLogger.sanitizeText(rawResult)
     }
 
     private fun friendlyNetworkError(err: Throwable, fallback: String): String {
         return when (err) {
             is java.net.SocketTimeoutException -> "Request timed out. Check your connection."
             is java.net.UnknownHostException -> "Cannot reach Caller ID server. Check internet."
-            else -> err.message?.take(140)?.takeIf { it.isNotBlank() } ?: fallback
+            is IllegalArgumentException -> {
+                val msg = err.message.orEmpty()
+                if (msg.contains("clientsecret", ignoreCase = true) ||
+                    msg.contains("authorization", ignoreCase = true)
+                ) {
+                    "Caller ID configuration error. Check build secrets."
+                } else {
+                    DiagnosticErrorLogger.sanitizeText(msg).take(140).takeIf { it.isNotBlank() } ?: fallback
+                }
+            }
+            else -> {
+                val raw = err.message.orEmpty()
+                DiagnosticErrorLogger.sanitizeText(raw).take(140).takeIf { it.isNotBlank() } ?: fallback
+            }
         }
     }
 

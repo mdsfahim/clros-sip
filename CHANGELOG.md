@@ -3,6 +3,13 @@
 All notable changes to **CLros Phone** are documented in this file.
 The GitHub Release workflow automatically pulls the matching version section below for minimal release notes.
 
+## [1.2.7.4]
+
+### Highlights
+- **Long Caller ID Names in Recents:** Updated the Recent calls layout so long unsaved Caller ID names and saved-contact Caller ID subtitles wrap cleanly up to 2 lines with a compact shield icon instead of clipping awkwardly.
+- **Call Stability & Safe SIM ↔ SIP Switching:** Hardened incoming, outgoing, conference, foreground-service, and network-callback paths across SIM and SIP calls, and added a coordinated cross-call banner to safely answer, hold, or switch between concurrent SIM and SIP calls without audio or overlay conflicts.
+- **Error & Crash Logs in Settings:** Added a problem-only **Error & crash logs** section in Settings (enabled by default, toggleable) that records only warnings, errors, and crashes with automatic masking of phone numbers, SIP usernames, tokens, and secrets, plus one-tap `.txt` file sharing.
+
 ## [1.2.7.3]
 
 ### Highlights

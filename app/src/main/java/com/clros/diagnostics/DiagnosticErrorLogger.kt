@@ -76,14 +76,47 @@ object DiagnosticErrorLogger {
     private val _entries = MutableStateFlow<List<DiagnosticLogEntry>>(emptyList())
     val entries: StateFlow<List<DiagnosticLogEntry>> = _entries.asStateFlow()
 
+    @Volatile
+    private var extraSecretsForTest: List<String> = emptyList()
+
+    private const val TRUECALLER_SECRET_PLACEHOLDER = "your_truecaller_client_secret_here"
+
+    private val runtimeSecretLiterals: List<String> by lazy {
+        buildList {
+            val rawTruecaller = runCatching { BuildConfig.TRUECALLER_CLIENT_SECRET }.getOrDefault("")
+            val cleaned = rawTruecaller
+                .replace("\r", "")
+                .replace("\n", "")
+                .trim()
+                .removeSurrounding("\"")
+                .removeSurrounding("'")
+                .trim()
+            if (cleaned.length >= 6 && !cleaned.equals(TRUECALLER_SECRET_PLACEHOLDER, ignoreCase = true)) {
+                add(cleaned)
+                val rawTrimmed = rawTruecaller.trim()
+                if (rawTrimmed.length >= 6 && rawTrimmed != cleaned) {
+                    add(rawTrimmed)
+                }
+            }
+        }
+    }
+
     // Privacy redaction patterns
     private val bearerRegex = Regex("Bearer\\s+[A-Za-z0-9._\\-+/=]+", RegexOption.IGNORE_CASE)
     private val secretKeyRegex = Regex(
-        """("(?:password|passwd|pass|token|authorization|secret|balance|cookie|apikey|api_key|otp|pin)"\s*:\s*)("[^"]*"|[0-9.\-]+)""",
+        """("(?:password|passwd|pass|token|access_?token|refresh_?token|authorization|secret|client_?secret|installation_?id|request_?id|session_?cookie|balance|cookie|api_?key|otp|pin)"\s*:\s*)("[^"]*"|[0-9.\-]+)""",
         RegexOption.IGNORE_CASE
     )
     private val kvSecretRegex = Regex(
-        """\b(password|passwd|token|authorization|secret|apikey|api_key|cookie)\s*=\s*[^\s,;]+""",
+        """\b(password|passwd|token|access_?token|refresh_?token|authorization|secret|client_?secret|installation_?id|request_?id|session_?cookie|api_?key|cookie)\s*=\s*[^\s,;]+""",
+        RegexOption.IGNORE_CASE
+    )
+    private val headerSecretRegex = Regex(
+        """\b(client_?secret|x-api-key|api-key|cookie|set-cookie|installation_?id|request_?id)\s*:\s*[^\s,;"]+""",
+        RegexOption.IGNORE_CASE
+    )
+    private val authHeaderNonBearerRegex = Regex(
+        """\b(authorization)\s*:\s*(?:(?:Basic|Digest|Token)\s+[^\s,;"]+|(?!Bearer\b)[^\s,;"]+)""",
         RegexOption.IGNORE_CASE
     )
     private val sipUriRegex = Regex(
@@ -205,9 +238,24 @@ object DiagnosticErrorLogger {
      */
     fun sanitizeText(raw: String): String {
         if (raw.isEmpty()) return raw
-        var out = bearerRegex.replace(raw, "Bearer <redacted>")
+        var out = raw
+        // Defense-in-depth: scrub exact runtime build secret literals first so even unexpected
+        // framework or HTTP header exceptions can never write them to logs.
+        val secretsToScrub = if (extraSecretsForTest.isEmpty()) {
+            runtimeSecretLiterals
+        } else {
+            runtimeSecretLiterals + extraSecretsForTest
+        }
+        for (secret in secretsToScrub) {
+            if (secret.length >= 6 && out.contains(secret)) {
+                out = out.replace(secret, "<redacted>")
+            }
+        }
+        out = bearerRegex.replace(out, "Bearer <redacted>")
         out = secretKeyRegex.replace(out, "$1\"<redacted>\"")
         out = kvSecretRegex.replace(out) { m -> "${m.groupValues[1]}=<redacted>" }
+        out = headerSecretRegex.replace(out) { m -> "${m.groupValues[1]}: <redacted>" }
+        out = authHeaderNonBearerRegex.replace(out) { m -> "${m.groupValues[1]}: <redacted>" }
         out = sipUriRegex.replace(out) { m ->
             val scheme = m.groupValues[1]
             val user = m.groupValues[2]
@@ -326,10 +374,15 @@ object DiagnosticErrorLogger {
         }
     }
 
+    internal fun setExtraSecretsForTest(secrets: List<String>) {
+        extraSecretsForTest = secrets.filter { it.length >= 6 }
+    }
+
     internal fun resetForTest(enabled: Boolean = true) {
         synchronized(fileLock) {
             customLogFileForTest?.let { runCatching { it.delete() } }
             customLogFileForTest = null
+            extraSecretsForTest = emptyList()
             _isEnabled.value = enabled
             _entries.value = emptyList()
         }

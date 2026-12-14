@@ -59,6 +59,24 @@ class DiagnosticLoggerAndCrossCallTest {
     }
 
     @Test
+    fun sanitizeText_scrubsTruecallerClientSecretHeadersJsonAndLiteralValue() {
+        val fakeSecret = "TcLiveSecret_9xK2mP7qR4vW"
+        DiagnosticErrorLogger.setExtraSecretsForTest(listOf(fakeSecret))
+
+        val raw = "Unexpected char in header clientsecret: $fakeSecret | " +
+            "client_secret=otherSecretVal123 | " +
+            """{"clientsecret":"jsonSecret88","installationId":"inst_tok_abc123","requestId":"req_xyz_789"} """ +
+            "raw leakage $fakeSecret"
+        val safe = DiagnosticErrorLogger.sanitizeText(raw)
+
+        assertFalse("Literal Truecaller secret must be scrubbed: $safe", safe.contains(fakeSecret))
+        assertFalse("client_secret kv must be scrubbed: $safe", safe.contains("otherSecretVal123"))
+        assertFalse("clientsecret JSON must be scrubbed: $safe", safe.contains("jsonSecret88"))
+        assertFalse("installationId JSON must be scrubbed: $safe", safe.contains("inst_tok_abc123"))
+        assertFalse("requestId JSON must be scrubbed: $safe", safe.contains("req_xyz_789"))
+    }
+
+    @Test
     fun problemOnlyLogger_ignoresDebugInfoAndCapturesWarningsErrorsCrashes() {
         SecureLogger.d("TestTag", "Normal debug operation succeeded")
         SecureLogger.i("TestTag", "Normal info call connected cleanly")

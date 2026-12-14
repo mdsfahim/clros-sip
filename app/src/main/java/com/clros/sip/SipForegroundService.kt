@@ -78,7 +78,6 @@ class SipForegroundService : Service() {
     private var lastServiceKey: String? = null
     private var lastCallKey: String? = null
     private var hasEnteredForeground: Boolean = false
-    private var hasEnteredForeground: Boolean = false
 
     private val hardwareSilenceReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
