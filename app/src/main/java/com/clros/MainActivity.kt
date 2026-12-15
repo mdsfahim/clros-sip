@@ -83,8 +83,10 @@ import com.clros.telecom.ScheduledCallReminderManager
 import com.clros.telecom.SimCallBridge
 import com.clros.telecom.TelecomHelper
 import com.clros.telecom.TelecomSimInfo
+import com.clros.simbalance.AirtelUssdSessionCoordinator
 import com.clros.simbalance.SimBalanceMode
 import com.clros.simbalance.SimBalanceSetupStep
+import com.clros.ui.components.AirtelAccessibilityConsentDialog
 import com.clros.ui.DialerTab
 import com.clros.ui.DialerViewModel
 import com.clros.ui.components.AppBottomSnackbarHost
@@ -488,6 +490,8 @@ private fun CLrosSipApp(
     val simModeDrafts by viewModel.simModeDrafts.collectAsStateWithLifecycle()
     val simBalanceDetailKey by viewModel.simBalanceDetailKey.collectAsStateWithLifecycle()
     val simOperatorAuthState by viewModel.simOperatorAuthState.collectAsStateWithLifecycle()
+    val airtelAccessibilityConsentKey by viewModel.airtelAccessibilityConsentKey.collectAsStateWithLifecycle()
+    val isAirtelAccessibilityEnabled by viewModel.isAirtelAccessibilityEnabled.collectAsStateWithLifecycle()
     val audioCodecs by viewModel.audioCodecs.collectAsStateWithLifecycle()
     val weeklyUsagePreviewSummary by viewModel.weeklyUsagePreviewSummary.collectAsStateWithLifecycle()
     val weeklyUsageSummary by viewModel.weeklyUsageSummary.collectAsStateWithLifecycle()
@@ -2221,9 +2225,45 @@ private fun CLrosSipApp(
                         onSignOut = {
                             viewModel.signOutSimOperatorAccount(detailKey)
                         },
-                        onDismiss = viewModel::dismissSimBalanceDetail
+                        onDismiss = viewModel::dismissSimBalanceDetail,
+                        isAirtelAccessibilityEnabled = isAirtelAccessibilityEnabled
                     )
                 }
+            }
+        }
+
+        // Prominent Airtel Offline (*1#) Accessibility Consent Dialog
+        LaunchedEffect(airtelAccessibilityConsentKey, isAirtelAccessibilityEnabled) {
+            if (airtelAccessibilityConsentKey != null && isAirtelAccessibilityEnabled) {
+                viewModel.dismissAirtelAccessibilityConsent()
+                viewModel.notifyMessage(context.getString(R.string.airtel_consent_enabled_toast))
+            }
+        }
+        airtelAccessibilityConsentKey?.let { consentKey ->
+            val targetSimState = simBalanceStates.firstOrNull { it.storageKey == consentKey }
+            if (targetSimState != null && !isAirtelAccessibilityEnabled) {
+                AirtelAccessibilityConsentDialog(
+                    slotIndex = targetSimState.slotIndex,
+                    onOpenAccessibilitySettings = {
+                        runCatching {
+                            context.startActivity(
+                                AirtelUssdSessionCoordinator.createAccessibilitySettingsIntent()
+                            )
+                        }.onFailure {
+                            viewModel.notifyMessage(context.getString(R.string.airtel_settings_open_error))
+                        }
+                    },
+                    onOpenAppInfoSettings = {
+                        runCatching {
+                            context.startActivity(
+                                AirtelUssdSessionCoordinator.createAppInfoSettingsIntent(context)
+                            )
+                        }.onFailure {
+                            viewModel.notifyMessage(context.getString(R.string.airtel_settings_open_error))
+                        }
+                    },
+                    onDismiss = viewModel::dismissAirtelAccessibilityConsent
+                )
             }
         }
 

@@ -52,6 +52,7 @@ import com.clros.sip.NetworkQualityTier
 import com.clros.sip.NetworkTelemetrySample
 import com.clros.telecom.ScheduledCallReminderManager
 import com.clros.telecom.TelecomSimInfo
+import com.clros.ui.components.AirtelAccessibilityConsentDialog
 import com.clros.ui.components.SimBalanceDetailDialog
 import com.clros.ui.components.SimOperatorAuthDialog
 import com.clros.ui.components.SimOperatorPickerDialog
@@ -1431,6 +1432,68 @@ class ExampleRobolectricTest {
       .assertIsDisplayed()
     composeTestRule.onNodeWithTag("floating_overlay_enable_card").performClick()
     assertEquals(false, toggledTo)
+  }
+
+  @Test
+  fun `airtelAccessibilityConsentDialog shows disclosure restricted settings tip and actions`() {
+    var openedAccessibility = false
+    var openedAppInfo = false
+    var dismissed = false
+    composeTestRule.setContent {
+      CLrosSipTheme {
+        AirtelAccessibilityConsentDialog(
+          slotIndex = 2,
+          onOpenAccessibilitySettings = { openedAccessibility = true },
+          onOpenAppInfoSettings = { openedAppInfo = true },
+          onDismiss = { dismissed = true },
+          showRestrictedSettingsTip = true
+        )
+      }
+    }
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("airtel_accessibility_consent_dialog").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("airtel_consent_restricted_tip").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("airtel_consent_open_app_info").performClick()
+    composeTestRule.onNodeWithTag("airtel_consent_open_accessibility").performClick()
+    composeTestRule.onNodeWithTag("airtel_consent_cancel").performClick()
+    assertTrue(openedAppInfo)
+    assertTrue(openedAccessibility)
+    assertTrue(dismissed)
+  }
+
+  @Test
+  fun `airtelOfflineDetailDialog renders all five metrics and accessibility status`() {
+    val airtelState = SimBalanceUiState(
+      storageKey = "sub_2",
+      subscriptionId = 2,
+      slotIndex = 2,
+      carrierLabel = "Airtel",
+      operator = BdSimOperator.AIRTEL,
+      balanceMode = SimBalanceMode.OFFLINE_USSD,
+      balanceAmount = "24.70",
+      expiryDate = "01-01-27",
+      minutes = "49",
+      dataPack = "6.95 GB",
+      smsPack = "0",
+      status = SimBalanceStatus.READY
+    )
+    composeTestRule.setContent {
+      CLrosSipTheme {
+        SimBalanceDetailDialog(
+          state = airtelState,
+          onRefreshNow = {},
+          onDismiss = {},
+          isAirtelAccessibilityEnabled = true
+        )
+      }
+    }
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("sim_balance_detail_main_value").assert(hasText("৳24.70"))
+    composeTestRule.onNodeWithTag("sim_balance_metric_internet").assert(hasAnyDescendant(hasText("6.95 GB")))
+    composeTestRule.onNodeWithTag("sim_balance_metric_minutes").assert(hasAnyDescendant(hasText("49 min")))
+    composeTestRule.onNodeWithTag("sim_balance_metric_sms").assert(hasAnyDescendant(hasText("0 SMS")))
+    composeTestRule.onNodeWithTag("sim_balance_metric_expiry").assert(hasAnyDescendant(hasText("01-01-27")))
+    composeTestRule.onNodeWithTag("sim_detail_airtel_accessibility_note").assertIsDisplayed()
   }
 
   private fun collectVisibleTexts(view: View): List<String> {

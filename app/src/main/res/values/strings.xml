@@ -740,5 +740,26 @@
     <string name="diagnostic_logs_clear_confirm_desc">This removes all saved error and crash entries from this device.</string>
     <string name="diagnostic_logs_cleared_toast">Error logs cleared</string>
     <string name="diagnostic_logs_share_failed">Unable to share error log file</string>
+
+    <!-- Airtel Offline (*1#) Accessibility USSD Helper -->
+    <string name="airtel_ussd_accessibility_service_label">CLros Airtel *1# Balance Helper</string>
+    <string name="airtel_ussd_accessibility_service_desc">Reads Airtel *1# balance popup (Balance, Expiry, Minutes, SMS, Data) only when you tap Refresh, then taps Cancel immediately. Never sends replies or monitors other apps.</string>
+    <string name="airtel_consent_title">Enable Airtel *1# Helper</string>
+    <string name="airtel_consent_subtitle_format">SIM %1$d · Airtel Offline (*1#)</string>
+    <string name="airtel_consent_body">Airtel *1# opens an interactive carrier menu that Android cannot read silently. When you manually tap Refresh, this helper reads your Balance, Expiry, Minutes, SMS, and Data and immediately taps Cancel.</string>
+    <string name="airtel_consent_privacy_bullet_1">Runs only for 18 seconds after you manually tap Refresh (never after calls).</string>
+    <string name="airtel_consent_privacy_bullet_2">Scoped strictly to system carrier popups — never reads other apps or types replies.</string>
+    <string name="airtel_consent_restricted_title">Android 13+ Restricted Settings tip</string>
+    <string name="airtel_consent_restricted_body">If the Accessibility switch is grayed out for sideloaded apps: tap Open App Info → ⋮ (top-right) → Allow restricted settings, then open Accessibility Settings.</string>
+    <string name="airtel_consent_open_app_info">Open App Info</string>
+    <string name="airtel_consent_open_accessibility">Open Accessibility Settings</string>
+    <string name="airtel_consent_enabled_toast">Airtel *1# helper enabled — tap Refresh to check balance</string>
+    <string name="airtel_ussd_helper_active_note">Manual refresh only • *1# auto-cancels after reading • Accessibility active</string>
+    <string name="airtel_ussd_helper_needed_note">Manual refresh only • Tap Refresh to enable Accessibility helper for *1#</string>
+    <string name="airtel_ussd_busy_other_sim">Wait for SIM %1$d Airtel check to finish</string>
+    <string name="airtel_ussd_sim_unavailable">Airtel SIM is no longer active</string>
+    <string name="airtel_ussd_ambiguous_sim_error">Unable to isolate SIM %1$d for *1# on this dual-SIM device</string>
+    <string name="airtel_ussd_dial_failed">Unable to start Airtel *1# check</string>
+    <string name="airtel_settings_open_error">Could not open system Accessibility settings</string>
 </resources>
 

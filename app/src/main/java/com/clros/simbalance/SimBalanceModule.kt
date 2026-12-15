@@ -69,7 +69,8 @@ enum class BdSimOperator(
     val checkMethod: SimBalanceCheckMethod = SimBalanceCheckMethod.USSD,
     val onlineCheckMethod: SimBalanceCheckMethod = SimBalanceCheckMethod.NONE,
     val onlineProviderLabel: String = "",
-    val isOnlineLoginAvailable: Boolean = true
+    val isOnlineLoginAvailable: Boolean = true,
+    val requiresInteractiveUssdAccessibility: Boolean = false
 ) {
     GRAMEENPHONE(
         displayName = "Grameenphone",
@@ -109,13 +110,14 @@ enum class BdSimOperator(
     AIRTEL(
         displayName = "Airtel",
         shortLabel = "Airtel",
-        balanceUssd = "",
-        isUnderDevelopment = true,
+        balanceUssd = "*1#",
+        isUnderDevelopment = false,
         isSupportedForCheck = true,
-        checkMethod = SimBalanceCheckMethod.CIRKLE_API,
+        checkMethod = SimBalanceCheckMethod.USSD,
         onlineCheckMethod = SimBalanceCheckMethod.CIRKLE_API,
         onlineProviderLabel = "Cirkle",
-        isOnlineLoginAvailable = false
+        isOnlineLoginAvailable = false,
+        requiresInteractiveUssdAccessibility = true
     ),
     UNSUPPORTED(
         displayName = "Unsupported",
@@ -495,7 +497,12 @@ object SimBalanceParser {
     )
 
     private val fallbackDateRegex = Regex(
-        """([\d০-৯]{2}[/-][\d০-৯]{2}[/-][\d০-৯]{4})"""
+        """([\d০-৯]{2}[/-][\d০-৯]{2}[/-][\d০-৯]{2,4})"""
+    )
+
+    private val labeledMinutesRegex = Regex(
+        """(?:Total\s*)?Mins?(?:utes?)?\s*[:\-]\s*([\d০-৯.,]+)""",
+        RegexOption.IGNORE_CASE
     )
 
     private val minutesRegex = Regex(
@@ -503,8 +510,23 @@ object SimBalanceParser {
         RegexOption.IGNORE_CASE
     )
 
+    private val labeledSmsRegex = Regex(
+        """(?:Total\s*)?SMS\s*[:\-]\s*([\d০-৯.,]+)""",
+        RegexOption.IGNORE_CASE
+    )
+
+    private val suffixSmsRegex = Regex(
+        """([\d০-৯.,]+)\s*(?:SMS|এসএমএস)""",
+        RegexOption.IGNORE_CASE
+    )
+
+    private val labeledDataRegex = Regex(
+        """(?:Total\s*)?(?:Internet\s*)?Data\s*[:\-]\s*([\d০-৯.,]+\s*(?:KB|MB|GB|TB|কেবি|এমবি|জিবি))""",
+        RegexOption.IGNORE_CASE
+    )
+
     private val dataRegex = Regex(
-        """([\d০-৯.,]+\s*(?:MB|GB|এমবি|জিবি))""",
+        """([\d০-৯.,]+\s*(?:KB|MB|GB|TB|কেবি|এমবি|জিবি))""",
         RegexOption.IGNORE_CASE
     )
 
@@ -527,16 +549,30 @@ object SimBalanceParser {
             ?.takeIf { it.isNotEmpty() }
 
         val matchedMinutes = if (parsePacks) {
-            minutesRegex.find(raw)?.groupValues?.getOrNull(1)
+            (labeledMinutesRegex.find(normalized)?.groupValues?.getOrNull(1)
+                ?: minutesRegex.find(normalized)?.groupValues?.getOrNull(1))
                 ?.let(::normalizeNumericToken)
+                ?.trimEnd('.')
+                ?.takeIf { it.any(Char::isDigit) }
+        } else {
+            null
+        }
+
+        val matchedSms = if (parsePacks) {
+            (labeledSmsRegex.find(normalized)?.groupValues?.getOrNull(1)
+                ?: suffixSmsRegex.find(normalized)?.groupValues?.getOrNull(1))
+                ?.let(::normalizeNumericToken)
+                ?.trimEnd('.')
                 ?.takeIf { it.any(Char::isDigit) }
         } else {
             null
         }
 
         val matchedData = if (parsePacks) {
-            dataRegex.find(raw)?.groupValues?.getOrNull(1)
+            (labeledDataRegex.find(normalized)?.groupValues?.getOrNull(1)
+                ?: dataRegex.find(normalized)?.groupValues?.getOrNull(1))
                 ?.let(::normalizeBengaliDigits)
+                ?.replace(Regex("""\s+"""), " ")
                 ?.trim()
                 ?.takeIf { it.isNotEmpty() }
         } else {
@@ -548,13 +584,15 @@ object SimBalanceParser {
             expiry = matchedExpiry,
             minutes = matchedMinutes,
             dataPack = matchedData,
+            smsPack = matchedSms,
             rawText = raw
         )
     }
 
     /**
-     * Merges a new USSD or SMS parse result with previously known values so partial SMS
-     * statement updates do not wipe existing balance/expiry values (or vice versa).
+     * Merges a new USSD or SMS parse result with previously known values so partial updates
+     * do not wipe existing fields while fresh pack-bearing USSD replies (like Airtel `*1#`)
+     * overwrite stale minutes, SMS, and data counts cleanly.
      */
     fun merge(
         existing: ParsedSimBalanceInfo?,
@@ -565,8 +603,9 @@ object SimBalanceParser {
         return ParsedSimBalanceInfo(
             balance = incoming.balance ?: existing.balance,
             expiry = incoming.expiry ?: existing.expiry,
-            minutes = if (isSmsUpdate) (incoming.minutes ?: existing.minutes) else (existing.minutes ?: incoming.minutes),
-            dataPack = if (isSmsUpdate) (incoming.dataPack ?: existing.dataPack) else (existing.dataPack ?: incoming.dataPack),
+            minutes = incoming.minutes ?: existing.minutes,
+            dataPack = incoming.dataPack ?: existing.dataPack,
+            smsPack = incoming.smsPack ?: existing.smsPack,
             rawText = incoming.rawText.ifBlank { existing.rawText }
         )
     }
@@ -603,6 +642,23 @@ object SimBalancePolicy {
         }
     }
 
+    fun usesInteractiveAccessibilityUssd(
+        operator: BdSimOperator,
+        balanceMode: SimBalanceMode? = null
+    ): Boolean {
+        return operator.requiresInteractiveUssdAccessibility &&
+            operator.resolveCheckMethod(balanceMode) == SimBalanceCheckMethod.USSD
+    }
+
+    fun canBatchAutoRefresh(
+        operator: BdSimOperator,
+        balanceMode: SimBalanceMode? = null
+    ): Boolean {
+        if (!operator.isSupportedForCheck || operator.isUnderDevelopment) return false
+        if (usesInteractiveAccessibilityUssd(operator, balanceMode)) return false
+        return operator.resolveCheckMethod(balanceMode) != SimBalanceCheckMethod.NONE
+    }
+
     fun canAutoRefreshPostCall(
         enabled: Boolean,
         operator: BdSimOperator,
@@ -617,11 +673,98 @@ object SimBalancePolicy {
         if (!operator.isSupportedForCheck || operator.isUnderDevelopment) return false
         val resolvedMethod = operator.resolveCheckMethod(balanceMode)
         if (resolvedMethod == SimBalanceCheckMethod.NONE) return false
+        if (usesInteractiveAccessibilityUssd(operator, balanceMode)) return false
         if (resolvedMethod.isOnlineApi && !isSignedInForApi) return false
         if (lastAutoRefreshMillis > 0L && (nowMillis - lastAutoRefreshMillis) < AUTO_REFRESH_COOLDOWN_MS) {
             return false
         }
         return true
+    }
+}
+
+/**
+ * Pure reconciler for live runtime SIM hot-swaps (e.g. Robi -> Airtel, Banglalink -> GP,
+ * SIM tray ejects, eSIM switches, or recycled subscription/slot keys).
+ */
+data class SimSwapReconciliation(
+    val activeStorageKeys: Set<String>,
+    val removedKeys: Set<String>,
+    val operatorChangedKeys: Set<String>,
+    val updatedStoredOperators: Map<String, BdSimOperator>,
+    val updatedSavedModes: Map<String, SimBalanceMode>,
+    val modesModified: Boolean,
+    val storedOperatorsModified: Boolean
+)
+
+object SimSwapReconciler {
+
+    /**
+     * Returns true when Android emits an intermediate radio-boot frame with blank carrier
+     * telemetry right after a physical SIM insertion before carrier config loads.
+     */
+    fun isTransientEmptyRadioTelemetry(sim: TelecomSimInfo, detected: BdSimOperator): Boolean {
+        if (detected != BdSimOperator.UNSUPPORTED) return false
+        return sim.mcc.isBlank() &&
+            sim.mnc.isBlank() &&
+            sim.simOperatorCode.isBlank() &&
+            sim.simOperatorName.isBlank() &&
+            sim.networkOperatorCode.isBlank() &&
+            sim.networkOperatorName.isBlank() &&
+            (sim.carrierName.isBlank() ||
+                sim.carrierName.equals("No service", ignoreCase = true) ||
+                sim.carrierName.equals("Emergency calls only", ignoreCase = true) ||
+                sim.carrierName.matches(Regex("""SIM\s*\d+""", RegexOption.IGNORE_CASE)))
+    }
+
+    fun reconcile(
+        previousActiveKeys: Set<String>,
+        previousRuntimeOperators: Map<String, BdSimOperator>,
+        storedOperators: Map<String, BdSimOperator>,
+        savedModes: Map<String, SimBalanceMode>,
+        currentSims: List<TelecomSimInfo>
+    ): SimSwapReconciliation {
+        val currentKeys = LinkedHashSet<String>(currentSims.size)
+        val operatorChanged = LinkedHashSet<String>()
+        val nextStoredOperators = LinkedHashMap<String, BdSimOperator>(storedOperators)
+        val nextSavedModes = LinkedHashMap<String, SimBalanceMode>(savedModes)
+        var modesModified = false
+        var storedOperatorsModified = false
+
+        for (sim in currentSims) {
+            val key = SimBalancePolicy.storageKey(sim)
+            currentKeys.add(key)
+            val detected = BdSimOperator.detect(sim)
+            if (isTransientEmptyRadioTelemetry(sim, detected)) {
+                continue
+            }
+
+            val prevRuntime = previousRuntimeOperators[key]
+            val prevStored = storedOperators[key]
+            val changedVsRuntime = prevRuntime != null && prevRuntime != detected
+            val changedVsStored = prevStored != null && prevStored != detected
+
+            if (changedVsRuntime || changedVsStored) {
+                operatorChanged.add(key)
+                nextSavedModes[key] = detected.defaultBalanceMode
+                modesModified = true
+            }
+            if (prevStored != detected) {
+                nextStoredOperators[key] = detected
+                storedOperatorsModified = true
+            }
+        }
+
+        val removed = previousActiveKeys.filterTo(LinkedHashSet()) { it !in currentKeys }
+
+        return SimSwapReconciliation(
+            activeStorageKeys = currentKeys,
+            removedKeys = removed,
+            operatorChangedKeys = operatorChanged,
+            updatedStoredOperators = nextStoredOperators,
+            updatedSavedModes = nextSavedModes,
+            modesModified = modesModified,
+            storedOperatorsModified = storedOperatorsModified
+        )
     }
 }
 

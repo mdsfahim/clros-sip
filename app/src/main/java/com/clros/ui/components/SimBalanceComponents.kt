@@ -1,5 +1,6 @@
 package com.clros.ui.components
 
+import android.os.Build
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -951,7 +952,8 @@ fun SimBalanceDetailDialog(
     onSignIn: () -> Unit = {},
     onSignOut: () -> Unit = {},
     onSelectMode: (SimBalanceMode) -> Unit = {},
-    onCheckViaUssdFallback: () -> Unit = {}
+    onCheckViaUssdFallback: () -> Unit = {},
+    isAirtelAccessibilityEnabled: Boolean = false
 ) {
     val c = LocalAppColors.current
     val t = LocalAppTextStyles.current
@@ -1470,6 +1472,33 @@ fun SimBalanceDetailDialog(
                         slotTagPrefix = "sim_detail"
                     )
                 }
+
+                if (SimBalancePolicy.usesInteractiveAccessibilityUssd(state.operator, state.balanceMode)) {
+                    Surface(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("sim_detail_airtel_accessibility_note"),
+                        shape = RoundedCornerShape(AppRadius.lg),
+                        color = if (isAirtelAccessibilityEnabled) c.mintSoft else c.surfaceMuted,
+                        border = BorderStroke(
+                            1.dp,
+                            if (isAirtelAccessibilityEnabled) c.mint.copy(alpha = 0.35f) else c.outline
+                        )
+                    ) {
+                        Text(
+                            text = stringResource(
+                                if (isAirtelAccessibilityEnabled) {
+                                    R.string.airtel_ussd_helper_active_note
+                                } else {
+                                    R.string.airtel_ussd_helper_needed_note
+                                }
+                            ),
+                            style = t.caption5,
+                            color = if (isAirtelAccessibilityEnabled) c.mintOnSoft else c.inkSecondary,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)
+                        )
+                    }
+                }
             }
         }
     }
@@ -1699,4 +1728,186 @@ private fun SimBalanceMetricTile(
         }
     }
 }
+
+/**
+ * Prominent in-app disclosure & onboarding modal shown before opening Android Accessibility
+ * Settings for Airtel Offline (`*1#`) balance capture.
+ */
+@Composable
+fun AirtelAccessibilityConsentDialog(
+    slotIndex: Int,
+    onOpenAccessibilitySettings: () -> Unit,
+    onOpenAppInfoSettings: () -> Unit,
+    onDismiss: () -> Unit,
+    showRestrictedSettingsTip: Boolean = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
+) {
+    val c = LocalAppColors.current
+    val t = LocalAppTextStyles.current
+
+    Dialog(onDismissRequest = onDismiss) {
+        Surface(
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("airtel_accessibility_consent_dialog"),
+            shape = RoundedCornerShape(AppRadius.xxl),
+            color = c.surface,
+            border = BorderStroke(1.dp, c.outline)
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(AppSpacing.s200)
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(AppSpacing.s100)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(AppSpacing.s75)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(40.dp)
+                            .clip(CircleShape)
+                            .background(c.mintSoft),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = PhosphorIcons.SimCard,
+                            contentDescription = null,
+                            tint = c.mintOnSoft,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = stringResource(R.string.airtel_consent_title),
+                            style = t.heading6,
+                            color = c.inkPrimary
+                        )
+                        Text(
+                            text = stringResource(R.string.airtel_consent_subtitle_format, slotIndex),
+                            style = t.caption5,
+                            color = c.inkSecondary
+                        )
+                    }
+                }
+
+                Text(
+                    text = stringResource(R.string.airtel_consent_body),
+                    style = t.caption4,
+                    color = c.inkPrimary
+                )
+
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(AppRadius.lg),
+                    color = c.surfaceMuted,
+                    border = BorderStroke(1.dp, c.outline)
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Text(
+                            text = "• ${stringResource(R.string.airtel_consent_privacy_bullet_1)}",
+                            style = t.caption5,
+                            color = c.inkSecondary
+                        )
+                        Text(
+                            text = "• ${stringResource(R.string.airtel_consent_privacy_bullet_2)}",
+                            style = t.caption5,
+                            color = c.inkSecondary
+                        )
+                    }
+                }
+
+                if (showRestrictedSettingsTip) {
+                    Surface(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("airtel_consent_restricted_tip"),
+                        shape = RoundedCornerShape(AppRadius.lg),
+                        color = c.warningSoft,
+                        border = BorderStroke(1.dp, c.warning.copy(alpha = 0.4f))
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text(
+                                text = stringResource(R.string.airtel_consent_restricted_title),
+                                style = t.caption3,
+                                color = c.inkPrimary
+                            )
+                            Text(
+                                text = stringResource(R.string.airtel_consent_restricted_body),
+                                style = t.caption5,
+                                color = c.inkSecondary
+                            )
+                            OutlinedButton(
+                                onClick = onOpenAppInfoSettings,
+                                shape = RoundedCornerShape(AppRadius.lg),
+                                border = BorderStroke(1.dp, c.warning.copy(alpha = 0.55f)),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 48.dp)
+                                    .pressScale()
+                                    .testTag("airtel_consent_open_app_info")
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.airtel_consent_open_app_info),
+                                    style = t.buttonSm,
+                                    color = c.inkPrimary
+                                )
+                            }
+                        }
+                    }
+                }
+
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(AppSpacing.s75)
+                ) {
+                    Button(
+                        onClick = onOpenAccessibilitySettings,
+                        shape = RoundedCornerShape(AppRadius.xl),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = c.mint,
+                            contentColor = c.onAccent
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .pressScale()
+                            .testTag("airtel_consent_open_accessibility")
+                    ) {
+                        Text(
+                            text = stringResource(R.string.airtel_consent_open_accessibility),
+                            style = t.buttonSm
+                        )
+                    }
+                    TextButton(
+                        onClick = onDismiss,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .testTag("airtel_consent_cancel")
+                    ) {
+                        Text(
+                            text = stringResource(R.string.sim_balance_opt_in_no),
+                            style = t.buttonSm,
+                            color = c.inkSecondary
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
 

@@ -1,12 +1,15 @@
 package com.clros.ui
 
 import android.Manifest
+import android.annotation.SuppressLint
 import android.app.Application
 import android.content.pm.PackageManager
 import android.database.ContentObserver
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.provider.CallLog
+import android.telephony.SubscriptionManager
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
@@ -43,6 +46,9 @@ import com.clros.data.local.CallNoteEntity
 import com.clros.data.local.CallRecordingEntity
 import com.clros.data.local.ScheduledCallEntity
 import com.clros.security.ScreenPrivacyController
+import com.clros.simbalance.AirtelArmOutcome
+import com.clros.simbalance.AirtelUssdResult
+import com.clros.simbalance.AirtelUssdSessionCoordinator
 import com.clros.simbalance.BdSimOperator
 import com.clros.simbalance.CachedSimBalanceSnapshot
 import com.clros.simbalance.ParsedSimBalanceInfo
@@ -58,6 +64,7 @@ import com.clros.simbalance.SimBalanceUiState
 import com.clros.simbalance.SimBalanceUssdClient
 import com.clros.simbalance.SimOperatorAuthStep
 import com.clros.simbalance.SimOperatorAuthUiState
+import com.clros.simbalance.SimSwapReconciler
 import com.clros.simbalance.SimUssdOutcome
 import com.clros.simbalance.cirkle.CirkleApiClient
 import com.clros.simbalance.cirkle.CirkleApiResult
@@ -344,9 +351,18 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
     val simBalanceDetailKey: StateFlow<String?> = _simBalanceDetailKey.asStateFlow()
     private val _simOperatorAuthState = MutableStateFlow<SimOperatorAuthUiState?>(null)
     val simOperatorAuthState: StateFlow<SimOperatorAuthUiState?> = _simOperatorAuthState.asStateFlow()
+    private val _airtelAccessibilityConsentKey = MutableStateFlow<String?>(null)
+    val airtelAccessibilityConsentKey: StateFlow<String?> = _airtelAccessibilityConsentKey.asStateFlow()
+    private val _isAirtelAccessibilityEnabled = MutableStateFlow(
+        AirtelUssdSessionCoordinator.isAccessibilityServiceEnabled(application)
+    )
+    val isAirtelAccessibilityEnabled: StateFlow<Boolean> = _isAirtelAccessibilityEnabled.asStateFlow()
     private val pendingSimOperatorAuthQueue = ArrayDeque<Pair<String, BdSimOperator>>()
     private var simPostCallBalanceJob: Job? = null
     private var simUssdBatchJob: Job? = null
+    private var airtelUssdJob: Job? = null
+    private var simSubscriptionChangedListener: SubscriptionManager.OnSubscriptionsChangedListener? = null
+    private var simSubscriptionRefreshJob: Job? = null
 
     // Unified per-card manual balance refresh rate limiter (60s cooldown + 6/hour burst cap)
     private val balanceRefreshRateLimiter = BalanceRefreshRateLimiter(
@@ -741,6 +757,10 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
         postSimCallRefreshJob?.cancel()
         simPostCallBalanceJob?.cancel()
         simUssdBatchJob?.cancel()
+        airtelUssdJob?.cancel()
+        simSubscriptionRefreshJob?.cancel()
+        AirtelUssdSessionCoordinator.cancelAll()
+        unregisterSimSubscriptionObserver()
         unregisterSystemCallLogObserver()
         recordingPlayer.release()
         super.onCleared()
@@ -863,6 +883,9 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
         val isSimMode = currentMode == AppCallingMode.DEFAULT_DIALER_PLUS_SIP
         if (!isSimMode) {
             unregisterSystemCallLogObserver()
+            unregisterSimSubscriptionObserver()
+            AirtelUssdSessionCoordinator.cancelAll()
+            _airtelAccessibilityConsentKey.value = null
             _activeSims.value = emptyList()
             syncSimBalanceStatesWithActiveSims(emptyList())
             _uiState.update {
@@ -878,6 +901,8 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
         }
 
         ensureSystemCallLogObserverRegistered()
+        ensureSimSubscriptionObserverRegistered()
+        refreshAirtelAccessibilityStatus()
         val isDefault = TelecomHelper.isDefaultDialer(appContext)
         val showRestoreBanner = computeDefaultDialerBannerVisible(currentMode, isDefault)
         val sims = TelecomHelper.getActiveSims(appContext)
@@ -891,6 +916,66 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
         }
         viewModelScope.launch {
             repository.syncLocalSipLogsToDeviceIfDefaultMode()
+        }
+    }
+
+    fun refreshAirtelAccessibilityStatus() {
+        _isAirtelAccessibilityEnabled.value =
+            AirtelUssdSessionCoordinator.isAccessibilityServiceEnabled(appContext)
+    }
+
+    fun dismissAirtelAccessibilityConsent() {
+        _airtelAccessibilityConsentKey.value = null
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun ensureSimSubscriptionObserverRegistered() {
+        if (_uiState.value.callingMode != AppCallingMode.DEFAULT_DIALER_PLUS_SIP) {
+            unregisterSimSubscriptionObserver()
+            return
+        }
+        val hasPhoneState = ContextCompat.checkSelfPermission(
+            appContext,
+            Manifest.permission.READ_PHONE_STATE
+        ) == PackageManager.PERMISSION_GRANTED
+        if (!hasPhoneState || simSubscriptionChangedListener != null) return
+
+        val subscriptionManager = appContext.getSystemService(SubscriptionManager::class.java) ?: return
+        val listener = object : SubscriptionManager.OnSubscriptionsChangedListener() {
+            override fun onSubscriptionsChanged() {
+                scheduleDebouncedSimSubscriptionRefresh()
+            }
+        }
+        val registered = runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                subscriptionManager.addOnSubscriptionsChangedListener(appContext.mainExecutor, listener)
+            } else {
+                @Suppress("DEPRECATION")
+                subscriptionManager.addOnSubscriptionsChangedListener(listener)
+            }
+            true
+        }.getOrDefault(false)
+        if (registered) {
+            simSubscriptionChangedListener = listener
+        }
+    }
+
+    private fun unregisterSimSubscriptionObserver() {
+        simSubscriptionRefreshJob?.cancel()
+        simSubscriptionRefreshJob = null
+        val listener = simSubscriptionChangedListener ?: return
+        simSubscriptionChangedListener = null
+        val subscriptionManager = appContext.getSystemService(SubscriptionManager::class.java) ?: return
+        runCatching {
+            subscriptionManager.removeOnSubscriptionsChangedListener(listener)
+        }
+    }
+
+    private fun scheduleDebouncedSimSubscriptionRefresh(delayMs: Long = 400L) {
+        simSubscriptionRefreshJob?.cancel()
+        simSubscriptionRefreshJob = viewModelScope.launch {
+            delay(delayMs)
+            refreshTelecomEnvironment()
         }
     }
 
@@ -4620,6 +4705,7 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
             _simBalanceSetupStep.value = SimBalanceSetupStep.NONE
             _simBalanceDetailKey.value = null
             _simOperatorAuthState.value = null
+            _airtelAccessibilityConsentKey.value = null
             pendingSimOperatorAuthQueue.clear()
             cancelAllSimBalanceWork()
             syncSimBalanceStatesWithActiveSims(_activeSims.value)
@@ -5299,7 +5385,10 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
         if (_uiState.value.callingMode != AppCallingMode.DEFAULT_DIALER_PLUS_SIP) return
         if (!_simBalanceEnabled.value) return
         val targets = _simBalanceStates.value.filter { state ->
-            when (val method = state.effectiveCheckMethod) {
+            if (!SimBalancePolicy.canBatchAutoRefresh(state.operator, state.balanceMode)) {
+                return@filter false
+            }
+            when (state.effectiveCheckMethod) {
                 SimBalanceCheckMethod.USSD ->
                     state.operator.isSupportedForCheck && !state.operator.isUnderDevelopment && state.subscriptionId > 0 && !hasActiveCall()
                 SimBalanceCheckMethod.MYBL_API,
@@ -5433,6 +5522,36 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
             }
             return
         }
+        if (SimBalancePolicy.usesInteractiveAccessibilityUssd(item.operator, item.balanceMode)) {
+            if (!isManual) return
+            refreshAirtelAccessibilityStatus()
+            if (!_isAirtelAccessibilityEnabled.value) {
+                _airtelAccessibilityConsentKey.value = storageKey
+                return
+            }
+            val busySession = AirtelUssdSessionCoordinator.activeSessionIfArmed()
+            if (busySession != null) {
+                viewModelScope.launch {
+                    _messages.emit(
+                        appContext.getString(
+                            R.string.airtel_ussd_busy_other_sim,
+                            busySession.slotIndex
+                        )
+                    )
+                }
+                return
+            }
+            if (item.status == SimBalanceStatus.CHECKING) return
+            if (!tryAcquireManualBalanceRefresh(BalanceRefreshRateLimiter.simKey(storageKey))) {
+                return
+            }
+            airtelUssdJob?.cancel()
+            airtelUssdJob = viewModelScope.launch {
+                executeAirtelInteractiveUssdCheck(storageKey)
+            }
+            return
+        }
+
         val now = System.currentTimeMillis()
         if (isManual &&
             item.status == SimBalanceStatus.CHECKING &&
@@ -6210,7 +6329,7 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
                     expiry = merged.expiry,
                     minutes = merged.minutes,
                     dataPack = merged.dataPack,
-                    smsPack = existingSnapshot?.takeIf { it.operator == current.operator }?.smsPack,
+                    smsPack = merged.smsPack ?: existingSnapshot?.takeIf { it.operator == current.operator }?.smsPack,
                     extraSummary = existingSnapshot?.takeIf { it.operator == current.operator }?.extraSummary,
                     accountMsisdn = existingSnapshot?.takeIf { it.operator == current.operator }?.accountMsisdn,
                     packs = existingSnapshot?.takeIf { it.operator == current.operator }?.packs.orEmpty(),
@@ -6228,6 +6347,7 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
                                 expiryDate = merged.expiry,
                                 minutes = merged.minutes,
                                 dataPack = merged.dataPack,
+                                smsPack = snapshot.smsPack,
                                 canFallbackToUssd = false,
                                 rawResponse = outcome.responseText,
                                 status = if (merged.balance != null) SimBalanceStatus.READY else SimBalanceStatus.ERROR,
@@ -6255,6 +6375,162 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
                                     else -> SimBalanceStatus.ERROR
                                 },
                                 errorMessage = outcome.reason
+                            )
+                        } else it
+                    }
+                }
+            }
+        }
+    }
+
+    private suspend fun executeAirtelInteractiveUssdCheck(storageKey: String) {
+        val current = _simBalanceStates.value.firstOrNull { it.storageKey == storageKey } ?: return
+        if (!SimBalancePolicy.usesInteractiveAccessibilityUssd(current.operator, current.balanceMode)) return
+        if (current.subscriptionId <= 0) return
+
+        val freshSims = TelecomHelper.getActiveSims(appContext)
+        val targetSim = freshSims.firstOrNull { SimBalancePolicy.storageKey(it) == storageKey }
+            ?: _activeSims.value.firstOrNull { SimBalancePolicy.storageKey(it) == storageKey }
+
+        if (targetSim == null) {
+            _simBalanceStates.update { list ->
+                list.map {
+                    if (it.storageKey == storageKey) {
+                        it.copy(
+                            status = if (it.hasBalance) SimBalanceStatus.READY else SimBalanceStatus.ERROR,
+                            errorMessage = appContext.getString(R.string.airtel_ussd_sim_unavailable)
+                        )
+                    } else it
+                }
+            }
+            return
+        }
+
+        val armOutcome = AirtelUssdSessionCoordinator.armSession(
+            storageKey = storageKey,
+            subscriptionId = targetSim.subscriptionId,
+            slotIndex = targetSim.slotIndex
+        )
+        val armed = when (armOutcome) {
+            is AirtelArmOutcome.Busy -> {
+                _messages.emit(
+                    appContext.getString(
+                        R.string.airtel_ussd_busy_other_sim,
+                        armOutcome.activeSession.slotIndex
+                    )
+                )
+                return
+            }
+            is AirtelArmOutcome.Armed -> armOutcome
+        }
+
+        _simBalanceStates.update { list ->
+            list.map {
+                if (it.storageKey == storageKey) {
+                    it.copy(status = SimBalanceStatus.CHECKING, errorMessage = null)
+                } else it
+            }
+        }
+
+        val dialed = AirtelUssdSessionCoordinator.dialInteractiveUssdForSim(
+            context = appContext,
+            ussdCode = current.operator.balanceUssd,
+            simInfo = targetSim,
+            totalActiveSims = freshSims.size.coerceAtLeast(_activeSims.value.size)
+        )
+        if (!dialed) {
+            AirtelUssdSessionCoordinator.cancelSession(
+                token = armed.session.token,
+                reason = "Unable to dial *1#"
+            )
+            val errMsg = if (freshSims.size > 1 && targetSim.phoneAccountHandle == null) {
+                appContext.getString(R.string.airtel_ussd_ambiguous_sim_error, targetSim.slotIndex)
+            } else {
+                appContext.getString(R.string.airtel_ussd_dial_failed)
+            }
+            _simBalanceStates.update { list ->
+                list.map {
+                    if (it.storageKey == storageKey) {
+                        it.copy(
+                            status = if (it.hasBalance) SimBalanceStatus.READY else SimBalanceStatus.ERROR,
+                            errorMessage = errMsg
+                        )
+                    } else it
+                }
+            }
+            return
+        }
+
+        val result = AirtelUssdSessionCoordinator.awaitResult(
+            session = armed.session,
+            deferred = armed.deferred
+        )
+
+        when (result) {
+            is AirtelUssdResult.Success -> {
+                val stillMatchingAirtel = _simBalanceStates.value.firstOrNull {
+                    it.storageKey == storageKey &&
+                        it.operator == BdSimOperator.AIRTEL &&
+                        it.subscriptionId == result.subscriptionId
+                } ?: return
+
+                val now = System.currentTimeMillis()
+                val existingSnapshot = sessionStore.getCachedSimBalance(storageKey)
+                val existingParsed = existingSnapshot?.takeIf { it.operator == stillMatchingAirtel.operator }?.let {
+                    ParsedSimBalanceInfo(
+                        balance = it.balance,
+                        expiry = it.expiry,
+                        minutes = it.minutes,
+                        dataPack = it.dataPack,
+                        smsPack = it.smsPack,
+                        rawText = it.rawText
+                    )
+                }
+                val merged = SimBalanceParser.merge(existingParsed, result.parsed, isSmsUpdate = false)
+                val snapshot = CachedSimBalanceSnapshot(
+                    operator = stillMatchingAirtel.operator,
+                    balance = merged.balance,
+                    expiry = merged.expiry,
+                    minutes = merged.minutes,
+                    dataPack = merged.dataPack,
+                    smsPack = merged.smsPack,
+                    extraSummary = existingSnapshot?.takeIf { it.operator == stillMatchingAirtel.operator }?.extraSummary,
+                    accountMsisdn = existingSnapshot?.takeIf { it.operator == stillMatchingAirtel.operator }?.accountMsisdn,
+                    packs = existingSnapshot?.takeIf { it.operator == stillMatchingAirtel.operator }?.packs.orEmpty(),
+                    rawText = result.rawText,
+                    updatedAtMillis = now,
+                    lastAutoRefreshMillis = existingSnapshot?.lastAutoRefreshMillis ?: 0L
+                )
+                sessionStore.setCachedSimBalance(storageKey, snapshot)
+                _simBalanceStates.update { list ->
+                    list.map {
+                        if (it.storageKey == storageKey && it.operator == BdSimOperator.AIRTEL) {
+                            it.copy(
+                                balanceAmount = merged.balance,
+                                expiryDate = merged.expiry,
+                                minutes = merged.minutes,
+                                dataPack = merged.dataPack,
+                                smsPack = merged.smsPack,
+                                canFallbackToUssd = false,
+                                rawResponse = result.rawText,
+                                status = if (merged.hasAnyField) SimBalanceStatus.READY else SimBalanceStatus.ERROR,
+                                errorMessage = if (merged.hasAnyField) null else "Could not parse Airtel balance reply",
+                                lastUpdatedMillis = now,
+                                lastAutoRefreshMillis = snapshot.lastAutoRefreshMillis
+                            )
+                        } else it
+                    }
+                }
+            }
+
+            is AirtelUssdResult.Failure -> {
+                if (result.canceledBySimChange) return
+                _simBalanceStates.update { list ->
+                    list.map {
+                        if (it.storageKey == storageKey) {
+                            it.copy(
+                                status = if (it.hasBalance) SimBalanceStatus.READY else SimBalanceStatus.ERROR,
+                                errorMessage = result.reason
                             )
                         } else it
                     }
@@ -6311,6 +6587,73 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     private fun syncSimBalanceStatesWithActiveSims(sims: List<TelecomSimInfo>) {
+        val previousStates = _simBalanceStates.value
+        val previousActiveKeys = previousStates.mapTo(LinkedHashSet()) { it.storageKey }
+        val previousRuntimeOperators = previousStates.associate { it.storageKey to it.operator }
+
+        val storedOperators = sessionStore.getSimOperatorSelections()
+        val storedModes = sessionStore.getSimBalanceModes()
+        val reconciliation = SimSwapReconciler.reconcile(
+            previousActiveKeys = previousActiveKeys,
+            previousRuntimeOperators = previousRuntimeOperators,
+            storedOperators = storedOperators,
+            savedModes = storedModes,
+            currentSims = sims
+        )
+
+        if (reconciliation.storedOperatorsModified) {
+            sessionStore.saveSimOperatorSelections(reconciliation.updatedStoredOperators)
+        }
+        if (reconciliation.modesModified) {
+            sessionStore.saveSimBalanceModes(reconciliation.updatedSavedModes)
+        }
+        reconciliation.operatorChangedKeys.forEach { changedKey ->
+            clearAllCarrierDataForStorageKey(changedKey)
+        }
+
+        // Immediately disarm any armed Airtel *1# check and close modals for removed/swapped SIMs
+        val invalidatedKeys = reconciliation.removedKeys + reconciliation.operatorChangedKeys
+        AirtelUssdSessionCoordinator.cancelIfSimRemovedOrChanged(
+            activeStorageKeys = reconciliation.activeStorageKeys,
+            operatorChangedKeys = reconciliation.operatorChangedKeys
+        )
+        if (invalidatedKeys.isNotEmpty()) {
+            if (_simBalanceDetailKey.value in invalidatedKeys) {
+                _simBalanceDetailKey.value = null
+            }
+            if (_airtelAccessibilityConsentKey.value in invalidatedKeys) {
+                _airtelAccessibilityConsentKey.value = null
+            }
+            if (_simOperatorAuthState.value?.storageKey in invalidatedKeys) {
+                _simOperatorAuthState.value = null
+            }
+            if (pendingSimOperatorAuthQueue.isNotEmpty()) {
+                val remaining = pendingSimOperatorAuthQueue.filterNot { (k, _) -> k in invalidatedKeys }
+                pendingSimOperatorAuthQueue.clear()
+                remaining.forEach { pendingSimOperatorAuthQueue.addLast(it) }
+            }
+        }
+
+        // Keep carrier setup dialog synchronized if SIMs are swapped while it is open
+        if (_simBalanceSetupStep.value == SimBalanceSetupStep.CARRIER_PICKER) {
+            val refreshedDraftOps = LinkedHashMap<String, BdSimOperator>()
+            val refreshedDraftModes = LinkedHashMap<String, SimBalanceMode>()
+            val currentDraftModes = _simModeDrafts.value
+            sims.forEach { sim ->
+                val key = SimBalancePolicy.storageKey(sim)
+                val op = BdSimOperator.detect(sim)
+                refreshedDraftOps[key] = op
+                val preferredMode = if (key in reconciliation.operatorChangedKeys) {
+                    op.defaultBalanceMode
+                } else {
+                    currentDraftModes[key] ?: reconciliation.updatedSavedModes[key]
+                }
+                refreshedDraftModes[key] = op.effectiveMode(preferredMode)
+            }
+            _simOperatorDrafts.value = refreshedDraftOps
+            _simModeDrafts.value = refreshedDraftModes
+        }
+
         if (_uiState.value.callingMode != AppCallingMode.DEFAULT_DIALER_PLUS_SIP ||
             !_simBalanceEnabled.value ||
             sims.isEmpty()
@@ -6318,8 +6661,8 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
             _simBalanceStates.value = emptyList()
             return
         }
-        val savedModes = sessionStore.getSimBalanceModes()
-        val prevByKey = _simBalanceStates.value.associateBy { it.storageKey }
+        val savedModes = reconciliation.updatedSavedModes
+        val prevByKey = previousStates.associateBy { it.storageKey }
         val next = sims.map { sim ->
             val key = SimBalancePolicy.storageKey(sim)
             val operator = BdSimOperator.detect(sim)
@@ -6368,9 +6711,20 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
         _simBalanceStates.value = next
     }
 
+    private fun clearAllCarrierDataForStorageKey(storageKey: String) {
+        sessionStore.clearCachedSimBalance(storageKey)
+        sessionStore.clearMyBlSession(storageKey)
+        sessionStore.clearCirkleSession(storageKey)
+        sessionStore.clearRobiSession(storageKey)
+        sessionStore.clearGpSession(storageKey)
+        sessionStore.clearTeletalkSession(storageKey)
+    }
+
     private fun cancelAllSimBalanceWork() {
         simPostCallBalanceJob?.cancel()
         simUssdBatchJob?.cancel()
+        airtelUssdJob?.cancel()
+        AirtelUssdSessionCoordinator.cancelAll()
     }
 
     // --- Truecaller-style Caller ID & Spam Protection ---

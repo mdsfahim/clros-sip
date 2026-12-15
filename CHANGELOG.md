@@ -3,6 +3,12 @@
 All notable changes to **CLros Phone** are documented in this file.
 The GitHub Release workflow automatically pulls the matching version section below for minimal release notes.
 
+## [1.2.8.1beta]
+
+### Highlights
+- **Airtel Offline Mode (`*1#`):** Added manual Airtel Offline balance checking via a tightly scoped, armed-only Accessibility helper that reads Balance, Expiry, Total Minutes, Total SMS, and Total Data from Airtel's interactive `*1#` menu and immediately taps Cancel, with prominent consent and Android 13+ Restricted Settings guidance.
+- **Dual Airtel SIM & Live SIM Swap Support:** Added strict per-SIM handle routing and one-at-a-time session locking when two Airtel SIMs are active, plus a live subscription observer that immediately updates carriers, cards, and dialpad SIMs when SIMs are swapped or toggled while the app is running.
+
 ## [1.2.8]
 
 ### Highlights

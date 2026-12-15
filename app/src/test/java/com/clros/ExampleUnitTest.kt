@@ -66,6 +66,10 @@ import com.clros.sip.buildDisplayNameSuggestions
 import com.clros.sip.buildServerSuggestions
 import com.clros.sip.isValidOutboundProxy
 import com.clros.sip.parseSipPort
+import com.clros.simbalance.AirtelArmOutcome
+import com.clros.simbalance.AirtelUssdDialogAnalyzer
+import com.clros.simbalance.AirtelUssdResult
+import com.clros.simbalance.AirtelUssdSessionCoordinator
 import com.clros.simbalance.BdSimOperator
 import com.clros.simbalance.ParsedSimBalanceInfo
 import com.clros.simbalance.SimBalanceCheckMethod
@@ -73,6 +77,7 @@ import com.clros.simbalance.SimBalanceMode
 import com.clros.simbalance.SimBalanceParser
 import com.clros.simbalance.SimBalancePolicy
 import com.clros.simbalance.SimBalanceUiState
+import com.clros.simbalance.SimSwapReconciler
 import com.clros.simbalance.cirkle.CirkleApiClient
 import com.clros.simbalance.cirkle.CirkleBalanceParser
 import com.clros.simbalance.cirkle.CirkleHttpHelper
@@ -3647,13 +3652,15 @@ class ExampleUnitTest {
         // Airtel must NEVER be misclassified as Robi even if carrier string mentions Robi-Airtel
         assertEquals(BdSimOperator.AIRTEL, BdSimOperator.detect("Airtel", "SIM 1"))
         assertEquals(BdSimOperator.AIRTEL, BdSimOperator.detect("Robi-Airtel", "Airtel BD"))
-        assertTrue(BdSimOperator.AIRTEL.isUnderDevelopment)
+        assertFalse(BdSimOperator.AIRTEL.isUnderDevelopment)
         assertTrue(BdSimOperator.AIRTEL.isSupportedForCheck)
         assertFalse(BdSimOperator.AIRTEL.isOnlineLoginAvailable)
         assertFalse(BdSimOperator.AIRTEL.usesApiOtpLogin)
-        assertEquals(SimBalanceCheckMethod.CIRKLE_API, BdSimOperator.AIRTEL.checkMethod)
-        assertEquals(SimBalanceCheckMethod.NONE, BdSimOperator.AIRTEL.resolveCheckMethod(SimBalanceMode.ONLINE_API))
-        assertEquals(SimBalanceCheckMethod.NONE, BdSimOperator.AIRTEL.resolveCheckMethod(SimBalanceMode.OFFLINE_USSD))
+        assertEquals("*1#", BdSimOperator.AIRTEL.balanceUssd)
+        assertTrue(BdSimOperator.AIRTEL.requiresInteractiveUssdAccessibility)
+        assertEquals(SimBalanceCheckMethod.USSD, BdSimOperator.AIRTEL.checkMethod)
+        assertEquals(SimBalanceCheckMethod.USSD, BdSimOperator.AIRTEL.resolveCheckMethod(SimBalanceMode.ONLINE_API))
+        assertEquals(SimBalanceCheckMethod.USSD, BdSimOperator.AIRTEL.resolveCheckMethod(SimBalanceMode.OFFLINE_USSD))
 
         val robi = BdSimOperator.detect("Robi", "Robi Axiata")
         assertEquals(BdSimOperator.ROBI, robi)
@@ -4400,19 +4407,24 @@ class ExampleUnitTest {
         assertEquals(SimBalanceMode.ONLINE_API, BdSimOperator.BANGLALINK.effectiveMode(SimBalanceMode.OFFLINE_USSD))
         assertEquals(SimBalanceCheckMethod.MYBL_API, BdSimOperator.BANGLALINK.resolveCheckMethod(SimBalanceMode.OFFLINE_USSD))
 
-        // Airtel (Cirkle) is parked as unavailable while retaining carrier metadata
-        assertTrue(BdSimOperator.AIRTEL.isUnderDevelopment)
+        // Airtel supports Offline (*1#) via interactive Accessibility USSD while Online (Cirkle) stays Unavailable
+        assertFalse(BdSimOperator.AIRTEL.isUnderDevelopment)
+        assertTrue(BdSimOperator.AIRTEL.supportsOfflineUssd)
+        assertTrue(BdSimOperator.AIRTEL.requiresInteractiveUssdAccessibility)
+        assertEquals("*1#", BdSimOperator.AIRTEL.balanceUssd)
         assertFalse(BdSimOperator.AIRTEL.isOnlineLoginAvailable)
         assertFalse(BdSimOperator.AIRTEL.supportsOnlineApi)
         assertFalse(BdSimOperator.AIRTEL.supportsDualMode)
-        assertFalse(BdSimOperator.AIRTEL.showsModeToggleRow)
-        assertEquals(SimBalanceCheckMethod.NONE, BdSimOperator.AIRTEL.resolveCheckMethod(SimBalanceMode.OFFLINE_USSD))
-        assertEquals(SimBalanceCheckMethod.NONE, BdSimOperator.AIRTEL.resolveCheckMethod(SimBalanceMode.ONLINE_API))
+        assertTrue(BdSimOperator.AIRTEL.showsModeToggleRow)
+        assertEquals(SimBalanceMode.OFFLINE_USSD, BdSimOperator.AIRTEL.effectiveMode(SimBalanceMode.ONLINE_API))
+        assertEquals(SimBalanceCheckMethod.USSD, BdSimOperator.AIRTEL.resolveCheckMethod(SimBalanceMode.OFFLINE_USSD))
+        assertEquals(SimBalanceCheckMethod.USSD, BdSimOperator.AIRTEL.resolveCheckMethod(SimBalanceMode.ONLINE_API))
+        assertFalse(SimBalancePolicy.canBatchAutoRefresh(BdSimOperator.AIRTEL, SimBalanceMode.OFFLINE_USSD))
         assertEquals(
-            "",
+            "Offline (USSD *1#)",
             SimBalanceUiState(
                 storageKey = "sub_1",
-                slotIndex = 0,
+                slotIndex = 2,
                 subscriptionId = 1,
                 carrierLabel = "Airtel",
                 operator = BdSimOperator.AIRTEL
@@ -4938,7 +4950,210 @@ class ExampleUnitTest {
         assertFalse(firstTimeGranted.nextPendingOptIn)
         assertTrue(firstTimeGranted.shouldNotifyEnabled)
     }
+
+    @Test
+    fun simBalanceParser_parsesExactAirtelStar1HashMenuIncludingZeroSmsAndMultilineExpiry() {
+        val rawAirtelMenu = """
+            Balance: TK 24.70, EXP:
+            01-01-27
+            Total Mins: 49
+            Total SMS: 0
+            Total Data: 6.95 GB
+            1) Min & SMS balance details
+            2) Data Balance
+            3) Balance Transfer
+            * Next
+        """.trimIndent()
+
+        val parsed = SimBalanceParser.parse(rawAirtelMenu, parsePacks = true)
+        assertEquals("24.70", parsed.balance)
+        assertEquals("01-01-27", parsed.expiry)
+        assertEquals("49", parsed.minutes)
+        assertEquals("0", parsed.smsPack)
+        assertEquals("6.95 GB", parsed.dataPack)
+        assertTrue(parsed.hasAnyField)
+
+        val uiState = SimBalanceUiState(
+            storageKey = "sub_2",
+            subscriptionId = 2,
+            slotIndex = 2,
+            carrierLabel = "Airtel",
+            operator = BdSimOperator.AIRTEL,
+            balanceAmount = parsed.balance,
+            expiryDate = parsed.expiry,
+            minutes = parsed.minutes,
+            dataPack = parsed.dataPack,
+            smsPack = parsed.smsPack,
+            rawResponse = rawAirtelMenu
+        )
+        assertEquals("৳24.70", uiState.formattedBalance)
+        assertEquals("49 min", uiState.formattedMinutes)
+        assertEquals("0 SMS", uiState.formattedSms)
+        assertEquals("01-01-27", uiState.compactExpiryDate)
+
+        // Fresh Airtel *1# check must overwrite stale cached minutes/SMS/data rather than keeping old values
+        val stale = ParsedSimBalanceInfo(
+            balance = "50.00",
+            expiry = "10-10-26",
+            minutes = "120",
+            dataPack = "2.00 GB",
+            smsPack = "15"
+        )
+        val merged = SimBalanceParser.merge(stale, parsed, isSmsUpdate = false)
+        assertEquals("24.70", merged.balance)
+        assertEquals("01-01-27", merged.expiry)
+        assertEquals("49", merged.minutes)
+        assertEquals("0", merged.smsPack)
+        assertEquals("6.95 GB", merged.dataPack)
+    }
+
+    @Test
+    fun airtelUssdDialogAnalyzer_detectsSummarySlotHintAndCancelOnlyButton() {
+        assertFalse(AirtelUssdDialogAnalyzer.isLikelyAirtelBalanceSummary("USSD code running…"))
+        assertFalse(AirtelUssdDialogAnalyzer.isLikelyAirtelBalanceSummary("Please wait"))
+        assertTrue(
+            AirtelUssdDialogAnalyzer.isLikelyAirtelBalanceSummary(
+                "Balance: TK 24.70, EXP:\n01-01-27\nTotal Mins: 49\nTotal SMS: 0\nTotal Data: 6.95 GB"
+            )
+        )
+
+        assertEquals(2, AirtelUssdDialogAnalyzer.extractDialogSimSlotHint(listOf("2", "Carrier info", "Balance: TK 24.70")))
+        assertEquals(1, AirtelUssdDialogAnalyzer.extractDialogSimSlotHint(listOf("SIM 1", "Carrier info")))
+        assertNull(AirtelUssdDialogAnalyzer.extractDialogSimSlotHint(listOf("Carrier info", "Balance: TK 24.70")))
+
+        assertTrue(AirtelUssdDialogAnalyzer.isCancelNodeCandidate("android:id/button2", "Cancel", null))
+        assertTrue(AirtelUssdDialogAnalyzer.isCancelNodeCandidate(null, "Cancel", null))
+        assertTrue(AirtelUssdDialogAnalyzer.isCancelNodeCandidate(null, "বাতিল", null))
+        assertFalse(AirtelUssdDialogAnalyzer.isCancelNodeCandidate("android:id/button1", "Send", null))
+        assertFalse(AirtelUssdDialogAnalyzer.isCancelNodeCandidate("android:id/button2", "Send", null))
+        assertFalse(AirtelUssdDialogAnalyzer.isCancelNodeCandidate(null, "OK", null))
+    }
+
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    @Test
+    fun airtelUssdSessionCoordinator_serializesDualAirtelSimsAndCancelsOnLiveSimSwap() {
+        AirtelUssdSessionCoordinator.cancelAll()
+        try {
+            // Dual Airtel SIMs: SIM 1 arms cleanly, SIM 2 is rejected as Busy while SIM 1 is in-flight
+            val sim1Arm = AirtelUssdSessionCoordinator.armSession(
+                storageKey = "sub_101",
+                subscriptionId = 101,
+                slotIndex = 1,
+                timeoutMs = 18_000L,
+                nowMillis = 10_000L
+            )
+            assertTrue(sim1Arm is AirtelArmOutcome.Armed)
+            val armed1 = sim1Arm as AirtelArmOutcome.Armed
+
+            val sim2Busy = AirtelUssdSessionCoordinator.armSession(
+                storageKey = "sub_102",
+                subscriptionId = 102,
+                slotIndex = 2,
+                timeoutMs = 18_000L,
+                nowMillis = 11_000L
+            )
+            assertTrue(sim2Busy is AirtelArmOutcome.Busy)
+            assertEquals(1, (sim2Busy as AirtelArmOutcome.Busy).activeSession.slotIndex)
+
+            // Completing SIM 1 disarms immediately so SIM 2 can run next
+            val completed = AirtelUssdSessionCoordinator.completeFromAccessibility(
+                token = armed1.session.token,
+                rawText = "Balance: TK 24.70",
+                parsed = ParsedSimBalanceInfo(balance = "24.70"),
+                dismissedCleanly = true
+            )
+            assertTrue(completed)
+            assertNull(AirtelUssdSessionCoordinator.activeSessionIfArmed(12_000L))
+            val result1 = armed1.deferred.getCompleted()
+            assertTrue(result1 is AirtelUssdResult.Success)
+            assertEquals("sub_101", (result1 as AirtelUssdResult.Success).storageKey)
+
+            // SIM 2 arms, then user hot-swaps SIM 2 out -> coordinator cancels immediately with canceledBySimChange = true
+            val sim2Arm = AirtelUssdSessionCoordinator.armSession(
+                storageKey = "sub_102",
+                subscriptionId = 102,
+                slotIndex = 2,
+                timeoutMs = 18_000L,
+                nowMillis = 12_500L
+            ) as AirtelArmOutcome.Armed
+            val canceledKey = AirtelUssdSessionCoordinator.cancelIfSimRemovedOrChanged(
+                activeStorageKeys = setOf("sub_101", "sub_103"),
+                operatorChangedKeys = emptySet()
+            )
+            assertEquals("sub_102", canceledKey)
+            assertNull(AirtelUssdSessionCoordinator.activeSessionIfArmed(13_000L))
+            val result2 = sim2Arm.deferred.getCompleted()
+            assertTrue(result2 is AirtelUssdResult.Failure)
+            assertTrue((result2 as AirtelUssdResult.Failure).canceledBySimChange)
+        } finally {
+            AirtelUssdSessionCoordinator.cancelAll()
+        }
+    }
+
+    @Test
+    fun simSwapReconciler_handlesRobiToAirtelBanglalinkToGpAndTransientEmptyRadio() {
+        // 1. Live swap Robi (sub_10) -> Airtel (sub_11) with distinct subscriptionId
+        val airtelSim = TelecomSimInfo(
+            slotIndex = 2,
+            subscriptionId = 11,
+            displayName = "Airtel",
+            carrierName = "Airtel",
+            mcc = "470",
+            mnc = "07"
+        )
+        val robiToAirtel = SimSwapReconciler.reconcile(
+            previousActiveKeys = setOf("sub_10"),
+            previousRuntimeOperators = mapOf("sub_10" to BdSimOperator.ROBI),
+            storedOperators = mapOf("sub_10" to BdSimOperator.ROBI),
+            savedModes = mapOf("sub_10" to SimBalanceMode.OFFLINE_USSD),
+            currentSims = listOf(airtelSim)
+        )
+        assertEquals(setOf("sub_10"), robiToAirtel.removedKeys)
+        assertEquals(setOf("sub_11"), robiToAirtel.activeStorageKeys)
+        assertEquals(BdSimOperator.AIRTEL, robiToAirtel.updatedStoredOperators["sub_11"])
+
+        // 2. Recycled key (e.g., slot_1 or reused subId) changes Banglalink (ONLINE_API) -> GP (default OFFLINE_USSD)
+        val gpSimRecycledKey = TelecomSimInfo(
+            slotIndex = 1,
+            subscriptionId = 5,
+            displayName = "Grameenphone",
+            carrierName = "Grameenphone",
+            mcc = "470",
+            mnc = "01"
+        )
+        val blToGp = SimSwapReconciler.reconcile(
+            previousActiveKeys = setOf("sub_5"),
+            previousRuntimeOperators = mapOf("sub_5" to BdSimOperator.BANGLALINK),
+            storedOperators = mapOf("sub_5" to BdSimOperator.BANGLALINK),
+            savedModes = mapOf("sub_5" to SimBalanceMode.ONLINE_API),
+            currentSims = listOf(gpSimRecycledKey)
+        )
+        assertEquals(setOf("sub_5"), blToGp.operatorChangedKeys)
+        assertTrue(blToGp.modesModified)
+        assertEquals(SimBalanceMode.OFFLINE_USSD, blToGp.updatedSavedModes["sub_5"])
+        assertEquals(BdSimOperator.GRAMEENPHONE, blToGp.updatedStoredOperators["sub_5"])
+
+        // 3. Transient empty radio frame right after tray insertion does NOT overwrite valid stored operator/mode
+        val transientBootSim = TelecomSimInfo(
+            slotIndex = 1,
+            subscriptionId = 5,
+            displayName = "SIM 1",
+            carrierName = "No service"
+        )
+        val transientResult = SimSwapReconciler.reconcile(
+            previousActiveKeys = setOf("sub_5"),
+            previousRuntimeOperators = mapOf("sub_5" to BdSimOperator.GRAMEENPHONE),
+            storedOperators = mapOf("sub_5" to BdSimOperator.GRAMEENPHONE),
+            savedModes = mapOf("sub_5" to SimBalanceMode.ONLINE_API),
+            currentSims = listOf(transientBootSim)
+        )
+        assertTrue(transientResult.operatorChangedKeys.isEmpty())
+        assertFalse(transientResult.modesModified)
+        assertEquals(BdSimOperator.GRAMEENPHONE, transientResult.updatedStoredOperators["sub_5"])
+        assertEquals(SimBalanceMode.ONLINE_API, transientResult.updatedSavedModes["sub_5"])
+    }
 }
+
 
 
 
