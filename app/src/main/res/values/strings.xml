@@ -361,9 +361,12 @@
     <string name="app_info_version_format">Version %1$s</string>
     <string name="app_info_developer_label">Developer</string>
     <string name="app_info_contact_button">Contact</string>
-    <string name="sip_notif_show_provider_title">Show provider name on notification?</string>
+    <string name="sip_notif_show_provider_title">Notification detail</string>
     <string name="sip_notif_show_provider_yes">Yes</string>
     <string name="sip_notif_show_provider_no">No</string>
+    <string name="sip_notif_display_off">Off</string>
+    <string name="sip_notif_display_provider">Provider name</string>
+    <string name="sip_notif_display_balance">Balance</string>
     <string name="settings_dialer_height_extra_tall">Extra tall</string>
     <string name="settings_dialer_height_coverage_format">Covers ~%1$d%% of screen</string>
     <string name="sip_restricted_invalid_badge">Invalid</string>

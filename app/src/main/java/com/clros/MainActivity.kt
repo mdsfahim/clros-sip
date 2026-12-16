@@ -1986,14 +1986,14 @@ private fun CLrosSipApp(
                     CallingAccountsScreen(
                         callingMode = uiState.callingMode,
                         sipFeatureEnabled = uiState.isSipFeatureEnabled,
-                        showProviderNameOnNotification = uiState.showProviderNameOnNotification,
+                        sipNotificationDisplayMode = uiState.sipNotificationDisplayMode,
                         accounts = configuredAccounts,
                         accountStates = accountStates,
                         displayNameHistory = uiState.displayNameHistory,
                         serverSuggestionHistory = uiState.serverSuggestionHistory,
                         onBack = viewModel::closeCallingAccountsScreen,
                         onSetSipFeatureEnabled = viewModel::setSipFeatureEnabled,
-                        onSetShowProviderNameOnNotification = viewModel::setShowProviderNameOnNotification,
+                        onSetSipNotificationDisplayMode = viewModel::setSipNotificationDisplayMode,
                         onUpdateAccountCallOptions = viewModel::updateSipAccountCallOptions,
                         onAddAccount = { customName, username, authUsername, password, serverDomain, rawPort, transport, outboundProxy ->
                             viewModel.addCallingAccount(

@@ -37,6 +37,7 @@ import com.clros.data.DialerRepository
 import com.clros.data.DualSimCallButtonStyle
 import com.clros.data.RecordingPlaybackState
 import com.clros.data.SecureSessionStore
+import com.clros.data.SipNotificationDisplayMode
 import com.clros.data.T9ContactIndex
 import com.clros.data.T9ContactMatch
 import com.clros.data.T9SearchEngine
@@ -268,7 +269,7 @@ data class DialerUiState(
     val pendingAccountPickerTarget: AccountPickerTarget? = null,
     val activeFeatureSuggestion: FeatureSuggestion? = null,
     val screenPrivacyLockEnabled: Boolean = false,
-    val showProviderNameOnNotification: Boolean = true,
+    val sipNotificationDisplayMode: SipNotificationDisplayMode = SipNotificationDisplayMode.PROVIDER_NAME,
     val recentlyImportedCdrUuids: Set<String> = emptySet(),
     val isBannerCdrImporting: Boolean = false,
     val importingCdrAccountIds: Set<String> = emptySet(),
@@ -473,7 +474,7 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
             displayNameHistory = sessionStore.getDisplayNameHistory(),
             serverSuggestionHistory = sessionStore.getServerSuggestionHistory(),
             screenPrivacyLockEnabled = sessionStore.isScreenPrivacyLockEnabled(),
-            showProviderNameOnNotification = sessionStore.isShowProviderNameOnNotification(),
+            sipNotificationDisplayMode = sessionStore.getSipNotificationDisplayMode(),
             supportsCallScreeningRole = DeviceCapabilities.supportsCallScreeningRole(application),
             isDefaultCallScreeningApp = DeviceCapabilities.isDefaultCallScreeningApp(application)
         )
@@ -1953,9 +1954,9 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
         _uiState.update { it.copy(dualSimCallButtonStyle = style) }
     }
 
-    fun setShowProviderNameOnNotification(enabled: Boolean) {
-        sessionStore.setShowProviderNameOnNotification(enabled)
-        _uiState.update { it.copy(showProviderNameOnNotification = enabled) }
+    fun setSipNotificationDisplayMode(mode: SipNotificationDisplayMode) {
+        sessionStore.setSipNotificationDisplayMode(mode)
+        _uiState.update { it.copy(sipNotificationDisplayMode = mode) }
         SipForegroundService.refreshNotification()
     }
 
@@ -3600,6 +3601,8 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
                         val syncedNow = System.currentTimeMillis()
                         sessionStore.setBillingToken(account.id, result.token)
                         sessionStore.saveCachedBillingSnapshot(account.id, result.balance, syncedNow)
+                        SipForegroundService.refreshNotification()
+                        SipForegroundService.refreshNotification()
                         val freshCdr = if (shouldFetchInitialCdr) {
                             val alreadyImportedUuids = sessionStore.getImportedCdrUuids()
                             val filtered = result.cdrEntries.filterNot { it.callUuid in alreadyImportedUuids }
@@ -3702,6 +3705,7 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
                 balanceUnavailableAccountId = if (allow && provider == null) accountId else state.balanceUnavailableAccountId
             )
         }
+        SipForegroundService.refreshNotification()
 
         if (allow && provider != null) {
             maybeRefreshBalanceForAccount(
@@ -4052,6 +4056,7 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
                         val consent = sessionStore.getBalanceConsent(accountId)
                         if (consent == SipBalanceConsent.ENABLED) {
                             sessionStore.saveCachedBillingSnapshot(accountId, result.balance, checkedAt)
+                            SipForegroundService.refreshNotification()
                         }
                         val allDrafts = result.cdrEntries.mapNotNull { entry ->
                             SipBillingClient.toCallLogDraft(
@@ -4257,6 +4262,7 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
                         val consent = sessionStore.getBalanceConsent(accountId)
                         if (consent == SipBalanceConsent.ENABLED) {
                             sessionStore.saveCachedBillingSnapshot(accountId, result.balance, completedAt)
+                            SipForegroundService.refreshNotification()
                         }
 
                         val drafts = result.cdrEntries.mapNotNull { entry ->
@@ -4371,6 +4377,7 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
             }
             viewModelScope.launch { _messages.emit("Universal SIP balance turned on") }
         }
+        SipForegroundService.refreshNotification()
     }
 
     fun openMizuBalanceDialog(accountId: String) {
@@ -4514,6 +4521,8 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
             ?: return
 
         mizuBalanceStore.saveCachedBalance(matched.id, signal.parsed, signal.observedAtMillis)
+        SipForegroundService.refreshNotification()
+        SipForegroundService.refreshNotification()
         _mizuBalanceStates.update { map ->
             val prev = map[matched.id]
             map + (
@@ -4566,6 +4575,8 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
                     is MizuBalanceFetchResult.Success -> {
                         val syncedAt = System.currentTimeMillis()
                         mizuBalanceStore.saveCachedBalance(account.id, result.parsed, syncedAt)
+                        SipForegroundService.refreshNotification()
+                        SipForegroundService.refreshNotification()
                         _mizuBalanceStates.update { map ->
                             val cur = map[account.id] ?: MizuBalanceUiState(
                                 accountId = account.id,

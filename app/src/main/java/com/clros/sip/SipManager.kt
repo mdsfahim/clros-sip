@@ -373,6 +373,7 @@ class SipManager private constructor(context: Context) {
         val now = System.currentTimeMillis()
         runCatching {
             MizuBalanceStore(appContext).saveCachedBalance(matched.id, parsed, now)
+            SipForegroundService.refreshNotification()
         }
         _mizuBalanceSignals.tryEmit(
             MizuSipBalanceSignal(

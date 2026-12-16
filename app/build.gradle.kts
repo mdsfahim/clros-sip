@@ -12,18 +12,40 @@ android {
   namespace = "com.clros"
   compileSdk { version = release(36) { minorApiLevel = 1 } }
 
+  val airtelAccessibilityBeta = providers.gradleProperty("airtelAccessibilityBeta")
+    .map { it.equals("true", ignoreCase = true) }
+    .getOrElse(false)
+  val onlyUniversalApk = providers.gradleProperty("onlyUniversalApk")
+    .map { it.equals("true", ignoreCase = true) }
+    .getOrElse(false)
+  val airtelBetaVersionNameOverride = providers.gradleProperty("airtelBetaVersionName")
+    .map { it.trim() }
+    .getOrElse("")
+  val standardVersionName = "1.2.9beta"
+  val resolvedVersionName = if (airtelAccessibilityBeta) {
+    airtelBetaVersionNameOverride.ifEmpty { "1.2.9WithAccessability" }
+  } else {
+    standardVersionName
+  }
+
   defaultConfig {
     applicationId = "mdsfahim.app.clrosphone"
     minSdk = 26
     targetSdk = 36
-    versionCode = 66
-    versionName = "1.2.8.1beta"
+    versionCode = 67
+    versionName = resolvedVersionName
 
+    buildConfigField("boolean", "AIRTEL_ACCESSIBILITY_BETA", airtelAccessibilityBeta.toString())
     buildConfigField("String", "SIP_PROVIDER_NAME", "\"CLros Phone\"")
     buildConfigField("String", "SIP_DEFAULT_DOMAIN", "\"sip.example.com\"")
     buildConfigField("int", "SIP_DEFAULT_PORT", "5060")
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+  }
+
+  if (airtelAccessibilityBeta) {
+    sourceSets.getByName("debug").manifest.srcFile("src/airtelAccessibility/AndroidManifest.xml")
+    sourceSets.getByName("release").manifest.srcFile("src/airtelAccessibility/AndroidManifest.xml")
   }
 
   androidResources {
@@ -58,7 +80,9 @@ android {
     abi {
       isEnable = isReleaseTaskRequested
       reset()
-      include("arm64-v8a", "armeabi-v7a")
+      if (!onlyUniversalApk) {
+        include("arm64-v8a", "armeabi-v7a")
+      }
       isUniversalApk = true
     }
   }

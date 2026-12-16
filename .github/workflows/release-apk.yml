@@ -51,7 +51,10 @@ jobs:
           REF_TYPE: ${{ github.ref_type }}
           REF_NAME: ${{ github.ref_name }}
         run: |
-          GRADLE_VERSION="$(sed -nE 's/^[[:space:]]*versionName[[:space:]]*=[[:space:]]*"([^"]+)".*/\1/p' app/build.gradle.kts | head -n 1)"
+          GRADLE_VERSION="$(sed -nE 's/^[[:space:]]*standardVersionName[[:space:]]*=[[:space:]]*"([^"]+)".*/\1/p' app/build.gradle.kts | head -n 1)"
+          if [ -z "$GRADLE_VERSION" ]; then
+            GRADLE_VERSION="$(sed -nE 's/^[[:space:]]*versionName[[:space:]]*=[[:space:]]*"([^"]+)".*/\1/p' app/build.gradle.kts | head -n 1)"
+          fi
           if [ -z "$GRADLE_VERSION" ]; then
             echo "::error::Could not determine versionName from app/build.gradle.kts"
             exit 1
@@ -69,8 +72,14 @@ jobs:
           fi
 
           VERSION="${TAG#v}"
+          NUMERIC_CORE="$(printf '%s' "$VERSION" | sed -nE 's/^([0-9]+(\.[0-9]+)*).*/\1/p')"
+          if [ -n "$NUMERIC_CORE" ]; then
+            BETA_VERSION="${NUMERIC_CORE}WithAccessability"
+          else
+            BETA_VERSION="${VERSION}WithAccessability"
+          fi
           # Match AppUpdatePolicy.isStableVersionTag: strictly numeric dot-separated segments are stable;
-          # any suffix (e.g. beta, alpha, rc, dev, test) or explicit manual checkbox publishes as a GitHub Pre-release.
+          # any suffix (e.g. beta, alpha, rc, dev, test, WithAccessability) or explicit manual checkbox publishes as a GitHub Pre-release.
           if [ "$INPUT_PRERELEASE" = "true" ]; then
             IS_PRERELEASE="true"
           elif printf '%s' "$VERSION" | grep -Eq '^[0-9]+(\.[0-9]+)*$'; then
@@ -81,9 +90,10 @@ jobs:
 
           echo "release_tag=$TAG" >> "$GITHUB_OUTPUT"
           echo "app_version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "beta_version=$BETA_VERSION" >> "$GITHUB_OUTPUT"
           echo "gradle_version=$GRADLE_VERSION" >> "$GITHUB_OUTPUT"
           echo "is_prerelease=$IS_PRERELEASE" >> "$GITHUB_OUTPUT"
-          echo "Resolved release tag: $TAG (APK versionName in Gradle: $GRADLE_VERSION, pre-release: $IS_PRERELEASE)"
+          echo "Resolved release tag: $TAG (Standard Gradle version: $GRADLE_VERSION, Accessibility Beta version: $BETA_VERSION, pre-release: $IS_PRERELEASE)"
 
       - name: Set up JDK 21
         uses: actions/setup-java@v4
@@ -189,18 +199,17 @@ jobs:
             echo "signing_mode=fallback" >> "$GITHUB_OUTPUT"
           fi
 
-      - name: Build CLros Phone Release APKs
-        run: |
-          rm -rf app/build/outputs/apk/release
-          gradle :app:assembleRelease --no-daemon --no-configuration-cache --stacktrace
-
-      - name: Verify & Stage CLros Phone APKs
+      - name: Build & Stage Standard CLros Phone APKs (No Accessibility)
         id: stage_phone
         env:
           APP_VERSION: ${{ steps.version.outputs.app_version }}
         run: |
           set -euo pipefail
+          rm -rf release-assets app/build/outputs/apk/release
           mkdir -p release-assets
+
+          gradle :app:assembleRelease -PairtelAccessibilityBeta=false --no-daemon --no-configuration-cache --stacktrace
+
           SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
           ZIPALIGN="$(find "$SDK_ROOT/build-tools" -name zipalign -type f 2>/dev/null | sort -V | tail -n 1 || true)"
           APKSIGNER="$(find "$SDK_ROOT/build-tools" -name apksigner -type f 2>/dev/null | sort -V | tail -n 1 || true)"
@@ -211,13 +220,13 @@ jobs:
           UNIV_APK="$(find app/build/outputs/apk/release -maxdepth 2 -type f -name '*universal*release.apk' ! -name '*-unsigned.apk' | head -n 1 || true)"
 
           if [ -z "$ARM64_APK" ] || [ -z "$ARM32_APK" ] || [ -z "$UNIV_APK" ]; then
-            echo "::error::Expected arm64-v8a, armeabi-v7a, and universal CLros Phone release APKs under app/build/outputs/apk/release/"
+            echo "::error::Expected arm64-v8a, armeabi-v7a, and universal standard APKs under app/build/outputs/apk/release/"
             ls -la app/build/outputs/apk/release || true
             exit 1
           fi
 
           for apk in "$ARM64_APK" "$ARM32_APK" "$UNIV_APK"; do
-            echo "=== Verifying CLros Phone $(basename "$apk") ==="
+            echo "=== Verifying Standard APK $(basename "$apk") ==="
             if [ -x "$ZIPALIGN" ]; then
               "$ZIPALIGN" -c -P 16 -v 4 "$apk" | tail -n 5
             fi
@@ -228,6 +237,11 @@ jobs:
               BADGING="$("$AAPT2" dump badging "$apk")"
               printf '%s\n' "$BADGING" | grep -E "^(package:|application-label:|sdkVersion:|targetSdkVersion:|native-code:)" || true
               printf '%s\n' "$BADGING" | grep -q "package: name='mdsfahim.app.clrosphone'"
+              MANIFEST_XML="$("$AAPT2" dump xmltree "$apk" --file AndroidManifest.xml)"
+              if printf '%s\n' "$MANIFEST_XML" | grep -qE "AirtelUssdAccessibilityService|BIND_ACCESSIBILITY_SERVICE"; then
+                echo "::error::Standard APK $(basename "$apk") unexpectedly contains Accessibility declarations!"
+                exit 1
+              fi
             fi
           done
 
@@ -310,10 +324,75 @@ jobs:
           echo "univ_sha256=${PHONE_UNIV_SHA256}" >> "$GITHUB_OUTPUT"
           echo "univ_size=${PHONE_UNIV_SIZE}" >> "$GITHUB_OUTPUT"
 
+      - name: Build & Stage Beta Universal APK (With Airtel Accessibility)
+        id: stage_beta
+        env:
+          BETA_VERSION: ${{ steps.version.outputs.beta_version }}
+        run: |
+          set -euo pipefail
+          rm -rf app/build/outputs/apk/release
+          mkdir -p release-assets
+
+          gradle :app:assembleRelease \
+            -PairtelAccessibilityBeta=true \
+            -PonlyUniversalApk=true \
+            -PairtelBetaVersionName="${BETA_VERSION}" \
+            --no-daemon --no-configuration-cache --stacktrace
+
+          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          ZIPALIGN="$(find "$SDK_ROOT/build-tools" -name zipalign -type f 2>/dev/null | sort -V | tail -n 1 || true)"
+          APKSIGNER="$(find "$SDK_ROOT/build-tools" -name apksigner -type f 2>/dev/null | sort -V | tail -n 1 || true)"
+          AAPT2="$(find "$SDK_ROOT/build-tools" -name aapt2 -type f 2>/dev/null | sort -V | tail -n 1 || true)"
+
+          BETA_APK="$(find app/build/outputs/apk/release -maxdepth 2 -type f -name '*universal*release.apk' ! -name '*-unsigned.apk' | head -n 1 || true)"
+          if [ -z "$BETA_APK" ]; then
+            echo "::error::Expected universal Beta APK under app/build/outputs/apk/release/"
+            ls -la app/build/outputs/apk/release || true
+            exit 1
+          fi
+
+          echo "=== Verifying Beta Accessibility APK $(basename "$BETA_APK") ==="
+          if [ -x "$ZIPALIGN" ]; then
+            "$ZIPALIGN" -c -P 16 -v 4 "$BETA_APK" | tail -n 5
+          fi
+          if [ -x "$APKSIGNER" ]; then
+            "$APKSIGNER" verify --verbose --min-sdk-version 29 "$BETA_APK"
+          fi
+          if [ -x "$AAPT2" ]; then
+            BADGING="$("$AAPT2" dump badging "$BETA_APK")"
+            printf '%s\n' "$BADGING" | grep -E "^(package:|application-label:|sdkVersion:|targetSdkVersion:|native-code:)" || true
+            printf '%s\n' "$BADGING" | grep -q "package: name='mdsfahim.app.clrosphone'"
+            printf '%s\n' "$BADGING" | grep -q "versionName='${BETA_VERSION}'"
+            MANIFEST_XML="$("$AAPT2" dump xmltree "$BETA_APK" --file AndroidManifest.xml)"
+            if ! printf '%s\n' "$MANIFEST_XML" | grep -q "AirtelUssdAccessibilityService"; then
+              echo "::error::Beta APK $(basename "$BETA_APK") is missing AirtelUssdAccessibilityService!"
+              exit 1
+            fi
+          fi
+
+          BETA_NAME="CLros-Phone-v${BETA_VERSION}-release.apk"
+          BETA_SHA_FILE="SHA256-${BETA_NAME}.sha256"
+
+          cp "$BETA_APK" "release-assets/${BETA_NAME}"
+          (
+            cd release-assets
+            sha256sum "${BETA_NAME}" > "${BETA_SHA_FILE}"
+          )
+
+          BETA_SHA256="$(awk '{print $1}' "release-assets/${BETA_SHA_FILE}")"
+          BETA_SIZE="$(awk -v bytes="$(stat -c%s "release-assets/${BETA_NAME}")" 'BEGIN { printf "%.2f MB", bytes / 1048576 }')"
+
+          echo "beta_name=${BETA_NAME}" >> "$GITHUB_OUTPUT"
+          echo "beta_path=release-assets/${BETA_NAME}" >> "$GITHUB_OUTPUT"
+          echo "beta_sha_path=release-assets/${BETA_SHA_FILE}" >> "$GITHUB_OUTPUT"
+          echo "beta_sha256=${BETA_SHA256}" >> "$GITHUB_OUTPUT"
+          echo "beta_size=${BETA_SIZE}" >> "$GITHUB_OUTPUT"
+
       - name: Generate Release Notes (Minimal Highlights & Downloads)
         env:
           RELEASE_TAG: ${{ steps.version.outputs.release_tag }}
           APP_VERSION: ${{ steps.version.outputs.app_version }}
+          BETA_VERSION: ${{ steps.version.outputs.beta_version }}
           PHONE_ARM64_NAME: ${{ steps.stage_phone.outputs.arm64_name }}
           PHONE_ARM64_SHA256: ${{ steps.stage_phone.outputs.arm64_sha256 }}
           PHONE_ARM64_SIZE: ${{ steps.stage_phone.outputs.arm64_size }}
@@ -323,6 +402,9 @@ jobs:
           PHONE_UNIV_NAME: ${{ steps.stage_phone.outputs.univ_name }}
           PHONE_UNIV_SHA256: ${{ steps.stage_phone.outputs.univ_sha256 }}
           PHONE_UNIV_SIZE: ${{ steps.stage_phone.outputs.univ_size }}
+          BETA_NAME: ${{ steps.stage_beta.outputs.beta_name }}
+          BETA_SHA256: ${{ steps.stage_beta.outputs.beta_sha256 }}
+          BETA_SIZE: ${{ steps.stage_beta.outputs.beta_size }}
           SIGNING_MODE: ${{ steps.signing.outputs.signing_mode }}
           CUSTOM_HIGHLIGHTS: ${{ inputs.release_highlights }}
           REPO_SLUG: ${{ github.repository }}
@@ -376,13 +458,14 @@ jobs:
             fi
 
             echo "### Downloads"
-            echo "**Version:** \`${APP_VERSION}\` • **Package:** \`mdsfahim.app.clrosphone\` • **Android:** 8.0+ (API 26+)"
+            echo "**Version:** \`${APP_VERSION}\` (Accessibility Beta: \`${BETA_VERSION}\`) • **Package:** \`mdsfahim.app.clrosphone\` • **Android:** 8.0+ (API 26+)"
             echo ""
             echo "| Variant | Recommended For | Size | SHA-256 |"
             echo "| --- | --- | --- | --- |"
-            echo "| \`${PHONE_ARM64_NAME}\` | **Primary** — 64-bit ARM (16 KB aligned) | ${PHONE_ARM64_SIZE} | \`${PHONE_ARM64_SHA256}\` |"
-            echo "| \`${PHONE_ARM32_NAME}\` | 32-bit ARM devices | ${PHONE_ARM32_SIZE} | \`${PHONE_ARM32_SHA256}\` |"
-            echo "| \`${PHONE_UNIV_NAME}\` | Universal fallback | ${PHONE_UNIV_SIZE} | \`${PHONE_UNIV_SHA256}\` |"
+            echo "| \`${PHONE_ARM64_NAME}\` | **Primary** — 64-bit ARM (16 KB aligned, no Accessibility) | ${PHONE_ARM64_SIZE} | \`${PHONE_ARM64_SHA256}\` |"
+            echo "| \`${PHONE_ARM32_NAME}\` | 32-bit ARM devices (no Accessibility) | ${PHONE_ARM32_SIZE} | \`${PHONE_ARM32_SHA256}\` |"
+            echo "| \`${PHONE_UNIV_NAME}\` | Universal fallback (no Accessibility) | ${PHONE_UNIV_SIZE} | \`${PHONE_UNIV_SHA256}\` |"
+            echo "| \`${BETA_NAME}\` | **Beta Universal** — includes Airtel Offline \`*1#\` Accessibility | ${BETA_SIZE} | \`${BETA_SHA256}\` |"
 
             if [ "$SIGNING_MODE" != "production" ]; then
               echo ""
@@ -398,9 +481,11 @@ jobs:
             ${{ steps.stage_phone.outputs.arm64_path }}
             ${{ steps.stage_phone.outputs.arm32_path }}
             ${{ steps.stage_phone.outputs.univ_path }}
+            ${{ steps.stage_beta.outputs.beta_path }}
             ${{ steps.stage_phone.outputs.arm64_sha_path }}
             ${{ steps.stage_phone.outputs.arm32_sha_path }}
             ${{ steps.stage_phone.outputs.univ_sha_path }}
+            ${{ steps.stage_beta.outputs.beta_sha_path }}
           retention-days: 30
           if-no-files-found: error
 
@@ -413,9 +498,11 @@ jobs:
           PHONE_ARM64_PATH: ${{ steps.stage_phone.outputs.arm64_path }}
           PHONE_ARM32_PATH: ${{ steps.stage_phone.outputs.arm32_path }}
           PHONE_UNIV_PATH: ${{ steps.stage_phone.outputs.univ_path }}
+          BETA_PATH: ${{ steps.stage_beta.outputs.beta_path }}
           PHONE_ARM64_SHA_PATH: ${{ steps.stage_phone.outputs.arm64_sha_path }}
           PHONE_ARM32_SHA_PATH: ${{ steps.stage_phone.outputs.arm32_sha_path }}
           PHONE_UNIV_SHA_PATH: ${{ steps.stage_phone.outputs.univ_sha_path }}
+          BETA_SHA_PATH: ${{ steps.stage_beta.outputs.beta_sha_path }}
           IS_PRERELEASE: ${{ steps.version.outputs.is_prerelease }}
           TARGET_SHA: ${{ github.sha }}
         run: |
@@ -514,17 +601,19 @@ jobs:
             return 1
           }
 
-          # 1. Three CLros Phone APKs
+          # 1. Three standard CLros Phone APKs + 1 Airtel Accessibility Beta APK
           upload_asset_with_retry "$PHONE_ARM64_PATH"
           upload_asset_with_retry "$PHONE_ARM32_PATH"
           upload_asset_with_retry "$PHONE_UNIV_PATH"
+          upload_asset_with_retry "$BETA_PATH"
 
-          # 2. Three SHA-256 checksum files
+          # 2. Four SHA-256 checksum files
           upload_asset_with_retry "$PHONE_ARM64_SHA_PATH"
           upload_asset_with_retry "$PHONE_ARM32_SHA_PATH"
           upload_asset_with_retry "$PHONE_UNIV_SHA_PATH"
+          upload_asset_with_retry "$BETA_SHA_PATH"
 
-          echo "Successfully published GitHub Release ${RELEASE_TAG} with 3 CLros Phone APKs and 3 SHA-256 checksums."
+          echo "Successfully published GitHub Release ${RELEASE_TAG} with 4 CLros Phone APKs (3 standard + 1 Airtel Accessibility Beta) and 4 SHA-256 checksums."
 
       - name: Clean up temporary secrets and keystore
         if: always()

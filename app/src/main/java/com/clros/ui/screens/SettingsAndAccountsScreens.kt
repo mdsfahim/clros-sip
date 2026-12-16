@@ -103,6 +103,7 @@ import com.clros.R
 import com.clros.callerid.CALLER_ID_FEATURE_ENABLED
 import com.clros.callerid.CallerIdSessionState
 import com.clros.callerid.SpamHandlingMode
+import com.clros.data.SipNotificationDisplayMode
 import com.clros.sip.AppCallingMode
 import com.clros.sip.CallNotificationBuilder
 import com.clros.sip.MAX_SIP_ACCOUNTS
@@ -1911,14 +1912,14 @@ fun formatSipCallOptionsSummary(
 fun CallingAccountsScreen(
     callingMode: AppCallingMode,
     sipFeatureEnabled: Boolean = true,
-    showProviderNameOnNotification: Boolean = true,
+    sipNotificationDisplayMode: SipNotificationDisplayMode = SipNotificationDisplayMode.PROVIDER_NAME,
     accounts: List<SipAccountConfig>,
     accountStates: List<SipAccountRuntimeState>,
     displayNameHistory: List<String>,
     serverSuggestionHistory: List<SipServerSuggestion>,
     onBack: () -> Unit,
     onSetSipFeatureEnabled: (Boolean) -> Unit = {},
-    onSetShowProviderNameOnNotification: (Boolean) -> Unit = {},
+    onSetSipNotificationDisplayMode: (SipNotificationDisplayMode) -> Unit = {},
     onUpdateAccountCallOptions: (accountId: String, receiveIncomingCalls: Boolean, keepAliveInBackground: Boolean) -> Unit = { _, _, _ -> },
     onAddAccount: (
         customName: String,
@@ -2836,53 +2837,54 @@ fun CallingAccountsScreen(
                             )
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(AppSpacing.s100)
+                                horizontalArrangement = Arrangement.spacedBy(AppSpacing.s75)
                             ) {
-                                val yesSelected = showProviderNameOnNotification
-                                Surface(
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .heightIn(min = 48.dp)
-                                        .clip(RoundedCornerShape(AppRadius.lg))
-                                        .pressScale()
-                                        .clickable { onSetShowProviderNameOnNotification(true) }
-                                        .testTag("notif_provider_name_yes"),
-                                    shape = RoundedCornerShape(AppRadius.lg),
-                                    color = if (yesSelected) c.mintSoft else c.surfaceMuted,
-                                    border = BorderStroke(
-                                        1.dp,
-                                        if (yesSelected) c.mint else c.outline
+                                val options = listOf(
+                                    Triple(
+                                        SipNotificationDisplayMode.OFF,
+                                        stringResource(R.string.sip_notif_display_off),
+                                        "notif_display_mode_off"
+                                    ),
+                                    Triple(
+                                        SipNotificationDisplayMode.PROVIDER_NAME,
+                                        stringResource(R.string.sip_notif_display_provider),
+                                        "notif_display_mode_provider"
+                                    ),
+                                    Triple(
+                                        SipNotificationDisplayMode.BALANCE,
+                                        stringResource(R.string.sip_notif_display_balance),
+                                        "notif_display_mode_balance"
                                     )
-                                ) {
-                                    Box(contentAlignment = Alignment.Center) {
-                                        Text(
-                                            text = stringResource(R.string.sip_notif_show_provider_yes),
-                                            style = if (yesSelected) t.buttonSm else t.body5,
-                                            color = if (yesSelected) c.mintOnSoft else c.inkSecondary
+                                )
+                                options.forEach { (mode, label, tag) ->
+                                    val selected = sipNotificationDisplayMode == mode
+                                    Surface(
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .heightIn(min = 48.dp)
+                                            .clip(RoundedCornerShape(AppRadius.lg))
+                                            .pressScale()
+                                            .clickable { onSetSipNotificationDisplayMode(mode) }
+                                            .testTag(tag),
+                                        shape = RoundedCornerShape(AppRadius.lg),
+                                        color = if (selected) c.mintSoft else c.surfaceMuted,
+                                        border = BorderStroke(
+                                            1.dp,
+                                            if (selected) c.mint else c.outline
                                         )
-                                    }
-                                }
-                                Surface(
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .heightIn(min = 48.dp)
-                                        .clip(RoundedCornerShape(AppRadius.lg))
-                                        .pressScale()
-                                        .clickable { onSetShowProviderNameOnNotification(false) }
-                                        .testTag("notif_provider_name_no"),
-                                    shape = RoundedCornerShape(AppRadius.lg),
-                                    color = if (!yesSelected) c.mintSoft else c.surfaceMuted,
-                                    border = BorderStroke(
-                                        1.dp,
-                                        if (!yesSelected) c.mint else c.outline
-                                    )
-                                ) {
-                                    Box(contentAlignment = Alignment.Center) {
-                                        Text(
-                                            text = stringResource(R.string.sip_notif_show_provider_no),
-                                            style = if (!yesSelected) t.buttonSm else t.body5,
-                                            color = if (!yesSelected) c.mintOnSoft else c.inkSecondary
-                                        )
+                                    ) {
+                                        Box(
+                                            contentAlignment = Alignment.Center,
+                                            modifier = Modifier.padding(horizontal = AppSpacing.s50)
+                                        ) {
+                                            Text(
+                                                text = label,
+                                                style = if (selected) t.buttonSm else t.body5,
+                                                color = if (selected) c.mintOnSoft else c.inkSecondary,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
                                     }
                                 }
                             }

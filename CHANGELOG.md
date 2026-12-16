@@ -3,6 +3,20 @@
 All notable changes to **CLros Phone** are documented in this file.
 The GitHub Release workflow automatically pulls the matching version section below for minimal release notes.
 
+## [1.2.9beta]
+
+### Highlights
+- **4-APK Release Split & Accessibility Isolation:** Standard `64-bit`, `32-bit`, and `Universal` release builds now contain zero Accessibility declarations or permissions (keeping Airtel marked Unavailable so normal users do not encounter Play Protect blocks), while a dedicated 4th Universal Beta APK (`1.2.9WithAccessability`) enables Airtel Offline (`*1#`) mode. Both `beta` and `WithAccessability` builds remain ignored by the in-app updater, which triggers only for stable numeric versions.
+- **SIP Status Notification Privacy & Balance:** SIP status notifications now mask usernames while preserving the provider prefix and last two digits (e.g., `09649****69`), and Calling Accounts replaces the binary provider-name toggle with **Off**, **Provider name**, and **Balance** options.
+- **Separate SIP Connection & Call Notifications:** Placing or receiving a SIP call now keeps the SIP connection status notification visible separately instead of closing it when the active call notification appears.
+
+## [1.2.9beta]
+
+### Highlights
+- **4-APK Release Split & Accessibility Isolation:** Standard `64-bit`, `32-bit`, and `Universal` release builds now contain zero Accessibility declarations or permissions (keeping Airtel marked Unavailable so normal users do not encounter Play Protect blocks), while a dedicated 4th Universal Beta APK (`1.2.9WithAccessability`) enables Airtel Offline (`*1#`) mode. Both `beta` and `WithAccessability` builds remain ignored by the in-app updater, which triggers only for stable numeric versions.
+- **SIP Status Notification Privacy & Balance:** SIP status notifications now mask usernames while preserving the provider prefix and last two digits (e.g., `09649****69`), and Calling Accounts replaces the binary provider-name toggle with **Off**, **Provider name**, and **Balance** options.
+- **Separate SIP Connection & Call Notifications:** Placing or receiving a SIP call now keeps the SIP connection status notification visible separately instead of closing it when the active call notification appears.
+
 ## [1.2.8.1beta]
 
 ### Highlights

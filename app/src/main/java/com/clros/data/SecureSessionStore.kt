@@ -451,11 +451,41 @@ class SecureSessionStore(context: Context) {
         prefs.edit().putFloat(KEY_DIALPAD_HEIGHT_SCALE, safe).apply()
     }
 
+    fun getSipNotificationDisplayMode(): SipNotificationDisplayMode {
+        val raw = prefs.getString(KEY_SIP_NOTIFICATION_DISPLAY_MODE, null)
+        if (!raw.isNullOrBlank()) {
+            return SipNotificationDisplayMode.entries.firstOrNull {
+                it.name.equals(raw.trim(), ignoreCase = true)
+            } ?: SipNotificationDisplayMode.PROVIDER_NAME
+        }
+        return if (prefs.contains(KEY_SHOW_PROVIDER_NAME_ON_NOTIFICATION)) {
+            if (prefs.getBoolean(KEY_SHOW_PROVIDER_NAME_ON_NOTIFICATION, true)) {
+                SipNotificationDisplayMode.PROVIDER_NAME
+            } else {
+                SipNotificationDisplayMode.OFF
+            }
+        } else {
+            SipNotificationDisplayMode.PROVIDER_NAME
+        }
+    }
+
+    fun setSipNotificationDisplayMode(mode: SipNotificationDisplayMode) {
+        prefs.edit()
+            .putString(KEY_SIP_NOTIFICATION_DISPLAY_MODE, mode.name)
+            .putBoolean(
+                KEY_SHOW_PROVIDER_NAME_ON_NOTIFICATION,
+                mode == SipNotificationDisplayMode.PROVIDER_NAME
+            )
+            .apply()
+    }
+
     fun isShowProviderNameOnNotification(): Boolean =
-        prefs.getBoolean(KEY_SHOW_PROVIDER_NAME_ON_NOTIFICATION, true)
+        getSipNotificationDisplayMode() == SipNotificationDisplayMode.PROVIDER_NAME
 
     fun setShowProviderNameOnNotification(show: Boolean) {
-        prefs.edit().putBoolean(KEY_SHOW_PROVIDER_NAME_ON_NOTIFICATION, show).apply()
+        setSipNotificationDisplayMode(
+            if (show) SipNotificationDisplayMode.PROVIDER_NAME else SipNotificationDisplayMode.OFF
+        )
     }
 
     fun isNoiseCancellationEnabled(): Boolean =
@@ -1356,6 +1386,8 @@ class SecureSessionStore(context: Context) {
         private const val KEY_SHOWN_FLOATING_OVERLAY_SUGGESTION = "pref_shown_floating_overlay_suggestion_v1"
         private const val KEY_SCREEN_PRIVACY_LOCK = "pref_screen_privacy_lock_v1"
         private const val KEY_SHOW_PROVIDER_NAME_ON_NOTIFICATION = "pref_show_provider_name_on_notification_v1"
+        private const val KEY_SIP_NOTIFICATION_DISPLAY_MODE = "pref_sip_notification_display_mode_v1"
+        private const val KEY_SIP_NOTIFICATION_DISPLAY_MODE = "pref_sip_notification_display_mode_v1"
         private const val KEY_NOISE_CANCELLATION_ENABLED = "pref_noise_cancellation_enabled_v1"
         private const val KEY_AUDIO_CODECS_JSON = "pref_sip_audio_codecs_v1"
         private const val KEY_OFFLINE_SINCE_PREFIX = "pref_sip_offline_since_"
@@ -1447,6 +1479,18 @@ class SecureSessionStore(context: Context) {
             )
         }
     }
+}
+
+enum class SipNotificationDisplayMode {
+    OFF,
+    PROVIDER_NAME,
+    BALANCE
+}
+
+enum class SipNotificationDisplayMode {
+    OFF,
+    PROVIDER_NAME,
+    BALANCE
 }
 
 enum class DualSimCallButtonStyle {

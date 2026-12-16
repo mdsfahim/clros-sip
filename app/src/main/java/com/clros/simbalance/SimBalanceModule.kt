@@ -8,6 +8,7 @@ import android.os.Handler
 import android.os.Looper
 import android.telephony.TelephonyManager
 import androidx.core.content.ContextCompat
+import com.clros.BuildConfig
 import com.clros.telecom.TelecomSimInfo
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.sync.Mutex
@@ -110,14 +111,18 @@ enum class BdSimOperator(
     AIRTEL(
         displayName = "Airtel",
         shortLabel = "Airtel",
-        balanceUssd = "*1#",
-        isUnderDevelopment = false,
-        isSupportedForCheck = true,
-        checkMethod = SimBalanceCheckMethod.USSD,
+        balanceUssd = if (BuildConfig.AIRTEL_ACCESSIBILITY_BETA) "*1#" else "",
+        isUnderDevelopment = !BuildConfig.AIRTEL_ACCESSIBILITY_BETA,
+        isSupportedForCheck = BuildConfig.AIRTEL_ACCESSIBILITY_BETA,
+        checkMethod = if (BuildConfig.AIRTEL_ACCESSIBILITY_BETA) {
+            SimBalanceCheckMethod.USSD
+        } else {
+            SimBalanceCheckMethod.CIRKLE_API
+        },
         onlineCheckMethod = SimBalanceCheckMethod.CIRKLE_API,
         onlineProviderLabel = "Cirkle",
         isOnlineLoginAvailable = false,
-        requiresInteractiveUssdAccessibility = true
+        requiresInteractiveUssdAccessibility = BuildConfig.AIRTEL_ACCESSIBILITY_BETA
     ),
     UNSUPPORTED(
         displayName = "Unsupported",

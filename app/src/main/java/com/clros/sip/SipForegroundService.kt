@@ -35,6 +35,8 @@ import com.clros.CallActivity
 import com.clros.R
 import com.clros.data.BangladeshNumberUtils
 import com.clros.data.SecureSessionStore
+import com.clros.data.SipNotificationDisplayMode
+import com.clros.data.SipNotificationDisplayMode
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -385,7 +387,6 @@ class SipForegroundService : Service() {
                 val callKey = "INCOMING|${call.remoteNumber}|${call.title}|${call.accountSlot}|$useBannerChannel|$useFullScreen|$simCallActive"
                 if (callKey != lastCallKey) {
                     lastCallKey = callKey
-                    lastServiceKey = null
                     acquireWakeLock(timeoutMs = 90_000L)
                     val answerPending = createServiceActionPendingIntent(REQ_ACTION_ANSWER, ACTION_ANSWER)
                     val declinePending = createServiceActionPendingIntent(REQ_ACTION_DECLINE, ACTION_DECLINE)
@@ -411,7 +412,22 @@ class SipForegroundService : Service() {
                             declineIntent = declinePending
                         )
                     )
-                    runCatching { notificationManager.cancel(SERVICE_NOTIFICATION_ID) }
+                    // Keep the SIP connection status notification visible separately while ringing
+                    lastServiceKey = serviceKey
+                    runCatching {
+                        notificationManager.notify(
+                            SERVICE_NOTIFICATION_ID,
+                            buildServiceNotification(account)
+                        )
+                    }
+                } else if (serviceKey != lastServiceKey) {
+                    lastServiceKey = serviceKey
+                    runCatching {
+                        notificationManager.notify(
+                            SERVICE_NOTIFICATION_ID,
+                            buildServiceNotification(account)
+                        )
+                    }
                 }
 
                 // Never hijack active cellular SIM voice audio with SIP ringtone playback;
@@ -430,7 +446,6 @@ class SipForegroundService : Service() {
                 val callKey = "${call.phase}|${call.remoteNumber}|${call.title}|${call.isMuted}|${call.isRecording}"
                 if (callKey != lastCallKey) {
                     lastCallKey = callKey
-                    lastServiceKey = null
                     acquireWakeLock(timeoutMs = 3_600_000L)
                     val hangupPending = createServiceActionPendingIntent(REQ_ACTION_HANGUP, ACTION_HANGUP)
                     promoteToForeground(
@@ -448,7 +463,22 @@ class SipForegroundService : Service() {
                             hangupIntent = hangupPending
                         )
                     )
-                    runCatching { notificationManager.cancel(SERVICE_NOTIFICATION_ID) }
+                    // Keep the SIP connection status notification open separately during active SIP calls
+                    lastServiceKey = serviceKey
+                    runCatching {
+                        notificationManager.notify(
+                            SERVICE_NOTIFICATION_ID,
+                            buildServiceNotification(account)
+                        )
+                    }
+                } else if (serviceKey != lastServiceKey) {
+                    lastServiceKey = serviceKey
+                    runCatching {
+                        notificationManager.notify(
+                            SERVICE_NOTIFICATION_ID,
+                            buildServiceNotification(account)
+                        )
+                    }
                 }
             }
 
@@ -792,14 +822,52 @@ class SipForegroundService : Service() {
             .build()
     }
 
+    private fun resolveNotificationBalanceText(
+        acc: SipAccountRuntimeState,
+        sessionStore: SecureSessionStore,
+        mizuStore: MizuBalanceStore
+    ): String? {
+        val savedAccount = sessionStore.getSavedSession()?.accounts?.firstOrNull { it.id == acc.id }
+        val billingProvider = if (savedAccount != null) {
+            SipBillingClient.detectBillingProvider(savedAccount)
+        } else {
+            SipBillingClient.detectBillingProvider(
+                username = acc.username,
+                serverDomain = acc.serverDomain
+            )
+        }
+        if (billingProvider != null) {
+            val consent = sessionStore.getBalanceConsent(acc.id)
+            if (consent != SipBalanceConsent.DECLINED) {
+                val cached = sessionStore.getCachedBillingSnapshot(acc.id)
+                if (cached != null) {
+                    return SipBillingClient.formatTakaBalance(cached.balance, compactForTightChip = false)
+                }
+            }
+        }
+        if (mizuStore.isEnabled()) {
+            val mizuCached = mizuStore.getCachedBalance(acc.id)
+            if (mizuCached != null && mizuCached.displayText.isNotBlank()) {
+                return mizuCached.displayText.trim()
+            }
+        }
+        return null
+    }
+
     private fun buildServiceNotificationKey(account: SipAccountStatus): String {
-        val showProviderName = SecureSessionStore(applicationContext).isShowProviderNameOnNotification()
+        val sessionStore = SecureSessionStore(applicationContext)
+        val mizuStore = MizuBalanceStore(applicationContext)
+        val displayMode = sessionStore.getSipNotificationDisplayMode()
         val perAccount = account.accounts.joinToString(";") { acc ->
             val displayLabel = resolveAccountDisplayLabel(acc)
-            val providerLabel = resolveNotificationProviderName(acc).orEmpty()
-            "${acc.id}:$displayLabel:$providerLabel:${acc.username}:${acc.state}:${acc.isPaused}"
+            val detailLabel = when (displayMode) {
+                SipNotificationDisplayMode.OFF -> ""
+                SipNotificationDisplayMode.PROVIDER_NAME -> resolveNotificationProviderName(acc).orEmpty()
+                SipNotificationDisplayMode.BALANCE -> resolveNotificationBalanceText(acc, sessionStore, mizuStore).orEmpty()
+            }
+            "${acc.id}:$displayLabel:$detailLabel:${acc.username}:${acc.state}:${acc.isPaused}"
         }
-        return "$showProviderName|${account.state}|${account.isNetworkAvailable}|${account.isManuallyOffline}|" +
+        return "$displayMode|${account.state}|${account.isNetworkAvailable}|${account.isManuallyOffline}|" +
             "${account.registeredCount}/${account.configuredCount}|$perAccount"
     }
 
@@ -811,7 +879,9 @@ class SipForegroundService : Service() {
         )
 
         val appName = getString(R.string.provider_name)
-        val showProviderName = SecureSessionStore(applicationContext).isShowProviderNameOnNotification()
+        val sessionStore = SecureSessionStore(applicationContext)
+        val mizuStore = MizuBalanceStore(applicationContext)
+        val displayMode = sessionStore.getSipNotificationDisplayMode()
         val runtimeAccounts = account.accounts.take(MAX_SIP_ACCOUNTS)
         val collapsedViews = RemoteViews(packageName, R.layout.notification_sip_status_collapsed)
         val expandedViews = RemoteViews(packageName, R.layout.notification_sip_status_expanded)
@@ -823,7 +893,7 @@ class SipForegroundService : Service() {
             val statusLabel = statusLabelFor(account.state, isPaused = account.isManuallyOffline, isNetworkAvailable = account.isNetworkAvailable)
             val headerText = "$appName • $statusLabel"
             val bodyText = if (account.username.isNotBlank()) {
-                account.username
+                maskNotificationUsername(account.username)
             } else {
                 account.statusMessage.ifBlank { getString(R.string.status_offline) }
             }
@@ -853,6 +923,11 @@ class SipForegroundService : Service() {
             val single = runtimeAccounts.first()
             val displayName = resolveAccountDisplayLabel(single)
             val providerName = resolveNotificationProviderName(single)
+            val balanceText = if (displayMode == SipNotificationDisplayMode.BALANCE) {
+                resolveNotificationBalanceText(single, sessionStore, mizuStore)
+            } else {
+                null
+            }
             val statusLabel = statusLabelFor(single.state, single.isPaused, account.isNetworkAvailable)
             val iconRes = iconResForState(single.state, single.isPaused, account.isNetworkAvailable)
 
@@ -860,7 +935,8 @@ class SipForegroundService : Service() {
             val bodyText = formatSingleAccountNotificationBody(
                 username = single.username,
                 providerName = providerName,
-                showProviderName = showProviderName
+                balanceText = balanceText,
+                displayMode = displayMode
             )
 
             collapsedViews.setViewVisibility(R.id.sip_notif_header_icon, View.VISIBLE)
@@ -978,6 +1054,11 @@ class SipForegroundService : Service() {
                     val displayName = rawDisplayNames[idx]
                     val compactDisplay = compactAccountName(displayName, maxNameChars)
                     val providerName = resolveNotificationProviderName(acc)
+                    val balanceText = if (displayMode == SipNotificationDisplayMode.BALANCE) {
+                        resolveNotificationBalanceText(acc, sessionStore, mizuStore)
+                    } else {
+                        null
+                    }
                     val iconRes = iconResForState(acc.state, acc.isPaused, account.isNetworkAvailable)
                     val statusLabel = statusLabelFor(acc.state, acc.isPaused, account.isNetworkAvailable)
 
@@ -990,7 +1071,7 @@ class SipForegroundService : Service() {
                     collapsedViews.setTextViewTextSize(slot.openId, TypedValue.COMPLEX_UNIT_SP, bodyTextSizeSp)
                     collapsedViews.setTextViewTextSize(slot.closeId, TypedValue.COMPLEX_UNIT_SP, bodyTextSizeSp)
 
-                    // Expanded view shows Display Name + username (and optional IPTSP provider name)
+                    // Expanded view shows Display Name + masked username (and optional IPTSP provider name or balance)
                     expandedViews.setViewVisibility(exp.rowId, View.VISIBLE)
                     expandedViews.setImageViewResource(exp.iconId, iconRes)
                     expandedViews.setTextViewTextSize(exp.textId, TypedValue.COMPLEX_UNIT_SP, expandedRowTextSp)
@@ -998,8 +1079,9 @@ class SipForegroundService : Service() {
                         displayName = displayName,
                         username = acc.username,
                         providerName = providerName,
+                        balanceText = balanceText,
                         statusLabel = statusLabel,
-                        showProviderName = showProviderName
+                        displayMode = displayMode
                     )
                     expandedViews.setTextViewText(exp.textId, expandedLine)
                     fallbackParts.add("($compactDisplay: $statusLabel)")
@@ -1019,6 +1101,7 @@ class SipForegroundService : Service() {
             .setStyle(NotificationCompat.DecoratedCustomViewStyle())
             .setCustomContentView(collapsedViews)
             .setCustomBigContentView(expandedViews)
+            .setGroup(SERVICE_NOTIFICATION_GROUP)
             .setOngoing(true)
             .setSilent(true)
             .setOnlyAlertOnce(true)
@@ -1137,6 +1220,7 @@ class SipForegroundService : Service() {
         private const val TAG = "SipForegroundService"
         private const val SERVICE_NOTIFICATION_ID = 4901
         private const val CALL_NOTIFICATION_ID = 4902
+        private const val SERVICE_NOTIFICATION_GROUP = "clros_sip_connection_status"
 
         private const val REQ_OPEN_APP = 100
         private const val REQ_OPEN_INCOMING_CALL = 101
@@ -1174,41 +1258,55 @@ class SipForegroundService : Service() {
         }
 
         /**
-         * Formats the single-account notification body line without server address or transport tag.
+         * Masks the SIP username for status notifications while preserving prefix and trailing
+         * 2 digits (e.g., `09649644269` -> `09649****69`).
+         */
+        fun maskNotificationUsername(username: String): String {
+            return BangladeshNumberUtils.formatMaskedSipNotificationUsername(username)
+        }
+
+        /**
+         * Formats the single-account notification body line with masked username and optional
+         * IPTSP provider name or cached account balance (no server address or transport tag).
          */
         fun formatSingleAccountNotificationBody(
             username: String,
             providerName: String?,
-            showProviderName: Boolean
+            balanceText: String? = null,
+            displayMode: SipNotificationDisplayMode = SipNotificationDisplayMode.PROVIDER_NAME
         ): String {
-            val cleanUser = username.trim()
-            val cleanProvider = providerName?.trim().orEmpty()
-            return if (showProviderName && cleanProvider.isNotEmpty()) {
-                "$cleanUser • $cleanProvider"
+            val maskedUser = maskNotificationUsername(username)
+            val suffix = when (displayMode) {
+                SipNotificationDisplayMode.OFF -> ""
+                SipNotificationDisplayMode.PROVIDER_NAME -> providerName?.trim().orEmpty()
+                SipNotificationDisplayMode.BALANCE -> balanceText?.trim().orEmpty()
+            }
+            return if (suffix.isNotEmpty()) {
+                "$maskedUser • $suffix"
             } else {
-                cleanUser
+                maskedUser
             }
         }
 
         /**
-         * Formats each expanded row in multi-account notifications, preserving Display Name and
-         * toggling only the IPTSP provider name (never showing SIP server addresses).
+         * Formats each expanded row in multi-account notifications, preserving Display Name,
+         * masking the username, and switching the detail suffix by [displayMode].
          */
         fun formatMultiAccountExpandedRow(
             displayName: String,
             username: String,
             providerName: String?,
+            balanceText: String? = null,
             statusLabel: String,
-            showProviderName: Boolean
+            displayMode: SipNotificationDisplayMode = SipNotificationDisplayMode.PROVIDER_NAME
         ): String {
             val cleanDisplay = displayName.trim()
-            val cleanUser = username.trim()
-            val cleanProvider = providerName?.trim().orEmpty()
-            val details = if (showProviderName && cleanProvider.isNotEmpty()) {
-                "$cleanUser • $cleanProvider"
-            } else {
-                cleanUser
-            }
+            val details = formatSingleAccountNotificationBody(
+                username = username,
+                providerName = providerName,
+                balanceText = balanceText,
+                displayMode = displayMode
+            )
             return "$cleanDisplay ($details) • $statusLabel"
         }
 

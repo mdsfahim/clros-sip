@@ -7,6 +7,10 @@ import android.view.View
 import android.view.ViewGroup
 import android.widget.TextView
 import androidx.compose.foundation.layout.Column
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
@@ -21,6 +25,8 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.test.core.app.ApplicationProvider
 import com.clros.data.SecureSessionStore
+import com.clros.data.SipNotificationDisplayMode
+import com.clros.data.SipNotificationDisplayMode
 import com.clros.simbalance.BdSimOperator
 import com.clros.simbalance.SimBalanceMode
 import com.clros.simbalance.SimBalancePackItem
@@ -40,6 +46,7 @@ import com.clros.simbalance.robi.RobiLineAccount
 import com.clros.simbalance.teletalk.TeletalkBalanceSummary
 import com.clros.simbalance.teletalk.TeletalkHtmlParser
 import com.clros.simbalance.teletalk.TeletalkLineAccount
+import com.clros.sip.AppCallingMode
 import com.clros.sip.CallConferenceState
 import com.clros.sip.CallNetworkQuality
 import com.clros.sip.CallOverlayStyleViews
@@ -59,6 +66,7 @@ import com.clros.ui.components.SimOperatorPickerDialog
 import com.clros.ui.screens.ActiveCallScreen
 import com.clros.ui.screens.AppUpdateInfoCard
 import com.clros.ui.screens.AppUpdatePopupDialog
+import com.clros.ui.screens.CallingAccountsScreen
 import com.clros.ui.screens.FloatingOverlaySettingsScreen
 import com.clros.ui.screens.ScheduleFilterIconButton
 import com.clros.ui.screens.SettingsUpdateHighlightCard
@@ -1488,12 +1496,117 @@ class ExampleRobolectricTest {
       }
     }
     composeTestRule.waitForIdle()
-    composeTestRule.onNodeWithTag("sim_balance_detail_main_value").assert(hasText("৳24.70"))
-    composeTestRule.onNodeWithTag("sim_balance_metric_internet").assert(hasAnyDescendant(hasText("6.95 GB")))
-    composeTestRule.onNodeWithTag("sim_balance_metric_minutes").assert(hasAnyDescendant(hasText("49 min")))
-    composeTestRule.onNodeWithTag("sim_balance_metric_sms").assert(hasAnyDescendant(hasText("0 SMS")))
-    composeTestRule.onNodeWithTag("sim_balance_metric_expiry").assert(hasAnyDescendant(hasText("01-01-27")))
-    composeTestRule.onNodeWithTag("sim_detail_airtel_accessibility_note").assertIsDisplayed()
+    if (BuildConfig.AIRTEL_ACCESSIBILITY_BETA) {
+      composeTestRule.onNodeWithTag("sim_balance_detail_main_value").assert(hasText("৳24.70"))
+      composeTestRule.onNodeWithTag("sim_balance_metric_internet").assert(hasAnyDescendant(hasText("6.95 GB")))
+      composeTestRule.onNodeWithTag("sim_balance_metric_minutes").assert(hasAnyDescendant(hasText("49 min")))
+      composeTestRule.onNodeWithTag("sim_balance_metric_sms").assert(hasAnyDescendant(hasText("0 SMS")))
+      composeTestRule.onNodeWithTag("sim_balance_metric_expiry").assert(hasAnyDescendant(hasText("01-01-27")))
+      composeTestRule.onNodeWithTag("sim_detail_airtel_accessibility_note").assertIsDisplayed()
+    } else {
+      composeTestRule.onNodeWithText("Unavailable").assertIsDisplayed()
+    }
+  }
+
+  @Test
+  fun `callingAccountsScreen switches SIP notification detail between Off, Provider name, and Balance`() {
+    var selectedMode = SipNotificationDisplayMode.PROVIDER_NAME
+    composeTestRule.setContent {
+      var modeState by remember { mutableStateOf(SipNotificationDisplayMode.PROVIDER_NAME) }
+      CLrosSipTheme {
+        CallingAccountsScreen(
+          callingMode = AppCallingMode.ONLY_SIP,
+          sipNotificationDisplayMode = modeState,
+          accounts = emptyList(),
+          accountStates = emptyList(),
+          displayNameHistory = emptyList(),
+          serverSuggestionHistory = emptyList(),
+          onBack = {},
+          onSetSipNotificationDisplayMode = {
+            selectedMode = it
+            modeState = it
+          },
+          onAddAccount = { _, _, _, _, _, _, _, _ -> null },
+          onEditAccount = { _, _, _, _, _, _, _, _, _ -> null },
+          onRemoveAccount = {},
+          onReorderAccounts = { _, _ -> }
+        )
+      }
+    }
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("calling_accounts_notif_provider_card").performScrollTo().assertIsDisplayed()
+    composeTestRule.onNodeWithTag("notif_display_mode_off").performClick()
+    assertEquals(SipNotificationDisplayMode.OFF, selectedMode)
+    composeTestRule.onNodeWithTag("notif_display_mode_balance").performClick()
+    assertEquals(SipNotificationDisplayMode.BALANCE, selectedMode)
+    composeTestRule.onNodeWithTag("notif_display_mode_provider").performClick()
+    assertEquals(SipNotificationDisplayMode.PROVIDER_NAME, selectedMode)
+  }
+
+  @Test
+  fun `secureSessionStore migrates legacy notification boolean and persists SipNotificationDisplayMode`() {
+    val context = ApplicationProvider.getApplicationContext<android.content.Context>()
+    val store = SecureSessionStore(context)
+    // Default when unset is PROVIDER_NAME
+    assertEquals(SipNotificationDisplayMode.PROVIDER_NAME, store.getSipNotificationDisplayMode())
+
+    // Legacy boolean false -> OFF when mode key has not been written yet
+    val prefsField = SecureSessionStore::class.java.getDeclaredField("prefs").apply { isAccessible = true }
+    val prefs = prefsField.get(store) as android.content.SharedPreferences
+    prefs.edit()
+      .remove("pref_sip_notification_display_mode_v1")
+      .putBoolean("pref_show_provider_name_on_notification_v1", false)
+      .commit()
+    assertEquals(SipNotificationDisplayMode.OFF, store.getSipNotificationDisplayMode())
+
+    // Persists explicit BALANCE choice
+    store.setSipNotificationDisplayMode(SipNotificationDisplayMode.BALANCE)
+    assertEquals(SipNotificationDisplayMode.BALANCE, store.getSipNotificationDisplayMode())
+  }
+
+  @Test
+  fun `appUpdatePolicy ignores beta and WithAccessability tags and never matches accessibility asset for universal`() {
+    val jsonWithBetaAndAccessibility = """
+      [
+        {
+          "tag_name": "v1.2.9beta",
+          "prerelease": true,
+          "draft": false,
+          "assets": [
+            {"name": "CLros-Phone-v1.2.9beta-universal-release.apk", "browser_download_url": "https://github.com/mdsfahim/clros-sip/releases/download/v1.2.9beta/CLros-Phone-v1.2.9beta-universal-release.apk", "size": 20000000},
+            {"name": "CLros-Phone-v1.2.9WithAccessability-release.apk", "browser_download_url": "https://github.com/mdsfahim/clros-sip/releases/download/v1.2.9beta/CLros-Phone-v1.2.9WithAccessability-release.apk", "size": 20000000}
+          ]
+        },
+        {
+          "tag_name": "v1.2.9",
+          "prerelease": false,
+          "draft": false,
+          "assets": [
+            {"name": "CLros-Phone-v1.2.9WithAccessability-universal-release.apk", "browser_download_url": "https://github.com/mdsfahim/clros-sip/releases/download/v1.2.9/CLros-Phone-v1.2.9WithAccessability-universal-release.apk", "size": 20000000},
+            {"name": "CLros-Phone-v1.2.9-universal-release.apk", "browser_download_url": "https://github.com/mdsfahim/clros-sip/releases/download/v1.2.9/CLros-Phone-v1.2.9-universal-release.apk", "size": 20000000}
+          ]
+        }
+      ]
+    """.trimIndent()
+
+    // A beta/prerelease tag is never detected as an update
+    assertNull(
+      AppUpdatePolicy.selectNewestStableRelease(
+        rawJson = """[{"tag_name":"v1.2.9WithAccessability","prerelease":false,"draft":false,"assets":[{"name":"CLros-Phone-v1.2.9WithAccessability-universal-release.apk","browser_download_url":"https://github.com/mdsfahim/clros-sip/releases/download/v1.2.9WithAccessability/app.apk","size":100}]}]""",
+        currentVersion = "1.2.8.1beta",
+        installedVariant = InstalledApkVariant.UNIVERSAL
+      )
+    )
+
+    // Stable v1.2.9 picks only the clean universal APK, never WithAccessability
+    val stable = AppUpdatePolicy.selectNewestStableRelease(
+      rawJson = jsonWithBetaAndAccessibility,
+      currentVersion = "1.2.9beta",
+      installedVariant = InstalledApkVariant.UNIVERSAL
+    )
+    assertNotNull(stable)
+    assertEquals("1.2.9", stable?.versionName)
+    assertEquals("CLros-Phone-v1.2.9-universal-release.apk", stable?.apkAssetName)
   }
 
   private fun collectVisibleTexts(view: View): List<String> {

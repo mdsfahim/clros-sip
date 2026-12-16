@@ -15,6 +15,7 @@ import com.clros.data.CallUsageStatsCalculator
 import com.clros.data.ContactItem
 import com.clros.data.DialerRepository
 import com.clros.data.DualSimCallButtonStyle
+import com.clros.data.SipNotificationDisplayMode
 import com.clros.data.T9SearchEngine
 import com.clros.data.local.CallDirection
 import com.clros.data.local.CallLogEntity
@@ -2082,51 +2083,82 @@ class ExampleUnitTest {
         assertEquals("MyLine", SipForegroundService.resolveAccountDisplayLabel(intl))
         assertNull(SipForegroundService.resolveNotificationProviderName(intl))
 
-        // Single-account body: username + provider (no transport tag, no server) or username only when off/unknown
+        // Username masking preserves 5-digit provider prefix and trailing 2 digits for status notifications
+        assertEquals("09649****69", BangladeshNumberUtils.formatMaskedSipNotificationUsername("09649644269"))
+        assertEquals("09649****69", BangladeshNumberUtils.formatMaskedSipNotificationUsername("+8809649644269"))
+        assertEquals("09649****60", SipForegroundService.maskNotificationUsername("09649644260"))
+        assertEquals("1**1", SipForegroundService.maskNotificationUsername("1001"))
+
+        // Single-account body: masked username + Off / Provider name / Balance
         assertEquals(
-            "09649644260 • Bangla Call",
+            "09649****60 • Bangla Call",
             SipForegroundService.formatSingleAccountNotificationBody(
                 username = "09649644260",
                 providerName = "Bangla Call",
-                showProviderName = true
+                balanceText = "৳24.70",
+                displayMode = SipNotificationDisplayMode.PROVIDER_NAME
             )
         )
         assertEquals(
-            "09649644260",
+            "09649****60 • ৳24.70",
             SipForegroundService.formatSingleAccountNotificationBody(
                 username = "09649644260",
                 providerName = "Bangla Call",
-                showProviderName = false
+                balanceText = "৳24.70",
+                displayMode = SipNotificationDisplayMode.BALANCE
             )
         )
         assertEquals(
-            "09696123456",
+            "09649****60",
+            SipForegroundService.formatSingleAccountNotificationBody(
+                username = "09649644260",
+                providerName = "Bangla Call",
+                balanceText = "৳24.70",
+                displayMode = SipNotificationDisplayMode.OFF
+            )
+        )
+        assertEquals(
+            "09696****56",
             SipForegroundService.formatSingleAccountNotificationBody(
                 username = "09696123456",
                 providerName = null,
-                showProviderName = true
+                balanceText = null,
+                displayMode = SipNotificationDisplayMode.PROVIDER_NAME
             )
         )
 
-        // Multi-account expanded row: always keeps Display Name, toggles only provider name
+        // Multi-account expanded row: keeps Display Name, masks username, switches detail by displayMode
         assertEquals(
-            "Office (09649644260 • Bangla Call) • Online",
+            "Office (09649****60 • Bangla Call) • Online",
             SipForegroundService.formatMultiAccountExpandedRow(
                 displayName = "Office",
                 username = "09649644260",
                 providerName = "Bangla Call",
+                balanceText = "৳24.70",
                 statusLabel = "Online",
-                showProviderName = true
+                displayMode = SipNotificationDisplayMode.PROVIDER_NAME
             )
         )
         assertEquals(
-            "Office (09649644260) • Online",
+            "Office (09649****60 • ৳24.70) • Online",
             SipForegroundService.formatMultiAccountExpandedRow(
                 displayName = "Office",
                 username = "09649644260",
                 providerName = "Bangla Call",
+                balanceText = "৳24.70",
                 statusLabel = "Online",
-                showProviderName = false
+                displayMode = SipNotificationDisplayMode.BALANCE
+            )
+        )
+        assertEquals(
+            "Office (09649****60) • Online",
+            SipForegroundService.formatMultiAccountExpandedRow(
+                displayName = "Office",
+                username = "09649644260",
+                providerName = "Bangla Call",
+                balanceText = "৳24.70",
+                statusLabel = "Online",
+                displayMode = SipNotificationDisplayMode.OFF
             )
         )
     }
@@ -3652,15 +3684,27 @@ class ExampleUnitTest {
         // Airtel must NEVER be misclassified as Robi even if carrier string mentions Robi-Airtel
         assertEquals(BdSimOperator.AIRTEL, BdSimOperator.detect("Airtel", "SIM 1"))
         assertEquals(BdSimOperator.AIRTEL, BdSimOperator.detect("Robi-Airtel", "Airtel BD"))
-        assertFalse(BdSimOperator.AIRTEL.isUnderDevelopment)
-        assertTrue(BdSimOperator.AIRTEL.isSupportedForCheck)
-        assertFalse(BdSimOperator.AIRTEL.isOnlineLoginAvailable)
-        assertFalse(BdSimOperator.AIRTEL.usesApiOtpLogin)
-        assertEquals("*1#", BdSimOperator.AIRTEL.balanceUssd)
-        assertTrue(BdSimOperator.AIRTEL.requiresInteractiveUssdAccessibility)
-        assertEquals(SimBalanceCheckMethod.USSD, BdSimOperator.AIRTEL.checkMethod)
-        assertEquals(SimBalanceCheckMethod.USSD, BdSimOperator.AIRTEL.resolveCheckMethod(SimBalanceMode.ONLINE_API))
-        assertEquals(SimBalanceCheckMethod.USSD, BdSimOperator.AIRTEL.resolveCheckMethod(SimBalanceMode.OFFLINE_USSD))
+        if (BuildConfig.AIRTEL_ACCESSIBILITY_BETA) {
+            assertFalse(BdSimOperator.AIRTEL.isUnderDevelopment)
+            assertTrue(BdSimOperator.AIRTEL.isSupportedForCheck)
+            assertFalse(BdSimOperator.AIRTEL.isOnlineLoginAvailable)
+            assertFalse(BdSimOperator.AIRTEL.usesApiOtpLogin)
+            assertEquals("*1#", BdSimOperator.AIRTEL.balanceUssd)
+            assertTrue(BdSimOperator.AIRTEL.requiresInteractiveUssdAccessibility)
+            assertEquals(SimBalanceCheckMethod.USSD, BdSimOperator.AIRTEL.checkMethod)
+            assertEquals(SimBalanceCheckMethod.USSD, BdSimOperator.AIRTEL.resolveCheckMethod(SimBalanceMode.ONLINE_API))
+            assertEquals(SimBalanceCheckMethod.USSD, BdSimOperator.AIRTEL.resolveCheckMethod(SimBalanceMode.OFFLINE_USSD))
+        } else {
+            assertTrue(BdSimOperator.AIRTEL.isUnderDevelopment)
+            assertFalse(BdSimOperator.AIRTEL.isSupportedForCheck)
+            assertFalse(BdSimOperator.AIRTEL.isOnlineLoginAvailable)
+            assertFalse(BdSimOperator.AIRTEL.usesApiOtpLogin)
+            assertEquals("", BdSimOperator.AIRTEL.balanceUssd)
+            assertFalse(BdSimOperator.AIRTEL.requiresInteractiveUssdAccessibility)
+            assertEquals(SimBalanceCheckMethod.CIRKLE_API, BdSimOperator.AIRTEL.checkMethod)
+            assertEquals(SimBalanceCheckMethod.NONE, BdSimOperator.AIRTEL.resolveCheckMethod(SimBalanceMode.ONLINE_API))
+            assertEquals(SimBalanceCheckMethod.NONE, BdSimOperator.AIRTEL.resolveCheckMethod(SimBalanceMode.OFFLINE_USSD))
+        }
 
         val robi = BdSimOperator.detect("Robi", "Robi Axiata")
         assertEquals(BdSimOperator.ROBI, robi)
@@ -4226,11 +4270,15 @@ class ExampleUnitTest {
 
     @Test
     fun appUpdatePolicy_filtersStableTagsComparesVersionsAndValidatesGitHubHosts() {
-        // Stable tags only
+        // Stable tags only; beta & WithAccessability remain undetectable
         assertTrue(AppUpdatePolicy.isStableVersionTag("v1.2.0"))
+        assertTrue(AppUpdatePolicy.isStableVersionTag("1.2.9"))
         assertTrue(AppUpdatePolicy.isStableVersionTag("1.1.9.2"))
         assertFalse(AppUpdatePolicy.isStableVersionTag("v1.2.0-beta1"))
         assertFalse(AppUpdatePolicy.isStableVersionTag("v1.2.0beta"))
+        assertFalse(AppUpdatePolicy.isStableVersionTag("1.2.9beta"))
+        assertFalse(AppUpdatePolicy.isStableVersionTag("1.2.9WithAccessability"))
+        assertFalse(AppUpdatePolicy.isStableVersionTag("v1.2.9WithAccessability"))
         assertFalse(AppUpdatePolicy.isStableVersionTag("1.1.8.8a8"))
         assertFalse(AppUpdatePolicy.isStableVersionTag("v1.2.1-rc1"))
         assertFalse(AppUpdatePolicy.isStableVersionTag("v1.2.3beta"))
@@ -4407,29 +4455,38 @@ class ExampleUnitTest {
         assertEquals(SimBalanceMode.ONLINE_API, BdSimOperator.BANGLALINK.effectiveMode(SimBalanceMode.OFFLINE_USSD))
         assertEquals(SimBalanceCheckMethod.MYBL_API, BdSimOperator.BANGLALINK.resolveCheckMethod(SimBalanceMode.OFFLINE_USSD))
 
-        // Airtel supports Offline (*1#) via interactive Accessibility USSD while Online (Cirkle) stays Unavailable
-        assertFalse(BdSimOperator.AIRTEL.isUnderDevelopment)
-        assertTrue(BdSimOperator.AIRTEL.supportsOfflineUssd)
-        assertTrue(BdSimOperator.AIRTEL.requiresInteractiveUssdAccessibility)
-        assertEquals("*1#", BdSimOperator.AIRTEL.balanceUssd)
-        assertFalse(BdSimOperator.AIRTEL.isOnlineLoginAvailable)
-        assertFalse(BdSimOperator.AIRTEL.supportsOnlineApi)
-        assertFalse(BdSimOperator.AIRTEL.supportsDualMode)
-        assertTrue(BdSimOperator.AIRTEL.showsModeToggleRow)
-        assertEquals(SimBalanceMode.OFFLINE_USSD, BdSimOperator.AIRTEL.effectiveMode(SimBalanceMode.ONLINE_API))
-        assertEquals(SimBalanceCheckMethod.USSD, BdSimOperator.AIRTEL.resolveCheckMethod(SimBalanceMode.OFFLINE_USSD))
-        assertEquals(SimBalanceCheckMethod.USSD, BdSimOperator.AIRTEL.resolveCheckMethod(SimBalanceMode.ONLINE_API))
-        assertFalse(SimBalancePolicy.canBatchAutoRefresh(BdSimOperator.AIRTEL, SimBalanceMode.OFFLINE_USSD))
-        assertEquals(
-            "Offline (USSD *1#)",
-            SimBalanceUiState(
-                storageKey = "sub_1",
-                slotIndex = 2,
-                subscriptionId = 1,
-                carrierLabel = "Airtel",
-                operator = BdSimOperator.AIRTEL
-            ).activeModeLabel
-        )
+        // Airtel enables Offline (*1#) with Accessibility ONLY in the dedicated Accessibility Beta build;
+        // standard 64-bit / 32-bit / Universal APKs keep Airtel marked Unavailable with zero Accessibility.
+        if (BuildConfig.AIRTEL_ACCESSIBILITY_BETA) {
+            assertFalse(BdSimOperator.AIRTEL.isUnderDevelopment)
+            assertTrue(BdSimOperator.AIRTEL.supportsOfflineUssd)
+            assertTrue(BdSimOperator.AIRTEL.requiresInteractiveUssdAccessibility)
+            assertEquals("*1#", BdSimOperator.AIRTEL.balanceUssd)
+            assertFalse(BdSimOperator.AIRTEL.isOnlineLoginAvailable)
+            assertFalse(BdSimOperator.AIRTEL.supportsOnlineApi)
+            assertFalse(BdSimOperator.AIRTEL.supportsDualMode)
+            assertTrue(BdSimOperator.AIRTEL.showsModeToggleRow)
+            assertEquals(SimBalanceMode.OFFLINE_USSD, BdSimOperator.AIRTEL.effectiveMode(SimBalanceMode.ONLINE_API))
+            assertEquals(SimBalanceCheckMethod.USSD, BdSimOperator.AIRTEL.resolveCheckMethod(SimBalanceMode.OFFLINE_USSD))
+            assertEquals(SimBalanceCheckMethod.USSD, BdSimOperator.AIRTEL.resolveCheckMethod(SimBalanceMode.ONLINE_API))
+            assertFalse(SimBalancePolicy.canBatchAutoRefresh(BdSimOperator.AIRTEL, SimBalanceMode.OFFLINE_USSD))
+            assertEquals(
+                "Offline (USSD *1#)",
+                SimBalanceUiState(
+                    storageKey = "sub_1",
+                    slotIndex = 2,
+                    subscriptionId = 1,
+                    carrierLabel = "Airtel",
+                    operator = BdSimOperator.AIRTEL
+                ).activeModeLabel
+            )
+        } else {
+            assertTrue(BdSimOperator.AIRTEL.isUnderDevelopment)
+            assertFalse(BdSimOperator.AIRTEL.supportsOfflineUssd)
+            assertFalse(BdSimOperator.AIRTEL.requiresInteractiveUssdAccessibility)
+            assertEquals("", BdSimOperator.AIRTEL.balanceUssd)
+            assertEquals(SimBalanceCheckMethod.NONE, BdSimOperator.AIRTEL.resolveCheckMethod(SimBalanceMode.OFFLINE_USSD))
+        }
 
         assertFalse(BdSimOperator.UNSUPPORTED.supportsDualMode)
         assertEquals(SimBalanceCheckMethod.NONE, BdSimOperator.UNSUPPORTED.resolveCheckMethod(SimBalanceMode.ONLINE_API))

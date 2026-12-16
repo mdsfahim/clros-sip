@@ -180,20 +180,6 @@
             android:foregroundServiceType="phoneCall"
             android:stopWithTask="false" />
 
-        <!-- Scoped, armed-only Accessibility helper for reading Airtel *1# USSD balance popups and tapping Cancel -->
-        <service
-            android:name=".simbalance.AirtelUssdAccessibilityService"
-            android:exported="false"
-            android:label="@string/airtel_ussd_accessibility_service_label"
-            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
-            <intent-filter>
-                <action android:name="android.accessibilityservice.AccessibilityService" />
-            </intent-filter>
-            <meta-data
-                android:name="android.accessibilityservice"
-                android:resource="@xml/airtel_ussd_accessibility_config" />
-        </service>
-
         <receiver
             android:name=".telecom.SimCallActionReceiver"
             android:exported="false" />

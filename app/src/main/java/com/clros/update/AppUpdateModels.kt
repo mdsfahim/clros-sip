@@ -392,6 +392,9 @@ object AppUpdatePolicy {
     }
 
     private fun matchesVariantApk(lowerAssetName: String, variant: InstalledApkVariant): Boolean {
+        if (lowerAssetName.contains("withaccessability") || lowerAssetName.contains("withaccessibility")) {
+            return false
+        }
         return when (variant) {
             InstalledApkVariant.ARM64_V8A ->
                 lowerAssetName.contains("arm64-v8a") && !lowerAssetName.contains("universal")
