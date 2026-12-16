@@ -1387,7 +1387,6 @@ class SecureSessionStore(context: Context) {
         private const val KEY_SCREEN_PRIVACY_LOCK = "pref_screen_privacy_lock_v1"
         private const val KEY_SHOW_PROVIDER_NAME_ON_NOTIFICATION = "pref_show_provider_name_on_notification_v1"
         private const val KEY_SIP_NOTIFICATION_DISPLAY_MODE = "pref_sip_notification_display_mode_v1"
-        private const val KEY_SIP_NOTIFICATION_DISPLAY_MODE = "pref_sip_notification_display_mode_v1"
         private const val KEY_NOISE_CANCELLATION_ENABLED = "pref_noise_cancellation_enabled_v1"
         private const val KEY_AUDIO_CODECS_JSON = "pref_sip_audio_codecs_v1"
         private const val KEY_OFFLINE_SINCE_PREFIX = "pref_sip_offline_since_"
@@ -1479,12 +1478,6 @@ class SecureSessionStore(context: Context) {
             )
         }
     }
-}
-
-enum class SipNotificationDisplayMode {
-    OFF,
-    PROVIDER_NAME,
-    BALANCE
 }
 
 enum class SipNotificationDisplayMode {

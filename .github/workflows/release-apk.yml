@@ -51,9 +51,9 @@ jobs:
           REF_TYPE: ${{ github.ref_type }}
           REF_NAME: ${{ github.ref_name }}
         run: |
-          GRADLE_VERSION="$(sed -nE 's/^[[:space:]]*standardVersionName[[:space:]]*=[[:space:]]*"([^"]+)".*/\1/p' app/build.gradle.kts | head -n 1)"
+          GRADLE_VERSION="$(sed -nE 's/^[[:space:]]*(val[[:space:]]+|var[[:space:]]+)?standardVersionName[[:space:]]*=[[:space:]]*"([^"]+)".*/\2/p' app/build.gradle.kts | head -n 1)"
           if [ -z "$GRADLE_VERSION" ]; then
-            GRADLE_VERSION="$(sed -nE 's/^[[:space:]]*versionName[[:space:]]*=[[:space:]]*"([^"]+)".*/\1/p' app/build.gradle.kts | head -n 1)"
+            GRADLE_VERSION="$(sed -nE 's/^[[:space:]]*(val[[:space:]]+|var[[:space:]]+)?versionName[[:space:]]*=[[:space:]]*"([^"]+)".*/\2/p' app/build.gradle.kts | head -n 1)"
           fi
           if [ -z "$GRADLE_VERSION" ]; then
             echo "::error::Could not determine versionName from app/build.gradle.kts"
@@ -345,6 +345,9 @@ jobs:
           AAPT2="$(find "$SDK_ROOT/build-tools" -name aapt2 -type f 2>/dev/null | sort -V | tail -n 1 || true)"
 
           BETA_APK="$(find app/build/outputs/apk/release -maxdepth 2 -type f -name '*universal*release.apk' ! -name '*-unsigned.apk' | head -n 1 || true)"
+          if [ -z "$BETA_APK" ]; then
+            BETA_APK="$(find app/build/outputs/apk/release -maxdepth 2 -type f -name '*release.apk' ! -name '*-unsigned.apk' | head -n 1 || true)"
+          fi
           if [ -z "$BETA_APK" ]; then
             echo "::error::Expected universal Beta APK under app/build/outputs/apk/release/"
             ls -la app/build/outputs/apk/release || true

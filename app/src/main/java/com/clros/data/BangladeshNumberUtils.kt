@@ -350,44 +350,6 @@ object BangladeshNumberUtils {
     }
 
     /**
-     * Masks SIP account usernames exclusively for SIP status notifications, preserving the
-     * provider-identifying prefix and the trailing two subscriber digits while hiding the middle
-     * digits (e.g., `09649644269` -> `09649****69`).
-     */
-    fun formatMaskedSipNotificationUsername(rawUsername: String): String {
-        val clean = rawUsername.trim()
-        if (clean.isEmpty()) return ""
-
-        val base = clean.substringBefore('@').ifBlank { clean }
-        val canonical = canonicalKey(base)
-        val digitsOnly = base.filter { it.isDigit() }
-        val bdSipDigits = when {
-            canonical.startsWith("096") && canonical.length == 11 -> canonical
-            digitsOnly.startsWith("096") && digitsOnly.length >= 11 -> digitsOnly
-            else -> null
-        }
-
-        if (bdSipDigits != null) {
-            val prefix = bdSipDigits.take(5)
-            val tail = bdSipDigits.takeLast(2)
-            val maskCount = (bdSipDigits.length - 7).coerceAtLeast(4)
-            return prefix + "*".repeat(maskCount) + tail
-        }
-
-        val len = base.length
-        return when {
-            len <= 2 -> "*".repeat(len)
-            len <= 4 -> base.first() + "*".repeat((len - 2).coerceAtLeast(2)) + base.last()
-            len <= 6 -> base.take(2) + "*".repeat((len - 4).coerceAtLeast(2)) + base.takeLast(2)
-            else -> {
-                val prefixLen = minOf(5, len - 3)
-                val maskCount = (len - prefixLen - 2).coerceAtLeast(4)
-                base.take(prefixLen) + "*".repeat(maskCount) + base.takeLast(2)
-            }
-        }
-    }
-
-    /**
      * Suggests known SIP server addresses when the entered username belongs to AmarIP (`09649`),
      * Weblink (`09647`), or KS Network (`09652`). Weblink and KS Network intentionally suggest
      * only their IP addresses (`103.129.202.202` and `110.76.128.122`).

@@ -26,7 +26,6 @@ import androidx.compose.ui.test.performScrollTo
 import androidx.test.core.app.ApplicationProvider
 import com.clros.data.SecureSessionStore
 import com.clros.data.SipNotificationDisplayMode
-import com.clros.data.SipNotificationDisplayMode
 import com.clros.simbalance.BdSimOperator
 import com.clros.simbalance.SimBalanceMode
 import com.clros.simbalance.SimBalancePackItem

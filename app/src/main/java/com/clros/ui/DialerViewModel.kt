@@ -3602,7 +3602,6 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
                         sessionStore.setBillingToken(account.id, result.token)
                         sessionStore.saveCachedBillingSnapshot(account.id, result.balance, syncedNow)
                         SipForegroundService.refreshNotification()
-                        SipForegroundService.refreshNotification()
                         val freshCdr = if (shouldFetchInitialCdr) {
                             val alreadyImportedUuids = sessionStore.getImportedCdrUuids()
                             val filtered = result.cdrEntries.filterNot { it.callUuid in alreadyImportedUuids }
@@ -4522,7 +4521,6 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
 
         mizuBalanceStore.saveCachedBalance(matched.id, signal.parsed, signal.observedAtMillis)
         SipForegroundService.refreshNotification()
-        SipForegroundService.refreshNotification()
         _mizuBalanceStates.update { map ->
             val prev = map[matched.id]
             map + (
@@ -4575,7 +4573,6 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
                     is MizuBalanceFetchResult.Success -> {
                         val syncedAt = System.currentTimeMillis()
                         mizuBalanceStore.saveCachedBalance(account.id, result.parsed, syncedAt)
-                        SipForegroundService.refreshNotification()
                         SipForegroundService.refreshNotification()
                         _mizuBalanceStates.update { map ->
                             val cur = map[account.id] ?: MizuBalanceUiState(

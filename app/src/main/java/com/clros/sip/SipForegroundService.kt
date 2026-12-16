@@ -36,7 +36,6 @@ import com.clros.R
 import com.clros.data.BangladeshNumberUtils
 import com.clros.data.SecureSessionStore
 import com.clros.data.SipNotificationDisplayMode
-import com.clros.data.SipNotificationDisplayMode
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob

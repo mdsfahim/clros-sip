@@ -213,7 +213,6 @@ class CLrosSipApplication : Application() {
                             sessionStore.setBillingToken(account.id, result.token)
                             sessionStore.saveCachedBillingSnapshot(account.id, result.balance, now)
                             com.clros.sip.SipForegroundService.refreshNotification()
-                            com.clros.sip.SipForegroundService.refreshNotification()
 
                             val notifiedUuids = sessionStore.getNotifiedOfflineMissedUuids()
                             val windowStart = reconnect.wentOfflineAtMillis - 120_000L
