@@ -50,6 +50,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.clros.R
+import com.clros.data.SipNotificationDisplayMode
 import com.clros.simbalance.SimBalanceStatus
 import com.clros.simbalance.SimBalanceUiState
 import com.clros.sip.AppCallingMode
@@ -580,11 +581,17 @@ fun BalanceSettingsScreen(
     callingMode: AppCallingMode,
     sipFeatureEnabled: Boolean,
     universalSipBalanceEnabled: Boolean,
+    sipNotificationDisplayMode: SipNotificationDisplayMode = SipNotificationDisplayMode.PROVIDER_NAME,
     simBalanceEnabled: Boolean,
     simBalanceStates: List<SimBalanceUiState>,
+    showSimBalanceOnNotification: Boolean = true,
+    includeSimPacksOnNotification: Boolean = false,
     onBack: () -> Unit,
     onToggleUniversalSipBalance: (Boolean) -> Unit,
+    onSetSipNotificationDisplayMode: (SipNotificationDisplayMode) -> Unit = {},
     onToggleSimBalance: (Boolean) -> Unit,
+    onToggleShowSimBalanceOnNotification: (Boolean) -> Unit = {},
+    onToggleIncludeSimPacksOnNotification: (Boolean) -> Unit = {},
     onOpenSimOperatorPicker: () -> Unit,
     onRefreshSimBalance: (String) -> Unit,
     onOpenSimBalanceDetail: (String) -> Unit,
@@ -730,6 +737,85 @@ fun BalanceSettingsScreen(
                         }
                     }
 
+                    // SIP Notification detail selector (Off / Provider name / Balance)
+                    Surface(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("balance_settings_sip_notif_card"),
+                        shape = RoundedCornerShape(cardRadius),
+                        color = c.surface,
+                        border = BorderStroke(1.dp, c.outline)
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(
+                                    horizontal = metrics.cardPaddingHorizontal,
+                                    vertical = 12.dp
+                                ),
+                            verticalArrangement = Arrangement.spacedBy(AppSpacing.s100)
+                        ) {
+                            Text(
+                                text = stringResource(R.string.balance_settings_sip_notif_title),
+                                style = t.body3,
+                                color = c.inkPrimary
+                            )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(AppSpacing.s75)
+                            ) {
+                                val options = listOf(
+                                    Triple(
+                                        SipNotificationDisplayMode.OFF,
+                                        stringResource(R.string.sip_notif_display_off),
+                                        "notif_display_mode_off"
+                                    ),
+                                    Triple(
+                                        SipNotificationDisplayMode.PROVIDER_NAME,
+                                        stringResource(R.string.sip_notif_display_provider),
+                                        "notif_display_mode_provider"
+                                    ),
+                                    Triple(
+                                        SipNotificationDisplayMode.BALANCE,
+                                        stringResource(R.string.sip_notif_display_balance),
+                                        "notif_display_mode_balance"
+                                    )
+                                )
+                                options.forEach { (mode, label, tag) ->
+                                    val selected = sipNotificationDisplayMode == mode
+                                    Surface(
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .heightIn(min = 48.dp)
+                                            .clip(RoundedCornerShape(AppRadius.lg))
+                                            .pressScale()
+                                            .clickable { onSetSipNotificationDisplayMode(mode) }
+                                            .testTag(tag),
+                                        shape = RoundedCornerShape(AppRadius.lg),
+                                        color = if (selected) c.mintSoft else c.surfaceMuted,
+                                        border = BorderStroke(
+                                            1.dp,
+                                            if (selected) c.mint else c.outline
+                                        )
+                                    ) {
+                                        Box(
+                                            contentAlignment = Alignment.Center,
+                                            modifier = Modifier.padding(horizontal = AppSpacing.s50)
+                                        ) {
+                                            Text(
+                                                text = label,
+                                                style = if (selected) t.buttonSm else t.body5,
+                                                color = if (selected) c.mintOnSoft else c.inkSecondary,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
                     Spacer(modifier = Modifier.height(AppSpacing.s50))
                 }
 
@@ -857,6 +943,165 @@ fun BalanceSettingsScreen(
                                 )
                             }
                         )
+                    }
+
+                    // Show SIM balance on expanded notification toggle
+                    val simNotifActive = hasTelephony && showSimBalanceOnNotification
+                    Surface(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(cardRadius))
+                            .then(
+                                if (hasTelephony) {
+                                    Modifier
+                                        .pressScale()
+                                        .toggleable(
+                                            value = showSimBalanceOnNotification,
+                                            role = Role.Switch,
+                                            onValueChange = onToggleShowSimBalanceOnNotification
+                                        )
+                                } else {
+                                    Modifier
+                                }
+                            )
+                            .semantics { if (!hasTelephony) disabled() }
+                            .testTag("settings_sim_notif_balance_row"),
+                        shape = RoundedCornerShape(cardRadius),
+                        color = if (hasTelephony) c.surface else c.surfaceMuted.copy(alpha = 0.65f),
+                        border = BorderStroke(1.dp, if (hasTelephony) c.outline else c.outline.copy(alpha = 0.6f))
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 64.dp)
+                                .padding(
+                                    horizontal = metrics.cardPaddingHorizontal,
+                                    vertical = metrics.cardPaddingVertical
+                                ),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(40.dp)
+                                    .clip(RoundedCornerShape(nestedIconRadius))
+                                    .background(if (simNotifActive) c.mintSoft else c.surfaceMuted),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = PhosphorIcons.Bell,
+                                    contentDescription = null,
+                                    tint = if (simNotifActive) c.mintOnSoft else c.inkSecondary,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                            Spacer(modifier = Modifier.width(AppSpacing.s100))
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(2.dp)
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.balance_settings_sim_notif_title),
+                                    style = t.body3,
+                                    color = if (hasTelephony) c.inkPrimary else c.inkTertiary
+                                )
+                                Text(
+                                    text = stringResource(R.string.balance_settings_sim_notif_desc),
+                                    style = t.caption5,
+                                    color = if (hasTelephony) c.inkSecondary else c.inkTertiary
+                                )
+                            }
+                            Spacer(modifier = Modifier.width(AppSpacing.s75))
+                            Switch(
+                                checked = simNotifActive,
+                                enabled = hasTelephony,
+                                onCheckedChange = null,
+                                colors = SwitchDefaults.colors(
+                                    checkedThumbColor = c.onAccent,
+                                    checkedTrackColor = c.mint,
+                                    uncheckedThumbColor = c.inkSecondary,
+                                    uncheckedTrackColor = c.surfaceMuted,
+                                    uncheckedBorderColor = c.outline,
+                                    disabledUncheckedThumbColor = c.inkTertiary.copy(alpha = 0.5f),
+                                    disabledUncheckedTrackColor = c.surfaceMuted.copy(alpha = 0.5f),
+                                    disabledUncheckedBorderColor = c.outline.copy(alpha = 0.5f)
+                                ),
+                                modifier = Modifier.testTag("settings_sim_notif_balance_switch")
+                            )
+                        }
+                    }
+
+                    // Include minutes and data packs toggle (shown when SIM notification balance is ON)
+                    AnimatedVisibility(visible = simNotifActive) {
+                        Surface(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(cardRadius))
+                                .pressScale()
+                                .toggleable(
+                                    value = includeSimPacksOnNotification,
+                                    role = Role.Switch,
+                                    onValueChange = onToggleIncludeSimPacksOnNotification
+                                )
+                                .testTag("settings_sim_notif_packs_row"),
+                            shape = RoundedCornerShape(cardRadius),
+                            color = c.surface,
+                            border = BorderStroke(1.dp, c.outline)
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 64.dp)
+                                    .padding(
+                                        horizontal = metrics.cardPaddingHorizontal,
+                                        vertical = metrics.cardPaddingVertical
+                                    ),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(40.dp)
+                                        .clip(RoundedCornerShape(nestedIconRadius))
+                                        .background(if (includeSimPacksOnNotification) c.mintSoft else c.surfaceMuted),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = PhosphorIcons.ChartBar,
+                                        contentDescription = null,
+                                        tint = if (includeSimPacksOnNotification) c.mintOnSoft else c.inkSecondary,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                }
+                                Spacer(modifier = Modifier.width(AppSpacing.s100))
+                                Column(
+                                    modifier = Modifier.weight(1f),
+                                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                                ) {
+                                    Text(
+                                        text = stringResource(R.string.balance_settings_sim_notif_packs_title),
+                                        style = t.body3,
+                                        color = c.inkPrimary
+                                    )
+                                    Text(
+                                        text = stringResource(R.string.balance_settings_sim_notif_packs_desc),
+                                        style = t.caption5,
+                                        color = c.inkSecondary
+                                    )
+                                }
+                                Spacer(modifier = Modifier.width(AppSpacing.s75))
+                                Switch(
+                                    checked = includeSimPacksOnNotification,
+                                    onCheckedChange = null,
+                                    colors = SwitchDefaults.colors(
+                                        checkedThumbColor = c.onAccent,
+                                        checkedTrackColor = c.mint,
+                                        uncheckedThumbColor = c.inkSecondary,
+                                        uncheckedTrackColor = c.surfaceMuted,
+                                        uncheckedBorderColor = c.outline
+                                    ),
+                                    modifier = Modifier.testTag("settings_sim_notif_packs_switch")
+                                )
+                            }
+                        }
                     }
                 } else {
                     BalanceInfoNoteCard(

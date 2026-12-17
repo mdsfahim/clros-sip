@@ -715,6 +715,11 @@
     <string name="balance_hub_open_settings_cta">Open settings</string>
     <string name="balance_hub_cooldown_format">Cooldown · %1$s</string>
     <string name="popup_balance_action">Balance</string>
+    <string name="balance_settings_sip_notif_title">SIP notification detail</string>
+    <string name="balance_settings_sim_notif_title">Show SIM balance on notification</string>
+    <string name="balance_settings_sim_notif_desc">Show active SIM balances below SIP accounts when the status notification is expanded</string>
+    <string name="balance_settings_sim_notif_packs_title">Include minutes and data packs</string>
+    <string name="balance_settings_sim_notif_packs_desc">Append available minutes and internet pack data beside each SIM balance</string>
 
     <!-- Diagnostic Error & Crash Logs -->
     <string name="settings_diagnostic_logs_title">Error &amp; crash logs</string>

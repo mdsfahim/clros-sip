@@ -1847,10 +1847,14 @@ private fun CLrosSipApp(
                         callingMode = uiState.callingMode,
                         sipFeatureEnabled = uiState.effectiveSipEnabled,
                         universalSipBalanceEnabled = universalSipBalanceEnabled,
+                        sipNotificationDisplayMode = uiState.sipNotificationDisplayMode,
                         simBalanceEnabled = simBalanceEnabled,
                         simBalanceStates = simBalanceStates,
+                        showSimBalanceOnNotification = uiState.showSimBalanceOnNotification,
+                        includeSimPacksOnNotification = uiState.includeSimPacksOnNotification,
                         onBack = viewModel::closeBalanceSettingsScreen,
                         onToggleUniversalSipBalance = viewModel::setUniversalSipBalanceEnabled,
+                        onSetSipNotificationDisplayMode = viewModel::setSipNotificationDisplayMode,
                         onToggleSimBalance = { enabled ->
                             if (enabled && !viewModel.hasUssdPermissionsForSimBalance()) {
                                 runWithSimBalanceUssdPermissions(PendingSimBalanceAction.OpenCarrierPicker)
@@ -1858,6 +1862,8 @@ private fun CLrosSipApp(
                                 viewModel.setSimBalanceEnabled(enabled)
                             }
                         },
+                        onToggleShowSimBalanceOnNotification = viewModel::setShowSimBalanceOnNotification,
+                        onToggleIncludeSimPacksOnNotification = viewModel::setIncludeSimPacksOnNotification,
                         onOpenSimOperatorPicker = {
                             runWithSimBalanceUssdPermissions(PendingSimBalanceAction.OpenCarrierPicker)
                         },
@@ -1986,14 +1992,12 @@ private fun CLrosSipApp(
                     CallingAccountsScreen(
                         callingMode = uiState.callingMode,
                         sipFeatureEnabled = uiState.isSipFeatureEnabled,
-                        sipNotificationDisplayMode = uiState.sipNotificationDisplayMode,
                         accounts = configuredAccounts,
                         accountStates = accountStates,
                         displayNameHistory = uiState.displayNameHistory,
                         serverSuggestionHistory = uiState.serverSuggestionHistory,
                         onBack = viewModel::closeCallingAccountsScreen,
                         onSetSipFeatureEnabled = viewModel::setSipFeatureEnabled,
-                        onSetSipNotificationDisplayMode = viewModel::setSipNotificationDisplayMode,
                         onUpdateAccountCallOptions = viewModel::updateSipAccountCallOptions,
                         onAddAccount = { customName, username, authUsername, password, serverDomain, rawPort, transport, outboundProxy ->
                             viewModel.addCallingAccount(

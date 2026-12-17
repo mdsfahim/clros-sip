@@ -4273,12 +4273,15 @@ class ExampleUnitTest {
         // Stable tags only; beta & WithAccessability remain undetectable
         assertTrue(AppUpdatePolicy.isStableVersionTag("v1.2.0"))
         assertTrue(AppUpdatePolicy.isStableVersionTag("1.2.9"))
+        assertTrue(AppUpdatePolicy.isStableVersionTag("1.2.9.3"))
         assertTrue(AppUpdatePolicy.isStableVersionTag("1.1.9.2"))
         assertFalse(AppUpdatePolicy.isStableVersionTag("v1.2.0-beta1"))
         assertFalse(AppUpdatePolicy.isStableVersionTag("v1.2.0beta"))
         assertFalse(AppUpdatePolicy.isStableVersionTag("1.2.9beta"))
         assertFalse(AppUpdatePolicy.isStableVersionTag("1.2.9WithAccessability"))
         assertFalse(AppUpdatePolicy.isStableVersionTag("v1.2.9WithAccessability"))
+        assertFalse(AppUpdatePolicy.isStableVersionTag("1.2.9.3WithAccessability"))
+        assertFalse(AppUpdatePolicy.isStableVersionTag("v1.2.9.3WithAccessability"))
         assertFalse(AppUpdatePolicy.isStableVersionTag("1.1.8.8a8"))
         assertFalse(AppUpdatePolicy.isStableVersionTag("v1.2.1-rc1"))
         assertFalse(AppUpdatePolicy.isStableVersionTag("v1.2.3beta"))
@@ -4290,6 +4293,8 @@ class ExampleUnitTest {
         assertTrue(AppUpdatePolicy.isNewerVersion("1.2.0.1", "1.2.0"))
         assertTrue(AppUpdatePolicy.isNewerVersion("1.2.0", "1.2.0beta"))
         assertTrue(AppUpdatePolicy.isNewerVersion("1.2.3", "1.2.3beta"))
+        assertTrue(AppUpdatePolicy.isNewerVersion("1.2.9.3", "1.2.9beta"))
+        assertTrue(AppUpdatePolicy.isNewerVersion("1.2.9.3", "1.2.9.3WithAccessability"))
         assertFalse(AppUpdatePolicy.isNewerVersion("1.2.1", "1.2.3beta"))
         assertFalse(AppUpdatePolicy.isNewerVersion("1.2.0", "1.2.0"))
         assertFalse(AppUpdatePolicy.isNewerVersion("1.1.9.2", "1.2.0"))
@@ -5208,6 +5213,89 @@ class ExampleUnitTest {
         assertFalse(transientResult.modesModified)
         assertEquals(BdSimOperator.GRAMEENPHONE, transientResult.updatedStoredOperators["sub_5"])
         assertEquals(SimBalanceMode.ONLINE_API, transientResult.updatedSavedModes["sub_5"])
+    }
+
+    @Test
+    fun sipForegroundService_formatsExpandedSimNotificationRowsWithOptionalPacksAndDisambiguation() {
+        val sampleInputs = listOf(
+            SipForegroundService.SimNotificationRowInput(
+                slotIndex = 1,
+                operator = BdSimOperator.BANGLALINK,
+                balance = "24.70",
+                minutes = "49",
+                dataPack = "6.95 GB"
+            ),
+            SipForegroundService.SimNotificationRowInput(
+                slotIndex = 2,
+                operator = BdSimOperator.ROBI,
+                balance = "৳15.50",
+                minutes = null,
+                dataPack = "1.20 GB"
+            ),
+            SipForegroundService.SimNotificationRowInput(
+                slotIndex = 3,
+                operator = BdSimOperator.GRAMEENPHONE,
+                balance = "   ", // Blank balance skipped
+                minutes = "10",
+                dataPack = "500 MB"
+            ),
+            SipForegroundService.SimNotificationRowInput(
+                slotIndex = 4,
+                operator = BdSimOperator.UNSUPPORTED, // Unsupported skipped
+                balance = "99.00",
+                minutes = "10",
+                dataPack = "1 GB"
+            )
+        )
+
+        // Default (packs OFF): Carrier • ৳balance
+        val balanceOnly = SipForegroundService.formatSimNotificationRows(sampleInputs, includePacks = false)
+        assertEquals(
+            listOf(
+                "Banglalink • ৳24.70",
+                "Robi • ৳15.50"
+            ),
+            balanceOnly
+        )
+
+        // Packs ON: appends minutes and data when available
+        val withPacks = SipForegroundService.formatSimNotificationRows(sampleInputs, includePacks = true)
+        assertEquals(
+            listOf(
+                "Banglalink • ৳24.70 • 49 min • 6.95 GB",
+                "Robi • ৳15.50 • 1.20 GB"
+            ),
+            withPacks
+        )
+
+        // Dual same-carrier SIMs disambiguate with (SIM N), and list is capped at 3 slots
+        val dualSameOperator = listOf(
+            SipForegroundService.SimNotificationRowInput(1, BdSimOperator.ROBI, "10.00", null, null),
+            SipForegroundService.SimNotificationRowInput(2, BdSimOperator.ROBI, "25.00", "15 min", null),
+            SipForegroundService.SimNotificationRowInput(3, BdSimOperator.TELETALK, "84.50", null, null),
+            SipForegroundService.SimNotificationRowInput(4, BdSimOperator.GRAMEENPHONE, "5.00", null, null)
+        )
+        val dualRows = SipForegroundService.formatSimNotificationRows(dualSameOperator, includePacks = true)
+        assertEquals(3, dualRows.size)
+        assertEquals(
+            listOf(
+                "Robi (SIM 1) • ৳10.00",
+                "Robi (SIM 2) • ৳25.00 • 15 min",
+                "Teletalk • ৳84.50"
+            ),
+            dualRows
+        )
+
+        // Airtel row is filtered in standard build (isUnderDevelopment=true) and included in Beta build
+        val airtelInput = listOf(
+            SipForegroundService.SimNotificationRowInput(1, BdSimOperator.AIRTEL, "24.70", "49", "6.95 GB")
+        )
+        val airtelRows = SipForegroundService.formatSimNotificationRows(airtelInput, includePacks = true)
+        if (BuildConfig.AIRTEL_ACCESSIBILITY_BETA) {
+            assertEquals(listOf("Airtel • ৳24.70 • 49 min • 6.95 GB"), airtelRows)
+        } else {
+            assertTrue(airtelRows.isEmpty())
+        }
     }
 }
 

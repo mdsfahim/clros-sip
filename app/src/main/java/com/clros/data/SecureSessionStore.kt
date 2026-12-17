@@ -488,6 +488,20 @@ class SecureSessionStore(context: Context) {
         )
     }
 
+    fun isShowSimBalanceOnNotification(): Boolean =
+        prefs.getBoolean(KEY_SHOW_SIM_BALANCE_ON_NOTIFICATION, true)
+
+    fun setShowSimBalanceOnNotification(show: Boolean) {
+        prefs.edit().putBoolean(KEY_SHOW_SIM_BALANCE_ON_NOTIFICATION, show).apply()
+    }
+
+    fun isIncludeSimPacksOnNotification(): Boolean =
+        prefs.getBoolean(KEY_INCLUDE_SIM_PACKS_ON_NOTIFICATION, false)
+
+    fun setIncludeSimPacksOnNotification(include: Boolean) {
+        prefs.edit().putBoolean(KEY_INCLUDE_SIM_PACKS_ON_NOTIFICATION, include).apply()
+    }
+
     fun isNoiseCancellationEnabled(): Boolean =
         prefs.getBoolean(KEY_NOISE_CANCELLATION_ENABLED, true)
 
@@ -1387,6 +1401,8 @@ class SecureSessionStore(context: Context) {
         private const val KEY_SCREEN_PRIVACY_LOCK = "pref_screen_privacy_lock_v1"
         private const val KEY_SHOW_PROVIDER_NAME_ON_NOTIFICATION = "pref_show_provider_name_on_notification_v1"
         private const val KEY_SIP_NOTIFICATION_DISPLAY_MODE = "pref_sip_notification_display_mode_v1"
+        private const val KEY_SHOW_SIM_BALANCE_ON_NOTIFICATION = "pref_show_sim_balance_on_notification_v1"
+        private const val KEY_INCLUDE_SIM_PACKS_ON_NOTIFICATION = "pref_include_sim_packs_on_notification_v1"
         private const val KEY_NOISE_CANCELLATION_ENABLED = "pref_noise_cancellation_enabled_v1"
         private const val KEY_AUDIO_CODECS_JSON = "pref_sip_audio_codecs_v1"
         private const val KEY_OFFLINE_SINCE_PREFIX = "pref_sip_offline_since_"

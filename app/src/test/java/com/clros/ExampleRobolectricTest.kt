@@ -65,6 +65,7 @@ import com.clros.ui.components.SimOperatorPickerDialog
 import com.clros.ui.screens.ActiveCallScreen
 import com.clros.ui.screens.AppUpdateInfoCard
 import com.clros.ui.screens.AppUpdatePopupDialog
+import com.clros.ui.screens.BalanceSettingsScreen
 import com.clros.ui.screens.CallingAccountsScreen
 import com.clros.ui.screens.FloatingOverlaySettingsScreen
 import com.clros.ui.screens.ScheduleFilterIconButton
@@ -1508,46 +1509,72 @@ class ExampleRobolectricTest {
   }
 
   @Test
-  fun `callingAccountsScreen switches SIP notification detail between Off, Provider name, and Balance`() {
+  fun `balanceSettingsScreen switches SIP notification detail and SIM notification balance toggles`() {
     var selectedMode = SipNotificationDisplayMode.PROVIDER_NAME
+    var showSimOnNotif = true
+    var includeSimPacks = false
     composeTestRule.setContent {
       var modeState by remember { mutableStateOf(SipNotificationDisplayMode.PROVIDER_NAME) }
+      var simNotifState by remember { mutableStateOf(true) }
+      var includePacksState by remember { mutableStateOf(false) }
       CLrosSipTheme {
-        CallingAccountsScreen(
-          callingMode = AppCallingMode.ONLY_SIP,
+        BalanceSettingsScreen(
+          callingMode = AppCallingMode.DEFAULT_DIALER_PLUS_SIP,
+          sipFeatureEnabled = true,
+          universalSipBalanceEnabled = false,
           sipNotificationDisplayMode = modeState,
-          accounts = emptyList(),
-          accountStates = emptyList(),
-          displayNameHistory = emptyList(),
-          serverSuggestionHistory = emptyList(),
+          simBalanceEnabled = true,
+          simBalanceStates = emptyList(),
+          showSimBalanceOnNotification = simNotifState,
+          includeSimPacksOnNotification = includePacksState,
           onBack = {},
+          onToggleUniversalSipBalance = {},
           onSetSipNotificationDisplayMode = {
             selectedMode = it
             modeState = it
           },
-          onAddAccount = { _, _, _, _, _, _, _, _ -> null },
-          onEditAccount = { _, _, _, _, _, _, _, _, _ -> null },
-          onRemoveAccount = {},
-          onReorderAccounts = { _, _ -> }
+          onToggleSimBalance = {},
+          onToggleShowSimBalanceOnNotification = {
+            showSimOnNotif = it
+            simNotifState = it
+          },
+          onToggleIncludeSimPacksOnNotification = {
+            includeSimPacks = it
+            includePacksState = it
+          },
+          onOpenSimOperatorPicker = {},
+          onRefreshSimBalance = {},
+          onOpenSimBalanceDetail = {}
         )
       }
     }
     composeTestRule.waitForIdle()
-    composeTestRule.onNodeWithTag("calling_accounts_notif_provider_card").performScrollTo().assertIsDisplayed()
+    composeTestRule.onNodeWithTag("balance_settings_sip_notif_card").performScrollTo().assertIsDisplayed()
     composeTestRule.onNodeWithTag("notif_display_mode_off").performClick()
     assertEquals(SipNotificationDisplayMode.OFF, selectedMode)
     composeTestRule.onNodeWithTag("notif_display_mode_balance").performClick()
     assertEquals(SipNotificationDisplayMode.BALANCE, selectedMode)
     composeTestRule.onNodeWithTag("notif_display_mode_provider").performClick()
     assertEquals(SipNotificationDisplayMode.PROVIDER_NAME, selectedMode)
+
+    composeTestRule.onNodeWithTag("settings_sim_notif_balance_row").performScrollTo().assertIsDisplayed()
+    if (com.clros.util.DeviceCapabilities.hasCellularTelephony(ApplicationProvider.getApplicationContext())) {
+      composeTestRule.onNodeWithTag("settings_sim_notif_packs_row").performScrollTo().assertIsDisplayed()
+      composeTestRule.onNodeWithTag("settings_sim_notif_packs_row").performClick()
+      assertTrue(includeSimPacks)
+      composeTestRule.onNodeWithTag("settings_sim_notif_balance_row").performClick()
+      assertFalse(showSimOnNotif)
+    }
   }
 
   @Test
-  fun `secureSessionStore migrates legacy notification boolean and persists SipNotificationDisplayMode`() {
+  fun `secureSessionStore migrates legacy notification boolean and persists SIP and SIM notification prefs`() {
     val context = ApplicationProvider.getApplicationContext<android.content.Context>()
     val store = SecureSessionStore(context)
-    // Default when unset is PROVIDER_NAME
+    // Default when unset is PROVIDER_NAME, SIM balance ON, packs OFF
     assertEquals(SipNotificationDisplayMode.PROVIDER_NAME, store.getSipNotificationDisplayMode())
+    assertTrue(store.isShowSimBalanceOnNotification())
+    assertFalse(store.isIncludeSimPacksOnNotification())
 
     // Legacy boolean false -> OFF when mode key has not been written yet
     val prefsField = SecureSessionStore::class.java.getDeclaredField("prefs").apply { isAccessible = true }
@@ -1558,9 +1585,13 @@ class ExampleRobolectricTest {
       .commit()
     assertEquals(SipNotificationDisplayMode.OFF, store.getSipNotificationDisplayMode())
 
-    // Persists explicit BALANCE choice
+    // Persists explicit BALANCE choice and SIM notification toggles
     store.setSipNotificationDisplayMode(SipNotificationDisplayMode.BALANCE)
     assertEquals(SipNotificationDisplayMode.BALANCE, store.getSipNotificationDisplayMode())
+    store.setShowSimBalanceOnNotification(false)
+    assertFalse(store.isShowSimBalanceOnNotification())
+    store.setIncludeSimPacksOnNotification(true)
+    assertTrue(store.isIncludeSimPacksOnNotification())
   }
 
   @Test
@@ -1568,44 +1599,43 @@ class ExampleRobolectricTest {
     val jsonWithBetaAndAccessibility = """
       [
         {
-          "tag_name": "v1.2.9beta",
+          "tag_name": "v1.2.9.3WithAccessability",
           "prerelease": true,
           "draft": false,
           "assets": [
-            {"name": "CLros-Phone-v1.2.9beta-universal-release.apk", "browser_download_url": "https://github.com/mdsfahim/clros-sip/releases/download/v1.2.9beta/CLros-Phone-v1.2.9beta-universal-release.apk", "size": 20000000},
-            {"name": "CLros-Phone-v1.2.9WithAccessability-release.apk", "browser_download_url": "https://github.com/mdsfahim/clros-sip/releases/download/v1.2.9beta/CLros-Phone-v1.2.9WithAccessability-release.apk", "size": 20000000}
+            {"name": "CLros-Phone-v1.2.9.3WithAccessability-universal-release.apk", "browser_download_url": "https://github.com/mdsfahim/clros-sip/releases/download/v1.2.9.3WithAccessability/CLros-Phone-v1.2.9.3WithAccessability-universal-release.apk", "size": 20000000}
           ]
         },
         {
-          "tag_name": "v1.2.9",
+          "tag_name": "v1.2.9.3",
           "prerelease": false,
           "draft": false,
           "assets": [
-            {"name": "CLros-Phone-v1.2.9WithAccessability-universal-release.apk", "browser_download_url": "https://github.com/mdsfahim/clros-sip/releases/download/v1.2.9/CLros-Phone-v1.2.9WithAccessability-universal-release.apk", "size": 20000000},
-            {"name": "CLros-Phone-v1.2.9-universal-release.apk", "browser_download_url": "https://github.com/mdsfahim/clros-sip/releases/download/v1.2.9/CLros-Phone-v1.2.9-universal-release.apk", "size": 20000000}
+            {"name": "CLros-Phone-v1.2.9.3WithAccessability-universal-release.apk", "browser_download_url": "https://github.com/mdsfahim/clros-sip/releases/download/v1.2.9.3/CLros-Phone-v1.2.9.3WithAccessability-universal-release.apk", "size": 20000000},
+            {"name": "CLros-Phone-v1.2.9.3-universal-release.apk", "browser_download_url": "https://github.com/mdsfahim/clros-sip/releases/download/v1.2.9.3/CLros-Phone-v1.2.9.3-universal-release.apk", "size": 20000000}
           ]
         }
       ]
     """.trimIndent()
 
-    // A beta/prerelease tag is never detected as an update
+    // A beta/WithAccessability tag is never detected as an update
     assertNull(
       AppUpdatePolicy.selectNewestStableRelease(
-        rawJson = """[{"tag_name":"v1.2.9WithAccessability","prerelease":false,"draft":false,"assets":[{"name":"CLros-Phone-v1.2.9WithAccessability-universal-release.apk","browser_download_url":"https://github.com/mdsfahim/clros-sip/releases/download/v1.2.9WithAccessability/app.apk","size":100}]}]""",
-        currentVersion = "1.2.8.1beta",
+        rawJson = """[{"tag_name":"v1.2.9.3WithAccessability","prerelease":false,"draft":false,"assets":[{"name":"CLros-Phone-v1.2.9.3WithAccessability-universal-release.apk","browser_download_url":"https://github.com/mdsfahim/clros-sip/releases/download/v1.2.9.3WithAccessability/app.apk","size":100}]}]""",
+        currentVersion = "1.2.9beta",
         installedVariant = InstalledApkVariant.UNIVERSAL
       )
     )
 
-    // Stable v1.2.9 picks only the clean universal APK, never WithAccessability
+    // Stable v1.2.9.3 picks only the clean universal APK, never WithAccessability
     val stable = AppUpdatePolicy.selectNewestStableRelease(
       rawJson = jsonWithBetaAndAccessibility,
       currentVersion = "1.2.9beta",
       installedVariant = InstalledApkVariant.UNIVERSAL
     )
     assertNotNull(stable)
-    assertEquals("1.2.9", stable?.versionName)
-    assertEquals("CLros-Phone-v1.2.9-universal-release.apk", stable?.apkAssetName)
+    assertEquals("1.2.9.3", stable?.versionName)
+    assertEquals("CLros-Phone-v1.2.9.3-universal-release.apk", stable?.apkAssetName)
   }
 
   private fun collectVisibleTexts(view: View): List<String> {

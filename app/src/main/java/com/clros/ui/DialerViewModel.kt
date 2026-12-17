@@ -270,6 +270,8 @@ data class DialerUiState(
     val activeFeatureSuggestion: FeatureSuggestion? = null,
     val screenPrivacyLockEnabled: Boolean = false,
     val sipNotificationDisplayMode: SipNotificationDisplayMode = SipNotificationDisplayMode.PROVIDER_NAME,
+    val showSimBalanceOnNotification: Boolean = true,
+    val includeSimPacksOnNotification: Boolean = false,
     val recentlyImportedCdrUuids: Set<String> = emptySet(),
     val isBannerCdrImporting: Boolean = false,
     val importingCdrAccountIds: Set<String> = emptySet(),
@@ -475,6 +477,8 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
             serverSuggestionHistory = sessionStore.getServerSuggestionHistory(),
             screenPrivacyLockEnabled = sessionStore.isScreenPrivacyLockEnabled(),
             sipNotificationDisplayMode = sessionStore.getSipNotificationDisplayMode(),
+            showSimBalanceOnNotification = sessionStore.isShowSimBalanceOnNotification(),
+            includeSimPacksOnNotification = sessionStore.isIncludeSimPacksOnNotification(),
             supportsCallScreeningRole = DeviceCapabilities.supportsCallScreeningRole(application),
             isDefaultCallScreeningApp = DeviceCapabilities.isDefaultCallScreeningApp(application)
         )
@@ -1957,6 +1961,18 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
     fun setSipNotificationDisplayMode(mode: SipNotificationDisplayMode) {
         sessionStore.setSipNotificationDisplayMode(mode)
         _uiState.update { it.copy(sipNotificationDisplayMode = mode) }
+        SipForegroundService.refreshNotification()
+    }
+
+    fun setShowSimBalanceOnNotification(enabled: Boolean) {
+        sessionStore.setShowSimBalanceOnNotification(enabled)
+        _uiState.update { it.copy(showSimBalanceOnNotification = enabled) }
+        SipForegroundService.refreshNotification()
+    }
+
+    fun setIncludeSimPacksOnNotification(enabled: Boolean) {
+        sessionStore.setIncludeSimPacksOnNotification(enabled)
+        _uiState.update { it.copy(includeSimPacksOnNotification = enabled) }
         SipForegroundService.refreshNotification()
     }
 
@@ -5677,6 +5693,7 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
             lastAutoRefreshMillis = if (isAutoPostCall) now else (existing?.lastAutoRefreshMillis ?: 0L)
         )
         sessionStore.setCachedSimBalance(storageKey, snapshot)
+        SipForegroundService.refreshNotification()
 
         _simBalanceStates.update { list ->
             list.map {
@@ -5822,6 +5839,7 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
             lastAutoRefreshMillis = if (isAutoPostCall) now else (existing?.lastAutoRefreshMillis ?: 0L)
         )
         sessionStore.setCachedSimBalance(storageKey, snapshot)
+        SipForegroundService.refreshNotification()
 
         _simBalanceStates.update { list ->
             list.map {
@@ -5964,6 +5982,7 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
             lastAutoRefreshMillis = if (isAutoPostCall) now else (existing?.lastAutoRefreshMillis ?: 0L)
         )
         sessionStore.setCachedSimBalance(storageKey, snapshot)
+        SipForegroundService.refreshNotification()
 
         _simBalanceStates.update { list ->
             list.map {
@@ -6111,6 +6130,7 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
             lastAutoRefreshMillis = if (isAutoPostCall) now else (existing?.lastAutoRefreshMillis ?: 0L)
         )
         sessionStore.setCachedSimBalance(storageKey, snapshot)
+        SipForegroundService.refreshNotification()
 
         _simBalanceStates.update { list ->
             list.map {
@@ -6252,6 +6272,7 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
             lastAutoRefreshMillis = if (isAutoPostCall) now else (existing?.lastAutoRefreshMillis ?: 0L)
         )
         sessionStore.setCachedSimBalance(storageKey, snapshot)
+        SipForegroundService.refreshNotification()
 
         _simBalanceStates.update { list ->
             list.map {
@@ -6346,6 +6367,7 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
                     lastAutoRefreshMillis = if (isAutoPostCall) now else (existingSnapshot?.lastAutoRefreshMillis ?: 0L)
                 )
                 sessionStore.setCachedSimBalance(storageKey, snapshot)
+        SipForegroundService.refreshNotification()
                 val smsNoticeOnly = parsed.balance == null && outcome.responseText.contains("sms", ignoreCase = true)
                 _simBalanceStates.update { list ->
                     list.map {
@@ -6510,6 +6532,7 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
                     lastAutoRefreshMillis = existingSnapshot?.lastAutoRefreshMillis ?: 0L
                 )
                 sessionStore.setCachedSimBalance(storageKey, snapshot)
+        SipForegroundService.refreshNotification()
                 _simBalanceStates.update { list ->
                     list.map {
                         if (it.storageKey == storageKey && it.operator == BdSimOperator.AIRTEL) {
@@ -6717,10 +6740,12 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
             )
         }
         _simBalanceStates.value = next
+        SipForegroundService.refreshNotification()
     }
 
     private fun clearAllCarrierDataForStorageKey(storageKey: String) {
         sessionStore.clearCachedSimBalance(storageKey)
+        SipForegroundService.refreshNotification()
         sessionStore.clearMyBlSession(storageKey)
         sessionStore.clearCirkleSession(storageKey)
         sessionStore.clearRobiSession(storageKey)

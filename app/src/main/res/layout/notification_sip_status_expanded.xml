@@ -195,4 +195,104 @@
             android:textAppearance="@style/TextAppearance.Compat.Notification.Info"
             android:textSize="11.5sp" />
     </LinearLayout>
+
+    <!-- Subtle divider between SIP accounts and SIM balance rows -->
+    <View
+        android:id="@+id/sim_big_divider"
+        android:layout_width="match_parent"
+        android:layout_height="1dp"
+        android:layout_marginTop="4dp"
+        android:layout_marginBottom="3dp"
+        android:background="#2A888888"
+        android:visibility="gone" />
+
+    <!-- Expanded SIM Balance Row 1 -->
+    <LinearLayout
+        android:id="@+id/sim_big_row_1"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="1dp"
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:visibility="gone">
+
+        <ImageView
+            android:id="@+id/sim_big_row_1_icon"
+            android:layout_width="11dp"
+            android:layout_height="11dp"
+            android:layout_marginEnd="5dp"
+            android:contentDescription="@null"
+            android:scaleType="fitCenter"
+            android:src="@drawable/ic_sim_notification_status" />
+
+        <TextView
+            android:id="@+id/sim_big_row_1_text"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:ellipsize="end"
+            android:maxLines="1"
+            android:singleLine="true"
+            android:textAppearance="@style/TextAppearance.Compat.Notification.Info"
+            android:textSize="11.5sp" />
+    </LinearLayout>
+
+    <!-- Expanded SIM Balance Row 2 -->
+    <LinearLayout
+        android:id="@+id/sim_big_row_2"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="2dp"
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:visibility="gone">
+
+        <ImageView
+            android:id="@+id/sim_big_row_2_icon"
+            android:layout_width="11dp"
+            android:layout_height="11dp"
+            android:layout_marginEnd="5dp"
+            android:contentDescription="@null"
+            android:scaleType="fitCenter"
+            android:src="@drawable/ic_sim_notification_status" />
+
+        <TextView
+            android:id="@+id/sim_big_row_2_text"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:ellipsize="end"
+            android:maxLines="1"
+            android:singleLine="true"
+            android:textAppearance="@style/TextAppearance.Compat.Notification.Info"
+            android:textSize="11.5sp" />
+    </LinearLayout>
+
+    <!-- Expanded SIM Balance Row 3 -->
+    <LinearLayout
+        android:id="@+id/sim_big_row_3"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="2dp"
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:visibility="gone">
+
+        <ImageView
+            android:id="@+id/sim_big_row_3_icon"
+            android:layout_width="11dp"
+            android:layout_height="11dp"
+            android:layout_marginEnd="5dp"
+            android:contentDescription="@null"
+            android:scaleType="fitCenter"
+            android:src="@drawable/ic_sim_notification_status" />
+
+        <TextView
+            android:id="@+id/sim_big_row_3_text"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:ellipsize="end"
+            android:maxLines="1"
+            android:singleLine="true"
+            android:textAppearance="@style/TextAppearance.Compat.Notification.Info"
+            android:textSize="11.5sp" />
+    </LinearLayout>
 </LinearLayout>

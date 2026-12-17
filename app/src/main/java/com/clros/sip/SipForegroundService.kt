@@ -36,6 +36,9 @@ import com.clros.R
 import com.clros.data.BangladeshNumberUtils
 import com.clros.data.SecureSessionStore
 import com.clros.data.SipNotificationDisplayMode
+import com.clros.simbalance.BdSimOperator
+import com.clros.simbalance.SimBalancePolicy
+import com.clros.telecom.TelecomHelper
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -853,10 +856,41 @@ class SipForegroundService : Service() {
         return null
     }
 
+    private fun resolveActiveSimNotificationRows(sessionStore: SecureSessionStore): List<String> {
+        if (!sessionStore.isShowSimBalanceOnNotification()) return emptyList()
+        if (!TelecomHelper.isSimCallingEnabled(applicationContext)) return emptyList()
+        val activeSims = runCatching { TelecomHelper.getActiveSims(applicationContext) }
+            .getOrDefault(emptyList())
+        if (activeSims.isEmpty()) return emptyList()
+
+        val includePacks = sessionStore.isIncludeSimPacksOnNotification()
+        val inputs = activeSims.mapNotNull { sim ->
+            val operator = BdSimOperator.detect(sim)
+            if (operator.isUnderDevelopment || !operator.isSupportedForCheck) {
+                return@mapNotNull null
+            }
+            val key = SimBalancePolicy.storageKey(sim)
+            val cached = sessionStore.getCachedSimBalance(key)
+                ?.takeIf { it.operator == operator }
+                ?: return@mapNotNull null
+            SimNotificationRowInput(
+                slotIndex = sim.slotIndex,
+                operator = operator,
+                balance = cached.balance,
+                minutes = cached.minutes,
+                dataPack = cached.dataPack
+            )
+        }
+        return formatSimNotificationRows(inputs, includePacks = includePacks)
+    }
+
     private fun buildServiceNotificationKey(account: SipAccountStatus): String {
         val sessionStore = SecureSessionStore(applicationContext)
         val mizuStore = MizuBalanceStore(applicationContext)
         val displayMode = sessionStore.getSipNotificationDisplayMode()
+        val showSim = sessionStore.isShowSimBalanceOnNotification()
+        val includeSimPacks = sessionStore.isIncludeSimPacksOnNotification()
+        val simRowsKey = resolveActiveSimNotificationRows(sessionStore).joinToString(";")
         val perAccount = account.accounts.joinToString(";") { acc ->
             val displayLabel = resolveAccountDisplayLabel(acc)
             val detailLabel = when (displayMode) {
@@ -866,7 +900,8 @@ class SipForegroundService : Service() {
             }
             "${acc.id}:$displayLabel:$detailLabel:${acc.username}:${acc.state}:${acc.isPaused}"
         }
-        return "$displayMode|${account.state}|${account.isNetworkAvailable}|${account.isManuallyOffline}|" +
+        return "$displayMode|$showSim|$includeSimPacks|$simRowsKey|${account.state}|" +
+            "${account.isNetworkAvailable}|${account.isManuallyOffline}|" +
             "${account.registeredCount}/${account.configuredCount}|$perAccount"
     }
 
@@ -1091,6 +1126,31 @@ class SipForegroundService : Service() {
             fallbackBody = fallbackParts.joinToString(" • ")
         }
 
+        // Render cached SIM balance rows underneath SIP accounts on the EXPANDED view only;
+        // collapsed view remains strictly SIP connection status as-is.
+        val simRows = resolveActiveSimNotificationRows(sessionStore)
+        val simRowIds = listOf(
+            ExpandedRowViews(R.id.sim_big_row_1, R.id.sim_big_row_1_icon, R.id.sim_big_row_1_text),
+            ExpandedRowViews(R.id.sim_big_row_2, R.id.sim_big_row_2_icon, R.id.sim_big_row_2_text),
+            ExpandedRowViews(R.id.sim_big_row_3, R.id.sim_big_row_3_icon, R.id.sim_big_row_3_text)
+        )
+        expandedViews.setViewVisibility(
+            R.id.sim_big_divider,
+            if (simRows.isNotEmpty()) View.VISIBLE else View.GONE
+        )
+        val simTextSizeSp = if (runtimeAccounts.size >= 4) 11.0f else 11.5f
+        simRowIds.forEachIndexed { idx, rowViews ->
+            val line = simRows.getOrNull(idx)
+            if (line != null) {
+                expandedViews.setViewVisibility(rowViews.rowId, View.VISIBLE)
+                expandedViews.setImageViewResource(rowViews.iconId, R.drawable.ic_sim_notification_status)
+                expandedViews.setTextViewTextSize(rowViews.textId, TypedValue.COMPLEX_UNIT_SP, simTextSizeSp)
+                expandedViews.setTextViewText(rowViews.textId, line)
+            } else {
+                expandedViews.setViewVisibility(rowViews.rowId, View.GONE)
+            }
+        }
+
         val serviceVisual = CallNotificationBuilder.resolveSipServiceNotificationVisual(account)
         return NotificationCompat.Builder(this, CallNotificationBuilder.CHANNEL_SERVICE_ID)
             .setSmallIcon(serviceVisual.smallIconRes)
@@ -1215,6 +1275,14 @@ class SipForegroundService : Service() {
         val preferredFocusedLine: com.clros.telecom.ActiveCallLineType
     )
 
+    data class SimNotificationRowInput(
+        val slotIndex: Int,
+        val operator: BdSimOperator,
+        val balance: String?,
+        val minutes: String?,
+        val dataPack: String?
+    )
+
     companion object {
         private const val TAG = "SipForegroundService"
         private const val SERVICE_NOTIFICATION_ID = 4901
@@ -1307,6 +1375,54 @@ class SipForegroundService : Service() {
                 displayMode = displayMode
             )
             return "$cleanDisplay ($details) • $statusLabel"
+        }
+
+        /**
+         * Formats active cached SIM balance rows for the expanded status notification, e.g.
+         * `Banglalink • ৳24.70` or `Banglalink • ৳24.70 • 49 min • 6.95 GB`.
+         * Disambiguates carrier labels with `(SIM N)` only when two active rows share the same operator.
+         */
+        fun formatSimNotificationRows(
+            sims: List<SimNotificationRowInput>,
+            includePacks: Boolean
+        ): List<String> {
+            val valid = sims.mapNotNull { entry ->
+                if (entry.operator.isUnderDevelopment || !entry.operator.isSupportedForCheck) {
+                    return@mapNotNull null
+                }
+                val rawBal = entry.balance?.trim()?.takeIf { it.isNotEmpty() } ?: return@mapNotNull null
+                entry to rawBal
+            }.take(3)
+            if (valid.isEmpty()) return emptyList()
+
+            val countsByOperator = valid.groupingBy { it.first.operator }.eachCount()
+            return valid.map { (entry, rawBal) ->
+                val operatorCount = countsByOperator[entry.operator] ?: 1
+                val carrierLabel = if (operatorCount > 1) {
+                    "${entry.operator.displayName} (SIM ${entry.slotIndex})"
+                } else {
+                    entry.operator.displayName
+                }
+                val formattedBalance = if (
+                    rawBal.contains("৳") ||
+                    rawBal.contains("Tk", ignoreCase = true) ||
+                    rawBal.contains("BDT", ignoreCase = true)
+                ) {
+                    rawBal
+                } else {
+                    "৳$rawBal"
+                }
+                val parts = mutableListOf(carrierLabel, formattedBalance)
+                if (includePacks) {
+                    entry.minutes?.trim()?.takeIf { it.isNotEmpty() }?.let { rawMin ->
+                        parts.add(if (rawMin.any { it.isLetter() }) rawMin else "$rawMin min")
+                    }
+                    entry.dataPack?.trim()?.takeIf { it.isNotEmpty() }?.let { rawData ->
+                        parts.add(rawData)
+                    }
+                }
+                parts.joinToString(" • ")
+            }
         }
 
         fun refreshNotification() {
