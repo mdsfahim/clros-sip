@@ -5297,8 +5297,56 @@ class ExampleUnitTest {
             assertTrue(airtelRows.isEmpty())
         }
     }
+
+    @Test
+    fun sipStatusNotificationLayouts_containOnlyRemoteViewSupportedTags() {
+        val allowedRemoteViewTags = setOf(
+            "LinearLayout",
+            "FrameLayout",
+            "RelativeLayout",
+            "GridLayout",
+            "TextView",
+            "ImageView",
+            "Button",
+            "ProgressBar",
+            "Chronometer",
+            "TextClock",
+            "CheckBox",
+            "RadioButton",
+            "Switch",
+            "ViewFlipper",
+            "ViewAnimator",
+            "ViewStub"
+        )
+        val layoutNames = listOf(
+            "notification_sip_status_collapsed.xml",
+            "notification_sip_status_expanded.xml"
+        )
+        val factory = javax.xml.parsers.DocumentBuilderFactory.newInstance()
+        val builder = factory.newDocumentBuilder()
+
+        layoutNames.forEach { fileName ->
+            val candidates = listOf(
+                java.io.File("src/main/res/layout/$fileName"),
+                java.io.File("app/src/main/res/layout/$fileName")
+            )
+            val layoutFile = candidates.firstOrNull { it.exists() }
+            assertNotNull("Missing notification layout $fileName", layoutFile)
+
+            val doc = builder.parse(layoutFile!!)
+            val nodes = doc.getElementsByTagName("*")
+            assertTrue("$fileName must contain layout elements", nodes.length > 0)
+            for (i in 0 until nodes.length) {
+                val tag = nodes.item(i).nodeName
+                assertFalse(
+                    "$fileName must not use plain <View> (not @RemoteView-annotated)",
+                    tag == "View" || tag == "android.view.View"
+                )
+                assertTrue(
+                    "Unsupported RemoteViews tag <$tag> found in $fileName",
+                    tag in allowedRemoteViewTags
+                )
+            }
+        }
+    }
 }
-
-
-
-

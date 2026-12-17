@@ -197,13 +197,14 @@
     </LinearLayout>
 
     <!-- Subtle divider between SIP accounts and SIM balance rows -->
-    <View
+    <ImageView
         android:id="@+id/sim_big_divider"
         android:layout_width="match_parent"
         android:layout_height="1dp"
         android:layout_marginTop="4dp"
         android:layout_marginBottom="3dp"
         android:background="#2A888888"
+        android:contentDescription="@null"
         android:visibility="gone" />
 
     <!-- Expanded SIM Balance Row 1 -->

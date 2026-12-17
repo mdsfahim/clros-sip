@@ -5,6 +5,9 @@ import android.app.NotificationManager
 import android.content.Context
 import android.view.View
 import android.view.ViewGroup
+import android.widget.ImageView
+import android.widget.LinearLayout
+import android.widget.RemoteViews
 import android.widget.TextView
 import androidx.compose.foundation.layout.Column
 import androidx.compose.runtime.getValue
@@ -1599,20 +1602,20 @@ class ExampleRobolectricTest {
     val jsonWithBetaAndAccessibility = """
       [
         {
-          "tag_name": "v1.2.9.3WithAccessability",
+          "tag_name": "v1.2.9.4WithAccessability",
           "prerelease": true,
           "draft": false,
           "assets": [
-            {"name": "CLros-Phone-v1.2.9.3WithAccessability-universal-release.apk", "browser_download_url": "https://github.com/mdsfahim/clros-sip/releases/download/v1.2.9.3WithAccessability/CLros-Phone-v1.2.9.3WithAccessability-universal-release.apk", "size": 20000000}
+            {"name": "CLros-Phone-v1.2.9.4WithAccessability-universal-release.apk", "browser_download_url": "https://github.com/mdsfahim/clros-sip/releases/download/v1.2.9.4WithAccessability/CLros-Phone-v1.2.9.4WithAccessability-universal-release.apk", "size": 20000000}
           ]
         },
         {
-          "tag_name": "v1.2.9.3",
+          "tag_name": "v1.2.9.4",
           "prerelease": false,
           "draft": false,
           "assets": [
-            {"name": "CLros-Phone-v1.2.9.3WithAccessability-universal-release.apk", "browser_download_url": "https://github.com/mdsfahim/clros-sip/releases/download/v1.2.9.3/CLros-Phone-v1.2.9.3WithAccessability-universal-release.apk", "size": 20000000},
-            {"name": "CLros-Phone-v1.2.9.3-universal-release.apk", "browser_download_url": "https://github.com/mdsfahim/clros-sip/releases/download/v1.2.9.3/CLros-Phone-v1.2.9.3-universal-release.apk", "size": 20000000}
+            {"name": "CLros-Phone-v1.2.9.4WithAccessability-universal-release.apk", "browser_download_url": "https://github.com/mdsfahim/clros-sip/releases/download/v1.2.9.4/CLros-Phone-v1.2.9.4WithAccessability-universal-release.apk", "size": 20000000},
+            {"name": "CLros-Phone-v1.2.9.4-universal-release.apk", "browser_download_url": "https://github.com/mdsfahim/clros-sip/releases/download/v1.2.9.4/CLros-Phone-v1.2.9.4-universal-release.apk", "size": 20000000}
           ]
         }
       ]
@@ -1621,21 +1624,62 @@ class ExampleRobolectricTest {
     // A beta/WithAccessability tag is never detected as an update
     assertNull(
       AppUpdatePolicy.selectNewestStableRelease(
-        rawJson = """[{"tag_name":"v1.2.9.3WithAccessability","prerelease":false,"draft":false,"assets":[{"name":"CLros-Phone-v1.2.9.3WithAccessability-universal-release.apk","browser_download_url":"https://github.com/mdsfahim/clros-sip/releases/download/v1.2.9.3WithAccessability/app.apk","size":100}]}]""",
+        rawJson = """[{"tag_name":"v1.2.9.4WithAccessability","prerelease":false,"draft":false,"assets":[{"name":"CLros-Phone-v1.2.9.4WithAccessability-universal-release.apk","browser_download_url":"https://github.com/mdsfahim/clros-sip/releases/download/v1.2.9.4WithAccessability/app.apk","size":100}]}]""",
         currentVersion = "1.2.9beta",
         installedVariant = InstalledApkVariant.UNIVERSAL
       )
     )
 
-    // Stable v1.2.9.3 picks only the clean universal APK, never WithAccessability
+    // Stable v1.2.9.4 picks only the clean universal APK, never WithAccessability
     val stable = AppUpdatePolicy.selectNewestStableRelease(
       rawJson = jsonWithBetaAndAccessibility,
-      currentVersion = "1.2.9beta",
+      currentVersion = "1.2.9.3",
       installedVariant = InstalledApkVariant.UNIVERSAL
     )
     assertNotNull(stable)
-    assertEquals("1.2.9.3", stable?.versionName)
-    assertEquals("CLros-Phone-v1.2.9.3-universal-release.apk", stable?.apkAssetName)
+    assertEquals("1.2.9.4", stable?.versionName)
+    assertEquals("CLros-Phone-v1.2.9.4-universal-release.apk", stable?.apkAssetName)
+  }
+
+  @Test
+  fun `sip status collapsed and expanded RemoteViews inflate safely with divider and sim row`() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    val parent = LinearLayout(context)
+
+    val collapsed = RemoteViews(context.packageName, R.layout.notification_sip_status_collapsed).apply {
+      setViewVisibility(R.id.sip_notif_header_icon, View.VISIBLE)
+      setImageViewResource(R.id.sip_notif_header_icon, R.drawable.ic_sip_status_online)
+      setTextViewText(R.id.sip_notif_title, "CLros Phone • Office (Online)")
+      setViewVisibility(R.id.sip_notif_single_body, View.VISIBLE)
+      setTextViewText(R.id.sip_notif_single_body, "09649****69 • Amber IT")
+    }
+    val inflatedCollapsed = collapsed.apply(context, parent)
+    assertNotNull(inflatedCollapsed)
+    assertEquals(
+      "CLros Phone • Office (Online)",
+      inflatedCollapsed.findViewById<TextView>(R.id.sip_notif_title)?.text?.toString()
+    )
+
+    val expanded = RemoteViews(context.packageName, R.layout.notification_sip_status_expanded).apply {
+      setViewVisibility(R.id.sip_big_header_icon, View.VISIBLE)
+      setImageViewResource(R.id.sip_big_header_icon, R.drawable.ic_sip_status_online)
+      setTextViewText(R.id.sip_big_title, "CLros Phone • Office (Online)")
+      setViewVisibility(R.id.sip_big_single_body, View.VISIBLE)
+      setTextViewText(R.id.sip_big_single_body, "09649****69 • Amber IT")
+      setViewVisibility(R.id.sim_big_divider, View.VISIBLE)
+      setViewVisibility(R.id.sim_big_row_1, View.VISIBLE)
+      setImageViewResource(R.id.sim_big_row_1_icon, R.drawable.ic_sim_notification_status)
+      setTextViewText(R.id.sim_big_row_1_text, "Banglalink • ৳24.70")
+    }
+    val inflatedExpanded = expanded.apply(context, parent)
+    assertNotNull(inflatedExpanded)
+    val divider = inflatedExpanded.findViewById<ImageView>(R.id.sim_big_divider)
+    assertNotNull(divider)
+    assertEquals(View.VISIBLE, divider?.visibility)
+    assertEquals(
+      "Banglalink • ৳24.70",
+      inflatedExpanded.findViewById<TextView>(R.id.sim_big_row_1_text)?.text?.toString()
+    )
   }
 
   private fun collectVisibleTexts(view: View): List<String> {

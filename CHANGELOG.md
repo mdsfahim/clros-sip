@@ -3,6 +3,12 @@
 All notable changes to **CLros Phone** are documented in this file.
 The GitHub Release workflow automatically pulls the matching version section below for minimal release notes.
 
+## [1.2.9.4]
+
+### Highlights
+- **Fixed Expanded Status Notification Crash:** Replaced a non-`@RemoteView` `<View>` divider element inside the expanded SIP & SIM status notification layout with an `@RemoteView`-compatible `ImageView` divider, resolving the startup and account-addition crash (`RemoteServiceException` / `InflateException`) when active SIP accounts are present.
+- **4-APK Release Build (`1.2.9.4` & `1.2.9.4WithAccessability`):** Standard `arm64-v8a`, `armeabi-v7a`, and `Universal` APKs ship cleanly as stable `1.2.9.4`, alongside the 4th `1.2.9.4WithAccessability` Universal Beta APK.
+
 ## [1.2.9.3]
 
 ### Highlights
