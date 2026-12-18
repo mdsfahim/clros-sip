@@ -749,9 +749,9 @@
     <string name="diagnostic_logs_cleared_toast">Error logs cleared</string>
     <string name="diagnostic_logs_share_failed">Unable to share error log file</string>
 
-    <!-- Airtel Offline (*1#) Accessibility USSD Helper -->
-    <string name="airtel_ussd_accessibility_service_label">CLros Airtel *1# Balance Helper</string>
-    <string name="airtel_ussd_accessibility_service_desc">Reads Airtel *1# balance popup (Balance, Expiry, Minutes, SMS, Data) only when you tap Refresh, then taps Cancel immediately. Never sends replies or monitors other apps.</string>
+    <!-- Airtel (*1#) & Banglalink (*124#) Offline Accessibility USSD Helper -->
+    <string name="airtel_ussd_accessibility_service_label">CLros SIM Balance Helper</string>
+    <string name="airtel_ussd_accessibility_service_desc">Reads Airtel (*1#) and Banglalink (*124#) USSD balance popups only when you tap Refresh, then taps Cancel immediately. Never sends replies or monitors other apps.</string>
     <string name="airtel_consent_title">Enable Airtel *1# Helper</string>
     <string name="airtel_consent_subtitle_format">SIM %1$d · Airtel Offline (*1#)</string>
     <string name="airtel_consent_body">Airtel *1# opens an interactive carrier menu that Android cannot read silently. When you manually tap Refresh, this helper reads your Balance, Expiry, Minutes, SMS, and Data and immediately taps Cancel.</string>
@@ -769,5 +769,80 @@
     <string name="airtel_ussd_ambiguous_sim_error">Unable to isolate SIM %1$d for *1# on this dual-SIM device</string>
     <string name="airtel_ussd_dial_failed">Unable to start Airtel *1# check</string>
     <string name="airtel_settings_open_error">Could not open system Accessibility settings</string>
+
+    <string name="ussd_consent_title">Enable %1$s %2$s Helper</string>
+    <string name="ussd_consent_subtitle_format">SIM %1$d · %2$s Offline (%3$s)</string>
+    <string name="ussd_consent_body">%1$s %2$s opens an interactive carrier menu that Android cannot read silently. When you manually tap Refresh, this helper reads your balance details and immediately taps Cancel.</string>
+    <string name="ussd_consent_enabled_toast">Offline SIM balance helper enabled — tap Refresh to check balance</string>
+    <string name="ussd_helper_active_note">Manual refresh only • %1$s auto-cancels after reading • Accessibility active</string>
+    <string name="ussd_helper_needed_note">Manual refresh only • Tap Refresh to enable Accessibility helper for %1$s</string>
+    <string name="ussd_busy_other_sim">Wait for SIM %1$d %2$s check to finish</string>
+    <string name="ussd_sim_unavailable">%1$s SIM is no longer active</string>
+    <string name="ussd_ambiguous_sim_error">Unable to isolate SIM %1$d for %2$s on this dual-SIM device</string>
+    <string name="ussd_dial_failed">Unable to start %1$s %2$s check</string>
+
+    <!-- SIM Change Detector Banner -->
+    <string name="sim_change_banner_message_single">SIM change detected (%1$s). Want to show balance for new SIM?</string>
+    <string name="sim_change_banner_message_multi">SIM change detected (%1$s). Want to show balance for new SIM?</string>
+    <string name="sim_change_banner_yes">Yes</string>
+    <string name="sim_change_banner_no">No</string>
+    <string name="sim_change_detected_picker_note">New SIM detected: %1$s</string>
+    <string name="sim_balance_offline_only_hint">Checks balance offline via %1$s USSD</string>
+
+    <!-- Backup & Restore -->
+    <string name="settings_backup_restore_title">Backup &amp; restore</string>
+    <string name="settings_backup_restore_subtitle_empty">Back up or restore call logs, SIP accounts, and settings</string>
+    <string name="settings_backup_restore_subtitle_count">%1$d backup file(s) • %2$s</string>
+    <string name="settings_backup_restore_badge">Backup</string>
+    <string name="backup_restore_title">Backup &amp; restore</string>
+    <string name="backup_create_section_title">Create backup</string>
+    <string name="backup_create_section_desc">Choose what to include in a password-encrypted .backup archive.</string>
+    <string name="backup_category_call_logs">Call logs</string>
+    <string name="backup_category_call_logs_desc">In-app call history and imported CDR records</string>
+    <string name="backup_category_sip_accounts">SIP accounts</string>
+    <string name="backup_category_sip_accounts_desc">SIP logins, passwords, servers &amp; billing settings</string>
+    <string name="backup_category_app_settings">App settings</string>
+    <string name="backup_category_app_settings_desc">Theme, calling mode, dialpad, overlay &amp; SIM preferences</string>
+    <string name="backup_filename_label">Backup file name</string>
+    <string name="backup_filename_preview">File name: %1$s</string>
+    <string name="backup_location_label">Save location</string>
+    <string name="backup_location_default">Default: %1$s</string>
+    <string name="backup_location_custom">Folder: %1$s</string>
+    <string name="backup_location_choose">Choose folder</string>
+    <string name="backup_location_reset">Reset</string>
+    <string name="backup_create_cta">Create backup</string>
+    <string name="backup_password_required_note">Protected with an AES-256 backup password so your SIP credentials stay portable and private.</string>
+    <string name="backup_password_dialog_title">Set backup password</string>
+    <string name="backup_password_dialog_desc">Choose a password (at least 4 characters). You will enter this password when restoring the backup.</string>
+    <string name="backup_password_label">Backup password</string>
+    <string name="backup_password_confirm_label">Confirm password</string>
+    <string name="backup_password_show_cd">Show password</string>
+    <string name="backup_password_hide_cd">Hide password</string>
+    <string name="backup_password_min_length_error">Password must be at least 4 characters</string>
+    <string name="backup_password_mismatch_error">Passwords do not match</string>
+    <string name="backup_restore_password_title">Enter backup password</string>
+    <string name="backup_restore_password_desc">Unlock %1$s to inspect and restore its contents.</string>
+    <string name="backup_unlock_cta">Unlock</string>
+    <string name="backup_restore_mode_title">Restore method</string>
+    <string name="backup_restore_mode_desc">Choose how this backup should be applied to existing data.</string>
+    <string name="backup_restore_mode_merge">Merge with existing</string>
+    <string name="backup_restore_mode_merge_desc">Keep existing logs and SIP accounts (up to max slots) and add missing items</string>
+    <string name="backup_restore_mode_replace">Replace existing</string>
+    <string name="backup_restore_mode_replace_desc">Replace selected categories with the contents of this backup</string>
+    <string name="backup_previous_section_title">Previous backups</string>
+    <string name="backup_pick_external_cta">Browse .backup</string>
+    <string name="backup_refresh_list_cd">Refresh backup list</string>
+    <string name="backup_empty_title">No previous backups found</string>
+    <string name="backup_empty_desc">Backups stored in %1$s appear here so you can restore or manage them anytime.</string>
+    <string name="backup_restore_cta">Restore</string>
+    <string name="backup_delete_cd">Delete backup</string>
+    <string name="backup_delete_confirm_title">Delete backup file?</string>
+    <string name="backup_delete_confirm_desc">Delete %1$s permanently from storage?</string>
+    <string name="backup_corrupt_badge">Unreadable</string>
+    <string name="backup_saved_toast">Backup saved: %1$s</string>
+    <string name="backup_deleted_toast">Backup deleted</string>
+    <string name="backup_storage_perm_required_toast">Storage permission is required to save backups to Documents</string>
+    <string name="backup_select_one_category_error">Select at least one category to back up</string>
 </resources>
+
 

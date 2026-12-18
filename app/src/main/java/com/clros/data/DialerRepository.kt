@@ -174,11 +174,19 @@ class DialerRepository(context: Context) {
      */
     suspend fun syncLocalSipLogsToDeviceIfDefaultMode(): Int = withContext(Dispatchers.IO) {
         if (!TelecomHelper.isSimCallingEnabled(appContext)) return@withContext 0
+        // Publish existing Android device call logs immediately so Today's SIM calls render
+        // right away instead of waiting behind slow backfill writes to CallLog.Calls.
+        val initialDeviceLogs = TelecomHelper.readDeviceCallLogs(appContext)
+        deviceCallLogsFlow.value = initialDeviceLogs
+
         val localSipLogs = callLogDao.getAllCallLogsOnce().map(::decryptCallLogEntity)
         val inserted = TelecomHelper.backfillSipLogsToDevice(appContext, localSipLogs)
-        val refreshedDevice = TelecomHelper.readDeviceCallLogs(appContext)
-        importUntrackedDeviceSipLogsToRoom(refreshedDevice)
-        deviceCallLogsFlow.value = refreshedDevice
+        val finalDeviceLogs = if (inserted > 0) {
+            TelecomHelper.readDeviceCallLogs(appContext).also { deviceCallLogsFlow.value = it }
+        } else {
+            initialDeviceLogs
+        }
+        importUntrackedDeviceSipLogsToRoom(finalDeviceLogs)
         inserted
     }
 

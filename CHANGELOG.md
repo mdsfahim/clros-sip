@@ -3,6 +3,14 @@
 All notable changes to **CLros Phone** are documented in this file.
 The GitHub Release workflow automatically pulls the matching version section below for minimal release notes.
 
+## [1.2.10beta]
+
+### Highlights
+- **Encrypted Backup & Restore in Settings:** Added password-protected `.backup` archives (`PBKDF2-HMAC-SHA256` + `AES-256-GCM`) with selective Call Logs, SIP Accounts, and App Settings checkboxes, `{name}_{date}_{time}.backup` naming, default `Documents/CLros Phone/Backup` or custom folder storage, previous backup management, external file import, and Merge/Replace restore.
+- **Live & Launch SIM Change Detector:** Automatically detects newly inserted or swapped SIM cards on the main screen and displays a top **Yes / No** banner highlighting the detected SIM name and its available balance options.
+- **Banglalink & Airtel Balance Checkers (Accessibility Beta):** Added manual-refresh offline balance checking for Banglalink alongside its MyBL online balance checker (with online balance checker remaining the default), together with manual-refresh offline balance checking for Airtel inside `WithAccessability` builds, while keeping standard builds completely free of Accessibility permissions.
+- **Recent Calls Today Anchor & 6-APK Release Matrix:** Keeps Today's call logs anchored at the top on launch and new calls, and ships 6 signed release APKs (`arm64-v8a`, `armeabi-v7a`, and `Universal` in both `1.2.10beta` and `1.2.10betaWithAccessability`).
+
 ## [1.2.9.4]
 
 ### Highlights
@@ -14,19 +22,19 @@ The GitHub Release workflow automatically pulls the matching version section bel
 ### Highlights
 - **SIM Balances in Expanded Status Notification:** Expanding the persistent status notification now displays cached active SIM balances underneath your SIP accounts (e.g., `Banglalink • ৳24.70`), while keeping the collapsed view strictly focused on SIP connection status.
 - **Unified Notification Controls in Balance Settings:** Moved the SIP notification detail selector (**Off** / **Provider name** / **Balance**) into **Balance → Settings**, alongside new **Show SIM balance on notification** and **Include minutes and data packs** toggles.
-- **4-APK Release Build (`1.2.9.3` & `1.2.9.3WithAccessability`):** Standard `arm64-v8a`, `armeabi-v7a`, and `Universal` builds ship as stable `1.2.9.3` with zero Accessibility permissions, while the 4th Universal Beta APK ships as `1.2.9.3WithAccessability` for Airtel `*1#` offline balance checks.
+- **4-APK Release Build (`1.2.9.3` & `1.2.9.3WithAccessability`):** Standard `arm64-v8a`, `armeabi-v7a`, and `Universal` builds ship as stable `1.2.9.3` with zero Accessibility permissions, while the 4th Universal Beta APK ships as `1.2.9.3WithAccessability` for Airtel manual-refresh offline balance checks.
 
 ## [1.2.9beta]
 
 ### Highlights
-- **4-APK Release Split & Accessibility Isolation:** Standard `64-bit`, `32-bit`, and `Universal` release builds now contain zero Accessibility declarations or permissions (keeping Airtel marked Unavailable so normal users do not encounter Play Protect blocks), while a dedicated 4th Universal Beta APK (`1.2.9WithAccessability`) enables Airtel Offline (`*1#`) mode. Both `beta` and `WithAccessability` builds remain ignored by the in-app updater, which triggers only for stable numeric versions.
+- **4-APK Release Split & Accessibility Isolation:** Standard `64-bit`, `32-bit`, and `Universal` release builds now contain zero Accessibility declarations or permissions (keeping Airtel marked Unavailable so normal users do not encounter Play Protect blocks), while a dedicated 4th Universal Beta APK (`1.2.9WithAccessability`) enables Airtel manual-refresh offline balance checking. Both `beta` and `WithAccessability` builds remain ignored by the in-app updater, which triggers only for stable numeric versions.
 - **SIP Status Notification Privacy & Balance:** SIP status notifications now mask usernames while preserving the provider prefix and last two digits (e.g., `09649****69`), and Calling Accounts replaces the binary provider-name toggle with **Off**, **Provider name**, and **Balance** options.
 - **Separate SIP Connection & Call Notifications:** Placing or receiving a SIP call now keeps the SIP connection status notification visible separately instead of closing it when the active call notification appears.
 
 ## [1.2.8.1beta]
 
 ### Highlights
-- **Airtel Offline Mode (`*1#`):** Added manual Airtel Offline balance checking via a tightly scoped, armed-only Accessibility helper that reads Balance, Expiry, Total Minutes, Total SMS, and Total Data from Airtel's interactive `*1#` menu and immediately taps Cancel, with prominent consent and Android 13+ Restricted Settings guidance.
+- **Airtel Offline Balance Checker:** Added manual-refresh offline balance checking for Airtel via a tightly scoped, armed-only Accessibility helper that reads Balance, Expiry, Total Minutes, Total SMS, and Total Data from Airtel's interactive balance prompt and immediately cancels it, with prominent consent and Android 13+ Restricted Settings guidance.
 - **Dual Airtel SIM & Live SIM Swap Support:** Added strict per-SIM handle routing and one-at-a-time session locking when two Airtel SIMs are active, plus a live subscription observer that immediately updates carriers, cards, and dialpad SIMs when SIMs are swapped or toggled while the app is running.
 
 ## [1.2.8]

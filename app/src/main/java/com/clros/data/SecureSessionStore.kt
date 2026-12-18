@@ -341,6 +341,24 @@ class SecureSessionStore(context: Context) {
         return getSpamNumbers().contains(key) || getBlockedNumbers().contains(key)
     }
 
+    fun setBlockedNumbers(numbers: Collection<String>) {
+        val clean = numbers.mapNotNull { raw ->
+            BangladeshNumberUtils.canonicalKey(raw).ifBlank { raw.trim() }.takeIf { it.isNotBlank() }
+        }.distinct()
+        val arr = JSONArray()
+        clean.forEach { arr.put(it) }
+        prefs.edit().putString(KEY_BLOCKED_NUMBERS, arr.toString()).apply()
+    }
+
+    fun setSpamNumbers(numbers: Collection<String>) {
+        val clean = numbers.mapNotNull { raw ->
+            BangladeshNumberUtils.canonicalKey(raw).ifBlank { raw.trim() }.takeIf { it.isNotBlank() }
+        }.distinct()
+        val arr = JSONArray()
+        clean.forEach { arr.put(it) }
+        prefs.edit().putString(KEY_SPAM_NUMBERS, arr.toString()).apply()
+    }
+
     fun getDualSimCallButtonStyle(): DualSimCallButtonStyle {
         val raw = prefs.getString(KEY_DUAL_SIM_CALL_BUTTON_STYLE, null)
             ?: return DualSimCallButtonStyle.AUTO
@@ -1370,6 +1388,70 @@ class SecureSessionStore(context: Context) {
         }.getOrDefault(emptyList())
     }
 
+    // --- Backup & Restore Preferences ---
+
+    fun getBackupCustomTreeUri(): String? =
+        prefs.getString(KEY_BACKUP_CUSTOM_TREE_URI, null)?.takeIf { it.isNotBlank() }
+
+    fun getBackupCustomFolderLabel(): String? =
+        prefs.getString(KEY_BACKUP_CUSTOM_FOLDER_LABEL, null)?.takeIf { it.isNotBlank() }
+
+    fun setBackupCustomLocation(treeUri: String?, folderLabel: String?) {
+        prefs.edit().apply {
+            if (treeUri.isNullOrBlank()) {
+                remove(KEY_BACKUP_CUSTOM_TREE_URI)
+                remove(KEY_BACKUP_CUSTOM_FOLDER_LABEL)
+            } else {
+                putString(KEY_BACKUP_CUSTOM_TREE_URI, treeUri.trim())
+                if (folderLabel.isNullOrBlank()) {
+                    remove(KEY_BACKUP_CUSTOM_FOLDER_LABEL)
+                } else {
+                    putString(KEY_BACKUP_CUSTOM_FOLDER_LABEL, folderLabel.trim())
+                }
+            }
+            apply()
+        }
+    }
+
+    fun getBackupDefaultBaseName(): String =
+        prefs.getString(KEY_BACKUP_DEFAULT_BASE_NAME, null)?.takeIf { it.isNotBlank() }
+            ?: com.clros.data.backup.BackupFileNameFormatter.DEFAULT_BASE_NAME
+
+    fun setBackupDefaultBaseName(baseName: String) {
+        val safe = com.clros.data.backup.BackupFileNameFormatter.sanitizeBaseName(baseName)
+        prefs.edit().putString(KEY_BACKUP_DEFAULT_BASE_NAME, safe).apply()
+    }
+
+    // --- Known SIM Signatures for SIM Change Detector ---
+
+    fun hasKnownSimBaseline(): Boolean = prefs.contains(KEY_KNOWN_SIM_OPERATOR_MAP)
+
+    fun getKnownSimOperators(): Map<String, BdSimOperator> {
+        val raw = prefs.getString(KEY_KNOWN_SIM_OPERATOR_MAP, null) ?: return emptyMap()
+        return runCatching {
+            val obj = JSONObject(raw)
+            buildMap {
+                val keys = obj.keys()
+                while (keys.hasNext()) {
+                    val key = keys.next().trim()
+                    if (key.isEmpty()) continue
+                    val op = BdSimOperator.fromStoredOrNull(obj.optString(key, "")) ?: continue
+                    put(key, op)
+                }
+            }
+        }.getOrDefault(emptyMap())
+    }
+
+    fun saveKnownSimOperators(known: Map<String, BdSimOperator>) {
+        val obj = JSONObject()
+        known.forEach { (key, op) ->
+            if (key.isNotBlank()) {
+                obj.put(key, op.name)
+            }
+        }
+        prefs.edit().putString(KEY_KNOWN_SIM_OPERATOR_MAP, obj.toString()).apply()
+    }
+
     companion object {
         private const val PREFS_FILE_NAME = "clros_sip_secure_session"
         private const val KEY_CALLING_MODE = "pref_calling_mode_v1"
@@ -1432,6 +1514,10 @@ class SecureSessionStore(context: Context) {
         private const val KEY_GP_SESSION_PREFIX = "gp_session_v1_"
         private const val KEY_TELETALK_SESSION_PREFIX = "teletalk_session_v1_"
         private const val KEY_DIAGNOSTIC_LOGGING_ENABLED = "pref_diagnostic_logging_enabled_v1"
+        private const val KEY_BACKUP_CUSTOM_TREE_URI = "pref_backup_custom_tree_uri_v1"
+        private const val KEY_BACKUP_CUSTOM_FOLDER_LABEL = "pref_backup_custom_folder_label_v1"
+        private const val KEY_BACKUP_DEFAULT_BASE_NAME = "pref_backup_default_base_name_v1"
+        private const val KEY_KNOWN_SIM_OPERATOR_MAP = "pref_known_sim_operator_map_v1"
 
         private const val LEGACY_KEY_USERNAME = "sip_username"
         private const val LEGACY_KEY_PASSWORD = "sip_password"

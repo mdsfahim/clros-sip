@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -50,6 +51,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import com.clros.R
 import com.clros.simbalance.BdSimOperator
+import com.clros.simbalance.PendingSimChangePrompt
 import com.clros.simbalance.SimBalanceCheckMethod
 import com.clros.simbalance.SimBalanceMode
 import com.clros.simbalance.SimBalancePolicy
@@ -399,10 +401,22 @@ fun SimOperatorPickerDialog(
     onSaveAndContinue: () -> Unit,
     onDismiss: () -> Unit,
     draftModes: Map<String, SimBalanceMode> = emptyMap(),
-    onSelectMode: (storageKey: String, mode: SimBalanceMode) -> Unit = { _, _ -> }
+    onSelectMode: (storageKey: String, mode: SimBalanceMode) -> Unit = { _, _ -> },
+    highlightedNewSimKeys: Set<String> = emptySet(),
+    highlightedHeadline: String? = null
 ) {
     val c = LocalAppColors.current
     val t = LocalAppTextStyles.current
+    val orderedSims = remember(activeSims, highlightedNewSimKeys) {
+        if (highlightedNewSimKeys.isEmpty()) {
+            activeSims
+        } else {
+            val (newOnes, existingOnes) = activeSims.partition {
+                SimBalancePolicy.storageKey(it) in highlightedNewSimKeys
+            }
+            newOnes + existingOnes
+        }
+    }
 
     Dialog(onDismissRequest = onDismiss) {
         Surface(
@@ -471,7 +485,25 @@ fun SimOperatorPickerDialog(
                     color = c.inkSecondary
                 )
 
-                if (activeSims.isEmpty()) {
+                if (!highlightedHeadline.isNullOrBlank()) {
+                    Surface(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("sim_operator_picker_change_banner"),
+                        shape = RoundedCornerShape(AppRadius.lg),
+                        color = c.mintSoft,
+                        border = BorderStroke(1.dp, c.mint.copy(alpha = 0.35f))
+                    ) {
+                        Text(
+                            text = stringResource(R.string.sim_change_detected_picker_note, highlightedHeadline),
+                            style = t.caption3,
+                            color = c.mintOnSoft,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)
+                        )
+                    }
+                }
+
+                if (orderedSims.isEmpty()) {
                     Surface(
                         modifier = Modifier.fillMaxWidth(),
                         shape = RoundedCornerShape(AppRadius.lg),
@@ -486,8 +518,9 @@ fun SimOperatorPickerDialog(
                         )
                     }
                 } else {
-                    activeSims.forEach { sim ->
+                    orderedSims.forEach { sim ->
                         val key = SimBalancePolicy.storageKey(sim)
+                        val isNewlyDetected = key in highlightedNewSimKeys
                         val detectedOp = draftOperators[key] ?: BdSimOperator.detect(sim)
                         val selectedMode = detectedOp.effectiveMode(draftModes[key])
                         val resolvedMethod = detectedOp.resolveCheckMethod(selectedMode)
@@ -500,7 +533,10 @@ fun SimOperatorPickerDialog(
                                 .testTag("sim_operator_picker_slot_${sim.slotIndex}"),
                             shape = RoundedCornerShape(AppRadius.xl),
                             color = c.surfaceMuted,
-                            border = BorderStroke(1.dp, c.outline)
+                            border = BorderStroke(
+                                width = if (isNewlyDetected) 1.5.dp else 1.dp,
+                                color = if (isNewlyDetected) c.mint else c.outline
+                            )
                         ) {
                             Column(
                                 modifier = Modifier
@@ -628,8 +664,23 @@ fun SimOperatorPickerDialog(
                                             style = t.caption5,
                                             color = c.inkSecondary,
                                             maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f, fill = false)
                                         )
+                                    }
+                                    if (isNewlyDetected) {
+                                        Surface(
+                                            modifier = Modifier.testTag("sim_picker_new_badge_${sim.slotIndex}"),
+                                            shape = CircleShape,
+                                            color = c.mint,
+                                        ) {
+                                            Text(
+                                                text = "New",
+                                                style = t.monoCaption,
+                                                color = c.onAccent,
+                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                                            )
+                                        }
                                     }
                                 }
 
@@ -657,6 +708,15 @@ fun SimOperatorPickerDialog(
                                         text = stringResource(
                                             R.string.sim_balance_online_signin_hint,
                                             detectedOp.onlineProviderLabel.ifBlank { detectedOp.displayName }
+                                        ),
+                                        style = t.caption5,
+                                        color = c.inkSecondary
+                                    )
+                                } else if (resolvedMethod == SimBalanceCheckMethod.USSD && detectedOp.balanceUssd.isNotBlank()) {
+                                    Text(
+                                        text = stringResource(
+                                            R.string.sim_balance_offline_only_hint,
+                                            detectedOp.balanceUssd
                                         ),
                                         style = t.caption5,
                                         color = c.inkSecondary
@@ -1488,10 +1548,11 @@ fun SimBalanceDetailDialog(
                         Text(
                             text = stringResource(
                                 if (isAirtelAccessibilityEnabled) {
-                                    R.string.airtel_ussd_helper_active_note
+                                    R.string.ussd_helper_active_note
                                 } else {
-                                    R.string.airtel_ussd_helper_needed_note
-                                }
+                                    R.string.ussd_helper_needed_note
+                                },
+                                state.operator.balanceUssd.ifBlank { "*1#" }
                             ),
                             style = t.caption5,
                             color = if (isAirtelAccessibilityEnabled) c.mintOnSoft else c.inkSecondary,
@@ -1739,10 +1800,12 @@ fun AirtelAccessibilityConsentDialog(
     onOpenAccessibilitySettings: () -> Unit,
     onOpenAppInfoSettings: () -> Unit,
     onDismiss: () -> Unit,
+    operator: BdSimOperator = BdSimOperator.AIRTEL,
     showRestrictedSettingsTip: Boolean = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
 ) {
     val c = LocalAppColors.current
     val t = LocalAppTextStyles.current
+    val ussdCode = operator.balanceUssd.ifBlank { "*1#" }
 
     Dialog(onDismissRequest = onDismiss) {
         Surface(
@@ -1781,12 +1844,12 @@ fun AirtelAccessibilityConsentDialog(
                     }
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = stringResource(R.string.airtel_consent_title),
+                            text = stringResource(R.string.ussd_consent_title, operator.displayName, ussdCode),
                             style = t.heading6,
                             color = c.inkPrimary
                         )
                         Text(
-                            text = stringResource(R.string.airtel_consent_subtitle_format, slotIndex),
+                            text = stringResource(R.string.ussd_consent_subtitle_format, slotIndex, operator.displayName, ussdCode),
                             style = t.caption5,
                             color = c.inkSecondary
                         )
@@ -1794,7 +1857,7 @@ fun AirtelAccessibilityConsentDialog(
                 }
 
                 Text(
-                    text = stringResource(R.string.airtel_consent_body),
+                    text = stringResource(R.string.ussd_consent_body, operator.displayName, ussdCode),
                     style = t.caption4,
                     color = c.inkPrimary
                 )
@@ -1910,4 +1973,109 @@ fun AirtelAccessibilityConsentDialog(
     }
 }
 
+@Composable
+fun SimChangeDetectorTopBanner(
+    prompt: PendingSimChangePrompt,
+    onAcceptYes: () -> Unit,
+    onDeclineNo: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val c = LocalAppColors.current
+    val t = LocalAppTextStyles.current
+    val bannerText = if (prompt.newSims.size <= 1) {
+        stringResource(R.string.sim_change_banner_message_single, prompt.headlineSimNames)
+    } else {
+        stringResource(R.string.sim_change_banner_message_multi, prompt.headlineSimNames)
+    }
 
+    Surface(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(
+                start = AppSpacing.s200,
+                end = AppSpacing.s200,
+                top = AppSpacing.s75
+            )
+            .testTag("sim_change_detector_banner"),
+        shape = RoundedCornerShape(AppRadius.lg),
+        color = c.surfaceMuted,
+        border = BorderStroke(1.dp, c.mint.copy(alpha = 0.55f))
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(
+                    start = AppSpacing.s100,
+                    end = AppSpacing.s75,
+                    top = AppSpacing.s50,
+                    bottom = AppSpacing.s50
+                ),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(AppSpacing.s75)
+        ) {
+            Icon(
+                imageVector = PhosphorIcons.SimCard,
+                contentDescription = null,
+                tint = c.mintOnSoft,
+                modifier = Modifier.size(16.dp)
+            )
+            Text(
+                text = bannerText,
+                style = t.body4,
+                color = c.inkPrimary,
+                modifier = Modifier.weight(1f),
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
+            )
+            Box(
+                modifier = Modifier
+                    .heightIn(min = 48.dp)
+                    .widthIn(min = 48.dp)
+                    .pressScale()
+                    .clickable(onClick = onDeclineNo)
+                    .testTag("sim_change_banner_no"),
+                contentAlignment = Alignment.Center
+            ) {
+                Surface(
+                    shape = CircleShape,
+                    color = c.surface,
+                    border = BorderStroke(1.dp, c.outline)
+                ) {
+                    Text(
+                        text = stringResource(R.string.sim_change_banner_no),
+                        style = t.buttonSm,
+                        color = c.inkSecondary,
+                        modifier = Modifier.padding(
+                            horizontal = AppSpacing.s100,
+                            vertical = 6.dp
+                        )
+                    )
+                }
+            }
+            Box(
+                modifier = Modifier
+                    .heightIn(min = 48.dp)
+                    .widthIn(min = 48.dp)
+                    .pressScale()
+                    .clickable(onClick = onAcceptYes)
+                    .testTag("sim_change_banner_yes"),
+                contentAlignment = Alignment.Center
+            ) {
+                Surface(
+                    shape = CircleShape,
+                    color = c.mint
+                ) {
+                    Text(
+                        text = stringResource(R.string.sim_change_banner_yes),
+                        style = t.buttonSm,
+                        color = c.onAccent,
+                        modifier = Modifier.padding(
+                            horizontal = AppSpacing.s100,
+                            vertical = 6.dp
+                        )
+                    )
+                }
+            }
+        }
+    }
+}

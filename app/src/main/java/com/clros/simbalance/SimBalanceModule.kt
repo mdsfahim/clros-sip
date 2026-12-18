@@ -71,7 +71,8 @@ enum class BdSimOperator(
     val onlineCheckMethod: SimBalanceCheckMethod = SimBalanceCheckMethod.NONE,
     val onlineProviderLabel: String = "",
     val isOnlineLoginAvailable: Boolean = true,
-    val requiresInteractiveUssdAccessibility: Boolean = false
+    val requiresInteractiveUssdAccessibility: Boolean = false,
+    private val preferredDefaultMode: SimBalanceMode? = null
 ) {
     GRAMEENPHONE(
         displayName = "Grameenphone",
@@ -93,12 +94,15 @@ enum class BdSimOperator(
     BANGLALINK(
         displayName = "Banglalink",
         shortLabel = "Banglalink",
-        balanceUssd = "",
+        balanceUssd = if (BuildConfig.AIRTEL_ACCESSIBILITY_BETA) "*124#" else "",
         isUnderDevelopment = false,
         isSupportedForCheck = true,
         checkMethod = SimBalanceCheckMethod.MYBL_API,
         onlineCheckMethod = SimBalanceCheckMethod.MYBL_API,
-        onlineProviderLabel = "MyBL"
+        onlineProviderLabel = "MyBL",
+        isOnlineLoginAvailable = true,
+        requiresInteractiveUssdAccessibility = BuildConfig.AIRTEL_ACCESSIBILITY_BETA,
+        preferredDefaultMode = SimBalanceMode.ONLINE_API
     ),
     TELETALK(
         displayName = "Teletalk",
@@ -135,7 +139,8 @@ enum class BdSimOperator(
     );
 
     val supportsOfflineUssd: Boolean
-        get() = balanceUssd.isNotBlank() && checkMethod == SimBalanceCheckMethod.USSD
+        get() = balanceUssd.isNotBlank() &&
+            (checkMethod == SimBalanceCheckMethod.USSD || requiresInteractiveUssdAccessibility)
 
     val supportsOnlineApi: Boolean
         get() = onlineCheckMethod.isOnlineApi && isOnlineLoginAvailable
@@ -151,7 +156,8 @@ enum class BdSimOperator(
         get() = supportsOfflineUssd && onlineCheckMethod.isOnlineApi
 
     val defaultBalanceMode: SimBalanceMode
-        get() = if (supportsOfflineUssd) SimBalanceMode.OFFLINE_USSD else SimBalanceMode.ONLINE_API
+        get() = preferredDefaultMode
+            ?: if (supportsOfflineUssd) SimBalanceMode.OFFLINE_USSD else SimBalanceMode.ONLINE_API
 
     fun effectiveMode(selected: SimBalanceMode?): SimBalanceMode = when {
         supportsDualMode -> selected ?: defaultBalanceMode
@@ -770,6 +776,113 @@ object SimSwapReconciler {
             modesModified = modesModified,
             storedOperatorsModified = storedOperatorsModified
         )
+    }
+}
+
+data class DetectedNewSimInfo(
+    val storageKey: String,
+    val slotIndex: Int,
+    val carrierLabel: String,
+    val operator: BdSimOperator
+)
+
+data class PendingSimChangePrompt(
+    val newSims: List<DetectedNewSimInfo>
+) {
+    val focusedKeys: Set<String>
+        get() = newSims.mapTo(LinkedHashSet()) { it.storageKey }
+
+    val headlineSimNames: String
+        get() = newSims.joinToString(", ") { info ->
+            val opName = if (info.operator != BdSimOperator.UNSUPPORTED) {
+                info.operator.displayName
+            } else {
+                info.carrierLabel.ifBlank { "SIM ${info.slotIndex}" }
+            }
+            "SIM ${info.slotIndex} · $opName"
+        }
+}
+
+data class SimChangeEvaluation(
+    val prompt: PendingSimChangePrompt? = null,
+    val seedBaselineToSave: Map<String, BdSimOperator>? = null
+)
+
+object SimChangeDetector {
+
+    fun evaluate(
+        hasBaseline: Boolean,
+        knownSimOperators: Map<String, BdSimOperator>,
+        legacyStoredOperators: Map<String, BdSimOperator>,
+        currentSims: List<TelecomSimInfo>
+    ): SimChangeEvaluation {
+        val nonTransientSims = currentSims.mapNotNull { sim ->
+            val detected = BdSimOperator.detect(sim)
+            if (SimSwapReconciler.isTransientEmptyRadioTelemetry(sim, detected)) {
+                null
+            } else {
+                sim to detected
+            }
+        }
+        if (nonTransientSims.isEmpty()) {
+            return SimChangeEvaluation()
+        }
+
+        val currentMap = LinkedHashMap<String, BdSimOperator>(nonTransientSims.size)
+        nonTransientSims.forEach { (sim, detected) ->
+            currentMap[SimBalancePolicy.storageKey(sim)] = detected
+        }
+
+        if (!hasBaseline) {
+            if (legacyStoredOperators.isEmpty()) {
+                return SimChangeEvaluation(seedBaselineToSave = currentMap)
+            }
+            val changedOnUpgrade = findNewOrChanged(legacyStoredOperators, nonTransientSims)
+            if (changedOnUpgrade.isEmpty()) {
+                return SimChangeEvaluation(seedBaselineToSave = currentMap)
+            }
+            return SimChangeEvaluation(
+                prompt = PendingSimChangePrompt(changedOnUpgrade)
+            )
+        }
+
+        val changed = findNewOrChanged(knownSimOperators, nonTransientSims)
+        if (changed.isEmpty()) {
+            return SimChangeEvaluation()
+        }
+        return SimChangeEvaluation(prompt = PendingSimChangePrompt(changed))
+    }
+
+    fun buildSnapshotMap(currentSims: List<TelecomSimInfo>): Map<String, BdSimOperator> {
+        val result = LinkedHashMap<String, BdSimOperator>()
+        currentSims.forEach { sim ->
+            val detected = BdSimOperator.detect(sim)
+            if (!SimSwapReconciler.isTransientEmptyRadioTelemetry(sim, detected)) {
+                result[SimBalancePolicy.storageKey(sim)] = detected
+            }
+        }
+        return result
+    }
+
+    private fun findNewOrChanged(
+        baseline: Map<String, BdSimOperator>,
+        nonTransientSims: List<Pair<TelecomSimInfo, BdSimOperator>>
+    ): List<DetectedNewSimInfo> = buildList {
+        for ((sim, detected) in nonTransientSims) {
+            val key = SimBalancePolicy.storageKey(sim)
+            val prev = baseline[key]
+            if (prev == null || prev != detected) {
+                val label = sim.carrierName.ifBlank { sim.displayName }.ifBlank { "SIM ${sim.slotIndex}" }
+                add(
+                    DetectedNewSimInfo(
+                        storageKey = key,
+                        slotIndex = sim.slotIndex,
+                        carrierLabel = label,
+                        operator = detected
+                    )
+                )
+            }
+        }
     }
 }
 

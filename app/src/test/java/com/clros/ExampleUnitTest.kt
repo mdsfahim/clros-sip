@@ -112,6 +112,7 @@ import com.clros.sip.SipConnectionState
 import com.clros.sip.SipForegroundService
 import com.clros.ui.components.DialerHeightConfig
 import com.clros.ui.components.DialpadCallButtonMode
+import com.clros.ui.CallHistoryFilter
 import com.clros.ui.components.DialpadTextEditor
 import com.clros.ui.components.resolveDialpadCallButtonMode
 import com.clros.ui.screens.AddSipAccountDraft
@@ -121,6 +122,8 @@ import com.clros.ui.screens.LaunchLogoTimeline
 import com.clros.ui.screens.LiveDeviceNetworkStatus
 import com.clros.ui.screens.OverlayPreviewPhase
 import com.clros.ui.screens.OverlayPreviewState
+import com.clros.ui.screens.RecentsScrollAnchorPolicy
+import com.clros.ui.screens.RecentsTopLogSnapshot
 import com.clros.ui.screens.buildContactSections
 import com.clros.ui.screens.buildContactsJumpRailEntries
 import com.clros.ui.screens.computeSpotlightMenuTopPx
@@ -3721,7 +3724,7 @@ class ExampleUnitTest {
 
         val bl = BdSimOperator.detect("Banglalink", "BL 4G")
         assertEquals(BdSimOperator.BANGLALINK, bl)
-        assertEquals("", bl.balanceUssd)
+        assertEquals(if (BuildConfig.AIRTEL_ACCESSIBILITY_BETA) "*124#" else "", bl.balanceUssd)
         assertFalse(bl.isUnderDevelopment)
         assertTrue(bl.isSupportedForCheck)
         assertTrue(bl.usesApiOtpLogin)
@@ -4454,11 +4457,21 @@ class ExampleUnitTest {
         assertEquals(SimBalanceMode.OFFLINE_USSD, BdSimOperator.ROBI.effectiveMode(SimBalanceMode.ONLINE_API))
         assertEquals(SimBalanceCheckMethod.USSD, BdSimOperator.ROBI.resolveCheckMethod(SimBalanceMode.ONLINE_API))
 
-        // Banglalink & Airtel remain online-only without dual-mode toggle
-        assertFalse(BdSimOperator.BANGLALINK.supportsDualMode)
-        assertFalse(BdSimOperator.BANGLALINK.showsModeToggleRow)
-        assertEquals(SimBalanceMode.ONLINE_API, BdSimOperator.BANGLALINK.effectiveMode(SimBalanceMode.OFFLINE_USSD))
-        assertEquals(SimBalanceCheckMethod.MYBL_API, BdSimOperator.BANGLALINK.resolveCheckMethod(SimBalanceMode.OFFLINE_USSD))
+        // Banglalink supports dual-mode (*124# Accessibility + MyBL Online, defaulting to Online) in Beta,
+        // and stays Online-only (MyBL) in Standard builds.
+        if (BuildConfig.AIRTEL_ACCESSIBILITY_BETA) {
+            assertTrue(BdSimOperator.BANGLALINK.supportsDualMode)
+            assertTrue(BdSimOperator.BANGLALINK.showsModeToggleRow)
+            assertEquals(SimBalanceMode.ONLINE_API, BdSimOperator.BANGLALINK.defaultBalanceMode)
+            assertEquals(SimBalanceMode.OFFLINE_USSD, BdSimOperator.BANGLALINK.effectiveMode(SimBalanceMode.OFFLINE_USSD))
+            assertEquals(SimBalanceCheckMethod.USSD, BdSimOperator.BANGLALINK.resolveCheckMethod(SimBalanceMode.OFFLINE_USSD))
+            assertEquals(SimBalanceCheckMethod.MYBL_API, BdSimOperator.BANGLALINK.resolveCheckMethod(null))
+        } else {
+            assertFalse(BdSimOperator.BANGLALINK.supportsDualMode)
+            assertFalse(BdSimOperator.BANGLALINK.showsModeToggleRow)
+            assertEquals(SimBalanceMode.ONLINE_API, BdSimOperator.BANGLALINK.effectiveMode(SimBalanceMode.OFFLINE_USSD))
+            assertEquals(SimBalanceCheckMethod.MYBL_API, BdSimOperator.BANGLALINK.resolveCheckMethod(SimBalanceMode.OFFLINE_USSD))
+        }
 
         // Airtel enables Offline (*1#) with Accessibility ONLY in the dedicated Accessibility Beta build;
         // standard 64-bit / 32-bit / Universal APKs keep Airtel marked Unavailable with zero Accessibility.
@@ -5348,5 +5361,79 @@ class ExampleUnitTest {
                 )
             }
         }
+    }
+
+    @Test
+    fun recentsScrollAnchorPolicy_anchorsLaunchAndNewCallsButPreservesWarmResumeScroll() {
+        val yesterdayTop = RecentsTopLogSnapshot(id = 10L, timestampMillis = 1_000_000L)
+        val todayTop = RecentsTopLogSnapshot(id = -20L, timestampMillis = 2_000_000L)
+        val newerCallTop = RecentsTopLogSnapshot(id = -21L, timestampMillis = 2_500_000L)
+
+        // 1. Cold launch key-anchoring drift (Today logs load after Yesterday while user never scrolled) -> snaps to 0
+        val launchHydration = RecentsScrollAnchorPolicy.evaluate(
+            previousObservedTop = yesterdayTop,
+            currentTop = todayTop,
+            previousFilter = CallHistoryFilter.ALL,
+            currentFilter = CallHistoryFilter.ALL,
+            userScrolledAway = false,
+            firstVisibleItemIndex = 3,
+            firstVisibleItemScrollOffset = 48
+        )
+        assertTrue(launchHydration.shouldScrollToTop)
+        assertFalse(launchHydration.nextUserScrolledAway)
+        assertEquals(todayTop, launchHydration.nextObservedTop)
+
+        // 2. Contact-name enrichment shifts keys slightly when un-scrolled with same top log -> still snaps to 0
+        val enrichmentDrift = RecentsScrollAnchorPolicy.evaluate(
+            previousObservedTop = todayTop,
+            currentTop = todayTop,
+            previousFilter = CallHistoryFilter.ALL,
+            currentFilter = CallHistoryFilter.ALL,
+            userScrolledAway = false,
+            firstVisibleItemIndex = 1,
+            firstVisibleItemScrollOffset = 0
+        )
+        assertTrue(enrichmentDrift.shouldScrollToTop)
+        assertFalse(enrichmentDrift.nextUserScrolledAway)
+
+        // 3. Warm resume when user scrolled down and NO new call arrived -> preserves scroll position
+        val warmResumeNoNewCall = RecentsScrollAnchorPolicy.evaluate(
+            previousObservedTop = todayTop,
+            currentTop = todayTop,
+            previousFilter = CallHistoryFilter.ALL,
+            currentFilter = CallHistoryFilter.ALL,
+            userScrolledAway = true,
+            firstVisibleItemIndex = 5,
+            firstVisibleItemScrollOffset = 120
+        )
+        assertFalse(warmResumeNoNewCall.shouldScrollToTop)
+        assertTrue(warmResumeNoNewCall.nextUserScrolledAway)
+
+        // 4. New call arrives while user is scrolled down -> jumps back to top (Today)
+        val warmNewCall = RecentsScrollAnchorPolicy.evaluate(
+            previousObservedTop = todayTop,
+            currentTop = newerCallTop,
+            previousFilter = CallHistoryFilter.ALL,
+            currentFilter = CallHistoryFilter.ALL,
+            userScrolledAway = true,
+            firstVisibleItemIndex = 5,
+            firstVisibleItemScrollOffset = 120
+        )
+        assertTrue(warmNewCall.shouldScrollToTop)
+        assertFalse(warmNewCall.nextUserScrolledAway)
+        assertEquals(newerCallTop, warmNewCall.nextObservedTop)
+
+        // 5. Filter change while scrolled down -> resets scroll to top
+        val filterSwitch = RecentsScrollAnchorPolicy.evaluate(
+            previousObservedTop = todayTop,
+            currentTop = yesterdayTop,
+            previousFilter = CallHistoryFilter.ALL,
+            currentFilter = CallHistoryFilter.MISSED,
+            userScrolledAway = true,
+            firstVisibleItemIndex = 4,
+            firstVisibleItemScrollOffset = 10
+        )
+        assertTrue(filterSwitch.shouldScrollToTop)
+        assertFalse(filterSwitch.nextUserScrolledAway)
     }
 }

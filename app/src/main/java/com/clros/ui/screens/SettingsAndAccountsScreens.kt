@@ -187,6 +187,8 @@ fun SettingsScreen(
     onOpenFloatingOverlay: () -> Unit,
     onOpenBlocklist: () -> Unit,
     onOpenAdditionalSettings: () -> Unit,
+    backupCount: Int = 0,
+    onOpenBackupRestore: () -> Unit = {},
     appUpdateState: com.clros.update.AppUpdateUiState = com.clros.update.AppUpdateUiState(),
     onOpenDiagnosticLogs: () -> Unit = {},
     onOpenAppInfo: () -> Unit = {},
@@ -865,6 +867,46 @@ fun SettingsScreen(
                                     modifier = Modifier.padding(horizontal = AppSpacing.s75, vertical = AppSpacing.s50)
                                 )
                             }
+                        }
+                    }
+                )
+
+                // 6. Backup & restore (Call logs, SIP accounts, App settings)
+                SettingsRowCard(
+                    icon = PhosphorIcons.ClockCounterClockwise,
+                    iconBg = c.mintSoft,
+                    iconTint = c.mintOnSoft,
+                    title = stringResource(R.string.settings_backup_restore_title),
+                    subtitle = if (backupCount > 0) {
+                        stringResource(
+                            R.string.settings_backup_restore_subtitle_count,
+                            backupCount,
+                            stringResource(R.string.settings_backup_restore_badge)
+                        )
+                    } else {
+                        stringResource(R.string.settings_backup_restore_subtitle_empty)
+                    },
+                    onClick = onOpenBackupRestore,
+                    testTag = "settings_backup_restore_row",
+                    trailing = {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            if (backupCount > 0) {
+                                Surface(shape = CircleShape, color = c.mintSoft) {
+                                    Text(
+                                        text = "$backupCount",
+                                        style = t.monoCaption,
+                                        color = c.mintOnSoft,
+                                        modifier = Modifier.padding(horizontal = AppSpacing.s100, vertical = AppSpacing.s50)
+                                    )
+                                }
+                                Spacer(modifier = Modifier.width(AppSpacing.s75))
+                            }
+                            Icon(
+                                imageVector = PhosphorIcons.CaretRight,
+                                contentDescription = null,
+                                tint = c.inkTertiary,
+                                modifier = Modifier.size(18.dp)
+                            )
                         }
                     }
                 )

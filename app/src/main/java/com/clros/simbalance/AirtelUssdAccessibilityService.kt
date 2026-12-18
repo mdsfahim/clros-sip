@@ -79,14 +79,22 @@ object AirtelUssdDialogAnalyzer {
     }
 
     /**
-     * Returns true once the carrier popup contains a real Airtel balance summary rather than
+     * Returns true once the carrier popup contains a real balance summary rather than
      * a loading spinner or unrelated system dialog.
+     *
+     * For Banglalink (`*124#`), menu offer rows such as `1)5GB-7 Days-50TK` or
+     * `2)150MIN-30 Days-97Tk` must never be mistaken for user packs (`parsePacks = false`).
      */
-    fun isLikelyAirtelBalanceSummary(text: String): Boolean {
+    fun isLikelyBalanceSummary(
+        text: String,
+        operator: BdSimOperator = BdSimOperator.AIRTEL
+    ): Boolean {
         val trimmed = text.trim()
         if (trimmed.isEmpty() || isTransientProgressDialog(trimmed)) return false
-        val parsed = SimBalanceParser.parse(trimmed, parsePacks = true)
+        val parsePacks = operator == BdSimOperator.AIRTEL
+        val parsed = SimBalanceParser.parse(trimmed, parsePacks = parsePacks)
         if (!parsed.balance.isNullOrBlank()) return true
+        if (!parsePacks) return false
         val populatedPackFields = listOf(
             parsed.expiry,
             parsed.minutes,
@@ -95,6 +103,9 @@ object AirtelUssdDialogAnalyzer {
         ).count { !it.isNullOrBlank() }
         return populatedPackFields >= 2
     }
+
+    fun isLikelyAirtelBalanceSummary(text: String): Boolean =
+        isLikelyBalanceSummary(text, BdSimOperator.AIRTEL)
 
     /**
      * Best-effort SIM slot hint extraction from the header lines of Android's `Carrier info` dialog
@@ -179,16 +190,17 @@ data class AirtelArmedUssdSession(
     val storageKey: String,
     val subscriptionId: Int,
     val slotIndex: Int,
+    val operator: BdSimOperator = BdSimOperator.AIRTEL,
     val armedAtMillis: Long,
     val expiresAtMillis: Long
 )
 
 /**
- * Coordinates strictly serialized, one-shot Airtel `*1#` interactive USSD sessions between
- * [com.clros.ui.DialerViewModel] and [AirtelUssdAccessibilityService].
+ * Coordinates strictly serialized, one-shot interactive USSD sessions (Airtel `*1#` &
+ * Banglalink `*124#`) between [com.clros.ui.DialerViewModel] and [AirtelUssdAccessibilityService].
  *
  * Guarantees:
- * - At most one Airtel USSD check can be armed at any instant (safe for dual Airtel SIMs).
+ * - At most one interactive USSD check can be armed at any instant (safe for dual SIMs).
  * - The Accessibility service returns in O(1) whenever no session is armed.
  * - Live SIM swaps immediately disarm and abort any in-flight session targeting a removed/changed SIM.
  */
@@ -205,6 +217,7 @@ object AirtelUssdSessionCoordinator {
         storageKey: String,
         subscriptionId: Int,
         slotIndex: Int,
+        operator: BdSimOperator = BdSimOperator.AIRTEL,
         timeoutMs: Long = DEFAULT_SESSION_TIMEOUT_MS,
         nowMillis: Long = System.currentTimeMillis()
     ): AirtelArmOutcome {
@@ -220,6 +233,7 @@ object AirtelUssdSessionCoordinator {
                 storageKey = storageKey,
                 subscriptionId = subscriptionId,
                 slotIndex = slotIndex,
+                operator = operator,
                 armedAtMillis = nowMillis,
                 expiresAtMillis = nowMillis + timeoutMs.coerceAtLeast(3_000L)
             )
@@ -346,10 +360,11 @@ object AirtelUssdSessionCoordinator {
             deferred.await()
         }
         if (result != null) return result
-        cancelSession(session.token, "Airtel *1# check timed out")
+        val label = "${session.operator.displayName} ${session.operator.balanceUssd}".trim()
+        cancelSession(session.token, "$label check timed out")
         return AirtelUssdResult.Failure(
             storageKey = session.storageKey,
-            reason = "Airtel *1# check timed out. Try again."
+            reason = "$label check timed out. Try again."
         )
     }
 
@@ -457,10 +472,11 @@ object AirtelUssdSessionCoordinator {
             val deferred = activeDeferred
             activeSession = null
             activeDeferred = null
+            val label = "${current.operator.displayName} ${current.operator.balanceUssd}".trim()
             deferred?.complete(
                 AirtelUssdResult.Failure(
                     storageKey = current.storageKey,
-                    reason = "Airtel *1# check timed out"
+                    reason = "$label check timed out"
                 )
             )
         }
@@ -528,9 +544,10 @@ class AirtelUssdAccessibilityService : AccessibilityService() {
         }
 
         val combinedBody = bodyLines.distinct().joinToString("\n")
-        if (!AirtelUssdDialogAnalyzer.isLikelyAirtelBalanceSummary(combinedBody)) return
+        if (!AirtelUssdDialogAnalyzer.isLikelyBalanceSummary(combinedBody, session.operator)) return
 
-        val parsed = SimBalanceParser.parse(combinedBody, parsePacks = true)
+        val parsePacks = session.operator == BdSimOperator.AIRTEL
+        val parsed = SimBalanceParser.parse(combinedBody, parsePacks = parsePacks)
         val clickedCancel = clickNodeOrClickableParent(cancelNode)
         val dismissedCleanly = if (clickedCancel) {
             true

@@ -26,9 +26,12 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeUp
 import androidx.test.core.app.ApplicationProvider
 import com.clros.data.SecureSessionStore
 import com.clros.data.SipNotificationDisplayMode
+import com.clros.data.local.CallLogEntity
 import com.clros.simbalance.BdSimOperator
 import com.clros.simbalance.SimBalanceMode
 import com.clros.simbalance.SimBalancePackItem
@@ -59,8 +62,10 @@ import com.clros.sip.FloatingOverlayStyle
 import com.clros.sip.FloatingOverlayThemeMode
 import com.clros.sip.NetworkQualityTier
 import com.clros.sip.NetworkTelemetrySample
+import com.clros.sip.SipAccountStatus
 import com.clros.telecom.ScheduledCallReminderManager
 import com.clros.telecom.TelecomSimInfo
+import com.clros.ui.DialerUiState
 import com.clros.ui.components.AirtelAccessibilityConsentDialog
 import com.clros.ui.components.SimBalanceDetailDialog
 import com.clros.ui.components.SimOperatorAuthDialog
@@ -70,6 +75,7 @@ import com.clros.ui.screens.AppUpdateInfoCard
 import com.clros.ui.screens.AppUpdatePopupDialog
 import com.clros.ui.screens.BalanceSettingsScreen
 import com.clros.ui.screens.CallingAccountsScreen
+import com.clros.ui.screens.DialerMainScreen
 import com.clros.ui.screens.FloatingOverlaySettingsScreen
 import com.clros.ui.screens.ScheduleFilterIconButton
 import com.clros.ui.screens.SettingsUpdateHighlightCard
@@ -1680,6 +1686,106 @@ class ExampleRobolectricTest {
       "Banglalink • ৳24.70",
       inflatedExpanded.findViewById<TextView>(R.id.sim_big_row_1_text)?.text?.toString()
     )
+  }
+
+  @Test
+  @Config(qualifiers = "w411dp-h891dp-xxhdpi")
+  fun `dialerMainScreen keeps Today anchored on async hydration and active Phone tab scrolls back to Today`() {
+    val now = System.currentTimeMillis()
+    val yesterdayLogs = (1..12).map { idx ->
+      CallLogEntity(
+        id = idx.toLong(),
+        number = "017100000${10 + idx}",
+        displayName = "Yesterday Contact $idx",
+        direction = "INCOMING",
+        durationSeconds = 30,
+        statusLabel = "0m 30s",
+        timestampMillis = now - 86_400_000L - (idx * 60_000L),
+        accountSlot = 1
+      )
+    }
+    val todayLogs = (1..4).map { idx ->
+      CallLogEntity(
+        id = -100L - idx,
+        number = "018100000${10 + idx}",
+        displayName = "Today Contact $idx",
+        direction = "OUTGOING",
+        durationSeconds = 15,
+        statusLabel = "0m 15s",
+        timestampMillis = now - (idx * 60_000L),
+        accountSlot = 1
+      )
+    }
+
+    val logsState = mutableStateOf(yesterdayLogs)
+    composeTestRule.setContent {
+      CLrosSipTheme {
+        DialerMainScreen(
+          uiState = DialerUiState(
+            callingMode = AppCallingMode.DEFAULT_DIALER_PLUS_SIP,
+            isDialpadOpen = false
+          ),
+          accountStatus = SipAccountStatus(),
+          accounts = emptyList(),
+          accountStates = emptyList(),
+          activeSims = emptyList(),
+          callLogs = logsState.value,
+          contacts = emptyList(),
+          onSelectTab = {},
+          onSelectCallHistoryFilter = {},
+          onToggleEditMode = {},
+          onToggleLogGroupSelection = {},
+          onToggleSelectAllLogs = {},
+          onDeleteSelectedLogs = {},
+          onCallClick = { _, _ -> },
+          onOpenCallDetails = {},
+          onOpenContactDetails = {},
+          onSearchQueryChange = {},
+          onRequestSyncContacts = {},
+          onOpenAddContact = {},
+          onEditContact = {},
+          onDeleteContact = {},
+          onOpenDialpad = {},
+          onCloseDialpad = {},
+          onDialDigit = {},
+          onDialBackspace = {},
+          onDialClear = {},
+          onFillDialpadNumber = {},
+          onCallSimFromDialpad = {},
+          onCallFromDialpad = {},
+          onAddSipAccountFromDialpad = {},
+          onDismissSipSwipeHint = {},
+          onToggleAccountPaused = {},
+          onOpenCallingAccounts = {},
+          onOpenSettings = {},
+          onRequestSetDefaultDialer = {},
+          onEditBeforeCalling = {},
+          onAddToExistingContact = {},
+          onToggleContactFavorite = {},
+          onAddToBlocklist = { _, _ -> },
+          onDeleteCallLogGroup = {},
+          onNotify = {}
+        )
+      }
+    }
+
+    // Frame 1 shows Yesterday; once Today's logs hydrate asynchronously, Today MUST stay at the top
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("call_history_date_header_Yesterday").assertIsDisplayed()
+
+    logsState.value = todayLogs + yesterdayLogs
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("call_history_date_header_Today").assertIsDisplayed()
+
+    // User manually scrolls down away from Today -> tapping active Phone tab smooth-scrolls back to Today
+    composeTestRule.onNodeWithTag("recents_call_log_list").performTouchInput {
+      swipeUp()
+      swipeUp()
+    }
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("tab_phone").performClick()
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("call_history_date_header_Today").assertIsDisplayed()
   }
 
   private fun collectVisibleTexts(view: View): List<String> {

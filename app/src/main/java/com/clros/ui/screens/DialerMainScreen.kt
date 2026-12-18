@@ -43,6 +43,7 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -71,13 +72,18 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import android.view.Gravity
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -146,10 +152,12 @@ import com.clros.ui.components.SipBalanceBadgePill
 import com.clros.ui.components.SipBalanceErrorTopBanner
 import com.clros.ui.components.SipBalanceOptInDialog
 import com.clros.sip.MizuBalanceUiState
+import com.clros.simbalance.PendingSimChangePrompt
 import com.clros.simbalance.SimBalanceStatus
 import com.clros.simbalance.SimBalanceUiState
 import com.clros.ui.components.MizuBalanceBadgePill
 import com.clros.ui.components.SimBalanceBadgePill
+import com.clros.ui.components.SimChangeDetectorTopBanner
 import com.clros.ui.components.SipBalanceOptInTopBanner
 import com.clros.ui.components.SipBalanceUnavailableDialog
 import com.clros.ui.components.SipBillingPasswordDialog
@@ -165,12 +173,65 @@ import com.clros.ui.theme.LocalAppDisplayMetrics
 import com.clros.ui.theme.LocalAppTextStyles
 import com.clros.ui.theme.PhosphorIcons
 import com.clros.ui.theme.pressScale
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
 import java.util.Locale
 import kotlin.math.roundToInt
+
+internal data class RecentsTopLogSnapshot(
+    val id: Long,
+    val timestampMillis: Long
+)
+
+internal data class RecentsScrollAnchorDecision(
+    val shouldScrollToTop: Boolean,
+    val nextUserScrolledAway: Boolean,
+    val nextObservedTop: RecentsTopLogSnapshot?,
+    val nextFilter: CallHistoryFilter
+)
+
+internal object RecentsScrollAnchorPolicy {
+    fun evaluate(
+        previousObservedTop: RecentsTopLogSnapshot?,
+        currentTop: RecentsTopLogSnapshot?,
+        previousFilter: CallHistoryFilter,
+        currentFilter: CallHistoryFilter,
+        userScrolledAway: Boolean,
+        firstVisibleItemIndex: Int,
+        firstVisibleItemScrollOffset: Int
+    ): RecentsScrollAnchorDecision {
+        val filterChanged = previousFilter != currentFilter
+        val newCallArrived = currentTop != null &&
+            previousObservedTop != null &&
+            currentTop.timestampMillis > previousObservedTop.timestampMillis
+        val needsUnscrolledSnap = !userScrolledAway &&
+            currentTop != null &&
+            (firstVisibleItemIndex > 0 || firstVisibleItemScrollOffset > 0)
+        val shouldScrollToTop = filterChanged || newCallArrived || needsUnscrolledSnap
+        val nextScrolledAway = if (shouldScrollToTop || filterChanged || currentTop == null) {
+            false
+        } else {
+            userScrolledAway
+        }
+        return RecentsScrollAnchorDecision(
+            shouldScrollToTop = shouldScrollToTop,
+            nextUserScrolledAway = nextScrolledAway,
+            nextObservedTop = currentTop,
+            nextFilter = currentFilter
+        )
+    }
+
+    fun currentCalendarDayKey(nowMillis: Long = System.currentTimeMillis()): Int {
+        val cal = Calendar.getInstance().apply { timeInMillis = nowMillis }
+        return (cal.get(Calendar.YEAR) * 1000) + cal.get(Calendar.DAY_OF_YEAR)
+    }
+}
 
 @Composable
 fun DialerMainScreen(
@@ -186,6 +247,9 @@ fun DialerMainScreen(
     simBalanceStates: List<SimBalanceUiState> = emptyList(),
     onRefreshSimBalance: (String) -> Unit = {},
     onOpenSimBalanceDetail: (String) -> Unit = {},
+    pendingSimChangePrompt: PendingSimChangePrompt? = null,
+    onAcceptSimChangePrompt: () -> Unit = {},
+    onDeclineSimChangePrompt: () -> Unit = {},
     activeSims: List<TelecomSimInfo>,
     callLogs: List<CallLogEntity>,
     filteredCallLogs: List<CallLogEntity> = callLogs,
@@ -284,6 +348,90 @@ fun DialerMainScreen(
         initialPage = if (uiState.activeTab == DialerTab.PHONE) 0 else 1,
         pageCount = { 2 }
     )
+    val recentsListState = rememberLazyListState()
+    val lifecycleOwner = LocalLifecycleOwner.current
+    var currentDayKey by remember { mutableIntStateOf(RecentsScrollAnchorPolicy.currentCalendarDayKey()) }
+    var userScrolledRecentsAway by rememberSaveable { mutableStateOf(false) }
+    var lastObservedTopTimestamp by rememberSaveable { mutableLongStateOf(0L) }
+    var lastObservedTopId by rememberSaveable { mutableLongStateOf(0L) }
+    var lastObservedRecentsFilter by remember { mutableStateOf(uiState.callHistoryFilter) }
+    var isProgrammaticRecentsTopScroll by remember { mutableStateOf(false) }
+
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                val refreshedDayKey = RecentsScrollAnchorPolicy.currentCalendarDayKey()
+                if (refreshedDayKey != currentDayKey) {
+                    currentDayKey = refreshedDayKey
+                }
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    // Track user-initiated scroll vs Compose key-anchoring drift when Today logs load after Yesterday.
+    LaunchedEffect(recentsListState) {
+        snapshotFlow {
+            Triple(
+                recentsListState.isScrollInProgress,
+                recentsListState.firstVisibleItemIndex,
+                recentsListState.firstVisibleItemScrollOffset
+            )
+        }
+            .distinctUntilChanged()
+            .collect { (inProgress, index, offset) ->
+                if (isProgrammaticRecentsTopScroll) return@collect
+                if (inProgress) {
+                    if (index > 0 || offset > 0) {
+                        userScrolledRecentsAway = true
+                    }
+                } else if (index == 0 && offset == 0) {
+                    userScrolledRecentsAway = false
+                } else if (!userScrolledRecentsAway && (index > 0 || offset > 0)) {
+                    isProgrammaticRecentsTopScroll = true
+                    try {
+                        recentsListState.scrollToItem(0)
+                    } finally {
+                        isProgrammaticRecentsTopScroll = false
+                    }
+                }
+            }
+    }
+
+    // Anchor Recent calls to index 0 (Today) on launch, filter switch, or new call arrival,
+    // while preserving scroll position across warm resumes when no new call has arrived.
+    val latestFilteredTop = remember(filteredCallLogs) {
+        filteredCallLogs.firstOrNull()?.let { RecentsTopLogSnapshot(id = it.id, timestampMillis = it.timestampMillis) }
+    }
+    LaunchedEffect(latestFilteredTop, uiState.callHistoryFilter) {
+        val previousTop = if (lastObservedTopTimestamp > 0L) {
+            RecentsTopLogSnapshot(id = lastObservedTopId, timestampMillis = lastObservedTopTimestamp)
+        } else {
+            null
+        }
+        val decision = RecentsScrollAnchorPolicy.evaluate(
+            previousObservedTop = previousTop,
+            currentTop = latestFilteredTop,
+            previousFilter = lastObservedRecentsFilter,
+            currentFilter = uiState.callHistoryFilter,
+            userScrolledAway = userScrolledRecentsAway,
+            firstVisibleItemIndex = recentsListState.firstVisibleItemIndex,
+            firstVisibleItemScrollOffset = recentsListState.firstVisibleItemScrollOffset
+        )
+        lastObservedTopTimestamp = decision.nextObservedTop?.timestampMillis ?: 0L
+        lastObservedTopId = decision.nextObservedTop?.id ?: 0L
+        lastObservedRecentsFilter = decision.nextFilter
+        userScrolledRecentsAway = decision.nextUserScrolledAway
+        if (decision.shouldScrollToTop) {
+            isProgrammaticRecentsTopScroll = true
+            try {
+                recentsListState.scrollToItem(0)
+            } finally {
+                isProgrammaticRecentsTopScroll = false
+            }
+        }
+    }
 
     LaunchedEffect(uiState.activeTab) {
         val targetPage = if (uiState.activeTab == DialerTab.PHONE) 0 else 1
@@ -869,8 +1017,23 @@ fun DialerMainScreen(
                         title = stringResource(R.string.tab_phone),
                         selected = pagerState.currentPage == 0,
                         onClick = {
+                            val alreadyOnPhoneTab = pagerState.currentPage == 0 && uiState.activeTab == DialerTab.PHONE
                             onSelectTab(DialerTab.PHONE)
-                            pagerScope.launch { pagerState.animateScrollToPage(0) }
+                            pagerScope.launch {
+                                if (pagerState.currentPage != 0) {
+                                    pagerState.animateScrollToPage(0)
+                                } else if (alreadyOnPhoneTab &&
+                                    (recentsListState.firstVisibleItemIndex > 0 || recentsListState.firstVisibleItemScrollOffset > 0)
+                                ) {
+                                    userScrolledRecentsAway = false
+                                    isProgrammaticRecentsTopScroll = true
+                                    try {
+                                        recentsListState.animateScrollToItem(0)
+                                    } finally {
+                                        isProgrammaticRecentsTopScroll = false
+                                    }
+                                }
+                            }
                         },
                         testTag = "tab_phone",
                         modifier = Modifier.weight(1f)
@@ -957,6 +1120,23 @@ fun DialerMainScreen(
                                 }
                             }
                         }
+                    }
+                }
+
+                // SIM change detector banner (shown in Default + SIP mode when a new/swapped SIM is detected)
+                val showSimChangeBanner = pendingSimChangePrompt != null &&
+                    uiState.callingMode == AppCallingMode.DEFAULT_DIALER_PLUS_SIP
+                AnimatedVisibility(
+                    visible = showSimChangeBanner,
+                    enter = AppMotion.gentleExpandEnter(reducedMotion),
+                    exit = AppMotion.gentleExpandExit(reducedMotion)
+                ) {
+                    pendingSimChangePrompt?.let { simPrompt ->
+                        SimChangeDetectorTopBanner(
+                            prompt = simPrompt,
+                            onAcceptYes = onAcceptSimChangePrompt,
+                            onDeclineNo = onDeclineSimChangePrompt
+                        )
                     }
                 }
 
@@ -1065,6 +1245,8 @@ fun DialerMainScreen(
                                     }
                                     PhoneRecentsTabContent(
                                         logs = filteredCallLogs,
+                                        listState = recentsListState,
+                                        currentDayKey = currentDayKey,
                                         contacts = contacts,
                                         spamNumbers = uiState.spamNumbers,
                                         callerIdCacheIndex = callerIdCacheIndex,
@@ -1639,6 +1821,8 @@ private data class RecentSpotlightHoldState(
 @Composable
 private fun PhoneRecentsTabContent(
     logs: List<CallLogEntity>,
+    listState: LazyListState = rememberLazyListState(),
+    currentDayKey: Int = RecentsScrollAnchorPolicy.currentCalendarDayKey(),
     contacts: List<ContactItem>,
     spamNumbers: Set<String>,
     callerIdCacheIndex: Map<String, com.clros.callerid.CallerIdEntry> = emptyMap(),
@@ -1720,7 +1904,7 @@ private fun PhoneRecentsTabContent(
 
     // Group by calendar day, then consolidate calls for the same saved contact (across all of
     // its phone numbers) or same canonical phone number into 1 single row per calendar day.
-    val groupedByDate = remember(logs, contactByCanonicalKey) {
+    val groupedByDate = remember(logs, contactByCanonicalKey, currentDayKey) {
         val todayStart = Calendar.getInstance().apply {
             set(Calendar.HOUR_OF_DAY, 0)
             set(Calendar.MINUTE, 0)
@@ -2002,9 +2186,11 @@ private fun PhoneRecentsTabContent(
             }
         } else {
             LazyColumn(
+                state = listState,
                 modifier = Modifier
                     .fillMaxSize()
-                    .nestedScroll(collapseDialpadOnScroll),
+                    .nestedScroll(collapseDialpadOnScroll)
+                    .testTag("recents_call_log_list"),
                 contentPadding = PaddingValues(
                     top = AppSpacing.s25,
                     bottom = if (isDialpadOpen) {

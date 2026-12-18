@@ -104,6 +104,7 @@ import com.clros.ui.screens.AccountPickerBottomSheet
 import com.clros.ui.screens.AppInfoScreen
 import com.clros.ui.screens.AppUpdatePopupDialog
 import com.clros.ui.screens.AudioCodecsScreen
+import com.clros.ui.screens.BackupRestoreScreen
 import com.clros.ui.screens.BalanceOverviewScreen
 import com.clros.ui.screens.BalanceSettingsScreen
 import com.clros.ui.screens.CallDetailsScreen
@@ -450,6 +451,7 @@ private sealed interface PendingWriteContactsAction {
 
 private sealed interface PendingSimBalanceAction {
     data object OpenCarrierPicker : PendingSimBalanceAction
+    data object AcceptSimChange : PendingSimBalanceAction
     data class RefreshSim(val storageKey: String) : PendingSimBalanceAction
     data class OneShotUssdFallback(val storageKey: String) : PendingSimBalanceAction
     data class SwitchToOfflineMode(val storageKey: String) : PendingSimBalanceAction
@@ -492,6 +494,10 @@ private fun CLrosSipApp(
     val simOperatorAuthState by viewModel.simOperatorAuthState.collectAsStateWithLifecycle()
     val airtelAccessibilityConsentKey by viewModel.airtelAccessibilityConsentKey.collectAsStateWithLifecycle()
     val isAirtelAccessibilityEnabled by viewModel.isAirtelAccessibilityEnabled.collectAsStateWithLifecycle()
+    val pendingSimChangePrompt by viewModel.pendingSimChangePrompt.collectAsStateWithLifecycle()
+    val simPickerHighlightedKeys by viewModel.simPickerHighlightedKeys.collectAsStateWithLifecycle()
+    val simPickerDetectedHeadline by viewModel.simPickerDetectedHeadline.collectAsStateWithLifecycle()
+    val backupUiState by viewModel.backupUiState.collectAsStateWithLifecycle()
     val audioCodecs by viewModel.audioCodecs.collectAsStateWithLifecycle()
     val weeklyUsagePreviewSummary by viewModel.weeklyUsagePreviewSummary.collectAsStateWithLifecycle()
     val weeklyUsageSummary by viewModel.weeklyUsageSummary.collectAsStateWithLifecycle()
@@ -516,10 +522,51 @@ private fun CLrosSipApp(
     val snackbarHostState = remember { SnackbarHostState() }
     var pendingCallAction by remember { mutableStateOf<PendingCallAction?>(null) }
     var pendingSimBalanceAction by remember { mutableStateOf<PendingSimBalanceAction?>(null) }
+    var pendingBackupPasswordForPermission by remember { mutableStateOf<String?>(null) }
     var openDialpadAfterRolePrompt by remember { mutableStateOf(true) }
     var isRequestingDefaultRole by remember { mutableStateOf(false) }
     var isRequestingRuntimePermissions by remember { mutableStateOf(false) }
     var overlayPollJob by remember { mutableStateOf<Job?>(null) }
+
+    val backupFolderTreeLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocumentTree()
+    ) { uri ->
+        if (uri != null) {
+            runCatching {
+                val takeFlags = Intent.FLAG_GRANT_READ_URI_PERMISSION or
+                    Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+                context.contentResolver.takePersistableUriPermission(uri, takeFlags)
+            }
+            viewModel.setBackupCustomFolder(uri)
+        }
+    }
+
+    val backupFilePickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            viewModel.inspectExternalBackupUri(uri)
+        }
+    }
+
+    val legacyBackupStorageLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        val pendingPassword = pendingBackupPasswordForPermission
+        pendingBackupPasswordForPermission = null
+        if (granted && pendingPassword != null) {
+            viewModel.retryPendingBackupAfterStoragePermission(pendingPassword)
+        } else if (!granted) {
+            viewModel.notifyMessage(context.getString(R.string.backup_storage_perm_required_toast))
+        }
+    }
+
+    LaunchedEffect(viewModel) {
+        viewModel.requestLegacyBackupStoragePermission.collect { pendingPassword ->
+            pendingBackupPasswordForPermission = pendingPassword
+            legacyBackupStorageLauncher.launch(Manifest.permission.WRITE_EXTERNAL_STORAGE)
+        }
+    }
 
     // Bounded multi-step re-check covering Android 10-15 / OPPO ColorOS AppOps propagation delay
     fun scheduleOverlayPermissionSync(finalizePendingAfterWindow: Boolean) {
@@ -1062,14 +1109,19 @@ private fun CLrosSipApp(
         val action = pendingSimBalanceAction
         pendingSimBalanceAction = null
         viewModel.refreshTelecomEnvironment()
-        if (viewModel.hasUssdPermissionsForSimBalance()) {
+        val hasPerms = viewModel.hasUssdPermissionsForSimBalance()
+        if (hasPerms) {
             when (action) {
                 PendingSimBalanceAction.OpenCarrierPicker -> viewModel.openSimBalanceCarrierPicker()
+                PendingSimBalanceAction.AcceptSimChange -> viewModel.acceptSimChangePrompt()
                 is PendingSimBalanceAction.RefreshSim -> viewModel.refreshSimBalance(action.storageKey, isManual = true)
                 is PendingSimBalanceAction.OneShotUssdFallback -> viewModel.triggerOneShotUssdFallback(action.storageKey)
                 is PendingSimBalanceAction.SwitchToOfflineMode -> viewModel.updateSingleSimMode(action.storageKey, SimBalanceMode.OFFLINE_USSD)
                 null -> Unit
             }
+        } else if (action == PendingSimBalanceAction.AcceptSimChange) {
+            viewModel.acceptSimChangePrompt()
+            viewModel.notifyMessage("Phone permissions are needed for offline USSD balance checks")
         } else {
             viewModel.notifyMessage("Phone permissions are required to check SIM balance")
         }
@@ -1083,6 +1135,7 @@ private fun CLrosSipApp(
         if (viewModel.hasUssdPermissionsForSimBalance()) {
             when (action) {
                 PendingSimBalanceAction.OpenCarrierPicker -> viewModel.openSimBalanceCarrierPicker()
+                PendingSimBalanceAction.AcceptSimChange -> viewModel.acceptSimChangePrompt()
                 is PendingSimBalanceAction.RefreshSim -> viewModel.refreshSimBalance(action.storageKey, isManual = true)
                 is PendingSimBalanceAction.OneShotUssdFallback -> viewModel.triggerOneShotUssdFallback(action.storageKey)
                 is PendingSimBalanceAction.SwitchToOfflineMode -> viewModel.updateSingleSimMode(action.storageKey, SimBalanceMode.OFFLINE_USSD)
@@ -1363,6 +1416,7 @@ private fun CLrosSipApp(
         !uiState.showCallerIdSpamScreen &&
         !uiState.showScheduledCallsScreen &&
         !uiState.showAppInfoScreen &&
+        !uiState.showBackupRestoreScreen &&
         uiState.callDetailNumber == null &&
         uiState.contactDetailId == null
 
@@ -1523,6 +1577,11 @@ private fun CLrosSipApp(
                         runWithSimBalanceUssdPermissions(PendingSimBalanceAction.RefreshSim(storageKey))
                     },
                     onOpenSimBalanceDetail = viewModel::openSimBalanceDetail,
+                    pendingSimChangePrompt = pendingSimChangePrompt,
+                    onAcceptSimChangePrompt = {
+                        runWithSimBalanceUssdPermissions(PendingSimBalanceAction.AcceptSimChange)
+                    },
+                    onDeclineSimChangePrompt = viewModel::declineSimChangePrompt,
                     activeSims = activeSims,
                     callLogs = callLogs,
                     filteredCallLogs = filteredCallLogs,
@@ -1755,6 +1814,8 @@ private fun CLrosSipApp(
                         onOpenFloatingOverlay = viewModel::openFloatingOverlayScreen,
                         onOpenBlocklist = ::openSystemBlocklist,
                         onOpenAdditionalSettings = ::openSystemCallSettings,
+                        backupCount = backupUiState.previousBackups.size,
+                        onOpenBackupRestore = viewModel::openBackupRestoreScreen,
                         appUpdateState = appUpdateState,
                         onOpenDiagnosticLogs = { showDiagnosticLogsScreen = true },
                         onOpenAppInfo = viewModel::openAppInfoScreen,
@@ -1924,6 +1985,49 @@ private fun CLrosSipApp(
                         onOpenInFiles = ::handleOpenDownloadedFiles,
                         onBack = viewModel::closeAppInfoScreen,
                         onNotify = viewModel::notifyMessage
+                    )
+                }
+
+                // Encrypted Backup & Restore Screen (Call logs, SIP accounts, App settings)
+                AnimatedVisibility(
+                    visible = uiState.showBackupRestoreScreen,
+                    enter = AppMotion.screenEnter(reducedMotion),
+                    exit = AppMotion.screenExit(reducedMotion)
+                ) {
+                    BackupRestoreScreen(
+                        state = backupUiState,
+                        onBack = viewModel::closeBackupRestoreScreen,
+                        onToggleCallLogs = viewModel::setBackupCategoryCallLogs,
+                        onToggleSipAccounts = viewModel::setBackupCategorySipAccounts,
+                        onToggleAppSettings = viewModel::setBackupCategoryAppSettings,
+                        onBaseNameChange = viewModel::updateBackupBaseName,
+                        onChooseFolder = {
+                            runCatching {
+                                backupFolderTreeLauncher.launch(null)
+                            }.onFailure {
+                                viewModel.notifyMessage("Unable to open folder picker")
+                            }
+                        },
+                        onResetFolder = viewModel::resetBackupFolderToDefault,
+                        onOpenCreatePasswordDialog = viewModel::requestCreateBackup,
+                        onDismissCreatePasswordDialog = viewModel::dismissCreateBackupPasswordDialog,
+                        onConfirmBackupPassword = viewModel::submitCreateBackupPassword,
+                        onRefreshList = viewModel::refreshPreviousBackups,
+                        onPickExternalBackup = {
+                            runCatching {
+                                backupFilePickerLauncher.launch(arrayOf("*/*"))
+                            }.onFailure {
+                                viewModel.notifyMessage("Unable to open file picker")
+                            }
+                        },
+                        onRequestUnlockBackup = viewModel::requestRestoreBackup,
+                        onDismissUnlockDialog = viewModel::dismissUnlockBackupDialog,
+                        onSubmitUnlockPassword = viewModel::submitUnlockBackupPassword,
+                        onDismissRestoreModeDialog = viewModel::dismissRestoreModeDialog,
+                        onConfirmRestoreMode = viewModel::confirmRestoreMode,
+                        onRequestDeleteBackup = viewModel::requestDeleteBackup,
+                        onDismissDeleteDialog = viewModel::dismissDeleteBackupDialog,
+                        onConfirmDeleteBackup = viewModel::confirmDeleteBackup
                     )
                 }
 
@@ -2198,6 +2302,8 @@ private fun CLrosSipApp(
                     draftOperators = simOperatorDrafts,
                     draftModes = simModeDrafts,
                     onSelectMode = viewModel::updateDraftSimMode,
+                    highlightedNewSimKeys = simPickerHighlightedKeys,
+                    highlightedHeadline = simPickerDetectedHeadline,
                     onSaveAndContinue = viewModel::confirmSimOperatorSelections,
                     onDismiss = viewModel::dismissSimBalanceSetupDialog
                 )
@@ -2236,11 +2342,11 @@ private fun CLrosSipApp(
             }
         }
 
-        // Prominent Airtel Offline (*1#) Accessibility Consent Dialog
+        // Prominent Airtel (*1#) & Banglalink (*124#) Offline Accessibility Consent Dialog
         LaunchedEffect(airtelAccessibilityConsentKey, isAirtelAccessibilityEnabled) {
             if (airtelAccessibilityConsentKey != null && isAirtelAccessibilityEnabled) {
                 viewModel.dismissAirtelAccessibilityConsent()
-                viewModel.notifyMessage(context.getString(R.string.airtel_consent_enabled_toast))
+                viewModel.notifyMessage(context.getString(R.string.ussd_consent_enabled_toast))
             }
         }
         airtelAccessibilityConsentKey?.let { consentKey ->
@@ -2248,6 +2354,7 @@ private fun CLrosSipApp(
             if (targetSimState != null && !isAirtelAccessibilityEnabled) {
                 AirtelAccessibilityConsentDialog(
                     slotIndex = targetSimState.slotIndex,
+                    operator = targetSimState.operator,
                     onOpenAccessibilitySettings = {
                         runCatching {
                             context.startActivity(
@@ -2479,6 +2586,7 @@ private fun CLrosSipApp(
             !uiState.showCallerIdSpamScreen &&
             !uiState.showScheduledCallsScreen &&
             !uiState.showAppInfoScreen &&
+            !uiState.showBackupRestoreScreen &&
             !showDiagnosticLogsScreen &&
             uiState.callDetailNumber == null &&
             uiState.contactDetailId == null &&

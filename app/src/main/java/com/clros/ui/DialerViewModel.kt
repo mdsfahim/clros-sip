@@ -5,6 +5,7 @@ import android.annotation.SuppressLint
 import android.app.Application
 import android.content.pm.PackageManager
 import android.database.ContentObserver
+import android.net.Uri
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
@@ -41,11 +42,25 @@ import com.clros.data.SipNotificationDisplayMode
 import com.clros.data.T9ContactIndex
 import com.clros.data.T9ContactMatch
 import com.clros.data.T9SearchEngine
+import com.clros.data.backup.BackupCategories
+import com.clros.data.backup.BackupFileEntry
+import com.clros.data.backup.BackupFileNameFormatter
+import com.clros.data.backup.BackupListResult
+import com.clros.data.backup.BackupOpenResult
+import com.clros.data.backup.BackupPayload
+import com.clros.data.backup.BackupRestoreCandidate
+import com.clros.data.backup.BackupRestoreMode
+import com.clros.data.backup.BackupRestoreRepository
+import com.clros.data.backup.BackupRestoreSummary
+import com.clros.data.backup.BackupStorageGateway
+import com.clros.data.backup.BackupUiState
+import com.clros.data.backup.BackupWriteResult
 import com.clros.data.local.CallDirection
 import com.clros.data.local.CallLogEntity
 import com.clros.data.local.CallNoteEntity
 import com.clros.data.local.CallRecordingEntity
 import com.clros.data.local.ScheduledCallEntity
+import com.clros.diagnostics.DiagnosticErrorLogger
 import com.clros.security.ScreenPrivacyController
 import com.clros.simbalance.AirtelArmOutcome
 import com.clros.simbalance.AirtelUssdResult
@@ -53,6 +68,7 @@ import com.clros.simbalance.AirtelUssdSessionCoordinator
 import com.clros.simbalance.BdSimOperator
 import com.clros.simbalance.CachedSimBalanceSnapshot
 import com.clros.simbalance.ParsedSimBalanceInfo
+import com.clros.simbalance.PendingSimChangePrompt
 import com.clros.simbalance.SimBalanceCheckMethod
 import com.clros.simbalance.SimBalanceConsent
 import com.clros.simbalance.SimBalanceMode
@@ -63,6 +79,7 @@ import com.clros.simbalance.SimBalanceSetupStep
 import com.clros.simbalance.SimBalanceStatus
 import com.clros.simbalance.SimBalanceUiState
 import com.clros.simbalance.SimBalanceUssdClient
+import com.clros.simbalance.SimChangeDetector
 import com.clros.simbalance.SimOperatorAuthStep
 import com.clros.simbalance.SimOperatorAuthUiState
 import com.clros.simbalance.SimSwapReconciler
@@ -243,6 +260,7 @@ data class DialerUiState(
     val isDefaultCallScreeningApp: Boolean = false,
     val showScheduledCallsScreen: Boolean = false,
     val showAppInfoScreen: Boolean = false,
+    val showBackupRestoreScreen: Boolean = false,
     val showOverlayPermissionDialog: Boolean = false,
     val hasOverlayPermission: Boolean = false,
     val isFloatingOverlayEnabled: Boolean = false,
@@ -366,6 +384,26 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
     private var airtelUssdJob: Job? = null
     private var simSubscriptionChangedListener: SubscriptionManager.OnSubscriptionsChangedListener? = null
     private var simSubscriptionRefreshJob: Job? = null
+
+    private val _pendingSimChangePrompt = MutableStateFlow<PendingSimChangePrompt?>(null)
+    val pendingSimChangePrompt: StateFlow<PendingSimChangePrompt?> = _pendingSimChangePrompt.asStateFlow()
+    private val _simPickerHighlightedKeys = MutableStateFlow<Set<String>>(emptySet())
+    val simPickerHighlightedKeys: StateFlow<Set<String>> = _simPickerHighlightedKeys.asStateFlow()
+    private val _simPickerDetectedHeadline = MutableStateFlow<String?>(null)
+    val simPickerDetectedHeadline: StateFlow<String?> = _simPickerDetectedHeadline.asStateFlow()
+
+    // Encrypted Local/SAF Backup & Restore state
+    private val backupRepository = BackupRestoreRepository(application)
+    private val _backupUiState = MutableStateFlow(
+        BackupUiState(
+            baseNameInput = backupRepository.getDefaultBaseName(),
+            locationConfig = backupRepository.getLocationConfig()
+        )
+    )
+    val backupUiState: StateFlow<BackupUiState> = _backupUiState.asStateFlow()
+    private val _requestLegacyBackupStoragePermission = MutableSharedFlow<String>(extraBufferCapacity = 1)
+    val requestLegacyBackupStoragePermission: SharedFlow<String> =
+        _requestLegacyBackupStoragePermission.asSharedFlow()
 
     // Unified per-card manual balance refresh rate limiter (60s cooldown + 6/hour burst cap)
     private val balanceRefreshRateLimiter = BalanceRefreshRateLimiter(
@@ -739,6 +777,7 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
         refreshDeviceContacts()
         refreshTelecomEnvironment()
         refreshFeatureSuggestion()
+        refreshPreviousBackups()
     }
 
     override fun onCleared() {
@@ -891,6 +930,7 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
             unregisterSimSubscriptionObserver()
             AirtelUssdSessionCoordinator.cancelAll()
             _airtelAccessibilityConsentKey.value = null
+            _pendingSimChangePrompt.value = null
             _activeSims.value = emptyList()
             syncSimBalanceStatesWithActiveSims(emptyList())
             _uiState.update {
@@ -1652,6 +1692,7 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
     fun openSettingsScreen() {
         refreshCallScreeningRoleState()
         callerIdRepository.refreshSessionState()
+        refreshPreviousBackups()
         _uiState.update {
             it.copy(
                 showSettingsScreen = true,
@@ -1666,6 +1707,7 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
                 showCallerIdSpamScreen = false,
                 showScheduledCallsScreen = false,
                 showAppInfoScreen = false,
+                showBackupRestoreScreen = false,
                 isDialpadOpen = false
             )
         }
@@ -1687,8 +1729,39 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
                 showBalanceSettingsScreen = false,
                 showCallerIdSpamScreen = false,
                 showScheduledCallsScreen = false,
-                showAppInfoScreen = false
+                showAppInfoScreen = false,
+                showBackupRestoreScreen = false
             )
+        }
+        clearMissedCallBadgesIfViewingRecents()
+    }
+
+    fun openBackupRestoreScreen() {
+        refreshPreviousBackups()
+        _uiState.update {
+            it.copy(
+                showSettingsScreen = true,
+                showBackupRestoreScreen = true,
+                showThemeSettingsScreen = false,
+                showFloatingOverlayScreen = false,
+                showFloatingOverlayStyleScreen = false,
+                showCallingAccountsScreen = false,
+                showAudioCodecsScreen = false,
+                showCallLogImporterScreen = false,
+                showCallRecordingScreen = false,
+                showBalanceOverviewScreen = false,
+                showBalanceSettingsScreen = false,
+                showCallerIdSpamScreen = false,
+                showScheduledCallsScreen = false,
+                showAppInfoScreen = false,
+                isDialpadOpen = false
+            )
+        }
+    }
+
+    fun closeBackupRestoreScreen() {
+        _uiState.update {
+            it.copy(showBackupRestoreScreen = false)
         }
         clearMissedCallBadgesIfViewingRecents()
     }
@@ -1709,6 +1782,7 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
                 showCallRecordingScreen = false,
                 showScheduledCallsScreen = false,
                 showAppInfoScreen = false,
+                showBackupRestoreScreen = false,
                 callDetailNumber = if (!openSettingsShell) null else it.callDetailNumber,
                 contactDetailId = if (!openSettingsShell) null else it.contactDetailId,
                 isDialpadOpen = false
@@ -1743,6 +1817,7 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
                 showCallRecordingScreen = false,
                 showScheduledCallsScreen = false,
                 showAppInfoScreen = false,
+                showBackupRestoreScreen = false,
                 isDialpadOpen = false
             )
         }
@@ -1772,6 +1847,7 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
                 showCallRecordingScreen = false,
                 showScheduledCallsScreen = false,
                 showAppInfoScreen = false,
+                showBackupRestoreScreen = false,
                 isDialpadOpen = false
             )
         }
@@ -1798,6 +1874,7 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
                 showCallLogImporterScreen = false,
                 showCallRecordingScreen = false,
                 showAppInfoScreen = false,
+                showBackupRestoreScreen = false,
                 callDetailNumber = if (!openSettingsShell) null else it.callDetailNumber,
                 contactDetailId = if (!openSettingsShell) null else it.contactDetailId,
                 isDialpadOpen = false
@@ -1826,6 +1903,7 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
                 showBalanceSettingsScreen = false,
                 showCallerIdSpamScreen = false,
                 showScheduledCallsScreen = false,
+                showBackupRestoreScreen = false,
                 isDialpadOpen = false
             )
         }
@@ -1850,6 +1928,7 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
                 showBalanceSettingsScreen = false,
                 showCallerIdSpamScreen = false,
                 showAppInfoScreen = false,
+                showBackupRestoreScreen = false,
                 isDialpadOpen = false
             )
         }
@@ -1875,6 +1954,7 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
                 showBalanceSettingsScreen = false,
                 showCallerIdSpamScreen = false,
                 showAppInfoScreen = false,
+                showBackupRestoreScreen = false,
                 isDialpadOpen = false
             )
         }
@@ -2009,6 +2089,7 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
                 showBalanceSettingsScreen = false,
                 showCallerIdSpamScreen = false,
                 showAppInfoScreen = false,
+                showBackupRestoreScreen = false,
                 isDialpadOpen = false
             )
         }
@@ -2137,7 +2218,8 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
                 showBalanceOverviewScreen = false,
                 showBalanceSettingsScreen = false,
                 showCallerIdSpamScreen = false,
-                showAppInfoScreen = false
+                showAppInfoScreen = false,
+                showBackupRestoreScreen = false
             )
         }
     }
@@ -2552,6 +2634,7 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
                 showBalanceSettingsScreen = false,
                 showCallerIdSpamScreen = false,
                 showAppInfoScreen = false,
+                showBackupRestoreScreen = false,
                 pendingAccountPickerTarget = null
             )
         }
@@ -4653,7 +4736,10 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
         syncSimBalanceStatesWithActiveSims(_activeSims.value)
     }
 
-    fun openSimBalanceCarrierPicker() {
+    fun openSimBalanceCarrierPicker(
+        highlightedNewSimKeys: Set<String> = emptySet(),
+        highlightedHeadline: String? = null
+    ) {
         if (_uiState.value.callingMode != AppCallingMode.DEFAULT_DIALER_PLUS_SIP) return
         refreshTelecomEnvironment()
         val sims = _activeSims.value
@@ -4666,9 +4752,33 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
             initialDrafts[key] = resolvedOp
             initialModes[key] = resolvedOp.effectiveMode(savedModes[key])
         }
+        _simPickerHighlightedKeys.value = highlightedNewSimKeys
+        _simPickerDetectedHeadline.value = highlightedHeadline
         _simOperatorDrafts.value = initialDrafts
         _simModeDrafts.value = initialModes
         _simBalanceSetupStep.value = SimBalanceSetupStep.CARRIER_PICKER
+    }
+
+    fun acceptSimChangePrompt() {
+        if (_uiState.value.callingMode != AppCallingMode.DEFAULT_DIALER_PLUS_SIP) return
+        val prompt = _pendingSimChangePrompt.value
+        val snapshot = SimChangeDetector.buildSnapshotMap(_activeSims.value)
+        if (snapshot.isNotEmpty()) {
+            sessionStore.saveKnownSimOperators(snapshot)
+        }
+        _pendingSimChangePrompt.value = null
+        openSimBalanceCarrierPicker(
+            highlightedNewSimKeys = prompt?.focusedKeys.orEmpty(),
+            highlightedHeadline = prompt?.headlineSimNames
+        )
+    }
+
+    fun declineSimChangePrompt() {
+        val snapshot = SimChangeDetector.buildSnapshotMap(_activeSims.value)
+        if (snapshot.isNotEmpty()) {
+            sessionStore.saveKnownSimOperators(snapshot)
+        }
+        _pendingSimChangePrompt.value = null
     }
 
     fun updateDraftSimMode(storageKey: String, mode: SimBalanceMode) {
@@ -4686,6 +4796,8 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
             sessionStore.setSimBalanceConsent(SimBalanceConsent.DECLINED)
             _simBalanceEnabled.value = false
         }
+        _simPickerHighlightedKeys.value = emptySet()
+        _simPickerDetectedHeadline.value = null
         _simBalanceSetupStep.value = SimBalanceSetupStep.NONE
     }
 
@@ -4703,6 +4815,13 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
         }
         sessionStore.saveSimOperatorSelections(existingSaved)
         sessionStore.saveSimBalanceModes(existingModes)
+        val knownSnapshot = SimChangeDetector.buildSnapshotMap(sims)
+        if (knownSnapshot.isNotEmpty()) {
+            sessionStore.saveKnownSimOperators(knownSnapshot)
+        }
+        _pendingSimChangePrompt.value = null
+        _simPickerHighlightedKeys.value = emptySet()
+        _simPickerDetectedHeadline.value = null
         sessionStore.setSimBalanceConsent(SimBalanceConsent.ENABLED)
         _simBalanceEnabled.value = true
         syncSimBalanceStatesWithActiveSims(sims)
@@ -4800,8 +4919,36 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
             }
             return
         }
-        if (item.status == SimBalanceStatus.CHECKING) return
-        if (!tryAcquireManualBalanceRefresh(BalanceRefreshRateLimiter.simKey(storageKey))) return
+        if (SimBalancePolicy.usesInteractiveAccessibilityUssd(item.operator, SimBalanceMode.OFFLINE_USSD)) {
+            refreshAirtelAccessibilityStatus()
+            if (!_isAirtelAccessibilityEnabled.value) {
+                _airtelAccessibilityConsentKey.value = storageKey
+                return
+            }
+            val busySession = AirtelUssdSessionCoordinator.activeSessionIfArmed()
+            if (busySession != null) {
+                viewModelScope.launch {
+                    _messages.emit(
+                        appContext.getString(
+                            R.string.ussd_busy_other_sim,
+                            busySession.slotIndex,
+                            busySession.operator.displayName
+                        )
+                    )
+                }
+                return
+            }
+            if (item.status == SimBalanceStatus.CHECKING) return
+            if (!tryAcquireManualBalanceRefresh(BalanceRefreshRateLimiter.simKey(storageKey))) return
+            airtelUssdJob?.cancel()
+            airtelUssdJob = viewModelScope.launch {
+                executeInteractiveAccessibilityUssdCheck(
+                    storageKey = storageKey,
+                    forceOneShotUssd = true
+                )
+            }
+            return
+        }
         if (item.status == SimBalanceStatus.CHECKING) return
         if (!tryAcquireManualBalanceRefresh(BalanceRefreshRateLimiter.simKey(storageKey))) return
         viewModelScope.launch {
@@ -5558,8 +5705,9 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
                 viewModelScope.launch {
                     _messages.emit(
                         appContext.getString(
-                            R.string.airtel_ussd_busy_other_sim,
-                            busySession.slotIndex
+                            R.string.ussd_busy_other_sim,
+                            busySession.slotIndex,
+                            busySession.operator.displayName
                         )
                     )
                 }
@@ -5571,7 +5719,7 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
             }
             airtelUssdJob?.cancel()
             airtelUssdJob = viewModelScope.launch {
-                executeAirtelInteractiveUssdCheck(storageKey)
+                executeInteractiveAccessibilityUssdCheck(storageKey)
             }
             return
         }
@@ -6413,10 +6561,27 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
-    private suspend fun executeAirtelInteractiveUssdCheck(storageKey: String) {
+    private suspend fun executeInteractiveAccessibilityUssdCheck(
+        storageKey: String,
+        forceOneShotUssd: Boolean = false
+    ) {
         val current = _simBalanceStates.value.firstOrNull { it.storageKey == storageKey } ?: return
-        if (!SimBalancePolicy.usesInteractiveAccessibilityUssd(current.operator, current.balanceMode)) return
+        val effectiveMode = if (forceOneShotUssd) SimBalanceMode.OFFLINE_USSD else current.balanceMode
+        if (!SimBalancePolicy.usesInteractiveAccessibilityUssd(current.operator, effectiveMode)) return
         if (current.subscriptionId <= 0) return
+        if (!simUssdClient.hasRequiredUssdPermissions()) {
+            _simBalanceStates.update { list ->
+                list.map {
+                    if (it.storageKey == storageKey) {
+                        it.copy(
+                            status = SimBalanceStatus.PERMISSION_REQUIRED,
+                            errorMessage = "Phone permission required"
+                        )
+                    } else it
+                }
+            }
+            return
+        }
 
         val freshSims = TelecomHelper.getActiveSims(appContext)
         val targetSim = freshSims.firstOrNull { SimBalancePolicy.storageKey(it) == storageKey }
@@ -6428,7 +6593,10 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
                     if (it.storageKey == storageKey) {
                         it.copy(
                             status = if (it.hasBalance) SimBalanceStatus.READY else SimBalanceStatus.ERROR,
-                            errorMessage = appContext.getString(R.string.airtel_ussd_sim_unavailable)
+                            errorMessage = appContext.getString(
+                                R.string.ussd_sim_unavailable,
+                                current.operator.displayName
+                            )
                         )
                     } else it
                 }
@@ -6439,14 +6607,16 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
         val armOutcome = AirtelUssdSessionCoordinator.armSession(
             storageKey = storageKey,
             subscriptionId = targetSim.subscriptionId,
-            slotIndex = targetSim.slotIndex
+            slotIndex = targetSim.slotIndex,
+            operator = current.operator
         )
         val armed = when (armOutcome) {
             is AirtelArmOutcome.Busy -> {
                 _messages.emit(
                     appContext.getString(
-                        R.string.airtel_ussd_busy_other_sim,
-                        armOutcome.activeSession.slotIndex
+                        R.string.ussd_busy_other_sim,
+                        armOutcome.activeSession.slotIndex,
+                        armOutcome.activeSession.operator.displayName
                     )
                 )
                 return
@@ -6471,12 +6641,20 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
         if (!dialed) {
             AirtelUssdSessionCoordinator.cancelSession(
                 token = armed.session.token,
-                reason = "Unable to dial *1#"
+                reason = "Unable to dial ${current.operator.balanceUssd}"
             )
             val errMsg = if (freshSims.size > 1 && targetSim.phoneAccountHandle == null) {
-                appContext.getString(R.string.airtel_ussd_ambiguous_sim_error, targetSim.slotIndex)
+                appContext.getString(
+                    R.string.ussd_ambiguous_sim_error,
+                    targetSim.slotIndex,
+                    current.operator.balanceUssd
+                )
             } else {
-                appContext.getString(R.string.airtel_ussd_dial_failed)
+                appContext.getString(
+                    R.string.ussd_dial_failed,
+                    current.operator.displayName,
+                    current.operator.balanceUssd
+                )
             }
             _simBalanceStates.update { list ->
                 list.map {
@@ -6498,15 +6676,15 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
 
         when (result) {
             is AirtelUssdResult.Success -> {
-                val stillMatchingAirtel = _simBalanceStates.value.firstOrNull {
+                val stillMatching = _simBalanceStates.value.firstOrNull {
                     it.storageKey == storageKey &&
-                        it.operator == BdSimOperator.AIRTEL &&
+                        it.operator == armed.session.operator &&
                         it.subscriptionId == result.subscriptionId
                 } ?: return
 
                 val now = System.currentTimeMillis()
                 val existingSnapshot = sessionStore.getCachedSimBalance(storageKey)
-                val existingParsed = existingSnapshot?.takeIf { it.operator == stillMatchingAirtel.operator }?.let {
+                val existingParsed = existingSnapshot?.takeIf { it.operator == stillMatching.operator }?.let {
                     ParsedSimBalanceInfo(
                         balance = it.balance,
                         expiry = it.expiry,
@@ -6518,24 +6696,24 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
                 }
                 val merged = SimBalanceParser.merge(existingParsed, result.parsed, isSmsUpdate = false)
                 val snapshot = CachedSimBalanceSnapshot(
-                    operator = stillMatchingAirtel.operator,
+                    operator = stillMatching.operator,
                     balance = merged.balance,
                     expiry = merged.expiry,
                     minutes = merged.minutes,
                     dataPack = merged.dataPack,
                     smsPack = merged.smsPack,
-                    extraSummary = existingSnapshot?.takeIf { it.operator == stillMatchingAirtel.operator }?.extraSummary,
-                    accountMsisdn = existingSnapshot?.takeIf { it.operator == stillMatchingAirtel.operator }?.accountMsisdn,
-                    packs = existingSnapshot?.takeIf { it.operator == stillMatchingAirtel.operator }?.packs.orEmpty(),
+                    extraSummary = existingSnapshot?.takeIf { it.operator == stillMatching.operator }?.extraSummary,
+                    accountMsisdn = existingSnapshot?.takeIf { it.operator == stillMatching.operator }?.accountMsisdn,
+                    packs = existingSnapshot?.takeIf { it.operator == stillMatching.operator }?.packs.orEmpty(),
                     rawText = result.rawText,
                     updatedAtMillis = now,
                     lastAutoRefreshMillis = existingSnapshot?.lastAutoRefreshMillis ?: 0L
                 )
                 sessionStore.setCachedSimBalance(storageKey, snapshot)
-        SipForegroundService.refreshNotification()
+                SipForegroundService.refreshNotification()
                 _simBalanceStates.update { list ->
                     list.map {
-                        if (it.storageKey == storageKey && it.operator == BdSimOperator.AIRTEL) {
+                        if (it.storageKey == storageKey && it.operator == stillMatching.operator) {
                             it.copy(
                                 balanceAmount = merged.balance,
                                 expiryDate = merged.expiry,
@@ -6545,7 +6723,11 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
                                 canFallbackToUssd = false,
                                 rawResponse = result.rawText,
                                 status = if (merged.hasAnyField) SimBalanceStatus.READY else SimBalanceStatus.ERROR,
-                                errorMessage = if (merged.hasAnyField) null else "Could not parse Airtel balance reply",
+                                errorMessage = if (merged.hasAnyField) {
+                                    null
+                                } else {
+                                    "Could not parse ${stillMatching.operator.displayName} balance reply"
+                                },
                                 lastUpdatedMillis = now,
                                 lastAutoRefreshMillis = snapshot.lastAutoRefreshMillis
                             )
@@ -6683,6 +6865,28 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
             }
             _simOperatorDrafts.value = refreshedDraftOps
             _simModeDrafts.value = refreshedDraftModes
+        }
+
+        // Live & launch SIM change detection (ignores transient empty radio frames)
+        if (_uiState.value.callingMode == AppCallingMode.DEFAULT_DIALER_PLUS_SIP &&
+            _uiState.value.isLoggedIn
+        ) {
+            val evaluation = SimChangeDetector.evaluate(
+                hasBaseline = sessionStore.hasKnownSimBaseline(),
+                knownSimOperators = sessionStore.getKnownSimOperators(),
+                legacyStoredOperators = storedOperators,
+                currentSims = sims
+            )
+            if (evaluation.seedBaselineToSave != null) {
+                sessionStore.saveKnownSimOperators(evaluation.seedBaselineToSave)
+                _pendingSimChangePrompt.value = null
+            } else if (SimChangeDetector.buildSnapshotMap(sims).isNotEmpty()) {
+                _pendingSimChangePrompt.value = evaluation.prompt
+            } else if (sims.isEmpty()) {
+                _pendingSimChangePrompt.value = null
+            }
+        } else {
+            _pendingSimChangePrompt.value = null
         }
 
         if (_uiState.value.callingMode != AppCallingMode.DEFAULT_DIALER_PLUS_SIP ||
@@ -6956,6 +7160,465 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
+    // ============================================================================================
+    // Encrypted Backup & Restore
+    // ============================================================================================
+
+    fun setBackupCategoryCallLogs(checked: Boolean) {
+        _backupUiState.update { state ->
+            state.copy(
+                categories = state.categories.copy(callLogs = checked),
+                errorMessage = null
+            )
+        }
+    }
+
+    fun setBackupCategorySipAccounts(checked: Boolean) {
+        _backupUiState.update { state ->
+            state.copy(
+                categories = state.categories.copy(sipAccounts = checked),
+                errorMessage = null
+            )
+        }
+    }
+
+    fun setBackupCategoryAppSettings(checked: Boolean) {
+        _backupUiState.update { state ->
+            state.copy(
+                categories = state.categories.copy(appSettings = checked),
+                errorMessage = null
+            )
+        }
+    }
+
+    fun updateBackupBaseName(name: String) {
+        _backupUiState.update { it.copy(baseNameInput = name, errorMessage = null) }
+    }
+
+    fun setBackupCustomFolder(treeUri: Uri) {
+        val label = BackupStorageGateway.resolveTreeFolderLabel(appContext, treeUri)
+        val config = backupRepository.saveCustomLocation(treeUri, label)
+        _backupUiState.update {
+            it.copy(
+                locationConfig = config,
+                customFolderWarning = null,
+                errorMessage = null
+            )
+        }
+        refreshPreviousBackups()
+    }
+
+    fun resetBackupFolderToDefault() {
+        val config = backupRepository.resetLocationToDefault()
+        _backupUiState.update {
+            it.copy(
+                locationConfig = config,
+                customFolderWarning = null,
+                errorMessage = null
+            )
+        }
+        refreshPreviousBackups()
+    }
+
+    fun refreshPreviousBackups() {
+        viewModelScope.launch {
+            _backupUiState.update { it.copy(isLoadingList = true) }
+            val result = backupRepository.listPreviousBackups()
+            when (result) {
+                is BackupListResult.Success -> {
+                    _backupUiState.update {
+                        it.copy(
+                            previousBackups = result.entries,
+                            isLoadingList = false,
+                            customFolderWarning = result.customFolderWarning
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    fun requestCreateBackup() {
+        val state = _backupUiState.value
+        if (!state.categories.hasAnySelected) {
+            val msg = appContext.getString(R.string.backup_select_one_category_error)
+            _backupUiState.update { it.copy(errorMessage = msg) }
+            viewModelScope.launch { _messages.emit(msg) }
+            return
+        }
+        _backupUiState.update {
+            it.copy(
+                showCreatePasswordDialog = true,
+                errorMessage = null
+            )
+        }
+    }
+
+    fun dismissCreateBackupPasswordDialog() {
+        if (_backupUiState.value.isBusy) return
+        _backupUiState.update { it.copy(showCreatePasswordDialog = false) }
+    }
+
+    fun submitCreateBackupPassword(password: String) {
+        performBackupWrite(password)
+    }
+
+    fun retryPendingBackupAfterStoragePermission(password: String) {
+        performBackupWrite(password)
+    }
+
+    private fun performBackupWrite(password: String) {
+        val snapshot = _backupUiState.value
+        if (snapshot.isBusy) return
+        if (!snapshot.categories.hasAnySelected) return
+        viewModelScope.launch {
+            _backupUiState.update { it.copy(isBusy = true, errorMessage = null) }
+            when (
+                val result = backupRepository.createAndSaveBackup(
+                    categories = snapshot.categories,
+                    baseName = snapshot.baseNameInput,
+                    password = password
+                )
+            ) {
+                is BackupWriteResult.Success -> {
+                    _backupUiState.update {
+                        it.copy(
+                            isBusy = false,
+                            showCreatePasswordDialog = false,
+                            baseNameInput = BackupFileNameFormatter.sanitizeBaseName(snapshot.baseNameInput),
+                            customFolderWarning = null,
+                            errorMessage = null
+                        )
+                    }
+                    refreshPreviousBackups()
+                    _messages.emit(
+                        appContext.getString(R.string.backup_saved_toast, result.entry.fileName)
+                    )
+                }
+
+                BackupWriteResult.LegacyStoragePermissionRequired -> {
+                    _backupUiState.update {
+                        it.copy(
+                            isBusy = false,
+                            showCreatePasswordDialog = false
+                        )
+                    }
+                    _requestLegacyBackupStoragePermission.tryEmit(password)
+                }
+
+                is BackupWriteResult.CustomFolderUnavailable -> {
+                    _backupUiState.update {
+                        it.copy(
+                            isBusy = false,
+                            showCreatePasswordDialog = false,
+                            customFolderWarning = result.reason,
+                            errorMessage = result.reason
+                        )
+                    }
+                    _messages.emit(result.reason)
+                }
+
+                is BackupWriteResult.Failure -> {
+                    _backupUiState.update {
+                        it.copy(
+                            isBusy = false,
+                            showCreatePasswordDialog = false,
+                            errorMessage = result.reason
+                        )
+                    }
+                    _messages.emit(result.reason)
+                }
+            }
+        }
+    }
+
+    fun requestRestoreBackup(entry: BackupFileEntry) {
+        if (entry.isCorruptOrUnsupported) {
+            val msg = "This backup file cannot be read or is corrupted"
+            _backupUiState.update { it.copy(errorMessage = msg) }
+            viewModelScope.launch { _messages.emit(msg) }
+            return
+        }
+        _backupUiState.update {
+            it.copy(
+                pendingUnlockTarget = entry,
+                unlockErrorMessage = null,
+                errorMessage = null
+            )
+        }
+    }
+
+    fun inspectExternalBackupUri(uri: Uri) {
+        viewModelScope.launch {
+            _backupUiState.update { it.copy(isBusy = true, errorMessage = null) }
+            val entry = backupRepository.inspectPickedBackupFile(uri)
+            _backupUiState.update { it.copy(isBusy = false) }
+            if (entry.isCorruptOrUnsupported) {
+                val msg = "Selected file is not a valid CLros .backup archive"
+                _backupUiState.update { it.copy(errorMessage = msg) }
+                _messages.emit(msg)
+            } else {
+                _backupUiState.update {
+                    it.copy(
+                        pendingUnlockTarget = entry,
+                        unlockErrorMessage = null
+                    )
+                }
+            }
+        }
+    }
+
+    fun dismissUnlockBackupDialog() {
+        if (_backupUiState.value.isBusy) return
+        _backupUiState.update {
+            it.copy(
+                pendingUnlockTarget = null,
+                unlockErrorMessage = null
+            )
+        }
+    }
+
+    fun submitUnlockBackupPassword(password: String) {
+        val target = _backupUiState.value.pendingUnlockTarget ?: return
+        if (_backupUiState.value.isBusy) return
+        viewModelScope.launch {
+            _backupUiState.update { it.copy(isBusy = true, unlockErrorMessage = null) }
+            when (val openResult = backupRepository.decryptBackupFile(target.uriString, password)) {
+                is BackupOpenResult.Success -> {
+                    _backupUiState.update {
+                        it.copy(
+                            isBusy = false,
+                            pendingUnlockTarget = null,
+                            unlockErrorMessage = null,
+                            pendingRestoreCandidate = BackupRestoreCandidate(
+                                entry = target,
+                                metadata = openResult.metadata,
+                                payload = openResult.payload
+                            )
+                        )
+                    }
+                }
+
+                is BackupOpenResult.Failure -> {
+                    _backupUiState.update {
+                        it.copy(
+                            isBusy = false,
+                            unlockErrorMessage = openResult.reason
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    fun dismissRestoreModeDialog() {
+        if (_backupUiState.value.isBusy) return
+        _backupUiState.update { it.copy(pendingRestoreCandidate = null) }
+    }
+
+    fun confirmRestoreMode(mode: BackupRestoreMode) {
+        val candidate = _backupUiState.value.pendingRestoreCandidate ?: return
+        if (_backupUiState.value.isBusy) return
+        viewModelScope.launch {
+            _backupUiState.update { it.copy(isBusy = true, errorMessage = null) }
+            val result = runCatching {
+                val summary = backupRepository.applyRestoredPayload(candidate.payload, mode)
+                resyncRuntimeStateAfterRestore(candidate.payload)
+                summary
+            }
+            result.onSuccess { summary ->
+                _backupUiState.update {
+                    it.copy(
+                        isBusy = false,
+                        pendingRestoreCandidate = null,
+                        errorMessage = null
+                    )
+                }
+                _messages.emit(formatRestoreSummaryToast(summary))
+            }.onFailure { err ->
+                val msg = err.message ?: "Failed to restore backup"
+                _backupUiState.update {
+                    it.copy(
+                        isBusy = false,
+                        pendingRestoreCandidate = null,
+                        errorMessage = msg
+                    )
+                }
+                _messages.emit(msg)
+            }
+        }
+    }
+
+    fun requestDeleteBackup(entry: BackupFileEntry) {
+        _backupUiState.update { it.copy(pendingDeleteTarget = entry) }
+    }
+
+    fun dismissDeleteBackupDialog() {
+        if (_backupUiState.value.isBusy) return
+        _backupUiState.update { it.copy(pendingDeleteTarget = null) }
+    }
+
+    fun confirmDeleteBackup() {
+        val target = _backupUiState.value.pendingDeleteTarget ?: return
+        if (_backupUiState.value.isBusy) return
+        viewModelScope.launch {
+            _backupUiState.update { it.copy(isBusy = true) }
+            val deleted = backupRepository.deleteBackupFile(target)
+            _backupUiState.update {
+                it.copy(
+                    isBusy = false,
+                    pendingDeleteTarget = null
+                )
+            }
+            if (deleted) {
+                refreshPreviousBackups()
+                _messages.emit(appContext.getString(R.string.backup_deleted_toast))
+            } else {
+                _messages.emit("Unable to delete ${target.fileName}")
+            }
+        }
+    }
+
+    private suspend fun resyncRuntimeStateAfterRestore(payload: BackupPayload) {
+        if (payload.categories.appSettings) {
+            val themeMode = sessionStore.getAppThemeMode()
+            val colorSource = sessionStore.getAppColorSource()
+            val customShade = sessionStore.getCustomColorShade()
+            ThemePreferenceController.setThemeMode(themeMode)
+            ThemePreferenceController.setColorSource(colorSource)
+            ThemePreferenceController.setCustomColorShade(customShade)
+
+            val privacyEnabled = sessionStore.isScreenPrivacyLockEnabled()
+            ScreenPrivacyController.setEnabled(privacyEnabled)
+            DiagnosticErrorLogger.setEnabled(appContext, sessionStore.isDiagnosticLoggingEnabled())
+
+            val hasOverlay = OverlayPermissionChecker.hasVerifiedOverlayPermission(
+                appContext,
+                forceLiveProbe = false
+            )
+            val overlayOptIn = sessionStore.isFloatingOverlayEnabled()
+            val overlayStyle = sessionStore.getFloatingOverlayStyle()
+            val overlayThemeMode = sessionStore.getFloatingOverlayThemeMode()
+            CallOverlayController.setRuntimeOptIn(hasOverlay && overlayOptIn)
+            CallOverlayController.setRuntimeStyle(overlayStyle)
+            CallOverlayController.setRuntimeThemeMode(overlayThemeMode)
+
+            val autoRecord = sessionStore.isAutoRecordEnabled()
+            val noiseCancellation = sessionStore.isNoiseCancellationEnabled()
+            sipManager.setAutoRecordEnabled(autoRecord)
+            sipManager.setNoiseCancellationEnabled(noiseCancellation)
+            SimCallBridge.setNoiseCancellationEnabled(noiseCancellation)
+            sipManager.refreshAudioCodecs()
+
+            _universalSipBalanceEnabled.value = mizuBalanceStore.isEnabled()
+            _simBalanceEnabled.value = (sessionStore.getSimBalanceConsent() == SimBalanceConsent.ENABLED)
+            callerIdRepository.refreshSessionState()
+        }
+
+        val resolvedMode = sessionStore.getCallingMode()
+        val storedSipEnabled = sessionStore.isSipFeatureEnabled()
+        val effectiveSip = resolvedMode != AppCallingMode.DEFAULT_DIALER_PLUS_SIP || storedSipEnabled
+        val accounts = sessionStore.getSavedSession()?.accounts.orEmpty()
+        if (payload.categories.sipAccounts || payload.categories.appSettings) {
+            _configuredAccounts.value = accounts
+            accounts.firstOrNull()?.let { primary ->
+                _loginState.update {
+                    it.copy(
+                        serverDomain = primary.serverDomain,
+                        serverPort = if (primary.effectivePort == primary.transport.defaultPort) "" else primary.effectivePort.toString(),
+                        transport = primary.transport,
+                        outboundProxy = primary.outboundProxy,
+                        accountName = primary.displayName,
+                        username = primary.username,
+                        authUsername = primary.authUsername,
+                        password = primary.password
+                    )
+                }
+            }
+            sipManager.setSipFeatureEnabled(effectiveSip, accounts)
+            if (effectiveSip && accounts.isNotEmpty()) {
+                sipManager.syncAccounts(
+                    accounts = accounts,
+                    goOnline = true,
+                    pausedIds = sessionStore.getPausedSipAccountIds()
+                )
+            } else if (!effectiveSip || accounts.isEmpty()) {
+                sipManager.syncAccounts(
+                    accounts = emptyList(),
+                    goOnline = false,
+                    pausedIds = emptySet()
+                )
+            }
+            syncBillingStatesWithAccounts(accounts)
+            syncMizuBalanceStatesWithAccounts(accounts)
+        }
+
+        val isSimMode = resolvedMode == AppCallingMode.DEFAULT_DIALER_PLUS_SIP
+        TelecomHelper.setInCallServiceEnabled(appContext, isSimMode)
+        if (!isSimMode) {
+            SimCallBridge.clearForSipOnlyMode()
+        }
+        val isDefault = isSimMode && TelecomHelper.isDefaultDialer(appContext)
+        val shouldEnterMain = when (resolvedMode) {
+            AppCallingMode.DEFAULT_DIALER_PLUS_SIP -> true
+            AppCallingMode.ONLY_SIP -> accounts.isNotEmpty()
+            AppCallingMode.UNSET -> _uiState.value.isLoggedIn
+        }
+
+        _uiState.update { current ->
+            current.copy(
+                callingMode = resolvedMode,
+                isSipFeatureEnabled = storedSipEnabled,
+                isDefaultDialer = isDefault,
+                showSetDefaultDialerBanner = computeDefaultDialerBannerVisible(resolvedMode, isDefault),
+                isLoggedIn = shouldEnterMain,
+                autoRecordCalls = sessionStore.isAutoRecordEnabled(),
+                noiseCancellationEnabled = sessionStore.isNoiseCancellationEnabled(),
+                themeMode = sessionStore.getAppThemeMode(),
+                colorSource = sessionStore.getAppColorSource(),
+                customColorShade = sessionStore.getCustomColorShade(),
+                dialpadHeightScale = sessionStore.getDialpadHeightScale(),
+                dualSimCallButtonStyle = sessionStore.getDualSimCallButtonStyle(),
+                spamNumbers = sessionStore.getSpamNumbers() + sessionStore.getBlockedNumbers(),
+                isFloatingOverlayEnabled = sessionStore.isFloatingOverlayEnabled(),
+                floatingOverlayStyle = sessionStore.getFloatingOverlayStyle(),
+                floatingOverlayThemeMode = sessionStore.getFloatingOverlayThemeMode(),
+                screenPrivacyLockEnabled = sessionStore.isScreenPrivacyLockEnabled(),
+                sipNotificationDisplayMode = sessionStore.getSipNotificationDisplayMode(),
+                showSimBalanceOnNotification = sessionStore.isShowSimBalanceOnNotification(),
+                includeSimPacksOnNotification = sessionStore.isIncludeSimPacksOnNotification()
+            )
+        }
+
+        refreshTelecomEnvironment()
+        SipForegroundService.refreshNotification()
+        if (payload.categories.callLogs) {
+            repository.refreshDeviceCallLogs(includeSystemSimLogs = isSimMode)
+            if (isSimMode) {
+                repository.syncLocalSipLogsToDeviceIfDefaultMode()
+            }
+        }
+    }
+
+    private fun formatRestoreSummaryToast(summary: BackupRestoreSummary): String {
+        val parts = buildList {
+            if (summary.restoredCallLogs > 0) {
+                add("${summary.restoredCallLogs} call log(s)")
+            }
+            if (summary.restoredSipAccounts > 0) {
+                add("${summary.restoredSipAccounts} SIP account(s)")
+            }
+            if (summary.restoredSettings) {
+                add("settings")
+            }
+        }
+        return if (parts.isEmpty()) {
+            "Backup applied"
+        } else {
+            "Restored ${parts.joinToString(", ")}"
+        }
+    }
+
     fun notifyMessage(text: String) {
         viewModelScope.launch { _messages.emit(text) }
     }
@@ -6977,6 +7640,7 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
                 !state.showCallerIdSpamScreen &&
                 !state.showScheduledCallsScreen &&
                 !state.showAppInfoScreen &&
+                !state.showBackupRestoreScreen &&
                 state.callDetailNumber == null &&
                 state.contactDetailId == null
     }
