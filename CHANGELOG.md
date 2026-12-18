@@ -3,13 +3,13 @@
 All notable changes to **CLros Phone** are documented in this file.
 The GitHub Release workflow automatically pulls the matching version section below for minimal release notes.
 
-## [1.2.10beta]
+## [1.2.10.2]
 
 ### Highlights
 - **Encrypted Backup & Restore in Settings:** Added password-protected `.backup` archives (`PBKDF2-HMAC-SHA256` + `AES-256-GCM`) with selective Call Logs, SIP Accounts, and App Settings checkboxes, `{name}_{date}_{time}.backup` naming, default `Documents/CLros Phone/Backup` or custom folder storage, previous backup management, external file import, and Merge/Replace restore.
 - **Live & Launch SIM Change Detector:** Automatically detects newly inserted or swapped SIM cards on the main screen and displays a top **Yes / No** banner highlighting the detected SIM name and its available balance options.
-- **Banglalink & Airtel Balance Checkers (Accessibility Beta):** Added manual-refresh offline balance checking for Banglalink alongside its MyBL online balance checker (with online balance checker remaining the default), together with manual-refresh offline balance checking for Airtel inside `WithAccessability` builds, while keeping standard builds completely free of Accessibility permissions.
-- **Recent Calls Today Anchor & 6-APK Release Matrix:** Keeps Today's call logs anchored at the top on launch and new calls, and ships 6 signed release APKs (`arm64-v8a`, `armeabi-v7a`, and `Universal` in both `1.2.10beta` and `1.2.10betaWithAccessability`).
+- **Banglalink & Airtel Offline & Online Balance Checkers:** Added manual-refresh offline balance checking for Banglalink alongside its MyBL online balance checker (with online balance checker remaining the default), together with manual-refresh offline balance checking for Airtel inside `WithAccessability` builds, while keeping standard builds completely free of Accessibility permissions.
+- **6-APK GitHub Release & Matching Accessibility Updates:** Ships all 6 signed APKs (`arm64-v8a`, `armeabi-v7a`, and `Universal` in both `1.2.10.2` and `1.2.10.2WithAccessability`) with SHA-256 checksums, enables architecture-matched in-app updates for Accessibility installs, trims in-app What's New cards to concise feature titles, and keeps Today's call logs anchored at the top on launch and new calls.
 
 ## [1.2.9.4]
 

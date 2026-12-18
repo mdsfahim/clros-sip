@@ -87,10 +87,12 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.zIndex
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -479,9 +481,31 @@ fun DialerMainScreen(
                     .fillMaxSize()
                     .widthIn(max = 600.dp)
             ) {
+            val density = LocalDensity.current
+            var dialpadSheetHeightPx by remember { mutableIntStateOf(0) }
+            LaunchedEffect(uiState.isDialpadOpen) {
+                if (!uiState.isDialpadOpen) {
+                    dialpadSheetHeightPx = 0
+                }
+            }
+            val measuredDialpadClearanceDp = if (!uiState.isDialpadOpen) {
+                0f
+            } else if (dialpadSheetHeightPx > 0) {
+                with(density) { dialpadSheetHeightPx.toDp().value }
+            } else {
+                DialerHeightConfig.resolveRecentsBottomPaddingDp(uiState.dialpadHeightScale)
+            }
+
             Column(
                 modifier = Modifier.fillMaxSize()
             ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(c.background)
+                        .zIndex(1f)
+                        .testTag("dialer_top_chrome")
+                ) {
                 // Top Header Bar
                 Row(
                     modifier = Modifier
@@ -1050,6 +1074,14 @@ fun DialerMainScreen(
                     )
                 }
 
+                HorizontalDivider(
+                    thickness = 1.dp,
+                    color = c.outline,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("tabs_bottom_divider")
+                )
+
                 // Default Phone App change detector banner (shown only when Default mode lost role)
                 AnimatedVisibility(
                     visible = uiState.showSetDefaultDialerBanner,
@@ -1189,11 +1221,13 @@ fun DialerMainScreen(
                     }
                 }
 
-                val isCompactT9Open = pagerState.currentPage == 0 &&
-                    uiState.dialedNumber.isNotEmpty() &&
-                    uiState.isDialpadOpen
-                if (!isCompactT9Open) {
-                    Spacer(modifier = Modifier.height(AppSpacing.s75))
+                val hasVisibleTopBanner = uiState.showSetDefaultDialerBanner ||
+                    showSimChangeBanner ||
+                    pendingBalanceOptIn != null ||
+                    activeBalanceError != null
+                if (hasVisibleTopBanner) {
+                    Spacer(modifier = Modifier.height(AppSpacing.s50))
+                }
                 }
 
                 HorizontalPager(
@@ -1201,7 +1235,9 @@ fun DialerMainScreen(
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxWidth()
+                        .clipToBounds()
                         .testTag("main_sections_pager"),
+                    verticalAlignment = Alignment.Top,
                     userScrollEnabled = !uiState.isEditMode
                 ) { page ->
                     when (page) {
@@ -1209,6 +1245,10 @@ fun DialerMainScreen(
                             val showT9Suggestions = uiState.dialedNumber.isNotEmpty()
                             AnimatedContent(
                                 targetState = showT9Suggestions,
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .clipToBounds(),
+                                contentAlignment = Alignment.TopStart,
                                 transitionSpec = {
                                     fadeIn(animationSpec = AppMotion.stateSpec()) togetherWith
                                         fadeOut(animationSpec = AppMotion.stateSpec())
@@ -1221,9 +1261,7 @@ fun DialerMainScreen(
                                         matches = t9Matches,
                                         matchingLogs = filteredCallLogs,
                                         isDialpadOpen = uiState.isDialpadOpen,
-                                        dialpadBottomPaddingDp = DialerHeightConfig.resolveRecentsBottomPaddingDp(
-                                            uiState.dialpadHeightScale
-                                        ),
+                                        dialpadBottomPaddingDp = measuredDialpadClearanceDp,
                                         onClearDial = onDialClear,
                                         onCallSuggestion = { number, name ->
                                             onCallClick(number, name)
@@ -1400,7 +1438,12 @@ fun DialerMainScreen(
                     onDismissClipboardNumber = onDismissClipboardNumber,
                     dialpadHeightScale = uiState.dialpadHeightScale,
                     dualSimCallButtonStyle = uiState.dualSimCallButtonStyle,
-                    sipFeatureEnabled = uiState.effectiveSipEnabled
+                    sipFeatureEnabled = uiState.effectiveSipEnabled,
+                    modifier = Modifier
+                        .onSizeChanged { size ->
+                            dialpadSheetHeightPx = size.height
+                        }
+                        .testTag("dialpad_sheet")
                 )
             }
         }
@@ -1770,7 +1813,12 @@ private fun ColorOsTabButton(
             .pressScale()
             .clip(RoundedCornerShape(AppRadius.lg))
             .clickable(onClick = onClick)
-            .padding(horizontal = metrics.horizontalGutter, vertical = AppSpacing.s75)
+            .padding(
+                start = metrics.horizontalGutter,
+                end = metrics.horizontalGutter,
+                top = AppSpacing.s75,
+                bottom = AppSpacing.s50
+            )
             .testTag(testTag),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center
@@ -3121,7 +3169,12 @@ private fun ContactsTabContent(
             onValueChange = onSearchChange,
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = metrics.horizontalGutter, vertical = 4.dp)
+                .padding(
+                    start = metrics.horizontalGutter,
+                    end = metrics.horizontalGutter,
+                    top = AppSpacing.s75,
+                    bottom = AppSpacing.s50
+                )
                 .testTag("contacts_search_input"),
             textStyle = t.body6,
             placeholder = {

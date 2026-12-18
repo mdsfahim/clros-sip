@@ -30,6 +30,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
@@ -111,10 +112,17 @@ fun T9DialpadSuggestionsContent(
     }
 
     val totalMatchCount = matches.size + extraRecentMatches.size
+    val panelBottomPadding = if (isDialpadOpen) {
+        dialpadBottomPaddingDp.coerceAtLeast(0f).dp
+    } else {
+        0.dp
+    }
 
     Column(
         modifier = modifier
+            .padding(bottom = panelBottomPadding)
             .fillMaxSize()
+            .clipToBounds()
             .testTag("t9_suggestions_container")
     ) {
         if (!isDialpadOpen) {
@@ -188,11 +196,14 @@ fun T9DialpadSuggestionsContent(
 
         LazyColumn(
             modifier = Modifier
-                .fillMaxSize()
-                .nestedScroll(collapseOnScrollConnection),
+                .weight(1f)
+                .fillMaxWidth()
+                .clipToBounds()
+                .nestedScroll(collapseOnScrollConnection)
+                .testTag("t9_suggestions_list"),
             contentPadding = PaddingValues(
-                top = if (isDialpadOpen) 0.dp else AppSpacing.s25,
-                bottom = if (isDialpadOpen) dialpadBottomPaddingDp.dp else 112.dp
+                top = AppSpacing.s50,
+                bottom = if (isDialpadOpen) AppSpacing.s75 else 112.dp
             )
         ) {
             items(matches, key = { "t9_${it.contact.id}_${it.matchedPhoneNumber}" }) { match ->

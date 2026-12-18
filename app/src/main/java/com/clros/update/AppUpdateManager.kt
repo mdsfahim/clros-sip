@@ -103,7 +103,8 @@ object AppUpdateManager {
             AppUpdatePolicy.selectNewestStableRelease(
                 rawJson = it,
                 currentVersion = installedVersion,
-                installedVariant = variant
+                installedVariant = variant,
+                isAccessibilityBuild = BuildConfig.AIRTEL_ACCESSIBILITY_BETA
             )
         }
 
@@ -197,7 +198,8 @@ object AppUpdateManager {
                     val release = AppUpdatePolicy.selectNewestStableRelease(
                         rawJson = fetchResult.rawJson,
                         currentVersion = installedVersion,
-                        installedVariant = installedVariant
+                        installedVariant = installedVariant,
+                        isAccessibilityBuild = BuildConfig.AIRTEL_ACCESSIBILITY_BETA
                     )
 
                     if (release != null) {
@@ -560,7 +562,8 @@ object AppUpdateManager {
             val parsed = AppUpdatePolicy.selectNewestStableRelease(
                 rawJson = latestOutcome.body,
                 currentVersion = installedVersion,
-                installedVariant = installedVariant
+                installedVariant = installedVariant,
+                isAccessibilityBuild = BuildConfig.AIRTEL_ACCESSIBILITY_BETA
             )
             // If /releases/latest returned a valid stable release (or is already up to date with a stable tag),
             // we are done without a second call. Otherwise query /releases to locate the newest stable release.
@@ -625,7 +628,8 @@ object AppUpdateManager {
         } ?: return WebFetchOutcome.Unresolved
 
         val versionName = AppUpdatePolicy.normalizeVersion(latestStableTag)
-        if (!AppUpdatePolicy.isNewerVersion(versionName, installedVersion)) {
+        val isAccessibilityBuild = BuildConfig.AIRTEL_ACCESSIBILITY_BETA
+        if (!AppUpdatePolicy.isNewerVersion(versionName, installedVersion, isAccessibilityBuild)) {
             return WebFetchOutcome.Resolved(
                 AppUpdatePolicy.buildUpToDateTagCacheJson(latestStableTag)
             )
@@ -637,13 +641,14 @@ object AppUpdateManager {
                 AppUpdatePolicy.parseExpandedAssetsHtml(
                     html = html,
                     tagName = latestStableTag,
-                    installedVariant = installedVariant
+                    installedVariant = installedVariant,
+                    isAccessibilityBuild = isAccessibilityBuild
                 )
             }
         var apkSizeBytes = 0L
 
         if (resolvedAssets == null) {
-            for (candidateName in AppUpdatePolicy.candidateApkAssetNames(latestStableTag, installedVariant)) {
+            for (candidateName in AppUpdatePolicy.candidateApkAssetNames(latestStableTag, installedVariant, isAccessibilityBuild)) {
                 val apkUrl = AppUpdatePolicy.releaseDownloadUrl(latestStableTag, candidateName)
                 val probe = probeRemoteAssetMetadata(apkUrl)
                 if (probe.exists) {
@@ -659,7 +664,8 @@ object AppUpdateManager {
                         apkAssetName = AppUpdatePolicy.sanitizeApkFileName(
                             rawName = candidateName,
                             fallbackVersion = versionName,
-                            variant = installedVariant
+                            variant = installedVariant,
+                            isAccessibilityBuild = isAccessibilityBuild
                         ),
                         apkDownloadUrl = apkUrl,
                         sha256AssetUrl = shaUrl
@@ -992,7 +998,8 @@ object AppUpdateManager {
         val fileName = AppUpdatePolicy.sanitizeApkFileName(
             rawName = release.apkAssetName,
             fallbackVersion = release.versionName,
-            variant = release.variant
+            variant = release.variant,
+            isAccessibilityBuild = BuildConfig.AIRTEL_ACCESSIBILITY_BETA
         )
         val conn = openValidatedHttpsConnection(
             initialUrl = release.apkDownloadUrl,
@@ -1248,7 +1255,7 @@ object AppUpdateManager {
 
         if (savedVersion == release.versionName &&
             savedVariant == release.variant &&
-            !savedFileName.isNullOrBlank() &&
+            savedFileName == release.apkAssetName &&
             !savedUriStr.isNullOrBlank()
         ) {
             val uri = Uri.parse(savedUriStr)

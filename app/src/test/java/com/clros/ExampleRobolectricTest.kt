@@ -29,10 +29,15 @@ import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeUp
 import androidx.test.core.app.ApplicationProvider
+import com.clros.data.ContactItem
+import com.clros.data.ContactPhoneEntry
 import com.clros.data.SecureSessionStore
 import com.clros.data.SipNotificationDisplayMode
+import com.clros.data.T9SearchEngine
 import com.clros.data.local.CallLogEntity
 import com.clros.simbalance.BdSimOperator
+import com.clros.simbalance.DetectedNewSimInfo
+import com.clros.simbalance.PendingSimChangePrompt
 import com.clros.simbalance.SimBalanceMode
 import com.clros.simbalance.SimBalancePackItem
 import com.clros.simbalance.SimBalanceStatus
@@ -333,7 +338,7 @@ class ExampleRobolectricTest {
 
   @Test
   fun `non-API cache json builders round-trip cleanly through selectNewestStableRelease`() {
-    val notes = "• Rate-Limit-Free App Update Checker: Checks public web endpoints first.\n• Airtel (Cirkle) Unavailable: Marked unavailable in Balance screens."
+    val notes = "• Rate-Limit-Free App Update Checker\n• Airtel (Cirkle) Unavailable"
     val shaUrl = "https://github.com/mdsfahim/clros-sip/releases/download/v1.2.8/sha256-CLros-Phone-v1.2.8-arm64-v8a-release.apk.sha256"
     val release = GitHubReleaseInfo(
       tagName = "v1.2.8",
@@ -1636,15 +1641,92 @@ class ExampleRobolectricTest {
       )
     )
 
-    // Stable v1.2.9.4 picks only the clean universal APK, never WithAccessability
+    // Stable v1.2.9.4 picks only the clean universal APK for Standard builds
     val stable = AppUpdatePolicy.selectNewestStableRelease(
       rawJson = jsonWithBetaAndAccessibility,
       currentVersion = "1.2.9.3",
-      installedVariant = InstalledApkVariant.UNIVERSAL
+      installedVariant = InstalledApkVariant.UNIVERSAL,
+      isAccessibilityBuild = false
     )
     assertNotNull(stable)
     assertEquals("1.2.9.4", stable?.versionName)
     assertEquals("CLros-Phone-v1.2.9.4-universal-release.apk", stable?.apkAssetName)
+
+    // Accessibility installs match ONLY the WithAccessability APK and ignore clean Standard APKs
+    val accessibility = AppUpdatePolicy.selectNewestStableRelease(
+      rawJson = jsonWithBetaAndAccessibility,
+      currentVersion = "1.2.9.3WithAccessability",
+      installedVariant = InstalledApkVariant.UNIVERSAL,
+      isAccessibilityBuild = true
+    )
+    assertNotNull(accessibility)
+    assertEquals("1.2.9.4", accessibility?.versionName)
+    assertEquals("CLros-Phone-v1.2.9.4WithAccessability-universal-release.apk", accessibility?.apkAssetName)
+  }
+
+  @Test
+  fun `6-APK release JSON routes all 3 ABIs across Standard and Accessibility tracks without update loops`() {
+    val sixApkJson = """
+      [
+        {
+          "tag_name": "v1.2.10.2",
+          "name": "CLros Phone v1.2.10.2",
+          "draft": false,
+          "prerelease": false,
+          "body": "### Highlights\n- **Encrypted Backup & Restore in Settings:** Full details omitted in app.",
+          "assets": [
+            {"name": "CLros-Phone-v1.2.10.2-arm64-v8a-release.apk", "browser_download_url": "https://github.com/mdsfahim/clros-sip/releases/download/v1.2.10.2/CLros-Phone-v1.2.10.2-arm64-v8a-release.apk", "size": 24000000},
+            {"name": "CLros-Phone-v1.2.10.2-armeabi-v7a-release.apk", "browser_download_url": "https://github.com/mdsfahim/clros-sip/releases/download/v1.2.10.2/CLros-Phone-v1.2.10.2-armeabi-v7a-release.apk", "size": 22000000},
+            {"name": "CLros-Phone-v1.2.10.2-universal-release.apk", "browser_download_url": "https://github.com/mdsfahim/clros-sip/releases/download/v1.2.10.2/CLros-Phone-v1.2.10.2-universal-release.apk", "size": 34000000},
+            {"name": "CLros-Phone-v1.2.10.2WithAccessability-arm64-v8a-release.apk", "browser_download_url": "https://github.com/mdsfahim/clros-sip/releases/download/v1.2.10.2/CLros-Phone-v1.2.10.2WithAccessability-arm64-v8a-release.apk", "size": 24100000},
+            {"name": "CLros-Phone-v1.2.10.2WithAccessability-armeabi-v7a-release.apk", "browser_download_url": "https://github.com/mdsfahim/clros-sip/releases/download/v1.2.10.2/CLros-Phone-v1.2.10.2WithAccessability-armeabi-v7a-release.apk", "size": 22100000},
+            {"name": "CLros-Phone-v1.2.10.2WithAccessability-universal-release.apk", "browser_download_url": "https://github.com/mdsfahim/clros-sip/releases/download/v1.2.10.2/CLros-Phone-v1.2.10.2WithAccessability-universal-release.apk", "size": 34100000},
+            {"name": "SHA256-CLros-Phone-v1.2.10.2-arm64-v8a-release.apk.sha256", "browser_download_url": "https://github.com/mdsfahim/clros-sip/releases/download/v1.2.10.2/SHA256-CLros-Phone-v1.2.10.2-arm64-v8a-release.apk.sha256", "size": 100},
+            {"name": "SHA256-CLros-Phone-v1.2.10.2WithAccessability-arm64-v8a-release.apk.sha256", "browser_download_url": "https://github.com/mdsfahim/clros-sip/releases/download/v1.2.10.2/SHA256-CLros-Phone-v1.2.10.2WithAccessability-arm64-v8a-release.apk.sha256", "size": 100}
+          ]
+        }
+      ]
+    """.trimIndent()
+
+    for (variant in InstalledApkVariant.entries) {
+      val std = AppUpdatePolicy.selectNewestStableRelease(
+        rawJson = sixApkJson,
+        currentVersion = "1.2.10beta",
+        installedVariant = variant,
+        isAccessibilityBuild = false
+      )
+      assertNotNull(std)
+      assertEquals("CLros-Phone-v1.2.10.2-${variant.assetToken}-release.apk", std!!.apkAssetName)
+      assertEquals("• Encrypted Backup & Restore in Settings", std.releaseNotes)
+
+      val acc = AppUpdatePolicy.selectNewestStableRelease(
+        rawJson = sixApkJson,
+        currentVersion = "1.2.10betaWithAccessability",
+        installedVariant = variant,
+        isAccessibilityBuild = true
+      )
+      assertNotNull(acc)
+      assertEquals("CLros-Phone-v1.2.10.2WithAccessability-${variant.assetToken}-release.apk", acc!!.apkAssetName)
+      assertEquals("• Encrypted Backup & Restore in Settings", acc.releaseNotes)
+
+      // Matching 1.2.10.2WithAccessability must report up to date (null)
+      assertNull(
+        AppUpdatePolicy.selectNewestStableRelease(
+          rawJson = sixApkJson,
+          currentVersion = "1.2.10.2WithAccessability",
+          installedVariant = variant,
+          isAccessibilityBuild = true
+        )
+      )
+    }
+
+    val accArm64 = AppUpdatePolicy.selectNewestStableRelease(
+      rawJson = sixApkJson,
+      currentVersion = "1.2.9.4WithAccessability",
+      installedVariant = InstalledApkVariant.ARM64_V8A,
+      isAccessibilityBuild = true
+    )!!
+    assertTrue(accArm64.sha256AssetUrl!!.contains("WithAccessability-arm64-v8a"))
   }
 
   @Test
@@ -1786,6 +1868,185 @@ class ExampleRobolectricTest {
     composeTestRule.onNodeWithTag("tab_phone").performClick()
     composeTestRule.waitForIdle()
     composeTestRule.onNodeWithTag("call_history_date_header_Today").assertIsDisplayed()
+  }
+
+  @Test
+  @Config(qualifiers = "w411dp-h891dp-xxhdpi")
+  fun `t9 suggestions render strictly below tabs bottom line and strictly above docked dialpad`() {
+    val contacts = (1..15).map { idx ->
+      val num = "017100000${10 + idx}"
+      ContactItem(
+        id = "c_$idx",
+        name = "T9 Caller $idx",
+        phoneNumber = num,
+        phoneNumbers = listOf(ContactPhoneEntry(num, "Mobile"))
+      )
+    }
+    val matches = T9SearchEngine.search("0171", contacts)
+
+    composeTestRule.setContent {
+      CLrosSipTheme {
+        DialerMainScreen(
+          uiState = DialerUiState(
+            callingMode = AppCallingMode.DEFAULT_DIALER_PLUS_SIP,
+            isDialpadOpen = true,
+            dialedNumber = "0171",
+            dialpadHeightScale = 1.0f
+          ),
+          accountStatus = SipAccountStatus(),
+          accounts = emptyList(),
+          accountStates = emptyList(),
+          activeSims = emptyList(),
+          callLogs = emptyList(),
+          contacts = contacts,
+          t9Matches = matches,
+          onSelectTab = {},
+          onSelectCallHistoryFilter = {},
+          onToggleEditMode = {},
+          onToggleLogGroupSelection = {},
+          onToggleSelectAllLogs = {},
+          onDeleteSelectedLogs = {},
+          onCallClick = { _, _ -> },
+          onOpenCallDetails = {},
+          onOpenContactDetails = {},
+          onSearchQueryChange = {},
+          onRequestSyncContacts = {},
+          onOpenAddContact = {},
+          onEditContact = {},
+          onDeleteContact = {},
+          onOpenDialpad = {},
+          onCloseDialpad = {},
+          onDialDigit = {},
+          onDialBackspace = {},
+          onDialClear = {},
+          onFillDialpadNumber = {},
+          onCallSimFromDialpad = {},
+          onCallFromDialpad = {},
+          onAddSipAccountFromDialpad = {},
+          onDismissSipSwipeHint = {},
+          onToggleAccountPaused = {},
+          onOpenCallingAccounts = {},
+          onOpenSettings = {},
+          onRequestSetDefaultDialer = {},
+          onEditBeforeCalling = {},
+          onAddToExistingContact = {},
+          onToggleContactFavorite = {},
+          onAddToBlocklist = { _, _ -> },
+          onDeleteCallLogGroup = {},
+          onNotify = {}
+        )
+      }
+    }
+
+    composeTestRule.waitForIdle()
+    val tabsDividerBounds = composeTestRule.onNodeWithTag("tabs_bottom_divider").fetchSemanticsNode().boundsInRoot
+    val tabPhoneBounds = composeTestRule.onNodeWithTag("tab_phone").fetchSemanticsNode().boundsInRoot
+    val t9ContainerBounds = composeTestRule.onNodeWithTag("t9_suggestions_container").fetchSemanticsNode().boundsInRoot
+    val firstRowBounds = composeTestRule.onNodeWithTag("t9_suggestion_row_c_1").fetchSemanticsNode().boundsInRoot
+    val dialpadBounds = composeTestRule.onNodeWithTag("dialpad_sheet").fetchSemanticsNode().boundsInRoot
+
+    assertTrue(tabsDividerBounds.top >= tabPhoneBounds.bottom - 1f)
+    assertTrue(t9ContainerBounds.top >= tabsDividerBounds.bottom - 1f)
+    assertTrue(firstRowBounds.top >= tabsDividerBounds.bottom - 1f)
+    assertTrue(t9ContainerBounds.bottom <= dialpadBounds.top + 1f)
+  }
+
+  @Test
+  @Config(qualifiers = "w411dp-h891dp-xxhdpi")
+  fun `t9 suggestions remain below visible top banners and clear collapsed minimized bar`() {
+    val contacts = listOf(
+      ContactItem(
+        id = "c_1",
+        name = "Ayman",
+        phoneNumber = "01711223344",
+        phoneNumbers = listOf(ContactPhoneEntry("01711223344", "Mobile"))
+      )
+    )
+    val matches = T9SearchEngine.search("0171", contacts)
+    val isDialpadOpenState = mutableStateOf(true)
+
+    composeTestRule.setContent {
+      CLrosSipTheme {
+        DialerMainScreen(
+          uiState = DialerUiState(
+            callingMode = AppCallingMode.DEFAULT_DIALER_PLUS_SIP,
+            isDialpadOpen = isDialpadOpenState.value,
+            dialedNumber = "0171",
+            showSetDefaultDialerBanner = true
+          ),
+          accountStatus = SipAccountStatus(),
+          accounts = emptyList(),
+          accountStates = emptyList(),
+          pendingSimChangePrompt = PendingSimChangePrompt(
+            newSims = listOf(
+              DetectedNewSimInfo(
+                storageKey = "slot_1_gp",
+                slotIndex = 1,
+                carrierLabel = "Grameenphone",
+                operator = BdSimOperator.GRAMEENPHONE
+              )
+            )
+          ),
+          activeSims = emptyList(),
+          callLogs = emptyList(),
+          contacts = contacts,
+          t9Matches = matches,
+          onSelectTab = {},
+          onSelectCallHistoryFilter = {},
+          onToggleEditMode = {},
+          onToggleLogGroupSelection = {},
+          onToggleSelectAllLogs = {},
+          onDeleteSelectedLogs = {},
+          onCallClick = { _, _ -> },
+          onOpenCallDetails = {},
+          onOpenContactDetails = {},
+          onSearchQueryChange = {},
+          onRequestSyncContacts = {},
+          onOpenAddContact = {},
+          onEditContact = {},
+          onDeleteContact = {},
+          onOpenDialpad = {},
+          onCloseDialpad = {},
+          onDialDigit = {},
+          onDialBackspace = {},
+          onDialClear = {},
+          onFillDialpadNumber = {},
+          onCallSimFromDialpad = {},
+          onCallFromDialpad = {},
+          onAddSipAccountFromDialpad = {},
+          onDismissSipSwipeHint = {},
+          onToggleAccountPaused = {},
+          onOpenCallingAccounts = {},
+          onOpenSettings = {},
+          onRequestSetDefaultDialer = {},
+          onEditBeforeCalling = {},
+          onAddToExistingContact = {},
+          onToggleContactFavorite = {},
+          onAddToBlocklist = { _, _ -> },
+          onDeleteCallLogGroup = {},
+          onNotify = {}
+        )
+      }
+    }
+
+    composeTestRule.waitForIdle()
+    val tabsDividerBounds = composeTestRule.onNodeWithTag("tabs_bottom_divider").fetchSemanticsNode().boundsInRoot
+    val simBannerBounds = composeTestRule.onNodeWithTag("sim_change_detector_banner").fetchSemanticsNode().boundsInRoot
+    val t9ContainerBounds = composeTestRule.onNodeWithTag("t9_suggestions_container").fetchSemanticsNode().boundsInRoot
+    val firstRowBounds = composeTestRule.onNodeWithTag("t9_suggestion_row_c_1").fetchSemanticsNode().boundsInRoot
+    val dialpadBounds = composeTestRule.onNodeWithTag("dialpad_sheet").fetchSemanticsNode().boundsInRoot
+
+    assertTrue(simBannerBounds.top >= tabsDividerBounds.bottom - 1f)
+    assertTrue(t9ContainerBounds.top >= simBannerBounds.bottom - 1f)
+    assertTrue(firstRowBounds.top >= simBannerBounds.bottom - 1f)
+    assertTrue(t9ContainerBounds.bottom <= dialpadBounds.top + 1f)
+
+    isDialpadOpenState.value = false
+    composeTestRule.waitForIdle()
+    val minimizedBarBounds = composeTestRule.onNodeWithTag("t9_minimized_query_bar").fetchSemanticsNode().boundsInRoot
+    val collapsedFirstRowBounds = composeTestRule.onNodeWithTag("t9_suggestion_row_c_1").fetchSemanticsNode().boundsInRoot
+    assertTrue(minimizedBarBounds.top >= simBannerBounds.bottom - 1f)
+    assertTrue(collapsedFirstRowBounds.top >= minimizedBarBounds.bottom - 1f)
   }
 
   private fun collectVisibleTexts(view: View): List<String> {

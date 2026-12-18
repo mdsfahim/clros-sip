@@ -4337,7 +4337,7 @@ class ExampleUnitTest {
         )
         assertNull(AppUpdatePolicy.parseSha256Text("invalid checksum"))
 
-        // Release highlights extraction trims download tables
+        // Release highlights extraction keeps concise headlines only and trims download tables
         val notes = AppUpdatePolicy.formatReleaseHighlights(
             """
             ### Highlights
@@ -4349,7 +4349,8 @@ class ExampleUnitTest {
             | --- | --- |
             """.trimIndent()
         )
-        assertTrue(notes.contains("• In-App Updater: Automatic GitHub release checks."))
+        assertEquals("• In-App Updater\n• Verified Downloads", notes)
+        assertFalse(notes.contains("Automatic GitHub release checks"))
         assertFalse(notes.contains("| Variant"))
     }
 
@@ -4879,8 +4880,8 @@ class ExampleUnitTest {
             - **Old Item:** Should not leak into 1.2.8 highlights.
         """.trimIndent()
         val notes = AppUpdatePolicy.extractChangelogSection(changelog, "1.2.8")
-        assertTrue(notes.contains("• Rate-Limit-Free App Update Checker:"))
-        assertTrue(notes.contains("• Airtel (Cirkle) Unavailable:"))
+        assertEquals("• Rate-Limit-Free App Update Checker\n• Airtel (Cirkle) Unavailable", notes)
+        assertFalse(notes.contains("Checks public non-API endpoints first"))
         assertFalse(notes.contains("Old Item"))
 
         // Content-Range header total byte parser
@@ -4898,6 +4899,84 @@ class ExampleUnitTest {
                 "CLros-Phone-1.2.8-universal-release.apk"
             ),
             AppUpdatePolicy.candidateApkAssetNames("1.2.8", InstalledApkVariant.UNIVERSAL)
+        )
+    }
+
+    @Test
+    fun appUpdatePolicy_accessibilityTrackAndHeadlineNotesAnd6ApkSelection() {
+        // Accessibility track version comparison avoids update loops on matching release tags
+        assertFalse(AppUpdatePolicy.isNewerVersion("1.2.10.2", "1.2.10.2WithAccessability", isAccessibilityBuild = true))
+        assertTrue(AppUpdatePolicy.isNewerVersion("1.2.10.2", "1.2.10betaWithAccessability", isAccessibilityBuild = true))
+        assertTrue(AppUpdatePolicy.isNewerVersion("1.2.10.3", "1.2.10.2WithAccessability", isAccessibilityBuild = true))
+        assertTrue(AppUpdatePolicy.isNewerVersion("1.2.10", "1.2.10betaWithAccessability", isAccessibilityBuild = true))
+
+        // Headline extraction handles colons, times, URLs, and plain bullets cleanly
+        val extracted = AppUpdatePolicy.formatReleaseHighlights(
+            """
+            ### Highlights
+            - **Encrypted Backup & Restore in Settings:** Added password-protected .backup archives.
+            - **10:30 Retry Window:** Adjusted timing without losing 10:30 text.
+            - **Faster https://github.com Checks:** Uses non-API feeds first.
+            - Carrier balance improvements
+            """.trimIndent()
+        )
+        assertEquals(
+            listOf(
+                "• Encrypted Backup & Restore in Settings",
+                "• 10:30 Retry Window",
+                "• Faster https://github.com Checks",
+                "• Carrier balance improvements"
+            ).joinToString("\n"),
+            extracted
+        )
+
+        // 6-APK expanded_assets HTML cleanly isolates Standard vs Accessibility tracks across all 3 ABIs
+        val sixApkExpandedHtml = """
+            <ul>
+              <li><a href="/mdsfahim/clros-sip/releases/download/v1.2.10.2/CLros-Phone-v1.2.10.2-arm64-v8a-release.apk">std64</a></li>
+              <li><a href="/mdsfahim/clros-sip/releases/download/v1.2.10.2/CLros-Phone-v1.2.10.2-armeabi-v7a-release.apk">std32</a></li>
+              <li><a href="/mdsfahim/clros-sip/releases/download/v1.2.10.2/CLros-Phone-v1.2.10.2-universal-release.apk">stduni</a></li>
+              <li><a href="/mdsfahim/clros-sip/releases/download/v1.2.10.2/CLros-Phone-v1.2.10.2WithAccessability-arm64-v8a-release.apk">acc64</a></li>
+              <li><a href="/mdsfahim/clros-sip/releases/download/v1.2.10.2/CLros-Phone-v1.2.10.2WithAccessability-armeabi-v7a-release.apk">acc32</a></li>
+              <li><a href="/mdsfahim/clros-sip/releases/download/v1.2.10.2/CLros-Phone-v1.2.10.2WithAccessability-universal-release.apk">accuni</a></li>
+              <li><a href="/mdsfahim/clros-sip/releases/download/v1.2.10.2/SHA256-CLros-Phone-v1.2.10.2-arm64-v8a-release.apk.sha256">shaStd64</a></li>
+              <li><a href="/mdsfahim/clros-sip/releases/download/v1.2.10.2/SHA256-CLros-Phone-v1.2.10.2WithAccessability-arm64-v8a-release.apk.sha256">shaAcc64</a></li>
+            </ul>
+        """.trimIndent()
+
+        for (variant in InstalledApkVariant.entries) {
+            val std = AppUpdatePolicy.parseExpandedAssetsHtml(
+                html = sixApkExpandedHtml,
+                tagName = "v1.2.10.2",
+                installedVariant = variant,
+                isAccessibilityBuild = false
+            )
+            assertNotNull("Expected Standard APK for $variant", std)
+            assertEquals("CLros-Phone-v1.2.10.2-${variant.assetToken}-release.apk", std!!.apkAssetName)
+
+            val acc = AppUpdatePolicy.parseExpandedAssetsHtml(
+                html = sixApkExpandedHtml,
+                tagName = "v1.2.10.2",
+                installedVariant = variant,
+                isAccessibilityBuild = true
+            )
+            assertNotNull("Expected Accessibility APK for $variant", acc)
+            assertEquals("CLros-Phone-v1.2.10.2WithAccessability-${variant.assetToken}-release.apk", acc!!.apkAssetName)
+        }
+
+        // SHA-256 fallback never cross-matches between Standard and Accessibility tracks
+        val accArm64Html = AppUpdatePolicy.parseExpandedAssetsHtml(
+            html = sixApkExpandedHtml,
+            tagName = "v1.2.10.2",
+            installedVariant = InstalledApkVariant.ARM64_V8A,
+            isAccessibilityBuild = true
+        )!!
+        assertTrue(accArm64Html.sha256AssetUrl!!.contains("WithAccessability-arm64-v8a"))
+
+        // Candidate APK asset names for Accessibility HEAD fallback
+        assertTrue(
+            AppUpdatePolicy.candidateApkAssetNames("v1.2.10.2", InstalledApkVariant.ARM64_V8A, isAccessibilityBuild = true)
+                .contains("CLros-Phone-v1.2.10.2WithAccessability-arm64-v8a-release.apk")
         )
     }
 

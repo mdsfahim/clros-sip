@@ -229,13 +229,34 @@ object AppUpdatePolicy {
     }
 
     /**
+     * Strips the `WithAccessability` / `WithAccessibility` channel suffix from an installed version
+     * when comparing within the Accessibility update track.
+     */
+    fun stripAccessibilityTrackSuffix(raw: String): String {
+        val trimmed = raw.trim()
+        val match = Regex("(?i)(?:[-_])?withaccess[ae]bility$").find(trimmed) ?: return trimmed
+        return trimmed.substring(0, match.range.first).trim()
+    }
+
+    /**
      * Compares [candidate] against [current] across arbitrary dot-separated segments (`1.2.0` vs
      * `1.1.9.2`). If numeric cores match, a stable candidate (`1.2.0`) is considered newer than a
-     * pre-release installed build (`1.2.0beta`).
+     * pre-release installed build (`1.2.0beta`). When [isAccessibilityBuild] is true, the
+     * `WithAccessability` channel tag is treated as the matching Accessibility track for that
+     * release rather than a pre-release suffix.
      */
-    fun isNewerVersion(candidate: String, current: String): Boolean {
+    fun isNewerVersion(
+        candidate: String,
+        current: String,
+        isAccessibilityBuild: Boolean = false
+    ): Boolean {
         val candNorm = normalizeVersion(candidate)
-        val currNorm = normalizeVersion(current)
+        val rawCurrNorm = normalizeVersion(current)
+        val currNorm = if (isAccessibilityBuild) {
+            stripAccessibilityTrackSuffix(rawCurrNorm)
+        } else {
+            rawCurrNorm
+        }
         if (candNorm.isEmpty() || currNorm.isEmpty()) return false
 
         val candMatch = NUMERIC_PREFIX_REGEX.matchEntire(candNorm) ?: return false
@@ -270,14 +291,20 @@ object AppUpdatePolicy {
     /**
      * Strips directory traversal or unsafe characters from a GitHub release asset filename.
      */
-    fun sanitizeApkFileName(rawName: String, fallbackVersion: String, variant: InstalledApkVariant): String {
+    fun sanitizeApkFileName(
+        rawName: String,
+        fallbackVersion: String,
+        variant: InstalledApkVariant,
+        isAccessibilityBuild: Boolean = false
+    ): String {
         val base = rawName.substringAfterLast('/').substringAfterLast('\\').trim()
         val cleaned = base.replace(Regex("[^A-Za-z0-9._-]"), "_")
         if (cleaned.isNotEmpty() && cleaned.endsWith(".apk", ignoreCase = true) && !cleaned.startsWith(".")) {
             return cleaned
         }
         val safeVer = normalizeVersion(fallbackVersion).replace(Regex("[^A-Za-z0-9._-]"), "_")
-        return "CLros-Phone-v${safeVer}-${variant.assetToken}-release.apk"
+        val trackSuffix = if (isAccessibilityBuild) "WithAccessability" else ""
+        return "CLros-Phone-v${safeVer}${trackSuffix}-${variant.assetToken}-release.apk"
     }
 
     fun parseSha256Text(raw: String): String? =
@@ -286,12 +313,13 @@ object AppUpdatePolicy {
     /**
      * Parses either a single GitHub Release JSON object (`/releases/latest`) or a JSON array
      * (`/releases`) and returns the newest stable release whose APK asset strictly matches
-     * [installedVariant] and is newer than [currentVersion].
+     * [installedVariant] and [isAccessibilityBuild] and is newer than [currentVersion].
      */
     fun selectNewestStableRelease(
         rawJson: String,
         currentVersion: String,
-        installedVariant: InstalledApkVariant
+        installedVariant: InstalledApkVariant,
+        isAccessibilityBuild: Boolean = false
     ): GitHubReleaseInfo? {
         val trimmed = rawJson.trim()
         if (trimmed.isEmpty()) return null
@@ -311,19 +339,21 @@ object AppUpdatePolicy {
             parseStableReleaseObject(
                 obj = obj,
                 currentVersion = currentVersion,
-                installedVariant = installedVariant
+                installedVariant = installedVariant,
+                isAccessibilityBuild = isAccessibilityBuild
             )
         }
 
         return candidates.reduceOrNull { best, next ->
-            if (isNewerVersion(next.versionName, best.versionName)) next else best
+            if (isNewerVersion(next.versionName, best.versionName, isAccessibilityBuild)) next else best
         }
     }
 
     private fun parseStableReleaseObject(
         obj: JSONObject,
         currentVersion: String,
-        installedVariant: InstalledApkVariant
+        installedVariant: InstalledApkVariant,
+        isAccessibilityBuild: Boolean
     ): GitHubReleaseInfo? {
         if (obj.optBoolean("draft", false)) return null
         if (obj.optBoolean("prerelease", false)) return null
@@ -332,7 +362,7 @@ object AppUpdatePolicy {
         if (!isStableVersionTag(tagName)) return null
 
         val versionName = normalizeVersion(tagName)
-        if (!isNewerVersion(versionName, currentVersion)) return null
+        if (!isNewerVersion(versionName, currentVersion, isAccessibilityBuild)) return null
 
         val assets = obj.optJSONArray("assets") ?: return null
         var matchedApkName: String? = null
@@ -350,7 +380,7 @@ object AppUpdatePolicy {
             val lower = name.lowercase(Locale.US)
             if (lower.endsWith(".sha256")) {
                 shaAssets.add(name to url)
-            } else if (lower.endsWith(".apk") && matchesVariantApk(lower, installedVariant)) {
+            } else if (lower.endsWith(".apk") && matchesVariantApk(lower, installedVariant, isAccessibilityBuild)) {
                 if (matchedApkName == null) {
                     matchedApkName = name
                     matchedApkUrl = url
@@ -366,7 +396,8 @@ object AppUpdatePolicy {
         val matchedShaUrl = shaAssets.firstOrNull { (name, _) ->
             name.lowercase(Locale.US) == exactShaName || name.lowercase(Locale.US).contains(apkName.lowercase(Locale.US))
         }?.second ?: shaAssets.firstOrNull { (name, _) ->
-            name.lowercase(Locale.US).contains(installedVariant.assetToken)
+            val lower = name.lowercase(Locale.US)
+            lower.contains(installedVariant.assetToken) && isAccessibilityAssetName(lower) == isAccessibilityBuild
         }?.second
 
         val htmlUrl = obj.optString("html_url", "").trim()
@@ -382,7 +413,7 @@ object AppUpdatePolicy {
             releaseTitle = title,
             releaseNotes = body,
             publishedAt = obj.optString("published_at", "").trim(),
-            apkAssetName = sanitizeApkFileName(apkName, versionName, installedVariant),
+            apkAssetName = sanitizeApkFileName(apkName, versionName, installedVariant, isAccessibilityBuild),
             apkDownloadUrl = apkUrl,
             apkSizeBytes = matchedApkSize,
             sha256AssetUrl = matchedShaUrl,
@@ -391,8 +422,15 @@ object AppUpdatePolicy {
         )
     }
 
-    private fun matchesVariantApk(lowerAssetName: String, variant: InstalledApkVariant): Boolean {
-        if (lowerAssetName.contains("withaccessability") || lowerAssetName.contains("withaccessibility")) {
+    private fun isAccessibilityAssetName(lowerAssetName: String): Boolean =
+        lowerAssetName.contains("withaccessability") || lowerAssetName.contains("withaccessibility")
+
+    private fun matchesVariantApk(
+        lowerAssetName: String,
+        variant: InstalledApkVariant,
+        isAccessibilityBuild: Boolean = false
+    ): Boolean {
+        if (isAccessibilityAssetName(lowerAssetName) != isAccessibilityBuild) {
             return false
         }
         return when (variant) {
@@ -406,8 +444,8 @@ object AppUpdatePolicy {
     }
 
     /**
-     * Extracts concise, user-friendly highlights from a GitHub Release Markdown body, omitting
-     * download tables, SHA-256 hashes, and raw compare links.
+     * Extracts concise, headline-only bullet highlights for in-app display, omitting verbose
+     * descriptions after `:`, download tables, SHA-256 hashes, and raw compare links.
      */
     fun formatReleaseHighlights(markdownBody: String): String {
         if (markdownBody.isBlank()) return ""
@@ -436,12 +474,31 @@ object AppUpdatePolicy {
                 .replace("**", "")
                 .replace("`", "")
                 .trim()
-            if (clean.isNotEmpty()) {
-                kept.add("• $clean")
+            val headline = extractHighlightHeadline(clean)
+            if (headline.isNotEmpty()) {
+                kept.add("• $headline")
             }
             if (kept.size >= 6) break
         }
         return kept.joinToString("\n")
+    }
+
+    private fun extractHighlightHeadline(cleanLine: String): String {
+        var searchFrom = 0
+        while (searchFrom < cleanLine.length) {
+            val idx = cleanLine.indexOf(':', startIndex = searchFrom)
+            if (idx <= 0) break
+            val prevChar = cleanLine[idx - 1]
+            val nextChar = cleanLine.getOrNull(idx + 1)
+            val isUrlScheme = cleanLine.regionMatches(idx, "://", 0, 3)
+            val isTimeOrRatio = prevChar.isDigit() && nextChar?.isDigit() == true
+            if (!isUrlScheme && !isTimeOrRatio) {
+                val headline = cleanLine.substring(0, idx).trim()
+                if (headline.isNotEmpty()) return headline
+            }
+            searchFrom = idx + 1
+        }
+        return cleanLine.trim()
     }
 
     /**
@@ -482,12 +539,14 @@ object AppUpdatePolicy {
 
     /**
      * Parses GitHub's non-API `/releases/expanded_assets/<tag>` HTML fragment to find the exact
-     * APK asset and optional `.sha256` checksum URL matching [installedVariant].
+     * APK asset and optional `.sha256` checksum URL matching [installedVariant] and
+     * [isAccessibilityBuild].
      */
     fun parseExpandedAssetsHtml(
         html: String,
         tagName: String,
-        installedVariant: InstalledApkVariant
+        installedVariant: InstalledApkVariant,
+        isAccessibilityBuild: Boolean = false
     ): ParsedWebReleaseAssets? {
         if (html.isBlank()) return null
         val versionName = normalizeVersion(tagName)
@@ -515,7 +574,7 @@ object AppUpdatePolicy {
             val lower = fileName.lowercase(Locale.US)
             if (lower.endsWith(".sha256")) {
                 shaAssets.add(fileName to fullUrl)
-            } else if (lower.endsWith(".apk") && matchesVariantApk(lower, installedVariant)) {
+            } else if (lower.endsWith(".apk") && matchesVariantApk(lower, installedVariant, isAccessibilityBuild)) {
                 if (matchedApkName == null) {
                     matchedApkName = fileName
                     matchedApkUrl = fullUrl
@@ -529,11 +588,12 @@ object AppUpdatePolicy {
         val matchedShaUrl = shaAssets.firstOrNull { (name, _) ->
             name.lowercase(Locale.US) == exactShaName || name.lowercase(Locale.US).contains(apkName.lowercase(Locale.US))
         }?.second ?: shaAssets.firstOrNull { (name, _) ->
-            name.lowercase(Locale.US).contains(installedVariant.assetToken)
+            val lower = name.lowercase(Locale.US)
+            lower.contains(installedVariant.assetToken) && isAccessibilityAssetName(lower) == isAccessibilityBuild
         }?.second
 
         return ParsedWebReleaseAssets(
-            apkAssetName = sanitizeApkFileName(apkName, versionName, installedVariant),
+            apkAssetName = sanitizeApkFileName(apkName, versionName, installedVariant, isAccessibilityBuild),
             apkDownloadUrl = apkUrl,
             sha256AssetUrl = matchedShaUrl
         )
@@ -543,15 +603,29 @@ object AppUpdatePolicy {
      * Deterministic APK filenames published by CLros Phone release workflows, used as a zero-API
      * `HEAD` fallback if GitHub's `expanded_assets` HTML markup ever changes.
      */
-    fun candidateApkAssetNames(tagName: String, variant: InstalledApkVariant): List<String> {
+    fun candidateApkAssetNames(
+        tagName: String,
+        variant: InstalledApkVariant,
+        isAccessibilityBuild: Boolean = false
+    ): List<String> {
         val normalized = normalizeVersion(tagName)
         val trimmedTag = tagName.trim()
         return buildList {
-            if (normalized.isNotEmpty()) {
-                add("CLros-Phone-v$normalized-${variant.assetToken}-release.apk")
-            }
-            if (trimmedTag.isNotEmpty()) {
-                add("CLros-Phone-$trimmedTag-${variant.assetToken}-release.apk")
+            if (isAccessibilityBuild) {
+                if (normalized.isNotEmpty()) {
+                    add("CLros-Phone-v${normalized}WithAccessability-${variant.assetToken}-release.apk")
+                    add("CLros-Phone-v${normalized}WithAccessibility-${variant.assetToken}-release.apk")
+                }
+                if (trimmedTag.isNotEmpty()) {
+                    add("CLros-Phone-${trimmedTag}WithAccessability-${variant.assetToken}-release.apk")
+                }
+            } else {
+                if (normalized.isNotEmpty()) {
+                    add("CLros-Phone-v$normalized-${variant.assetToken}-release.apk")
+                }
+                if (trimmedTag.isNotEmpty()) {
+                    add("CLros-Phone-$trimmedTag-${variant.assetToken}-release.apk")
+                }
             }
         }.distinct()
     }
