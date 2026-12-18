@@ -3,6 +3,11 @@
 All notable changes to **CLros Phone** are documented in this file.
 The GitHub Release workflow automatically pulls the matching version section below for minimal release notes.
 
+## [1.2.10.3]
+
+### Highlights
+- **Dialpad T9 Top-Anchored Search & Layout Fix:** Synchronized saved-contact and recent-call T9 search results and anchored the list cleanly to the top of the visible area so matching saved contacts always appear first directly below the tab area and any active banners, cleanly bounded above the dialpad without extra tab divider lines.
+
 ## [1.2.10.2]
 
 ### Highlights

@@ -144,6 +144,7 @@ import com.clros.telecom.TelecomSimInfo
 import com.clros.ui.CallHistoryFilter
 import com.clros.ui.DialerTab
 import com.clros.ui.DialerUiState
+import com.clros.ui.T9SearchSnapshot
 import com.clros.ui.components.CallerAvatarResolver
 import com.clros.ui.components.CallerAvatarSpec
 import com.clros.ui.components.CallerBurstStats
@@ -257,6 +258,7 @@ fun DialerMainScreen(
     filteredCallLogs: List<CallLogEntity> = callLogs,
     contacts: List<ContactItem>,
     t9Matches: List<T9ContactMatch> = emptyList(),
+    t9SearchSnapshot: T9SearchSnapshot? = null,
     onSelectTab: (DialerTab) -> Unit,
     onSelectCallHistoryFilter: (CallHistoryFilter) -> Unit,
     onToggleEditMode: () -> Unit,
@@ -449,8 +451,11 @@ fun DialerMainScreen(
         }
     }
 
-    val matchedDialContact = remember(t9Matches) {
-        t9Matches.firstOrNull()?.let { "${it.contact.name} (${it.matchedPhoneNumber})" }
+    val effectiveT9Matches = t9SearchSnapshot?.contactMatches ?: t9Matches
+    val effectiveT9Logs = t9SearchSnapshot?.matchingLogs ?: filteredCallLogs
+
+    val matchedDialContact = remember(effectiveT9Matches) {
+        effectiveT9Matches.firstOrNull()?.let { "${it.contact.name} (${it.matchedPhoneNumber})" }
     }
 
     val missedCount = remember(callLogs) {
@@ -1034,7 +1039,8 @@ fun DialerMainScreen(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = metrics.horizontalGutter),
+                        .padding(horizontal = metrics.horizontalGutter)
+                        .testTag("tabs_row"),
                     horizontalArrangement = Arrangement.SpaceEvenly
                 ) {
                     ColorOsTabButton(
@@ -1073,14 +1079,6 @@ fun DialerMainScreen(
                         modifier = Modifier.weight(1f)
                     )
                 }
-
-                HorizontalDivider(
-                    thickness = 1.dp,
-                    color = c.outline,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("tabs_bottom_divider")
-                )
 
                 // Default Phone App change detector banner (shown only when Default mode lost role)
                 AnimatedVisibility(
@@ -1258,8 +1256,8 @@ fun DialerMainScreen(
                                 if (showingT9) {
                                     T9DialpadSuggestionsContent(
                                         dialedNumber = uiState.dialedNumber,
-                                        matches = t9Matches,
-                                        matchingLogs = filteredCallLogs,
+                                        matches = effectiveT9Matches,
+                                        matchingLogs = effectiveT9Logs,
                                         isDialpadOpen = uiState.isDialpadOpen,
                                         dialpadBottomPaddingDp = measuredDialpadClearanceDp,
                                         onClearDial = onDialClear,
@@ -1813,12 +1811,7 @@ private fun ColorOsTabButton(
             .pressScale()
             .clip(RoundedCornerShape(AppRadius.lg))
             .clickable(onClick = onClick)
-            .padding(
-                start = metrics.horizontalGutter,
-                end = metrics.horizontalGutter,
-                top = AppSpacing.s75,
-                bottom = AppSpacing.s50
-            )
+            .padding(horizontal = metrics.horizontalGutter, vertical = AppSpacing.s75)
             .testTag(testTag),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center

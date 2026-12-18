@@ -1939,15 +1939,16 @@ class ExampleRobolectricTest {
     }
 
     composeTestRule.waitForIdle()
-    val tabsDividerBounds = composeTestRule.onNodeWithTag("tabs_bottom_divider").fetchSemanticsNode().boundsInRoot
+    composeTestRule.onNodeWithTag("tabs_bottom_divider").assertDoesNotExist()
+    val tabsRowBounds = composeTestRule.onNodeWithTag("tabs_row").fetchSemanticsNode().boundsInRoot
     val tabPhoneBounds = composeTestRule.onNodeWithTag("tab_phone").fetchSemanticsNode().boundsInRoot
     val t9ContainerBounds = composeTestRule.onNodeWithTag("t9_suggestions_container").fetchSemanticsNode().boundsInRoot
     val firstRowBounds = composeTestRule.onNodeWithTag("t9_suggestion_row_c_1").fetchSemanticsNode().boundsInRoot
     val dialpadBounds = composeTestRule.onNodeWithTag("dialpad_sheet").fetchSemanticsNode().boundsInRoot
 
-    assertTrue(tabsDividerBounds.top >= tabPhoneBounds.bottom - 1f)
-    assertTrue(t9ContainerBounds.top >= tabsDividerBounds.bottom - 1f)
-    assertTrue(firstRowBounds.top >= tabsDividerBounds.bottom - 1f)
+    assertTrue(tabsRowBounds.bottom >= tabPhoneBounds.bottom - 1f)
+    assertTrue(t9ContainerBounds.top >= tabsRowBounds.bottom - 1f)
+    assertTrue(firstRowBounds.top >= tabsRowBounds.bottom - 1f)
     assertTrue(t9ContainerBounds.bottom <= dialpadBounds.top + 1f)
   }
 
@@ -2030,13 +2031,14 @@ class ExampleRobolectricTest {
     }
 
     composeTestRule.waitForIdle()
-    val tabsDividerBounds = composeTestRule.onNodeWithTag("tabs_bottom_divider").fetchSemanticsNode().boundsInRoot
+    composeTestRule.onNodeWithTag("tabs_bottom_divider").assertDoesNotExist()
+    val tabsRowBounds = composeTestRule.onNodeWithTag("tabs_row").fetchSemanticsNode().boundsInRoot
     val simBannerBounds = composeTestRule.onNodeWithTag("sim_change_detector_banner").fetchSemanticsNode().boundsInRoot
     val t9ContainerBounds = composeTestRule.onNodeWithTag("t9_suggestions_container").fetchSemanticsNode().boundsInRoot
     val firstRowBounds = composeTestRule.onNodeWithTag("t9_suggestion_row_c_1").fetchSemanticsNode().boundsInRoot
     val dialpadBounds = composeTestRule.onNodeWithTag("dialpad_sheet").fetchSemanticsNode().boundsInRoot
 
-    assertTrue(simBannerBounds.top >= tabsDividerBounds.bottom - 1f)
+    assertTrue(simBannerBounds.top >= tabsRowBounds.bottom - 1f)
     assertTrue(t9ContainerBounds.top >= simBannerBounds.bottom - 1f)
     assertTrue(firstRowBounds.top >= simBannerBounds.bottom - 1f)
     assertTrue(t9ContainerBounds.bottom <= dialpadBounds.top + 1f)
@@ -2047,6 +2049,100 @@ class ExampleRobolectricTest {
     val collapsedFirstRowBounds = composeTestRule.onNodeWithTag("t9_suggestion_row_c_1").fetchSemanticsNode().boundsInRoot
     assertTrue(minimizedBarBounds.top >= simBannerBounds.bottom - 1f)
     assertTrue(collapsedFirstRowBounds.top >= minimizedBarBounds.bottom - 1f)
+  }
+
+  @Test
+  @Config(qualifiers = "w411dp-h891dp-xxhdpi")
+  fun `t9 suggestions stay top-anchored on saved contacts when contacts hydrate after recent logs`() {
+    val contacts = (1..12).map { idx ->
+      val num = "017100000${10 + idx}"
+      ContactItem(
+        id = "c_$idx",
+        name = "Saved Contact $idx",
+        phoneNumber = num,
+        phoneNumbers = listOf(ContactPhoneEntry(num, "Mobile"))
+      )
+    }
+    val recentOnlyLogs = (1..5).map { idx ->
+      CallLogEntity(
+        id = idx.toLong(),
+        number = "017199990$idx",
+        displayName = "Recent Caller $idx",
+        direction = "OUTGOING",
+        durationSeconds = 20,
+        statusLabel = "0m 20s",
+        timestampMillis = 1_750_000_000_000L - idx * 10_000L,
+        accountSlot = 1
+      )
+    }
+
+    val t9MatchesState = mutableStateOf(emptyList<com.clros.data.T9ContactMatch>())
+    composeTestRule.setContent {
+      CLrosSipTheme {
+        DialerMainScreen(
+          uiState = DialerUiState(
+            callingMode = AppCallingMode.DEFAULT_DIALER_PLUS_SIP,
+            isDialpadOpen = true,
+            dialedNumber = "0171"
+          ),
+          accountStatus = SipAccountStatus(),
+          accounts = emptyList(),
+          accountStates = emptyList(),
+          activeSims = emptyList(),
+          callLogs = recentOnlyLogs,
+          filteredCallLogs = recentOnlyLogs,
+          contacts = contacts,
+          t9Matches = t9MatchesState.value,
+          onSelectTab = {},
+          onSelectCallHistoryFilter = {},
+          onToggleEditMode = {},
+          onToggleLogGroupSelection = {},
+          onToggleSelectAllLogs = {},
+          onDeleteSelectedLogs = {},
+          onCallClick = { _, _ -> },
+          onOpenCallDetails = {},
+          onOpenContactDetails = {},
+          onSearchQueryChange = {},
+          onRequestSyncContacts = {},
+          onOpenAddContact = {},
+          onEditContact = {},
+          onDeleteContact = {},
+          onOpenDialpad = {},
+          onCloseDialpad = {},
+          onDialDigit = {},
+          onDialBackspace = {},
+          onDialClear = {},
+          onFillDialpadNumber = {},
+          onCallSimFromDialpad = {},
+          onCallFromDialpad = {},
+          onAddSipAccountFromDialpad = {},
+          onDismissSipSwipeHint = {},
+          onToggleAccountPaused = {},
+          onOpenCallingAccounts = {},
+          onOpenSettings = {},
+          onRequestSetDefaultDialer = {},
+          onEditBeforeCalling = {},
+          onAddToExistingContact = {},
+          onToggleContactFavorite = {},
+          onAddToBlocklist = { _, _ -> },
+          onDeleteCallLogGroup = {},
+          onNotify = {}
+        )
+      }
+    }
+
+    // Frame 1: only recent logs rendered first (simulating background index delay)
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("t9_recent_suggestion_1").assertIsDisplayed()
+
+    // Frame 2: saved contacts hydrate and prepend above recent logs -> must stay anchored at row 0
+    t9MatchesState.value = T9SearchEngine.search("0171", contacts)
+    composeTestRule.waitForIdle()
+
+    val tabsRowBounds = composeTestRule.onNodeWithTag("tabs_row").fetchSemanticsNode().boundsInRoot
+    val firstSavedBounds = composeTestRule.onNodeWithTag("t9_suggestion_row_c_1").fetchSemanticsNode().boundsInRoot
+    composeTestRule.onNodeWithTag("t9_suggestion_row_c_1").assertIsDisplayed()
+    assertTrue(firstSavedBounds.top >= tabsRowBounds.bottom - 1f)
   }
 
   private fun collectVisibleTexts(view: View): List<String> {

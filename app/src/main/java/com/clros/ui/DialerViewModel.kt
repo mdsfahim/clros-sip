@@ -188,6 +188,12 @@ private data class PreNormalizedCallLog(
     val canonicalKey: String
 )
 
+data class T9SearchSnapshot(
+    val query: String = "",
+    val contactMatches: List<T9ContactMatch> = emptyList(),
+    val matchingLogs: List<CallLogEntity> = emptyList()
+)
+
 enum class DialerTab {
     PHONE,
     CONTACTS
@@ -593,6 +599,48 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
             scope = viewModelScope,
             started = SharingStarted.WhileSubscribed(5000L),
             initialValue = emptyList()
+        )
+
+    val t9SearchSnapshot: StateFlow<T9SearchSnapshot> = combine(
+        _uiState.map { it.dialedNumber }.distinctUntilChanged(),
+        t9ContactIndex,
+        indexedCallLogs,
+        _uiState.map { it.callHistoryFilter }.distinctUntilChanged()
+    ) { dialed, index, logs, filter ->
+        if (dialed.isBlank()) {
+            T9SearchSnapshot()
+        } else {
+            val contactMatches = T9SearchEngine.searchIndexed(dialed, index)
+            val byFilter = when (filter) {
+                CallHistoryFilter.ALL -> logs
+                CallHistoryFilter.MISSED -> logs.filter { it.entity.callDirection == CallDirection.MISSED }
+                CallHistoryFilter.INCOMING -> logs.filter { it.entity.callDirection == CallDirection.INCOMING }
+                CallHistoryFilter.OUTGOING -> logs.filter { it.entity.callDirection == CallDirection.OUTGOING }
+            }
+            val queryDigits = DialerRepository.normalizeDigits(dialed)
+            val canonicalQuery = BangladeshNumberUtils.canonicalKey(dialed)
+            val matchingLogs = if (queryDigits.isEmpty()) {
+                emptyList()
+            } else {
+                byFilter.mapNotNull { entry ->
+                    val matched = entry.normalizedDigits.contains(queryDigits) ||
+                        (canonicalQuery.isNotEmpty() && entry.canonicalKey.contains(canonicalQuery)) ||
+                        (entry.entity.displayName?.contains(dialed, ignoreCase = true) == true)
+                    if (matched) entry.entity else null
+                }
+            }
+            T9SearchSnapshot(
+                query = dialed,
+                contactMatches = contactMatches,
+                matchingLogs = matchingLogs
+            )
+        }
+    }
+        .flowOn(Dispatchers.Default)
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5000L),
+            initialValue = T9SearchSnapshot()
         )
 
     // 7-day Usage Statistics summary (preview always uses ALL; full screen follows usageStatsFilter)

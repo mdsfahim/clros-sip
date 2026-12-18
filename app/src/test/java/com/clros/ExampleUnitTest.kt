@@ -5515,4 +5515,30 @@ class ExampleUnitTest {
         assertTrue(filterSwitch.shouldScrollToTop)
         assertFalse(filterSwitch.nextUserScrolledAway)
     }
+
+    @Test
+    fun t9SearchSnapshot_defaultsEmptyAndRanksSavedContactsConsistently() {
+        val emptySnapshot = com.clros.ui.T9SearchSnapshot()
+        assertEquals("", emptySnapshot.query)
+        assertTrue(emptySnapshot.contactMatches.isEmpty())
+        assertTrue(emptySnapshot.matchingLogs.isEmpty())
+
+        val contacts = listOf(
+            ContactItem(
+                id = "prefix",
+                name = "Fahim",
+                phoneNumber = "01711111111",
+                phoneNumbers = listOf(com.clros.data.ContactPhoneEntry("01711111111", "Mobile"))
+            ),
+            ContactItem(
+                id = "sub",
+                name = "Alfahim",
+                phoneNumber = "01811111111",
+                phoneNumbers = listOf(com.clros.data.ContactPhoneEntry("01811111111", "Mobile"))
+            )
+        )
+        val matches = com.clros.data.T9SearchEngine.search("324", contacts)
+        assertEquals(2, matches.size)
+        assertEquals("prefix", matches.first().contact.id)
+    }
 }

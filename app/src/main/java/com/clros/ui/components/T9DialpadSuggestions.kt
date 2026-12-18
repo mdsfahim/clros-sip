@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.HorizontalDivider
@@ -26,7 +27,13 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -112,6 +119,63 @@ fun T9DialpadSuggestionsContent(
     }
 
     val totalMatchCount = matches.size + extraRecentMatches.size
+    val listState = rememberLazyListState()
+    var lastAnchoredQuery by remember { mutableStateOf(dialedNumber) }
+    var userScrolledAway by remember { mutableStateOf(false) }
+    var isProgrammaticTopScroll by remember { mutableStateOf(false) }
+
+    LaunchedEffect(listState) {
+        snapshotFlow {
+            Triple(
+                listState.isScrollInProgress,
+                listState.firstVisibleItemIndex,
+                listState.firstVisibleItemScrollOffset
+            )
+        }
+            .distinctUntilChanged()
+            .collect { (inProgress, index, offset) ->
+                if (isProgrammaticTopScroll) return@collect
+                if (inProgress) {
+                    if (index > 0 || offset > 0) {
+                        userScrolledAway = true
+                    }
+                } else if (index == 0 && offset == 0) {
+                    userScrolledAway = false
+                } else if (!userScrolledAway && (index > 0 || offset > 0)) {
+                    isProgrammaticTopScroll = true
+                    try {
+                        listState.scrollToItem(0)
+                    } finally {
+                        isProgrammaticTopScroll = false
+                    }
+                }
+            }
+    }
+
+    val topAnchorSignature = remember(dialedNumber, matches, extraRecentMatches) {
+        val firstMatchKey = matches.firstOrNull()?.let { "${it.contact.id}:${it.matchedPhoneNumber}" }
+        val firstLogId = extraRecentMatches.firstOrNull()?.id
+        Triple(dialedNumber, firstMatchKey, firstLogId)
+    }
+
+    LaunchedEffect(topAnchorSignature) {
+        val queryChanged = lastAnchoredQuery != dialedNumber
+        if (queryChanged) {
+            lastAnchoredQuery = dialedNumber
+            userScrolledAway = false
+        }
+        if (queryChanged || !userScrolledAway) {
+            if (listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 0) {
+                isProgrammaticTopScroll = true
+                try {
+                    listState.scrollToItem(0)
+                } finally {
+                    isProgrammaticTopScroll = false
+                }
+            }
+        }
+    }
+
     val panelBottomPadding = if (isDialpadOpen) {
         dialpadBottomPaddingDp.coerceAtLeast(0f).dp
     } else {
@@ -195,6 +259,7 @@ fun T9DialpadSuggestionsContent(
         }
 
         LazyColumn(
+            state = listState,
             modifier = Modifier
                 .weight(1f)
                 .fillMaxWidth()

@@ -506,6 +506,7 @@ private fun CLrosSipApp(
     val filteredCallLogs by viewModel.filteredCallLogs.collectAsStateWithLifecycle()
     val contacts by viewModel.contacts.collectAsStateWithLifecycle()
     val t9Matches by viewModel.t9Matches.collectAsStateWithLifecycle()
+    val t9SearchSnapshot by viewModel.t9SearchSnapshot.collectAsStateWithLifecycle()
     val recordings by viewModel.recordings.collectAsStateWithLifecycle()
     val callNotes by viewModel.callNotes.collectAsStateWithLifecycle()
     val scheduledCalls by viewModel.scheduledCalls.collectAsStateWithLifecycle()
@@ -1587,6 +1588,7 @@ private fun CLrosSipApp(
                     filteredCallLogs = filteredCallLogs,
                     contacts = contacts,
                     t9Matches = t9Matches,
+                    t9SearchSnapshot = t9SearchSnapshot,
                     onSelectTab = viewModel::selectTab,
                     onSelectCallHistoryFilter = viewModel::selectCallHistoryFilter,
                     onToggleEditMode = viewModel::toggleEditMode,
