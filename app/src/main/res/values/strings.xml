@@ -843,6 +843,36 @@
     <string name="backup_deleted_toast">Backup deleted</string>
     <string name="backup_storage_perm_required_toast">Storage permission is required to save backups to Documents</string>
     <string name="backup_select_one_category_error">Select at least one category to back up</string>
+
+    <!-- Theme & Customization Hub -->
+    <string name="settings_customization_title">Theme and customization</string>
+    <string name="settings_customization_themes_title">Themes</string>
+    <string name="settings_customization_themes_desc">Appearance mode, default, system, and custom color shades</string>
+    <string name="settings_customization_dialer_title">Dialer customize</string>
+    <string name="settings_customization_dialer_desc">Keypad height preview and call button style</string>
+    <string name="settings_customization_navigation_title">Navigation</string>
+    <string name="settings_customization_navigation_desc">Recent calls and contacts button placement</string>
+    <string name="settings_customization_recent_calls_title">Recent calls screen</string>
+    <string name="settings_customization_recent_calls_desc">Informations shown on each call log row</string>
+
+    <!-- Navigation Settings -->
+    <string name="navigation_settings_title">Navigation</string>
+    <string name="navigation_settings_section_label">Recent calls &amp; contacts buttons</string>
+    <string name="navigation_style_standard_title">Standard</string>
+    <string name="navigation_style_standard_desc">Top tabs with floating dialpad and add buttons</string>
+    <string name="navigation_style_bottom_title">Bottom</string>
+    <string name="navigation_style_bottom_desc">Dialpad circle and icon pill for Recent calls, Contacts, and Balance</string>
+    <string name="navigation_preview_label">Live preview</string>
+    <string name="nav_balance_action">Balance</string>
+
+    <!-- Recent Calls Screen - Informations -->
+    <string name="recent_calls_info_title">Informations</string>
+    <string name="recent_calls_info_section_label">Recent calls display</string>
+    <string name="recent_calls_info_default_title">Default</string>
+    <string name="recent_calls_info_default_desc">Show contact names, phone numbers, and SIM / SIP text labels</string>
+    <string name="recent_calls_info_compact_title">Compact</string>
+    <string name="recent_calls_info_compact_desc">Hide numbers for saved contacts, show SIM and Wi-Fi SIM icons</string>
+    <string name="recent_calls_info_preview_label">Live preview</string>
 </resources>
 
 

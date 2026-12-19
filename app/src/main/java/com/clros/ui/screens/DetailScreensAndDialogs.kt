@@ -27,6 +27,8 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -65,6 +67,7 @@ import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -140,6 +143,7 @@ private enum class ContactNumberPickerMode {
     SCHEDULE
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun CallDetailsScreen(
     number: String,
@@ -381,7 +385,7 @@ fun CallDetailsScreen(
                             .padding(horizontal = metrics.horizontalGutter, vertical = 4.dp),
                         horizontalAlignment = Alignment.CenterHorizontally
                     ) {
-                        val compactAvatarSize = 68.dp
+                        val compactAvatarSize = 60.dp
                         CallerWaveAvatar(
                             spec = detailAvatarSpec,
                             seedKey = effectiveDisplayName ?: number,
@@ -389,7 +393,7 @@ fun CallDetailsScreen(
                             modifier = Modifier.testTag("call_detail_avatar")
                         )
 
-                        Spacer(modifier = Modifier.height(10.dp))
+                        Spacer(modifier = Modifier.height(8.dp))
 
                         Text(
                             text = effectiveDisplayName ?: number,
@@ -399,161 +403,190 @@ fun CallDetailsScreen(
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.testTag("call_detail_title")
                         )
-                        if (hasSavedContactName && callerIdEntry != null && callerIdEntry.callerName.isNotBlank()) {
-                            Spacer(modifier = Modifier.height(4.dp))
-                            Surface(
-                                shape = CircleShape,
-                                color = c.mintSoft,
-                                modifier = Modifier.testTag("call_detail_truecaller_name")
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = PhosphorIcons.ShieldCheck,
-                                        contentDescription = null,
-                                        tint = c.mintOnSoft,
-                                        modifier = Modifier.size(13.dp)
-                                    )
-                                    Text(
-                                        text = stringResource(
-                                            R.string.caller_id_truename_pill_format,
-                                            callerIdEntry.callerName
-                                        ),
-                                        style = t.caption3,
-                                        color = c.mintOnSoft,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                }
-                            }
-                        }
                         if (!effectiveDisplayName.isNullOrBlank()) {
                             Spacer(modifier = Modifier.height(2.dp))
                             Text(
                                 text = number,
                                 style = t.monoBodySm,
-                                color = c.inkSecondary
+                                color = c.inkSecondary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
                         if (callerIdEntry != null && callerIdEntry.address.isNotBlank()) {
-                            Spacer(modifier = Modifier.height(2.dp))
+                            Spacer(modifier = Modifier.height(1.dp))
                             Text(
                                 text = callerIdEntry.address,
                                 style = t.caption5,
-                                color = c.inkSecondary
+                                color = c.inkSecondary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.testTag("call_detail_caller_id_address")
                             )
                         }
-                        if (isEffectiveSpam) {
-                            Spacer(modifier = Modifier.height(6.dp))
-                            Surface(
-                                shape = CircleShape,
-                                color = c.destructiveSoft,
-                                border = BorderStroke(1.dp, c.destructive.copy(alpha = 0.45f)),
-                                modifier = Modifier.testTag("call_detail_spam_banner")
+
+                        val showTrueNamePill = hasSavedContactName &&
+                            callerIdEntry != null &&
+                            callerIdEntry.callerName.isNotBlank()
+                        val showCallerIdBadge = !isEffectiveSpam && !hasSavedContactName && callerIdEntry != null
+                        val showLookupButton = com.clros.callerid.CALLER_ID_FEATURE_ENABLED &&
+                            com.clros.callerid.CallerIdUtils.isLookupablePhoneNumber(number)
+
+                        if (showTrueNamePill || isEffectiveSpam || showCallerIdBadge || carrierBadge != null || showLookupButton) {
+                            Spacer(modifier = Modifier.height(4.dp))
+                            FlowRow(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("call_detail_badges_row"),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
                             ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(5.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = PhosphorIcons.Prohibit,
-                                        contentDescription = null,
-                                        tint = c.destructive,
-                                        modifier = Modifier.size(14.dp)
-                                    )
-                                    Text(
-                                        text = buildString {
-                                            append(stringResource(R.string.caller_id_spam_banner_title))
-                                            if (callerIdEntry != null && (callerIdEntry.spamScore > 0 || callerIdEntry.spamType.isNotBlank())) {
-                                                append(" • ")
-                                                append(com.clros.callerid.CallerIdUtils.formatSpamSubtitle(callerIdEntry.spamType, callerIdEntry.spamScore))
+                                if (showTrueNamePill) {
+                                    Surface(
+                                        shape = CircleShape,
+                                        color = c.mintSoft,
+                                        modifier = Modifier
+                                            .align(Alignment.CenterVertically)
+                                            .testTag("call_detail_truecaller_name")
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = PhosphorIcons.ShieldCheck,
+                                                contentDescription = null,
+                                                tint = c.mintOnSoft,
+                                                modifier = Modifier.size(12.dp)
+                                            )
+                                            Text(
+                                                text = stringResource(
+                                                    R.string.caller_id_truename_pill_format,
+                                                    callerIdEntry!!.callerName
+                                                ),
+                                                style = t.caption3,
+                                                color = c.mintOnSoft,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                    }
+                                }
+                                if (isEffectiveSpam) {
+                                    Surface(
+                                        shape = CircleShape,
+                                        color = c.destructiveSoft,
+                                        border = BorderStroke(1.dp, c.destructive.copy(alpha = 0.45f)),
+                                        modifier = Modifier
+                                            .align(Alignment.CenterVertically)
+                                            .testTag("call_detail_spam_banner")
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = PhosphorIcons.Prohibit,
+                                                contentDescription = null,
+                                                tint = c.destructive,
+                                                modifier = Modifier.size(12.dp)
+                                            )
+                                            Text(
+                                                text = buildString {
+                                                    append(stringResource(R.string.caller_id_spam_banner_title))
+                                                    if (callerIdEntry != null && (callerIdEntry.spamScore > 0 || callerIdEntry.spamType.isNotBlank())) {
+                                                        append(" • ")
+                                                        append(com.clros.callerid.CallerIdUtils.formatSpamSubtitle(callerIdEntry.spamType, callerIdEntry.spamScore))
+                                                    }
+                                                },
+                                                style = t.caption3,
+                                                color = c.destructive,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                    }
+                                } else if (showCallerIdBadge) {
+                                    Surface(
+                                        shape = CircleShape,
+                                        color = c.mintSoft,
+                                        modifier = Modifier
+                                            .align(Alignment.CenterVertically)
+                                            .testTag("call_detail_caller_id_badge")
+                                    ) {
+                                        Text(
+                                            text = stringResource(R.string.caller_id_badge_label),
+                                            style = t.caption3,
+                                            color = c.mintOnSoft,
+                                            maxLines = 1,
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                        )
+                                    }
+                                }
+                                if (carrierBadge != null) {
+                                    Surface(
+                                        shape = CircleShape,
+                                        color = c.surfaceMuted,
+                                        border = BorderStroke(1.dp, c.outline),
+                                        modifier = Modifier
+                                            .align(Alignment.CenterVertically)
+                                            .testTag("call_detail_carrier_badge")
+                                    ) {
+                                        Text(
+                                            text = carrierBadge,
+                                            style = t.caption4,
+                                            color = c.inkSecondary,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                        )
+                                    }
+                                }
+                                if (showLookupButton) {
+                                    Surface(
+                                        onClick = {
+                                            if (!isCallerIdLookupLoading) {
+                                                onLookupCallerId(number, callerIdEntry != null)
                                             }
                                         },
-                                        style = t.caption3,
-                                        color = c.destructive
-                                    )
-                                }
-                            }
-                        } else if (!hasSavedContactName && callerIdEntry != null) {
-                            Spacer(modifier = Modifier.height(6.dp))
-                            Surface(
-                                shape = CircleShape,
-                                color = c.mintSoft,
-                                modifier = Modifier.testTag("call_detail_caller_id_badge")
-                            ) {
-                                Text(
-                                    text = stringResource(R.string.caller_id_badge_label),
-                                    style = t.caption3,
-                                    color = c.mintOnSoft,
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp)
-                                )
-                            }
-                        }
-                        if (carrierBadge != null) {
-                            Spacer(modifier = Modifier.height(6.dp))
-                            Surface(
-                                shape = CircleShape,
-                                color = c.surfaceMuted,
-                                border = BorderStroke(1.dp, c.outline),
-                                modifier = Modifier.testTag("call_detail_carrier_badge")
-                            ) {
-                                Text(
-                                    text = carrierBadge,
-                                    style = t.caption4,
-                                    color = c.inkSecondary,
-                                    modifier = Modifier.padding(
-                                        horizontal = 10.dp,
-                                        vertical = 3.dp
-                                    )
-                                )
-                            }
-                        }
-                        if (com.clros.callerid.CALLER_ID_FEATURE_ENABLED &&
-                            com.clros.callerid.CallerIdUtils.isLookupablePhoneNumber(number)
-                        ) {
-                            Spacer(modifier = Modifier.height(8.dp))
-                            Surface(
-                                onClick = {
-                                    if (!isCallerIdLookupLoading) {
-                                        onLookupCallerId(number, callerIdEntry != null)
+                                        shape = CircleShape,
+                                        color = c.surface,
+                                        border = BorderStroke(1.dp, c.outline),
+                                        modifier = Modifier
+                                            .align(Alignment.CenterVertically)
+                                            .minimumInteractiveComponentSize()
+                                            .testTag("call_detail_lookup_caller_id_button")
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = if (callerIdEntry != null) PhosphorIcons.ArrowsClockwise else PhosphorIcons.ShieldCheck,
+                                                contentDescription = null,
+                                                tint = c.mintOnSoft,
+                                                modifier = Modifier.size(13.dp)
+                                            )
+                                            Text(
+                                                text = when {
+                                                    isCallerIdLookupLoading -> "Looking up…"
+                                                    callerIdEntry != null -> stringResource(R.string.caller_id_refresh_cta)
+                                                    else -> stringResource(R.string.caller_id_lookup_cta)
+                                                },
+                                                style = t.caption3,
+                                                color = c.inkPrimary,
+                                                maxLines = 1
+                                            )
+                                        }
                                     }
-                                },
-                                shape = CircleShape,
-                                color = c.surface,
-                                border = BorderStroke(1.dp, c.outline),
-                                modifier = Modifier
-                                    .heightIn(min = 36.dp)
-                                    .testTag("call_detail_lookup_caller_id_button")
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = if (callerIdEntry != null) PhosphorIcons.ArrowsClockwise else PhosphorIcons.ShieldCheck,
-                                        contentDescription = null,
-                                        tint = c.mintOnSoft,
-                                        modifier = Modifier.size(15.dp)
-                                    )
-                                    Text(
-                                        text = when {
-                                            isCallerIdLookupLoading -> "Looking up…"
-                                            callerIdEntry != null -> stringResource(R.string.caller_id_refresh_cta)
-                                            else -> stringResource(R.string.caller_id_lookup_cta)
-                                        },
-                                        style = t.caption3,
-                                        color = c.inkPrimary
-                                    )
                                 }
                             }
                         }
 
-                        Spacer(modifier = Modifier.height(14.dp))
+                        Spacer(modifier = Modifier.height(10.dp))
 
                         Row(
                             horizontalArrangement = Arrangement.spacedBy(24.dp),
@@ -589,7 +622,7 @@ fun CallDetailsScreen(
                         }
                     }
 
-                    Spacer(modifier = Modifier.height(10.dp))
+                    Spacer(modifier = Modifier.height(8.dp))
                     HorizontalDivider(
                         color = c.outline,
                         modifier = Modifier.padding(horizontal = AppSpacing.s200)

@@ -271,6 +271,8 @@ class BackupRestoreRepository(context: Context) {
             audioCodecs = codecs,
             dialpadHeightScale = sessionStore.getDialpadHeightScale(),
             dualSimCallButtonStyle = sessionStore.getDualSimCallButtonStyle().name,
+            navigationBarStyle = sessionStore.getNavigationBarStyle().name,
+            recentCallsInfoStyle = sessionStore.getRecentCallsInfoStyle().name,
             themeMode = sessionStore.getAppThemeMode().name,
             colorSource = sessionStore.getAppColorSource().name,
             customColorShade = sessionStore.getCustomColorShade().name,
@@ -479,6 +481,14 @@ class BackupRestoreRepository(context: Context) {
         settings.dualSimCallButtonStyle?.let { raw ->
             runCatching { DualSimCallButtonStyle.valueOf(raw) }.getOrNull()
                 ?.let(sessionStore::setDualSimCallButtonStyle)
+        }
+        settings.navigationBarStyle?.let { raw ->
+            com.clros.data.NavigationBarStyle.fromNameOrDefault(raw)
+                .let(sessionStore::setNavigationBarStyle)
+        }
+        settings.recentCallsInfoStyle?.let { raw ->
+            com.clros.data.RecentCallsInfoStyle.fromNameOrDefault(raw)
+                .let(sessionStore::setRecentCallsInfoStyle)
         }
         settings.themeMode?.let { raw ->
             runCatching { AppThemeMode.valueOf(raw) }.getOrNull()

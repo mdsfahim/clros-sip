@@ -5541,4 +5541,40 @@ class ExampleUnitTest {
         assertEquals(2, matches.size)
         assertEquals("prefix", matches.first().contact.id)
     }
+
+    @Test
+    fun navigationAndRecentCallsStyles_parseSafelyAndGuardRecentsScreen() {
+        assertEquals(
+            com.clros.data.NavigationBarStyle.STANDARD,
+            com.clros.data.NavigationBarStyle.fromNameOrDefault(null)
+        )
+        assertEquals(
+            com.clros.data.NavigationBarStyle.BOTTOM,
+            com.clros.data.NavigationBarStyle.fromNameOrDefault("bottom")
+        )
+        assertEquals(
+            com.clros.data.NavigationBarStyle.STANDARD,
+            com.clros.data.NavigationBarStyle.fromNameOrDefault("unknown_value")
+        )
+
+        assertEquals(
+            com.clros.data.RecentCallsInfoStyle.DEFAULT,
+            com.clros.data.RecentCallsInfoStyle.fromNameOrDefault(null)
+        )
+        assertEquals(
+            com.clros.data.RecentCallsInfoStyle.COMPACT,
+            com.clros.data.RecentCallsInfoStyle.fromNameOrDefault("compact")
+        )
+        assertEquals(
+            com.clros.data.RecentCallsInfoStyle.DEFAULT,
+            com.clros.data.RecentCallsInfoStyle.fromNameOrDefault("invalid")
+        )
+
+        val recentsRoot = DialerUiState(activeTab = DialerTab.PHONE)
+        assertFalse(DialerViewModel.isViewingRecentCallsScreen(recentsRoot.copy(showThemeCustomizationHub = true)))
+        assertFalse(DialerViewModel.isViewingRecentCallsScreen(recentsRoot.copy(showDialerCustomizeScreen = true)))
+        assertFalse(DialerViewModel.isViewingRecentCallsScreen(recentsRoot.copy(showNavigationSettingsScreen = true)))
+        assertFalse(DialerViewModel.isViewingRecentCallsScreen(recentsRoot.copy(showRecentCallsInfoScreen = true)))
+        assertFalse(DialerViewModel.isViewingRecentCallsScreen(recentsRoot.copy(activeTab = DialerTab.BALANCE)))
+    }
 }

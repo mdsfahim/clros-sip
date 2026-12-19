@@ -127,6 +127,10 @@ import com.clros.ui.screens.OverlayPermissionDialog
 import com.clros.ui.screens.ScheduledCallsSettingsScreen
 import com.clros.ui.screens.SettingsScreen
 import com.clros.ui.screens.SipAccountDialDialog
+import com.clros.ui.screens.DialerCustomizeScreen
+import com.clros.ui.screens.NavigationSettingsScreen
+import com.clros.ui.screens.RecentCallsInfoSettingsScreen
+import com.clros.ui.screens.ThemeCustomizationHubScreen
 import com.clros.ui.screens.ThemeSettingsScreen
 import com.clros.ui.screens.UsageStatisticsScreen
 import com.clros.ui.theme.AppMotion
@@ -1404,7 +1408,11 @@ private fun CLrosSipApp(
 
     val isOnMainDialerRoot = !uiState.showSettingsScreen &&
         !showDiagnosticLogsScreen &&
+        !uiState.showThemeCustomizationHub &&
         !uiState.showThemeSettingsScreen &&
+        !uiState.showDialerCustomizeScreen &&
+        !uiState.showNavigationSettingsScreen &&
+        !uiState.showRecentCallsInfoScreen &&
         !uiState.showFloatingOverlayScreen &&
         !uiState.showFloatingOverlayStyleScreen &&
         !uiState.showCallingAccountsScreen &&
@@ -1641,6 +1649,9 @@ private fun CLrosSipApp(
                     onToggleAccountPaused = viewModel::toggleSipAccountPaused,
                     onOpenCallingAccounts = { viewModel.openCallingAccountsScreen(fromSettings = false) },
                     onOpenBalance = { viewModel.openBalanceOverviewScreen(openSettingsShell = false) },
+                    onOpenBalanceSettings = viewModel::openBalanceSettingsScreen,
+                    balanceRefreshCooldowns = balanceRefreshCooldowns,
+                    onCooldownsExpired = viewModel::pruneExpiredBalanceRefreshCooldowns,
                     onOpenSettings = viewModel::openSettingsScreen,
                     hasAppUpdate = appUpdateState.isUpdateAvailable,
                     upcomingScheduledCallsCount = upcomingScheduledCallsCount,
@@ -1783,12 +1794,11 @@ private fun CLrosSipApp(
                         isFloatingOverlayEnabled = uiState.isFloatingOverlayEnabled,
                         dialpadHeightScale = uiState.dialpadHeightScale,
                         dualSimCallButtonStyle = uiState.dualSimCallButtonStyle,
+                        navigationBarStyle = uiState.navigationBarStyle,
+                        recentCallsInfoStyle = uiState.recentCallsInfoStyle,
                         screenPrivacyLockEnabled = uiState.screenPrivacyLockEnabled,
                         onBack = viewModel::closeSettingsScreen,
-                        onOpenThemeSettings = viewModel::openThemeSettingsScreen,
-                        onDialpadHeightScaleChange = viewModel::setDialpadHeightScale,
-                        onResetDialpadHeightScale = viewModel::resetDialpadHeightScale,
-                        onDualSimCallButtonStyleChange = viewModel::setDualSimCallButtonStyle,
+                        onOpenThemeCustomizationHub = viewModel::openThemeCustomizationHub,
                         onSelectCallingMode = { newMode ->
                             when (newMode) {
                                 AppCallingMode.DEFAULT_DIALER_PLUS_SIP -> {
@@ -2033,7 +2043,28 @@ private fun CLrosSipApp(
                     )
                 }
 
-                // Theme Settings Section (Brightness + Default / System / Custom 8-shade palette)
+                // Theme and customization Hub Screen (Themes, Dialer customize, Navigation, Recent calls screen)
+                AnimatedVisibility(
+                    visible = uiState.showThemeCustomizationHub,
+                    enter = AppMotion.screenEnter(reducedMotion),
+                    exit = AppMotion.screenExit(reducedMotion)
+                ) {
+                    ThemeCustomizationHubScreen(
+                        themeMode = uiState.themeMode,
+                        colorSource = uiState.colorSource,
+                        customColorShade = uiState.customColorShade,
+                        dialpadHeightScale = uiState.dialpadHeightScale,
+                        navigationBarStyle = uiState.navigationBarStyle,
+                        recentCallsInfoStyle = uiState.recentCallsInfoStyle,
+                        onBack = viewModel::closeThemeCustomizationHub,
+                        onOpenThemes = viewModel::openThemeSettingsScreen,
+                        onOpenDialerCustomize = viewModel::openDialerCustomizeScreen,
+                        onOpenNavigationSettings = viewModel::openNavigationSettingsScreen,
+                        onOpenRecentCallsInfoSettings = viewModel::openRecentCallsInfoScreen
+                    )
+                }
+
+                // 1. Themes Sub-Page (Brightness + Default / System / Custom 8-shade palette)
                 AnimatedVisibility(
                     visible = uiState.showThemeSettingsScreen,
                     enter = AppMotion.screenEnter(reducedMotion),
@@ -2047,6 +2078,52 @@ private fun CLrosSipApp(
                         onSelectThemeMode = viewModel::setThemeMode,
                         onSelectColorSource = viewModel::setColorSource,
                         onSelectCustomShade = viewModel::setCustomColorShade
+                    )
+                }
+
+                // 2. Dialer Customize Sub-Page (Live phone preview, height slider, call button style)
+                AnimatedVisibility(
+                    visible = uiState.showDialerCustomizeScreen,
+                    enter = AppMotion.screenEnter(reducedMotion),
+                    exit = AppMotion.screenExit(reducedMotion)
+                ) {
+                    DialerCustomizeScreen(
+                        callingMode = uiState.callingMode,
+                        sipFeatureEnabled = uiState.effectiveSipEnabled,
+                        activeSimCount = activeSims.size,
+                        configuredAccountCount = configuredAccounts.size,
+                        dialpadHeightScale = uiState.dialpadHeightScale,
+                        dualSimCallButtonStyle = uiState.dualSimCallButtonStyle,
+                        onDialpadHeightScaleChange = viewModel::setDialpadHeightScale,
+                        onResetDialpadHeightScale = viewModel::resetDialpadHeightScale,
+                        onDualSimCallButtonStyleChange = viewModel::setDualSimCallButtonStyle,
+                        onBack = viewModel::closeDialerCustomizeScreen
+                    )
+                }
+
+                // 3. Navigation Sub-Page (Standard vs Bottom)
+                AnimatedVisibility(
+                    visible = uiState.showNavigationSettingsScreen,
+                    enter = AppMotion.screenEnter(reducedMotion),
+                    exit = AppMotion.screenExit(reducedMotion)
+                ) {
+                    NavigationSettingsScreen(
+                        navigationBarStyle = uiState.navigationBarStyle,
+                        onBack = viewModel::closeNavigationSettingsScreen,
+                        onSelectNavigationBarStyle = viewModel::setNavigationBarStyle
+                    )
+                }
+
+                // 4. Recent calls screen - Informations Sub-Page (Default vs Compact)
+                AnimatedVisibility(
+                    visible = uiState.showRecentCallsInfoScreen,
+                    enter = AppMotion.screenEnter(reducedMotion),
+                    exit = AppMotion.screenExit(reducedMotion)
+                ) {
+                    RecentCallsInfoSettingsScreen(
+                        recentCallsInfoStyle = uiState.recentCallsInfoStyle,
+                        onBack = viewModel::closeRecentCallsInfoScreen,
+                        onSelectRecentCallsInfoStyle = viewModel::setRecentCallsInfoStyle
                     )
                 }
 
@@ -2575,7 +2652,11 @@ private fun CLrosSipApp(
             uiState.callingMode != AppCallingMode.UNSET &&
             (uiState.callingMode != AppCallingMode.ONLY_SIP || uiState.isLoggedIn) &&
             !uiState.showSettingsScreen &&
+            !uiState.showThemeCustomizationHub &&
             !uiState.showThemeSettingsScreen &&
+            !uiState.showDialerCustomizeScreen &&
+            !uiState.showNavigationSettingsScreen &&
+            !uiState.showRecentCallsInfoScreen &&
             !uiState.showFloatingOverlayScreen &&
             !uiState.showFloatingOverlayStyleScreen &&
             !uiState.showCallingAccountsScreen &&

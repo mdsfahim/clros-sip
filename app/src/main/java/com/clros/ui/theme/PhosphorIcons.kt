@@ -1167,5 +1167,85 @@ object PhosphorIcons {
             lineTo(19.75f, 15.75f)
         }
     }
+
+    /**
+     * SIM card outline with crisp Wi-Fi signal arcs nested inside for Compact SIP call-log badges.
+     */
+    val SimWifi: ImageVector by lazy {
+        ImageVector.Builder(
+            name = "PhSimWifi",
+            defaultWidth = 24.dp,
+            defaultHeight = 24.dp,
+            viewportWidth = 24f,
+            viewportHeight = 24f
+        ).apply {
+            path(
+                fill = null,
+                stroke = SolidColor(Color.Black),
+                strokeLineWidth = 1.9f,
+                strokeLineCap = StrokeCap.Round,
+                strokeLineJoin = StrokeJoin.Round
+            ) {
+                moveTo(6.5f, 3.8f)
+                lineTo(14.2f, 3.8f)
+                lineTo(18.5f, 8.1f)
+                lineTo(18.5f, 18.8f)
+                curveTo(18.5f, 19.6f, 17.8f, 20.2f, 17f, 20.2f)
+                lineTo(6.5f, 20.2f)
+                curveTo(5.7f, 20.2f, 5f, 19.6f, 5f, 18.8f)
+                lineTo(5f, 5.2f)
+                curveTo(5f, 4.4f, 5.7f, 3.8f, 6.5f, 3.8f)
+                close()
+                // Outer Wi-Fi arc
+                moveTo(7.8f, 12.9f)
+                curveTo(9.9f, 10.7f, 13.6f, 10.7f, 15.7f, 12.9f)
+                // Inner Wi-Fi arc
+                moveTo(9.6f, 14.9f)
+                curveTo(10.8f, 13.6f, 12.7f, 13.6f, 13.9f, 14.9f)
+            }
+            path(fill = SolidColor(Color.Black)) {
+                moveTo(12.8f, 17.0f)
+                arcTo(1.05f, 1.05f, 0f, true, true, 10.7f, 17.0f)
+                arcTo(1.05f, 1.05f, 0f, true, true, 12.8f, 17.0f)
+            }
+        }.build()
+    }
+
+    /**
+     * Rounded screen frame with bottom floating pill bar to represent Navigation layout settings.
+     */
+    val LayoutBottom: ImageVector by lazy {
+        stroked("PhLayoutBottom") {
+            moveTo(6.5f, 3.8f)
+            lineTo(17.5f, 3.8f)
+            curveTo(19f, 3.8f, 20.2f, 5f, 20.2f, 6.5f)
+            verticalLineTo(17.5f)
+            curveTo(20.2f, 19f, 19f, 20.2f, 17.5f, 20.2f)
+            lineTo(6.5f, 20.2f)
+            curveTo(5f, 20.2f, 3.8f, 19f, 3.8f, 17.5f)
+            verticalLineTo(6.5f)
+            curveTo(3.8f, 5f, 5f, 3.8f, 6.5f, 3.8f)
+            close()
+            // Bottom-left dialpad dot + pill bar
+            moveTo(7.4f, 16.2f)
+            lineTo(7.5f, 16.2f)
+            moveTo(10.5f, 16.2f)
+            lineTo(16.6f, 16.2f)
+        }
+    }
+
+    /**
+     * Compact list rows glyph representing Recent calls screen information settings.
+     */
+    val RowsCompact: ImageVector by lazy {
+        stroked("PhRowsCompact") {
+            moveTo(4f, 7f)
+            lineTo(20f, 7f)
+            moveTo(4f, 12f)
+            lineTo(15f, 12f)
+            moveTo(4f, 17f)
+            lineTo(18f, 17f)
+        }
+    }
 }
 

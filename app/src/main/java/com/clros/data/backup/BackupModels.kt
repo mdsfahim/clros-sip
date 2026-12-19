@@ -83,6 +83,8 @@ data class BackupAppSettings(
     val audioCodecs: List<BackupAudioCodecPref>? = null,
     val dialpadHeightScale: Float? = null,
     val dualSimCallButtonStyle: String? = null,
+    val navigationBarStyle: String? = null,
+    val recentCallsInfoStyle: String? = null,
     val themeMode: String? = null,
     val colorSource: String? = null,
     val customColorShade: String? = null,

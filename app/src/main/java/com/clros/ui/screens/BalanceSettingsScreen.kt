@@ -8,6 +8,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -25,6 +26,7 @@ import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedButton
@@ -32,6 +34,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -48,6 +51,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.disabled
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.clros.R
 import com.clros.data.SipNotificationDisplayMode
@@ -105,24 +109,6 @@ fun BalanceOverviewScreen(
     BackHandler(onBack = onBack)
     val c = LocalAppColors.current
     val t = LocalAppTextStyles.current
-    val metrics = LocalAppDisplayMetrics.current
-    val cardRadius = AppRadius.xxl
-    val isDefaultMode = callingMode == AppCallingMode.DEFAULT_DIALER_PLUS_SIP
-    val stateById = remember(accountStates) { accountStates.associateBy { it.id } }
-    var nowMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
-
-    LaunchedEffect(refreshCooldownUntilByKey) {
-        if (refreshCooldownUntilByKey.isEmpty()) return@LaunchedEffect
-        while (true) {
-            val current = System.currentTimeMillis()
-            nowMs = current
-            if (refreshCooldownUntilByKey.values.none { it > current }) {
-                onCooldownsExpired()
-                break
-            }
-            delay(1_000L)
-        }
-    }
 
     Box(
         modifier = modifier
@@ -182,20 +168,130 @@ fun BalanceOverviewScreen(
                 }
             }
 
-            Column(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .verticalScroll(rememberScrollState())
-                    .padding(horizontal = metrics.horizontalGutter, vertical = AppSpacing.s75),
-                verticalArrangement = Arrangement.spacedBy(AppSpacing.s100)
-            ) {
-                // 1. SIM Balances section
-                Text(
-                    text = stringResource(R.string.balance_hub_sim_section),
-                    style = t.caption3,
-                    color = c.inkSecondary,
-                    modifier = Modifier.padding(horizontal = AppSpacing.s50)
-                )
+            BalanceOverviewContent(
+                callingMode = callingMode,
+                sipFeatureEnabled = sipFeatureEnabled,
+                accounts = accounts,
+                accountStates = accountStates,
+                billingStates = billingStates,
+                universalSipBalanceEnabled = universalSipBalanceEnabled,
+                mizuBalanceStates = mizuBalanceStates,
+                simBalanceEnabled = simBalanceEnabled,
+                simBalanceStates = simBalanceStates,
+                onOpenBalanceSettings = onOpenBalanceSettings,
+                onRefreshSimBalance = onRefreshSimBalance,
+                onOpenSimBalanceDetail = onOpenSimBalanceDetail,
+                onRetrySipBalance = onRetrySipBalance,
+                onOpenSipBalanceOptIn = onOpenSipBalanceOptIn,
+                onOpenSipBalanceUnavailable = onOpenSipBalanceUnavailable,
+                onOpenMizuBalanceDialog = onOpenMizuBalanceDialog,
+                refreshCooldownUntilByKey = refreshCooldownUntilByKey,
+                onCooldownsExpired = onCooldownsExpired,
+                bottomContentPadding = AppSpacing.s200,
+                modifier = Modifier.weight(1f)
+            )
+        }
+    }
+}
+
+/**
+ * Shared scrollable SIM & SIP balance content rendered both inside [BalanceOverviewScreen]
+ * and inline as the third pager tab when Bottom navigation mode is enabled.
+ */
+@Composable
+fun BalanceOverviewContent(
+    callingMode: AppCallingMode,
+    sipFeatureEnabled: Boolean,
+    accounts: List<SipAccountConfig>,
+    accountStates: List<SipAccountRuntimeState>,
+    billingStates: Map<String, SipAccountBillingUiState>,
+    universalSipBalanceEnabled: Boolean,
+    mizuBalanceStates: Map<String, MizuBalanceUiState>,
+    simBalanceEnabled: Boolean,
+    simBalanceStates: List<SimBalanceUiState>,
+    onOpenBalanceSettings: () -> Unit,
+    onRefreshSimBalance: (String) -> Unit,
+    onOpenSimBalanceDetail: (String) -> Unit,
+    onRetrySipBalance: (String) -> Unit,
+    onOpenSipBalanceOptIn: (String) -> Unit,
+    onOpenSipBalanceUnavailable: (String) -> Unit,
+    onOpenMizuBalanceDialog: (String) -> Unit,
+    refreshCooldownUntilByKey: Map<String, Long> = emptyMap(),
+    onCooldownsExpired: () -> Unit = {},
+    showInlineSettingsAction: Boolean = false,
+    bottomContentPadding: Dp = AppSpacing.s200,
+    modifier: Modifier = Modifier
+) {
+    val c = LocalAppColors.current
+    val t = LocalAppTextStyles.current
+    val metrics = LocalAppDisplayMetrics.current
+    val cardRadius = AppRadius.xxl
+    val isDefaultMode = callingMode == AppCallingMode.DEFAULT_DIALER_PLUS_SIP
+    val stateById = remember(accountStates) { accountStates.associateBy { it.id } }
+    var nowMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
+
+    LaunchedEffect(refreshCooldownUntilByKey) {
+        if (refreshCooldownUntilByKey.isEmpty()) return@LaunchedEffect
+        while (true) {
+            val current = System.currentTimeMillis()
+            nowMs = current
+            if (refreshCooldownUntilByKey.values.none { it > current }) {
+                onCooldownsExpired()
+                break
+            }
+            delay(1_000L)
+        }
+    }
+
+    Column(
+        modifier = modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(
+                start = metrics.horizontalGutter,
+                end = metrics.horizontalGutter,
+                top = AppSpacing.s75,
+                bottom = bottomContentPadding
+            ),
+        verticalArrangement = Arrangement.spacedBy(AppSpacing.s100)
+    ) {
+                // 1. SIM Balances section (+ inline Settings text action in Bottom nav mode)
+                if (showInlineSettingsAction) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            text = stringResource(R.string.balance_hub_sim_section),
+                            style = t.caption3,
+                            color = c.inkSecondary,
+                            modifier = Modifier.padding(horizontal = AppSpacing.s50)
+                        )
+                        TextButton(
+                            onClick = onOpenBalanceSettings,
+                            contentPadding = PaddingValues(horizontal = AppSpacing.s100, vertical = 0.dp),
+                            colors = ButtonDefaults.textButtonColors(contentColor = c.mintOnSoft),
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .pressScale()
+                                .testTag("inline_balance_settings_button")
+                        ) {
+                            Text(
+                                text = stringResource(R.string.settings_title),
+                                style = t.buttonSm,
+                                color = c.mintOnSoft
+                            )
+                        }
+                    }
+                } else {
+                    Text(
+                        text = stringResource(R.string.balance_hub_sim_section),
+                        style = t.caption3,
+                        color = c.inkSecondary,
+                        modifier = Modifier.padding(horizontal = AppSpacing.s50)
+                    )
+                }
 
                 when {
                     !isDefaultMode -> {
@@ -512,9 +608,7 @@ fun BalanceOverviewScreen(
                     }
                 }
 
-                Spacer(modifier = Modifier.height(AppSpacing.s200))
-            }
-        }
+                Spacer(modifier = Modifier.height(AppSpacing.s100))
     }
 }
 

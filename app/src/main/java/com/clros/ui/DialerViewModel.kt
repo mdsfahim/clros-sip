@@ -36,6 +36,8 @@ import com.clros.data.ContactItem
 import com.clros.data.ContactPhoneType
 import com.clros.data.DialerRepository
 import com.clros.data.DualSimCallButtonStyle
+import com.clros.data.NavigationBarStyle
+import com.clros.data.RecentCallsInfoStyle
 import com.clros.data.RecordingPlaybackState
 import com.clros.data.SecureSessionStore
 import com.clros.data.SipNotificationDisplayMode
@@ -196,7 +198,8 @@ data class T9SearchSnapshot(
 
 enum class DialerTab {
     PHONE,
-    CONTACTS
+    CONTACTS,
+    BALANCE
 }
 
 enum class CallHistoryFilter {
@@ -250,7 +253,11 @@ data class DialerUiState(
     val callDetailNumber: String? = null,
     val contactDetailId: String? = null,
     val showSettingsScreen: Boolean = false,
+    val showThemeCustomizationHub: Boolean = false,
     val showThemeSettingsScreen: Boolean = false,
+    val showDialerCustomizeScreen: Boolean = false,
+    val showNavigationSettingsScreen: Boolean = false,
+    val showRecentCallsInfoScreen: Boolean = false,
     val showFloatingOverlayScreen: Boolean = false,
     val showFloatingOverlayStyleScreen: Boolean = false,
     val showCallingAccountsScreen: Boolean = false,
@@ -287,6 +294,8 @@ data class DialerUiState(
     val customColorShade: AppCustomColorShade = AppCustomColorShade.OCEAN,
     val dialpadHeightScale: Float = DialerHeightConfig.DEFAULT_SCALE,
     val dualSimCallButtonStyle: DualSimCallButtonStyle = DualSimCallButtonStyle.AUTO,
+    val navigationBarStyle: NavigationBarStyle = NavigationBarStyle.STANDARD,
+    val recentCallsInfoStyle: RecentCallsInfoStyle = RecentCallsInfoStyle.DEFAULT,
     val spamNumbers: Set<String> = emptySet(),
     val displayNameHistory: List<String> = emptyList(),
     val serverSuggestionHistory: List<SipServerSuggestion> = emptyList(),
@@ -516,6 +525,8 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
             customColorShade = sessionStore.getCustomColorShade(),
             dialpadHeightScale = sessionStore.getDialpadHeightScale(),
             dualSimCallButtonStyle = sessionStore.getDualSimCallButtonStyle(),
+            navigationBarStyle = sessionStore.getNavigationBarStyle(),
+            recentCallsInfoStyle = sessionStore.getRecentCallsInfoStyle(),
             spamNumbers = sessionStore.getSpamNumbers() + sessionStore.getBlockedNumbers(),
             displayNameHistory = sessionStore.getDisplayNameHistory(),
             serverSuggestionHistory = sessionStore.getServerSuggestionHistory(),
@@ -1695,6 +1706,8 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
                 customColorShade = _uiState.value.customColorShade,
                 dialpadHeightScale = _uiState.value.dialpadHeightScale,
                 dualSimCallButtonStyle = _uiState.value.dualSimCallButtonStyle,
+                navigationBarStyle = _uiState.value.navigationBarStyle,
+                recentCallsInfoStyle = _uiState.value.recentCallsInfoStyle,
                 spamNumbers = _uiState.value.spamNumbers,
                 displayNameHistory = _uiState.value.displayNameHistory,
                 serverSuggestionHistory = _uiState.value.serverSuggestionHistory
@@ -1744,7 +1757,11 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
         _uiState.update {
             it.copy(
                 showSettingsScreen = true,
+                showThemeCustomizationHub = false,
                 showThemeSettingsScreen = false,
+                showDialerCustomizeScreen = false,
+                showNavigationSettingsScreen = false,
+                showRecentCallsInfoScreen = false,
                 showFloatingOverlayScreen = false,
                 showFloatingOverlayStyleScreen = false,
                 showCallingAccountsScreen = false,
@@ -1765,7 +1782,11 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
         _uiState.update {
             it.copy(
                 showSettingsScreen = false,
+                showThemeCustomizationHub = false,
                 showThemeSettingsScreen = false,
+                showDialerCustomizeScreen = false,
+                showNavigationSettingsScreen = false,
+                showRecentCallsInfoScreen = false,
                 showFloatingOverlayScreen = false,
                 showFloatingOverlayStyleScreen = false,
                 showCallingAccountsScreen = false,
@@ -1962,11 +1983,52 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
         clearMissedCallBadgesIfViewingRecents()
     }
 
+    fun openThemeCustomizationHub() {
+        _uiState.update {
+            it.copy(
+                showSettingsScreen = true,
+                showThemeCustomizationHub = true,
+                showThemeSettingsScreen = false,
+                showDialerCustomizeScreen = false,
+                showNavigationSettingsScreen = false,
+                showRecentCallsInfoScreen = false,
+                showFloatingOverlayScreen = false,
+                showFloatingOverlayStyleScreen = false,
+                showCallingAccountsScreen = false,
+                showAudioCodecsScreen = false,
+                showCallRecordingScreen = false,
+                showBalanceOverviewScreen = false,
+                showBalanceSettingsScreen = false,
+                showCallerIdSpamScreen = false,
+                showAppInfoScreen = false,
+                showBackupRestoreScreen = false,
+                isDialpadOpen = false
+            )
+        }
+    }
+
+    fun closeThemeCustomizationHub() {
+        _uiState.update {
+            it.copy(
+                showThemeCustomizationHub = false,
+                showThemeSettingsScreen = false,
+                showDialerCustomizeScreen = false,
+                showNavigationSettingsScreen = false,
+                showRecentCallsInfoScreen = false
+            )
+        }
+        clearMissedCallBadgesIfViewingRecents()
+    }
+
     fun openThemeSettingsScreen() {
         _uiState.update {
             it.copy(
                 showSettingsScreen = true,
+                showThemeCustomizationHub = true,
                 showThemeSettingsScreen = true,
+                showDialerCustomizeScreen = false,
+                showNavigationSettingsScreen = false,
+                showRecentCallsInfoScreen = false,
                 showFloatingOverlayScreen = false,
                 showFloatingOverlayStyleScreen = false,
                 showCallingAccountsScreen = false,
@@ -1984,6 +2046,63 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
 
     fun closeThemeSettingsScreen() {
         _uiState.update { it.copy(showThemeSettingsScreen = false) }
+        clearMissedCallBadgesIfViewingRecents()
+    }
+
+    fun openDialerCustomizeScreen() {
+        _uiState.update {
+            it.copy(
+                showSettingsScreen = true,
+                showThemeCustomizationHub = true,
+                showDialerCustomizeScreen = true,
+                showThemeSettingsScreen = false,
+                showNavigationSettingsScreen = false,
+                showRecentCallsInfoScreen = false,
+                isDialpadOpen = false
+            )
+        }
+    }
+
+    fun closeDialerCustomizeScreen() {
+        _uiState.update { it.copy(showDialerCustomizeScreen = false) }
+        clearMissedCallBadgesIfViewingRecents()
+    }
+
+    fun openNavigationSettingsScreen() {
+        _uiState.update {
+            it.copy(
+                showSettingsScreen = true,
+                showThemeCustomizationHub = true,
+                showNavigationSettingsScreen = true,
+                showThemeSettingsScreen = false,
+                showDialerCustomizeScreen = false,
+                showRecentCallsInfoScreen = false,
+                isDialpadOpen = false
+            )
+        }
+    }
+
+    fun closeNavigationSettingsScreen() {
+        _uiState.update { it.copy(showNavigationSettingsScreen = false) }
+        clearMissedCallBadgesIfViewingRecents()
+    }
+
+    fun openRecentCallsInfoScreen() {
+        _uiState.update {
+            it.copy(
+                showSettingsScreen = true,
+                showThemeCustomizationHub = true,
+                showRecentCallsInfoScreen = true,
+                showThemeSettingsScreen = false,
+                showDialerCustomizeScreen = false,
+                showNavigationSettingsScreen = false,
+                isDialpadOpen = false
+            )
+        }
+    }
+
+    fun closeRecentCallsInfoScreen() {
+        _uiState.update { it.copy(showRecentCallsInfoScreen = false) }
         clearMissedCallBadgesIfViewingRecents()
     }
 
@@ -2084,6 +2203,25 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
     fun setDualSimCallButtonStyle(style: DualSimCallButtonStyle) {
         sessionStore.setDualSimCallButtonStyle(style)
         _uiState.update { it.copy(dualSimCallButtonStyle = style) }
+    }
+
+    fun setNavigationBarStyle(style: NavigationBarStyle) {
+        sessionStore.setNavigationBarStyle(style)
+        _uiState.update { state ->
+            state.copy(
+                navigationBarStyle = style,
+                activeTab = if (style == NavigationBarStyle.STANDARD && state.activeTab == DialerTab.BALANCE) {
+                    DialerTab.PHONE
+                } else {
+                    state.activeTab
+                }
+            )
+        }
+    }
+
+    fun setRecentCallsInfoStyle(style: RecentCallsInfoStyle) {
+        sessionStore.setRecentCallsInfoStyle(style)
+        _uiState.update { it.copy(recentCallsInfoStyle = style) }
     }
 
     fun setSipNotificationDisplayMode(mode: SipNotificationDisplayMode) {
@@ -2627,11 +2765,12 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
 
     fun selectTab(tab: DialerTab) {
         _uiState.update {
+            val isNonPhoneTab = tab != DialerTab.PHONE
             it.copy(
                 activeTab = tab,
-                isDialpadOpen = if (tab == DialerTab.CONTACTS) false else it.isDialpadOpen,
-                isEditMode = if (tab == DialerTab.CONTACTS) false else it.isEditMode,
-                selectedLogIds = if (tab == DialerTab.CONTACTS) emptySet() else it.selectedLogIds
+                isDialpadOpen = if (isNonPhoneTab) false else it.isDialpadOpen,
+                isEditMode = if (isNonPhoneTab) false else it.isEditMode,
+                selectedLogIds = if (isNonPhoneTab) emptySet() else it.selectedLogIds
             )
         }
         if (tab == DialerTab.PHONE) {
@@ -2670,7 +2809,11 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
                 callDetailNumber = null,
                 contactDetailId = null,
                 showSettingsScreen = false,
+                showThemeCustomizationHub = false,
                 showThemeSettingsScreen = false,
+                showDialerCustomizeScreen = false,
+                showNavigationSettingsScreen = false,
+                showRecentCallsInfoScreen = false,
                 showFloatingOverlayScreen = false,
                 showFloatingOverlayStyleScreen = false,
                 showCallingAccountsScreen = false,
@@ -2869,7 +3012,11 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
             val canAutoOpenDialpad = state.isLoggedIn &&
                 state.callingMode != AppCallingMode.UNSET &&
                 !state.showSettingsScreen &&
+                !state.showThemeCustomizationHub &&
                 !state.showThemeSettingsScreen &&
+                !state.showDialerCustomizeScreen &&
+                !state.showNavigationSettingsScreen &&
+                !state.showRecentCallsInfoScreen &&
                 !state.showFloatingOverlayScreen &&
                 !state.showFloatingOverlayStyleScreen &&
                 !state.showCallingAccountsScreen &&
@@ -7627,6 +7774,8 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
                 customColorShade = sessionStore.getCustomColorShade(),
                 dialpadHeightScale = sessionStore.getDialpadHeightScale(),
                 dualSimCallButtonStyle = sessionStore.getDualSimCallButtonStyle(),
+                navigationBarStyle = sessionStore.getNavigationBarStyle(),
+                recentCallsInfoStyle = sessionStore.getRecentCallsInfoStyle(),
                 spamNumbers = sessionStore.getSpamNumbers() + sessionStore.getBlockedNumbers(),
                 isFloatingOverlayEnabled = sessionStore.isFloatingOverlayEnabled(),
                 floatingOverlayStyle = sessionStore.getFloatingOverlayStyle(),
@@ -7675,7 +7824,11 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
         fun isViewingRecentCallsScreen(state: DialerUiState): Boolean =
             state.activeTab == DialerTab.PHONE &&
                 !state.showSettingsScreen &&
+                !state.showThemeCustomizationHub &&
                 !state.showThemeSettingsScreen &&
+                !state.showDialerCustomizeScreen &&
+                !state.showNavigationSettingsScreen &&
+                !state.showRecentCallsInfoScreen &&
                 !state.showFloatingOverlayScreen &&
                 !state.showFloatingOverlayStyleScreen &&
                 !state.showCallingAccountsScreen &&

@@ -378,6 +378,8 @@ object BackupCryptoCodec {
         s.noiseCancellationEnabled?.let { obj.put("noiseCancellationEnabled", it) }
         s.dialpadHeightScale?.let { obj.put("dialpadHeightScale", it.toDouble()) }
         s.dualSimCallButtonStyle?.let { obj.put("dualSimCallButtonStyle", it) }
+        s.navigationBarStyle?.let { obj.put("navigationBarStyle", it) }
+        s.recentCallsInfoStyle?.let { obj.put("recentCallsInfoStyle", it) }
         s.themeMode?.let { obj.put("themeMode", it) }
         s.colorSource?.let { obj.put("colorSource", it) }
         s.customColorShade?.let { obj.put("customColorShade", it) }
@@ -499,6 +501,8 @@ object BackupCryptoCodec {
             audioCodecs = audioCodecs,
             dialpadHeightScale = dialpadScale,
             dualSimCallButtonStyle = optStringOrNull("dualSimCallButtonStyle"),
+            navigationBarStyle = optStringOrNull("navigationBarStyle"),
+            recentCallsInfoStyle = optStringOrNull("recentCallsInfoStyle"),
             themeMode = optStringOrNull("themeMode"),
             colorSource = optStringOrNull("colorSource"),
             customColorShade = optStringOrNull("customColorShade"),

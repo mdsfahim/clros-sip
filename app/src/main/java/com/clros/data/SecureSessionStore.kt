@@ -469,6 +469,26 @@ class SecureSessionStore(context: Context) {
         prefs.edit().putFloat(KEY_DIALPAD_HEIGHT_SCALE, safe).apply()
     }
 
+    fun getNavigationBarStyle(): NavigationBarStyle {
+        val raw = prefs.getString(KEY_NAVIGATION_BAR_STYLE, null)
+            ?: return NavigationBarStyle.STANDARD
+        return NavigationBarStyle.fromNameOrDefault(raw)
+    }
+
+    fun setNavigationBarStyle(style: NavigationBarStyle) {
+        prefs.edit().putString(KEY_NAVIGATION_BAR_STYLE, style.name).apply()
+    }
+
+    fun getRecentCallsInfoStyle(): RecentCallsInfoStyle {
+        val raw = prefs.getString(KEY_RECENT_CALLS_INFO_STYLE, null)
+            ?: return RecentCallsInfoStyle.DEFAULT
+        return RecentCallsInfoStyle.fromNameOrDefault(raw)
+    }
+
+    fun setRecentCallsInfoStyle(style: RecentCallsInfoStyle) {
+        prefs.edit().putString(KEY_RECENT_CALLS_INFO_STYLE, style.name).apply()
+    }
+
     fun getSipNotificationDisplayMode(): SipNotificationDisplayMode {
         val raw = prefs.getString(KEY_SIP_NOTIFICATION_DISPLAY_MODE, null)
         if (!raw.isNullOrBlank()) {
@@ -1476,6 +1496,8 @@ class SecureSessionStore(context: Context) {
         private const val KEY_SPAM_NUMBERS = "pref_spam_numbers_v1"
         private const val KEY_DUAL_SIM_CALL_BUTTON_STYLE = "pref_dual_sim_call_button_style_v1"
         private const val KEY_DIALPAD_HEIGHT_SCALE = "pref_dialpad_height_scale_v1"
+        private const val KEY_NAVIGATION_BAR_STYLE = "pref_navigation_bar_style_v1"
+        private const val KEY_RECENT_CALLS_INFO_STYLE = "pref_recent_calls_info_style_v1"
         private const val KEY_SUCCESSFUL_RECORDING_COUNT = "pref_successful_recording_count_v1"
         private const val KEY_COMPLETED_CALL_COUNT = "pref_completed_call_count_v1"
         private const val KEY_SHOWN_AUTO_RECORD_SUGGESTION = "pref_shown_auto_record_suggestion_v1"
@@ -1592,6 +1614,32 @@ enum class DualSimCallButtonStyle {
     AUTO,
     SWIPE_UP_FOR_SIP,
     UNIFIED_BUTTON
+}
+
+enum class NavigationBarStyle {
+    STANDARD,
+    BOTTOM;
+
+    companion object {
+        fun fromNameOrDefault(raw: String?): NavigationBarStyle {
+            if (raw.isNullOrBlank()) return STANDARD
+            return entries.firstOrNull { it.name.equals(raw.trim(), ignoreCase = true) }
+                ?: STANDARD
+        }
+    }
+}
+
+enum class RecentCallsInfoStyle {
+    DEFAULT,
+    COMPACT;
+
+    companion object {
+        fun fromNameOrDefault(raw: String?): RecentCallsInfoStyle {
+            if (raw.isNullOrBlank()) return DEFAULT
+            return entries.firstOrNull { it.name.equals(raw.trim(), ignoreCase = true) }
+                ?: DEFAULT
+        }
+    }
 }
 
 data class SimMissedRingEntry(

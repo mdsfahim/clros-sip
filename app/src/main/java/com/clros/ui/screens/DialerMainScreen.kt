@@ -110,6 +110,8 @@ import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.Placeholder
 import androidx.compose.ui.text.PlaceholderVerticalAlign
 import androidx.compose.ui.text.buildAnnotatedString
@@ -129,6 +131,8 @@ import com.clros.R
 import com.clros.data.BangladeshNumberUtils
 import com.clros.data.ContactItem
 import com.clros.data.DialerRepository
+import com.clros.data.NavigationBarStyle
+import com.clros.data.RecentCallsInfoStyle
 import com.clros.data.T9ContactMatch
 import com.clros.data.local.CallDirection
 import com.clros.data.local.CallLogEntity
@@ -290,6 +294,9 @@ fun DialerMainScreen(
     onToggleAccountPaused: (String) -> Unit,
     onOpenCallingAccounts: () -> Unit,
     onOpenBalance: () -> Unit = {},
+    onOpenBalanceSettings: () -> Unit = {},
+    balanceRefreshCooldowns: Map<String, Long> = emptyMap(),
+    onCooldownsExpired: () -> Unit = {},
     onOpenSettings: () -> Unit,
     callerIdCacheIndex: Map<String, com.clros.callerid.CallerIdEntry> = emptyMap(),
     callerIdCountryIso: String = "BD",
@@ -347,10 +354,15 @@ fun DialerMainScreen(
         }
     }
 
+    val isBottomNavMode = uiState.navigationBarStyle == NavigationBarStyle.BOTTOM
     val pagerScope = rememberCoroutineScope()
     val pagerState = rememberPagerState(
-        initialPage = if (uiState.activeTab == DialerTab.PHONE) 0 else 1,
-        pageCount = { 2 }
+        initialPage = when (uiState.activeTab) {
+            DialerTab.PHONE -> 0
+            DialerTab.CONTACTS -> 1
+            DialerTab.BALANCE -> if (isBottomNavMode) 2 else 0
+        },
+        pageCount = { if (isBottomNavMode) 3 else 2 }
     )
     val recentsListState = rememberLazyListState()
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -437,15 +449,26 @@ fun DialerMainScreen(
         }
     }
 
-    LaunchedEffect(uiState.activeTab) {
-        val targetPage = if (uiState.activeTab == DialerTab.PHONE) 0 else 1
+    LaunchedEffect(uiState.activeTab, isBottomNavMode) {
+        val targetPage = when (uiState.activeTab) {
+            DialerTab.PHONE -> 0
+            DialerTab.CONTACTS -> 1
+            DialerTab.BALANCE -> if (isBottomNavMode) 2 else 0
+        }
+        if (!isBottomNavMode && uiState.activeTab == DialerTab.BALANCE) {
+            onSelectTab(DialerTab.PHONE)
+        }
         if (pagerState.currentPage != targetPage) {
             pagerState.animateScrollToPage(targetPage)
         }
     }
 
-    LaunchedEffect(pagerState.settledPage) {
-        val settledTab = if (pagerState.settledPage == 0) DialerTab.PHONE else DialerTab.CONTACTS
+    LaunchedEffect(pagerState.settledPage, isBottomNavMode) {
+        val settledTab = when (pagerState.settledPage) {
+            0 -> DialerTab.PHONE
+            1 -> DialerTab.CONTACTS
+            else -> if (isBottomNavMode) DialerTab.BALANCE else DialerTab.CONTACTS
+        }
         if (settledTab != uiState.activeTab) {
             onSelectTab(settledTab)
         }
@@ -1034,50 +1057,52 @@ fun DialerMainScreen(
                     }
                 }
 
-                // Top Navigation Tabs: Recents | Contacts
+                // Top Navigation Tabs: Recents | Contacts (hidden in Bottom navigation mode)
                 val metrics = LocalAppDisplayMetrics.current
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = metrics.horizontalGutter)
-                        .testTag("tabs_row"),
-                    horizontalArrangement = Arrangement.SpaceEvenly
-                ) {
-                    ColorOsTabButton(
-                        title = stringResource(R.string.tab_phone),
-                        selected = pagerState.currentPage == 0,
-                        onClick = {
-                            val alreadyOnPhoneTab = pagerState.currentPage == 0 && uiState.activeTab == DialerTab.PHONE
-                            onSelectTab(DialerTab.PHONE)
-                            pagerScope.launch {
-                                if (pagerState.currentPage != 0) {
-                                    pagerState.animateScrollToPage(0)
-                                } else if (alreadyOnPhoneTab &&
-                                    (recentsListState.firstVisibleItemIndex > 0 || recentsListState.firstVisibleItemScrollOffset > 0)
-                                ) {
-                                    userScrolledRecentsAway = false
-                                    isProgrammaticRecentsTopScroll = true
-                                    try {
-                                        recentsListState.animateScrollToItem(0)
-                                    } finally {
-                                        isProgrammaticRecentsTopScroll = false
+                if (!isBottomNavMode) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = metrics.horizontalGutter)
+                            .testTag("tabs_row"),
+                        horizontalArrangement = Arrangement.SpaceEvenly
+                    ) {
+                        ColorOsTabButton(
+                            title = stringResource(R.string.tab_phone),
+                            selected = pagerState.currentPage == 0,
+                            onClick = {
+                                val alreadyOnPhoneTab = pagerState.currentPage == 0 && uiState.activeTab == DialerTab.PHONE
+                                onSelectTab(DialerTab.PHONE)
+                                pagerScope.launch {
+                                    if (pagerState.currentPage != 0) {
+                                        pagerState.animateScrollToPage(0)
+                                    } else if (alreadyOnPhoneTab &&
+                                        (recentsListState.firstVisibleItemIndex > 0 || recentsListState.firstVisibleItemScrollOffset > 0)
+                                    ) {
+                                        userScrolledRecentsAway = false
+                                        isProgrammaticRecentsTopScroll = true
+                                        try {
+                                            recentsListState.animateScrollToItem(0)
+                                        } finally {
+                                            isProgrammaticRecentsTopScroll = false
+                                        }
                                     }
                                 }
-                            }
-                        },
-                        testTag = "tab_phone",
-                        modifier = Modifier.weight(1f)
-                    )
-                    ColorOsTabButton(
-                        title = stringResource(R.string.tab_contacts),
-                        selected = pagerState.currentPage == 1,
-                        onClick = {
-                            onSelectTab(DialerTab.CONTACTS)
-                            pagerScope.launch { pagerState.animateScrollToPage(1) }
-                        },
-                        testTag = "tab_contacts",
-                        modifier = Modifier.weight(1f)
-                    )
+                            },
+                            testTag = "tab_phone",
+                            modifier = Modifier.weight(1f)
+                        )
+                        ColorOsTabButton(
+                            title = stringResource(R.string.tab_contacts),
+                            selected = pagerState.currentPage == 1,
+                            onClick = {
+                                onSelectTab(DialerTab.CONTACTS)
+                                pagerScope.launch { pagerState.animateScrollToPage(1) }
+                            },
+                            testTag = "tab_contacts",
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
                 }
 
                 // Default Phone App change detector banner (shown only when Default mode lost role)
@@ -1296,6 +1321,8 @@ fun DialerMainScreen(
                                         selectedIds = uiState.selectedLogIds,
                                         isDialpadOpen = uiState.isDialpadOpen,
                                         dialpadHeightScale = uiState.dialpadHeightScale,
+                                        isCompactInfo = uiState.recentCallsInfoStyle == RecentCallsInfoStyle.COMPACT,
+                                        isBottomNavMode = uiState.navigationBarStyle == NavigationBarStyle.BOTTOM,
                                         pendingCdrImportCount = pendingCdrCount,
                                         isImportingCdrLogs = uiState.isBannerCdrImporting,
                                         recentlyImportedCdrUuids = uiState.recentlyImportedCdrUuids,
@@ -1322,11 +1349,12 @@ fun DialerMainScreen(
                             }
                         }
 
-                        else -> {
+                        1 -> {
                             ContactsTabContent(
                                 contacts = contacts,
                                 searchQuery = uiState.contactSearchQuery,
                                 hasContactsPermission = uiState.hasContactsPermission,
+                                isBottomNavMode = isBottomNavMode,
                                 onSearchChange = onSearchQueryChange,
                                 onRequestSyncContacts = onRequestSyncContacts,
                                 onContactClick = onOpenContactDetails,
@@ -1335,12 +1363,43 @@ fun DialerMainScreen(
                                 onDeleteContact = onDeleteContact
                             )
                         }
+
+                        else -> {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .testTag("inline_balance_tab_page")
+                            ) {
+                                BalanceOverviewContent(
+                                    callingMode = uiState.callingMode,
+                                    sipFeatureEnabled = uiState.effectiveSipEnabled,
+                                    accounts = accounts,
+                                    accountStates = accountStates,
+                                    billingStates = billingStates,
+                                    universalSipBalanceEnabled = universalSipBalanceEnabled,
+                                    mizuBalanceStates = mizuBalanceStates,
+                                    simBalanceEnabled = simBalanceEnabled,
+                                    simBalanceStates = simBalanceStates,
+                                    onOpenBalanceSettings = onOpenBalanceSettings,
+                                    onRefreshSimBalance = onRefreshSimBalance,
+                                    onOpenSimBalanceDetail = onOpenSimBalanceDetail,
+                                    onRetrySipBalance = onRetryAccountBalance,
+                                    onOpenSipBalanceOptIn = onOpenBalanceOptInPrompt,
+                                    onOpenSipBalanceUnavailable = onOpenBalanceUnavailableDialog,
+                                    onOpenMizuBalanceDialog = onOpenMizuBalanceDialog,
+                                    refreshCooldownUntilByKey = balanceRefreshCooldowns,
+                                    onCooldownsExpired = onCooldownsExpired,
+                                    showInlineSettingsAction = true,
+                                    bottomContentPadding = 120.dp
+                                )
+                            }
+                        }
                     }
                 }
             }
 
-            // Bottom-Right Mint Floating Dialpad Button on Recents Tab
-            val showDialpadFab = pagerState.currentPage == 0 && !uiState.isEditMode && !uiState.isDialpadOpen
+            // Bottom-Right Mint Floating Dialpad Button on Recents Tab (Standard mode only)
+            val showDialpadFab = !isBottomNavMode && pagerState.currentPage == 0 && !uiState.isEditMode && !uiState.isDialpadOpen
             AnimatedVisibility(
                 visible = showDialpadFab,
                 enter = AppMotion.fabEnter(reducedMotion),
@@ -1372,15 +1431,18 @@ fun DialerMainScreen(
                 }
             }
 
-            // Bottom-Right Adaptive Circular '+' FAB on Contacts Tab
+            // Bottom-Right Adaptive Circular '+' FAB on Contacts Tab (elevated above bottom pill in Bottom mode)
             AnimatedVisibility(
-                visible = pagerState.currentPage == 1,
+                visible = pagerState.currentPage == 1 && !uiState.isDialpadOpen,
                 enter = AppMotion.fabEnter(reducedMotion),
                 exit = AppMotion.fabExit(reducedMotion),
                 modifier = Modifier
                     .align(Alignment.BottomEnd)
                     .navigationBarsPadding()
-                    .padding(end = AppSpacing.s300, bottom = AppSpacing.s300)
+                    .padding(
+                        end = AppSpacing.s300,
+                        bottom = if (isBottomNavMode) AppSpacing.s200 + 70.dp else AppSpacing.s300
+                    )
             ) {
                 Surface(
                     onClick = { onOpenAddContact("") },
@@ -1402,6 +1464,59 @@ fun DialerMainScreen(
                         )
                     }
                 }
+            }
+
+            // Floating Bottom Navigation Bar (Bottom mode): Dialpad circle left + icon-only pill right
+            val showBottomNavBar = isBottomNavMode && !uiState.isEditMode && !uiState.isDialpadOpen
+            AnimatedVisibility(
+                visible = showBottomNavBar,
+                enter = AppMotion.fabEnter(reducedMotion),
+                exit = AppMotion.fabExit(reducedMotion),
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .navigationBarsPadding()
+                    .padding(horizontal = AppSpacing.s300, vertical = AppSpacing.s200)
+                    .testTag("bottom_nav_bar")
+            ) {
+                BottomNavigationPillBar(
+                    selectedPage = pagerState.currentPage,
+                    onOpenDialpad = {
+                        onSelectTab(DialerTab.PHONE)
+                        pagerScope.launch {
+                            if (pagerState.currentPage != 0) {
+                                pagerState.animateScrollToPage(0)
+                            }
+                        }
+                        onOpenDialpad()
+                    },
+                    onSelectRecents = {
+                        val alreadyOnPhoneTab = pagerState.currentPage == 0 && uiState.activeTab == DialerTab.PHONE
+                        onSelectTab(DialerTab.PHONE)
+                        pagerScope.launch {
+                            if (pagerState.currentPage != 0) {
+                                pagerState.animateScrollToPage(0)
+                            } else if (alreadyOnPhoneTab &&
+                                (recentsListState.firstVisibleItemIndex > 0 || recentsListState.firstVisibleItemScrollOffset > 0)
+                            ) {
+                                userScrolledRecentsAway = false
+                                isProgrammaticRecentsTopScroll = true
+                                try {
+                                    recentsListState.animateScrollToItem(0)
+                                } finally {
+                                    isProgrammaticRecentsTopScroll = false
+                                }
+                            }
+                        }
+                    },
+                    onSelectContacts = {
+                        onSelectTab(DialerTab.CONTACTS)
+                        pagerScope.launch { pagerState.animateScrollToPage(1) }
+                    },
+                    onSelectBalance = {
+                        onSelectTab(DialerTab.BALANCE)
+                        pagerScope.launch { pagerState.animateScrollToPage(2) }
+                    }
+                )
             }
 
             // Smooth vertical slide + fade Dialpad Sheet (avoids dynamic graphicsLayer clip freeze)
@@ -1784,6 +1899,133 @@ private fun SipAccountIndicatorGlyph(
 }
 
 @Composable
+private fun BottomNavigationPillBar(
+    selectedPage: Int,
+    onOpenDialpad: () -> Unit,
+    onSelectRecents: () -> Unit,
+    onSelectContacts: () -> Unit,
+    onSelectBalance: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val c = LocalAppColors.current
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .widthIn(max = 360.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        // Separate circular Dialpad button on the left
+        FloatingActionButton(
+            onClick = onOpenDialpad,
+            shape = CircleShape,
+            containerColor = c.mint,
+            contentColor = c.onAccent,
+            elevation = FloatingActionButtonDefaults.elevation(
+                defaultElevation = 4.dp,
+                pressedElevation = 1.dp
+            ),
+            modifier = Modifier
+                .size(58.dp)
+                .pressScale()
+                .testTag("bottom_nav_dialpad_button")
+        ) {
+            Icon(
+                imageVector = PhosphorIcons.Keypad,
+                contentDescription = "Open dialpad",
+                modifier = Modifier.size(25.dp)
+            )
+        }
+
+        // Icon-only pill on the right: Recent calls | Contacts | Balance
+        Surface(
+            modifier = Modifier
+                .weight(1f)
+                .height(58.dp)
+                .testTag("bottom_nav_pill"),
+            shape = CircleShape,
+            color = c.surface,
+            border = BorderStroke(1.dp, c.outline),
+            shadowElevation = 4.dp
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(horizontal = 5.dp, vertical = 5.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                BottomNavPillIconButton(
+                    icon = PhosphorIcons.ClockCounterClockwise,
+                    contentDescription = stringResource(R.string.tab_phone),
+                    selected = selectedPage == 0,
+                    onClick = onSelectRecents,
+                    testTag = "bottom_nav_recents_button",
+                    modifier = Modifier.weight(1f)
+                )
+                BottomNavPillIconButton(
+                    icon = PhosphorIcons.AddressBook,
+                    contentDescription = stringResource(R.string.tab_contacts),
+                    selected = selectedPage == 1,
+                    onClick = onSelectContacts,
+                    testTag = "bottom_nav_contacts_button",
+                    modifier = Modifier.weight(1f)
+                )
+                BottomNavPillIconButton(
+                    icon = PhosphorIcons.Wallet,
+                    contentDescription = stringResource(R.string.nav_balance_action),
+                    selected = selectedPage == 2,
+                    onClick = onSelectBalance,
+                    testTag = "bottom_nav_balance_button",
+                    modifier = Modifier.weight(1f)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun BottomNavPillIconButton(
+    icon: ImageVector,
+    contentDescription: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+    testTag: String,
+    modifier: Modifier = Modifier
+) {
+    val c = LocalAppColors.current
+    val bgColor by animateColorAsState(
+        targetValue = if (selected) c.mintSoft else Color.Transparent,
+        animationSpec = AppMotion.stateSpec(),
+        label = "bottom_nav_pill_bg"
+    )
+    val iconColor by animateColorAsState(
+        targetValue = if (selected) c.mintOnSoft else c.inkSecondary,
+        animationSpec = AppMotion.stateSpec(),
+        label = "bottom_nav_pill_icon"
+    )
+    Box(
+        modifier = modifier
+            .heightIn(min = 48.dp)
+            .fillMaxHeight()
+            .clip(CircleShape)
+            .background(bgColor)
+            .pressScale()
+            .clickable(onClick = onClick)
+            .semantics { this.selected = selected }
+            .testTag(testTag),
+        contentAlignment = Alignment.Center
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = contentDescription,
+            tint = iconColor,
+            modifier = Modifier.size(22.dp)
+        )
+    }
+}
+
+@Composable
 private fun ColorOsTabButton(
     title: String,
     selected: Boolean,
@@ -1877,6 +2119,8 @@ private fun PhoneRecentsTabContent(
     selectedIds: Set<Long>,
     isDialpadOpen: Boolean,
     dialpadHeightScale: Float,
+    isCompactInfo: Boolean = false,
+    isBottomNavMode: Boolean = false,
     pendingCdrImportCount: Int = 0,
     isImportingCdrLogs: Boolean = false,
     recentlyImportedCdrUuids: Set<String> = emptySet(),
@@ -2236,6 +2480,8 @@ private fun PhoneRecentsTabContent(
                     top = AppSpacing.s25,
                     bottom = if (isDialpadOpen) {
                         DialerHeightConfig.resolveRecentsBottomPaddingDp(dialpadHeightScale).dp
+                    } else if (isBottomNavMode) {
+                        120.dp
                     } else {
                         112.dp
                     }
@@ -2359,6 +2605,7 @@ private fun PhoneRecentsTabContent(
                                 formattedTime = formattedTime,
                                 isEditMode = isEditMode,
                                 isSelected = isSelected,
+                                isCompactInfo = isCompactInfo,
                                 isFreshCdrHighlight = isFreshCdrHighlight,
                                 onInfoClick = { onCallLogInfoClick(log.number) }
                             )
@@ -2384,6 +2631,7 @@ private fun RecentCallLogRowContent(
     formattedTime: String,
     isEditMode: Boolean,
     isSelected: Boolean,
+    isCompactInfo: Boolean = false,
     isFreshCdrHighlight: Boolean = false,
     onInfoClick: (() -> Unit)?
 ) {
@@ -2631,19 +2879,12 @@ private fun RecentCallLogRowContent(
                 )
 
                 val isSimLog = log.id < 0L && !com.clros.telecom.TelecomHelper.isTaggedDeviceSipLog(log)
-                Surface(
-                    shape = CircleShape,
-                    color = if (isSimLog) c.surfaceMuted else c.mintSoft
-                ) {
-                    Text(
-                        text = if (isSimLog) "SIM ${log.accountSlot}" else "SIP ${log.accountSlot}",
-                        style = t.monoCaption,
-                        color = if (isSimLog) c.inkSecondary else c.mintOnSoft,
-                        maxLines = 1,
-                        softWrap = false,
-                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
-                    )
-                }
+                CallLogAccountBadge(
+                    isSimLog = isSimLog,
+                    slot = log.accountSlot,
+                    isCompact = isCompactInfo,
+                    modifier = Modifier.testTag("call_log_account_badge_${log.id}")
+                )
 
                 if (showCdrBadge) {
                     Surface(
@@ -2663,14 +2904,18 @@ private fun RecentCallLogRowContent(
                     }
                 }
 
-                if (hasDisplayName) {
+                // In Compact mode, hide phone numbers strictly for saved contacts (keep for Caller ID & unsaved)
+                val isSavedContact = hasDisplayName && !isFromCallerId
+                if (hasDisplayName && (!isCompactInfo || !isSavedContact)) {
                     Text(
                         text = log.number,
                         style = t.monoCaption,
                         color = c.inkSecondary,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f, fill = false)
+                        modifier = Modifier
+                            .weight(1f, fill = false)
+                            .testTag("call_log_number_text_${log.id}")
                     )
                 }
             }
@@ -3108,6 +3353,7 @@ private fun ContactsTabContent(
     contacts: List<ContactItem>,
     searchQuery: String,
     hasContactsPermission: Boolean,
+    isBottomNavMode: Boolean = false,
     onSearchChange: (String) -> Unit,
     onRequestSyncContacts: () -> Unit,
     onContactClick: (String) -> Unit,
@@ -3303,7 +3549,10 @@ private fun ContactsTabContent(
                     modifier = Modifier
                         .fillMaxSize()
                         .padding(end = if (showJumpRail) 20.dp else 0.dp),
-                    contentPadding = PaddingValues(top = 2.dp, bottom = 104.dp)
+                    contentPadding = PaddingValues(
+                        top = 2.dp,
+                        bottom = if (isBottomNavMode) 172.dp else 104.dp
+                    )
                 ) {
                     grouped.forEach { (letter, sectionContacts) ->
                         item(key = "header_$letter") {

@@ -2145,6 +2145,151 @@ class ExampleRobolectricTest {
     assertTrue(firstSavedBounds.top >= tabsRowBounds.bottom - 1f)
   }
 
+  @Test
+  fun `theme customization hub opens all four category sub-pages`() {
+    var openedThemes = false
+    var openedDialer = false
+    var openedNavigation = false
+    var openedRecentInfo = false
+
+    composeTestRule.setContent {
+      CLrosSipTheme {
+        com.clros.ui.screens.ThemeCustomizationHubScreen(
+          themeMode = com.clros.ui.theme.AppThemeMode.SYSTEM,
+          colorSource = com.clros.ui.theme.AppColorSource.DEFAULT,
+          customColorShade = com.clros.ui.theme.AppCustomColorShade.OCEAN,
+          dialpadHeightScale = 1.0f,
+          navigationBarStyle = com.clros.data.NavigationBarStyle.STANDARD,
+          recentCallsInfoStyle = com.clros.data.RecentCallsInfoStyle.DEFAULT,
+          onBack = {},
+          onOpenThemes = { openedThemes = true },
+          onOpenDialerCustomize = { openedDialer = true },
+          onOpenNavigationSettings = { openedNavigation = true },
+          onOpenRecentCallsInfoSettings = { openedRecentInfo = true }
+        )
+      }
+    }
+
+    composeTestRule.onNodeWithTag("customization_themes_row").assertIsDisplayed().performClick()
+    composeTestRule.onNodeWithTag("customization_dialer_row").assertIsDisplayed().performClick()
+    composeTestRule.onNodeWithTag("customization_navigation_row").assertIsDisplayed().performClick()
+    composeTestRule.onNodeWithTag("customization_recent_calls_info_row").assertIsDisplayed().performClick()
+
+    assertTrue(openedThemes)
+    assertTrue(openedDialer)
+    assertTrue(openedNavigation)
+    assertTrue(openedRecentInfo)
+  }
+
+  @Test
+  fun `bottom navigation mode opens inline balance tab without triggering standalone overlay`() {
+    var selectedTab: com.clros.ui.DialerTab? = null
+    var standaloneBalanceOpened = false
+    var balanceSettingsOpened = false
+    composeTestRule.setContent {
+      CLrosSipTheme {
+        DialerMainScreen(
+          uiState = DialerUiState(
+            callingMode = AppCallingMode.DEFAULT_DIALER_PLUS_SIP,
+            navigationBarStyle = com.clros.data.NavigationBarStyle.BOTTOM,
+            activeTab = com.clros.ui.DialerTab.BALANCE,
+            isDialpadOpen = false
+          ),
+          accountStatus = SipAccountStatus(),
+          accounts = emptyList(),
+          accountStates = emptyList(),
+          activeSims = emptyList(),
+          callLogs = emptyList(),
+          filteredCallLogs = emptyList(),
+          contacts = emptyList(),
+          t9Matches = emptyList(),
+          onSelectTab = { selectedTab = it },
+          onSelectCallHistoryFilter = {},
+          onToggleEditMode = {},
+          onToggleLogGroupSelection = {},
+          onToggleSelectAllLogs = {},
+          onDeleteSelectedLogs = {},
+          onCallClick = { _, _ -> },
+          onOpenCallDetails = {},
+          onOpenContactDetails = {},
+          onSearchQueryChange = {},
+          onRequestSyncContacts = {},
+          onOpenAddContact = {},
+          onEditContact = {},
+          onDeleteContact = {},
+          onOpenDialpad = {},
+          onCloseDialpad = {},
+          onDialDigit = {},
+          onDialBackspace = {},
+          onDialClear = {},
+          onFillDialpadNumber = {},
+          onCallSimFromDialpad = {},
+          onCallFromDialpad = {},
+          onAddSipAccountFromDialpad = {},
+          onDismissSipSwipeHint = {},
+          onToggleAccountPaused = {},
+          onOpenCallingAccounts = {},
+          onOpenSettings = {},
+          onOpenBalance = { standaloneBalanceOpened = true },
+          onOpenBalanceSettings = { balanceSettingsOpened = true },
+          onRequestSetDefaultDialer = {},
+          onEditBeforeCalling = {},
+          onAddToExistingContact = {},
+          onToggleContactFavorite = {},
+          onAddToBlocklist = { _, _ -> },
+          onDeleteCallLogGroup = {},
+          onNotify = {}
+        )
+      }
+    }
+
+    composeTestRule.onNodeWithTag("tabs_row").assertDoesNotExist()
+    composeTestRule.onNodeWithTag("open_dialpad_fab").assertDoesNotExist()
+    composeTestRule.onNodeWithTag("bottom_nav_bar").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("inline_balance_tab_page").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("header_balance_settings_button").assertDoesNotExist()
+    composeTestRule.onNodeWithTag("inline_balance_settings_button").assertIsDisplayed().performClick()
+    assertTrue(balanceSettingsOpened)
+    composeTestRule.onNodeWithTag("bottom_nav_balance_button").assertIsDisplayed().performClick()
+    assertEquals(com.clros.ui.DialerTab.BALANCE, selectedTab)
+    assertFalse(standaloneBalanceOpened)
+  }
+
+  @Test
+  fun `call details groups caller id badges and lookup action inside compact row`() {
+    val entry = com.clros.callerid.CallerIdEntry(
+      normalizedKey = "+8801711000000",
+      displayNumber = "01711000000",
+      callerName = "Caller Name",
+      address = "Dhaka, Bangladesh",
+      isSpam = false
+    )
+    composeTestRule.setContent {
+      CLrosSipTheme {
+        com.clros.ui.screens.CallDetailsScreen(
+          number = "01711000000",
+          displayName = "Saved Contact",
+          logsForNumber = emptyList(),
+          recordingsForNumber = emptyList(),
+          playbackState = com.clros.data.RecordingPlaybackState(),
+          callerIdEntry = entry,
+          onBack = {},
+          onCall = { _, _ -> },
+          onSaveContact = {},
+          onTogglePlayRecording = {},
+          onSeekRecording = {},
+          onDismissReceiverTip = {},
+          onNotify = {}
+        )
+      }
+    }
+
+    composeTestRule.onNodeWithTag("call_detail_badges_row").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("call_detail_truecaller_name").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("call_detail_carrier_badge").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("call_detail_lookup_caller_id_button").assertIsDisplayed()
+  }
+
   private fun collectVisibleTexts(view: View): List<String> {
     if (view.visibility != View.VISIBLE) return emptyList()
     val result = mutableListOf<String>()
