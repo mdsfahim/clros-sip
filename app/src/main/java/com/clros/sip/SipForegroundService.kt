@@ -18,11 +18,6 @@ import android.media.RingtoneManager
 import android.os.Build
 import android.os.IBinder
 import android.os.PowerManager
-import android.os.VibrationAttributes
-import android.os.VibrationEffect
-import android.os.Vibrator
-import android.os.VibratorManager
-import android.provider.Settings
 import android.util.Log
 import android.util.TypedValue
 import android.view.View
@@ -38,6 +33,7 @@ import com.clros.data.SecureSessionStore
 import com.clros.data.SipNotificationDisplayMode
 import com.clros.simbalance.BdSimOperator
 import com.clros.simbalance.SimBalancePolicy
+import com.clros.telecom.CallVibrationController
 import com.clros.telecom.TelecomHelper
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -668,49 +664,25 @@ class SipForegroundService : Service() {
     }
 
     private fun shouldVibrateOnIncoming(ringerMode: Int): Boolean {
-        if (ringerMode == AudioManager.RINGER_MODE_SILENT) return false
-        if (ringerMode == AudioManager.RINGER_MODE_VIBRATE) return true
-        @Suppress("DEPRECATION")
-        val vibrateWhenRinging = runCatching {
-            Settings.System.getInt(contentResolver, Settings.System.VIBRATE_WHEN_RINGING, 1) != 0
-        }.getOrDefault(true)
-        return vibrateWhenRinging
-    }
-
-    private fun getVibrator(): Vibrator? {
-        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            val vm = getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as? VibratorManager
-            vm?.defaultVibrator
-        } else {
-            @Suppress("DEPRECATION")
-            getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator
-        }
+        val store = SecureSessionStore(applicationContext)
+        return com.clros.telecom.CallVibrationPolicy.shouldVibrateIncoming(
+            enabled = store.isIncomingCallVibrationEnabled(),
+            ringerMode = ringerMode,
+            vibrateWhenRingingEnabled = CallVibrationController.isSystemVibrateWhenRingingEnabled(applicationContext)
+        )
     }
 
     private fun startIncomingVibration() {
-        val vibrator = getVibrator() ?: return
-        if (!vibrator.hasVibrator()) return
-        val effect = VibrationEffect.createWaveform(longArrayOf(0L, 650L, 850L), 0)
-        runCatching {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                val vibAttrs = VibrationAttributes.Builder()
-                    .setUsage(VibrationAttributes.USAGE_RINGTONE)
-                    .build()
-                vibrator.vibrate(effect, vibAttrs)
-            } else {
-                @Suppress("DEPRECATION")
-                val audioAttrs = AudioAttributes.Builder()
-                    .setUsage(AudioAttributes.USAGE_NOTIFICATION_RINGTONE)
-                    .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
-                    .build()
-                @Suppress("DEPRECATION")
-                vibrator.vibrate(effect, audioAttrs)
-            }
-        }
+        val store = SecureSessionStore(applicationContext)
+        CallVibrationController.startIncomingLoop(
+            context = applicationContext,
+            enabled = store.isIncomingCallVibrationEnabled(),
+            style = store.getIncomingCallVibrationStyle()
+        )
     }
 
     private fun stopIncomingVibration() {
-        runCatching { getVibrator()?.cancel() }
+        CallVibrationController.stopIncoming(applicationContext)
     }
 
     private fun registerHardwareSilenceReceiver() {

@@ -15,6 +15,9 @@ import com.clros.BuildConfig
 import com.clros.CallActivity
 import com.clros.data.SecureSessionStore
 import com.clros.security.SecureLogger
+import com.clros.telecom.CallEventVibrationType
+import com.clros.telecom.CallVibrationController
+import com.clros.telecom.CallVibrationPolicy
 import com.clros.telecom.TelecomHelper
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -1002,6 +1005,19 @@ class SipManager private constructor(context: Context) {
                     }
 
                     val micMutedSafe = runCatching { call.microphoneMuted }.getOrDefault(false)
+                    val answeredTransition = CallVibrationPolicy.resolveCallEventTransition(
+                        previousPhase = _callState.value.phase,
+                        nextPhase = CallPhase.CONNECTED
+                    )
+                    if (answeredTransition == CallEventVibrationType.ANSWERED) {
+                        val vibStore = SecureSessionStore(appContext)
+                        CallVibrationController.stopIncoming(appContext)
+                        CallVibrationController.playCallEvent(
+                            context = appContext,
+                            enabled = vibStore.isCallEventVibrationEnabled(),
+                            style = vibStore.getCallEventVibrationStyle()
+                        )
+                    }
                     _callState.update {
                         it.copy(
                             phase = CallPhase.CONNECTED,
@@ -2573,6 +2589,7 @@ class SipManager private constructor(context: Context) {
             if (!state.isActive || state.phase != CallPhase.INCOMING_RINGING) return@runOnMain
 
             // Stop incoming ringtone and release ring audio focus BEFORE switching to VoIP audio
+            CallVibrationController.stopIncoming(appContext)
             runCatching { beforeCallAudioTransitionListener?.invoke() }
 
             val incomingCall = liveTrackedCalls().firstOrNull {
@@ -3821,6 +3838,18 @@ class SipManager private constructor(context: Context) {
         preparedRecordingFile = null
         recordingCapturedAudio = false
         recordingFinalizedForCall = false
+        val endedTransition = CallVibrationPolicy.resolveCallEventTransition(
+            previousPhase = _callState.value.phase,
+            nextPhase = CallPhase.IDLE
+        )
+        if (endedTransition == CallEventVibrationType.ENDED) {
+            val vibStore = SecureSessionStore(appContext)
+            CallVibrationController.playCallEvent(
+                context = appContext,
+                enabled = vibStore.isCallEventVibrationEnabled(),
+                style = vibStore.getCallEventVibrationStyle()
+            )
+        }
         _callState.value = CallUiState()
         updateForegroundServicePolicy()
     }

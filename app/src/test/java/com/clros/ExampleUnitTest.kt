@@ -5575,6 +5575,161 @@ class ExampleUnitTest {
         assertFalse(DialerViewModel.isViewingRecentCallsScreen(recentsRoot.copy(showDialerCustomizeScreen = true)))
         assertFalse(DialerViewModel.isViewingRecentCallsScreen(recentsRoot.copy(showNavigationSettingsScreen = true)))
         assertFalse(DialerViewModel.isViewingRecentCallsScreen(recentsRoot.copy(showRecentCallsInfoScreen = true)))
+        assertFalse(DialerViewModel.isViewingRecentCallsScreen(recentsRoot.copy(showSoundNotificationScreen = true)))
         assertFalse(DialerViewModel.isViewingRecentCallsScreen(recentsRoot.copy(activeTab = DialerTab.BALANCE)))
+    }
+
+    @Test
+    fun callVibrationPolicy_respectsRingerModesTransitionsAndWaveformParity() {
+        // Incoming pattern enum fallbacks & timing/amplitude parity
+        assertEquals(
+            com.clros.telecom.IncomingVibrationStyle.BASIC,
+            com.clros.telecom.IncomingVibrationStyle.fromNameOrDefault(null)
+        )
+        assertEquals(
+            com.clros.telecom.IncomingVibrationStyle.HEARTBEAT,
+            com.clros.telecom.IncomingVibrationStyle.fromNameOrDefault("heartbeat")
+        )
+        assertEquals(
+            com.clros.telecom.IncomingVibrationStyle.BASIC,
+            com.clros.telecom.IncomingVibrationStyle.fromNameOrDefault("unknown_pattern")
+        )
+        com.clros.telecom.IncomingVibrationStyle.entries.forEach { style ->
+            assertEquals("Incoming ${style.name} array length mismatch", style.timings.size, style.amplitudes.size)
+            assertTrue("Incoming ${style.name} must have at least 3 segments", style.timings.size >= 3)
+            assertEquals("Incoming ${style.name} must start with 0 delay", 0L, style.timings[0])
+            style.amplitudes.forEach { amp -> assertTrue("Amplitude out of range: $amp", amp in 0..255) }
+        }
+
+        // Answer & end single-shot enum fallbacks & timing/amplitude parity
+        assertEquals(
+            com.clros.telecom.CallEventVibrationStyle.GENTLE,
+            com.clros.telecom.CallEventVibrationStyle.fromNameOrDefault(null)
+        )
+        assertEquals(
+            com.clros.telecom.CallEventVibrationStyle.DOUBLE,
+            com.clros.telecom.CallEventVibrationStyle.fromNameOrDefault("DOUBLE")
+        )
+        assertEquals(
+            com.clros.telecom.CallEventVibrationStyle.GENTLE,
+            com.clros.telecom.CallEventVibrationStyle.fromNameOrDefault("invalid")
+        )
+        com.clros.telecom.CallEventVibrationStyle.entries.forEach { style ->
+            assertEquals("CallEvent ${style.name} array length mismatch", style.timings.size, style.amplitudes.size)
+            assertTrue("CallEvent ${style.name} must have at least 2 segments", style.timings.size >= 2)
+            assertEquals("CallEvent ${style.name} must start with 0 delay", 0L, style.timings[0])
+            style.amplitudes.forEach { amp -> assertTrue("Amplitude out of range: $amp", amp in 0..255) }
+        }
+
+        // Ringer mode rules for incoming vibration
+        assertFalse(
+            com.clros.telecom.CallVibrationPolicy.shouldVibrateIncoming(
+                enabled = false,
+                ringerMode = android.media.AudioManager.RINGER_MODE_VIBRATE,
+                vibrateWhenRingingEnabled = true
+            )
+        )
+        assertFalse(
+            com.clros.telecom.CallVibrationPolicy.shouldVibrateIncoming(
+                enabled = true,
+                ringerMode = android.media.AudioManager.RINGER_MODE_SILENT,
+                vibrateWhenRingingEnabled = true
+            )
+        )
+        assertTrue(
+            com.clros.telecom.CallVibrationPolicy.shouldVibrateIncoming(
+                enabled = true,
+                ringerMode = android.media.AudioManager.RINGER_MODE_VIBRATE,
+                vibrateWhenRingingEnabled = false
+            )
+        )
+        assertFalse(
+            com.clros.telecom.CallVibrationPolicy.shouldVibrateIncoming(
+                enabled = true,
+                ringerMode = android.media.AudioManager.RINGER_MODE_NORMAL,
+                vibrateWhenRingingEnabled = false
+            )
+        )
+        assertTrue(
+            com.clros.telecom.CallVibrationPolicy.shouldVibrateIncoming(
+                enabled = true,
+                ringerMode = android.media.AudioManager.RINGER_MODE_NORMAL,
+                vibrateWhenRingingEnabled = true
+            )
+        )
+
+        // Ringer mode rules for call event vibration
+        assertFalse(
+            com.clros.telecom.CallVibrationPolicy.shouldVibrateCallEvent(
+                enabled = false,
+                ringerMode = android.media.AudioManager.RINGER_MODE_NORMAL
+            )
+        )
+        assertFalse(
+            com.clros.telecom.CallVibrationPolicy.shouldVibrateCallEvent(
+                enabled = true,
+                ringerMode = android.media.AudioManager.RINGER_MODE_SILENT
+            )
+        )
+        assertTrue(
+            com.clros.telecom.CallVibrationPolicy.shouldVibrateCallEvent(
+                enabled = true,
+                ringerMode = android.media.AudioManager.RINGER_MODE_VIBRATE
+            )
+        )
+        assertTrue(
+            com.clros.telecom.CallVibrationPolicy.shouldVibrateCallEvent(
+                enabled = true,
+                ringerMode = android.media.AudioManager.RINGER_MODE_NORMAL
+            )
+        )
+
+        // Phase transition detection
+        assertEquals(
+            com.clros.telecom.CallEventVibrationType.ANSWERED,
+            com.clros.telecom.CallVibrationPolicy.resolveCallEventTransition(
+                CallPhase.INCOMING_RINGING,
+                CallPhase.CONNECTED
+            )
+        )
+        assertEquals(
+            com.clros.telecom.CallEventVibrationType.ANSWERED,
+            com.clros.telecom.CallVibrationPolicy.resolveCallEventTransition(
+                CallPhase.OUTGOING_CALLING,
+                CallPhase.CONNECTED
+            )
+        )
+        assertEquals(
+            com.clros.telecom.CallEventVibrationType.ENDED,
+            com.clros.telecom.CallVibrationPolicy.resolveCallEventTransition(
+                CallPhase.CONNECTED,
+                CallPhase.IDLE
+            )
+        )
+        assertEquals(
+            com.clros.telecom.CallEventVibrationType.ENDED,
+            com.clros.telecom.CallVibrationPolicy.resolveCallEventTransition(
+                CallPhase.ON_HOLD,
+                CallPhase.IDLE
+            )
+        )
+        assertNull(
+            com.clros.telecom.CallVibrationPolicy.resolveCallEventTransition(
+                CallPhase.ON_HOLD,
+                CallPhase.CONNECTED
+            )
+        )
+        assertNull(
+            com.clros.telecom.CallVibrationPolicy.resolveCallEventTransition(
+                CallPhase.INCOMING_RINGING,
+                CallPhase.IDLE
+            )
+        )
+        assertNull(
+            com.clros.telecom.CallVibrationPolicy.resolveCallEventTransition(
+                CallPhase.IDLE,
+                CallPhase.IDLE
+            )
+        )
     }
 }

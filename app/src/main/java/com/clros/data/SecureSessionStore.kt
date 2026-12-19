@@ -25,6 +25,8 @@ import com.clros.sip.FloatingOverlayStyle
 import com.clros.sip.FloatingOverlayThemeMode
 import com.clros.sip.MAX_SIP_ACCOUNTS
 import com.clros.sip.OfflineMissedCheckSafetyState
+import com.clros.telecom.CallEventVibrationStyle
+import com.clros.telecom.IncomingVibrationStyle
 import com.clros.sip.OverlayPermissionChecker
 import com.clros.sip.SIP_DEFAULT_DOMAIN
 import com.clros.sip.SipAccountConfig
@@ -487,6 +489,40 @@ class SecureSessionStore(context: Context) {
 
     fun setRecentCallsInfoStyle(style: RecentCallsInfoStyle) {
         prefs.edit().putString(KEY_RECENT_CALLS_INFO_STYLE, style.name).apply()
+    }
+
+    fun isIncomingCallVibrationEnabled(): Boolean =
+        prefs.getBoolean(KEY_INCOMING_CALL_VIBRATION_ENABLED, true)
+
+    fun setIncomingCallVibrationEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_INCOMING_CALL_VIBRATION_ENABLED, enabled).apply()
+    }
+
+    fun getIncomingCallVibrationStyle(): IncomingVibrationStyle {
+        val raw = prefs.getString(KEY_INCOMING_CALL_VIBRATION_STYLE, null)
+            ?: return IncomingVibrationStyle.BASIC
+        return IncomingVibrationStyle.fromNameOrDefault(raw)
+    }
+
+    fun setIncomingCallVibrationStyle(style: IncomingVibrationStyle) {
+        prefs.edit().putString(KEY_INCOMING_CALL_VIBRATION_STYLE, style.name).apply()
+    }
+
+    fun isCallEventVibrationEnabled(): Boolean =
+        prefs.getBoolean(KEY_CALL_EVENT_VIBRATION_ENABLED, true)
+
+    fun setCallEventVibrationEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_CALL_EVENT_VIBRATION_ENABLED, enabled).apply()
+    }
+
+    fun getCallEventVibrationStyle(): CallEventVibrationStyle {
+        val raw = prefs.getString(KEY_CALL_EVENT_VIBRATION_STYLE, null)
+            ?: return CallEventVibrationStyle.GENTLE
+        return CallEventVibrationStyle.fromNameOrDefault(raw)
+    }
+
+    fun setCallEventVibrationStyle(style: CallEventVibrationStyle) {
+        prefs.edit().putString(KEY_CALL_EVENT_VIBRATION_STYLE, style.name).apply()
     }
 
     fun getSipNotificationDisplayMode(): SipNotificationDisplayMode {
@@ -1498,6 +1534,10 @@ class SecureSessionStore(context: Context) {
         private const val KEY_DIALPAD_HEIGHT_SCALE = "pref_dialpad_height_scale_v1"
         private const val KEY_NAVIGATION_BAR_STYLE = "pref_navigation_bar_style_v1"
         private const val KEY_RECENT_CALLS_INFO_STYLE = "pref_recent_calls_info_style_v1"
+        private const val KEY_INCOMING_CALL_VIBRATION_ENABLED = "pref_incoming_call_vibration_enabled_v1"
+        private const val KEY_INCOMING_CALL_VIBRATION_STYLE = "pref_incoming_call_vibration_style_v1"
+        private const val KEY_CALL_EVENT_VIBRATION_ENABLED = "pref_call_event_vibration_enabled_v1"
+        private const val KEY_CALL_EVENT_VIBRATION_STYLE = "pref_call_event_vibration_style_v1"
         private const val KEY_SUCCESSFUL_RECORDING_COUNT = "pref_successful_recording_count_v1"
         private const val KEY_COMPLETED_CALL_COUNT = "pref_completed_call_count_v1"
         private const val KEY_SHOWN_AUTO_RECORD_SUGGESTION = "pref_shown_auto_record_suggestion_v1"

@@ -143,6 +143,8 @@ import com.clros.sip.SipBillingProvider
 import com.clros.sip.SipConnectionState
 import com.clros.sip.SipForegroundService
 import com.clros.sip.SipManager
+import com.clros.telecom.CallEventVibrationStyle
+import com.clros.telecom.IncomingVibrationStyle
 import com.clros.sip.SipServerSuggestion
 import com.clros.sip.SipTransportProtocol
 import com.clros.sip.isValidOutboundProxy
@@ -258,6 +260,11 @@ data class DialerUiState(
     val showDialerCustomizeScreen: Boolean = false,
     val showNavigationSettingsScreen: Boolean = false,
     val showRecentCallsInfoScreen: Boolean = false,
+    val showSoundNotificationScreen: Boolean = false,
+    val incomingCallVibrationEnabled: Boolean = true,
+    val incomingCallVibrationStyle: IncomingVibrationStyle = IncomingVibrationStyle.BASIC,
+    val callEventVibrationEnabled: Boolean = true,
+    val callEventVibrationStyle: CallEventVibrationStyle = CallEventVibrationStyle.GENTLE,
     val showFloatingOverlayScreen: Boolean = false,
     val showFloatingOverlayStyleScreen: Boolean = false,
     val showCallingAccountsScreen: Boolean = false,
@@ -527,6 +534,10 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
             dualSimCallButtonStyle = sessionStore.getDualSimCallButtonStyle(),
             navigationBarStyle = sessionStore.getNavigationBarStyle(),
             recentCallsInfoStyle = sessionStore.getRecentCallsInfoStyle(),
+            incomingCallVibrationEnabled = sessionStore.isIncomingCallVibrationEnabled(),
+            incomingCallVibrationStyle = sessionStore.getIncomingCallVibrationStyle(),
+            callEventVibrationEnabled = sessionStore.isCallEventVibrationEnabled(),
+            callEventVibrationStyle = sessionStore.getCallEventVibrationStyle(),
             spamNumbers = sessionStore.getSpamNumbers() + sessionStore.getBlockedNumbers(),
             displayNameHistory = sessionStore.getDisplayNameHistory(),
             serverSuggestionHistory = sessionStore.getServerSuggestionHistory(),
@@ -1762,6 +1773,7 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
                 showDialerCustomizeScreen = false,
                 showNavigationSettingsScreen = false,
                 showRecentCallsInfoScreen = false,
+                showSoundNotificationScreen = false,
                 showFloatingOverlayScreen = false,
                 showFloatingOverlayStyleScreen = false,
                 showCallingAccountsScreen = false,
@@ -1787,6 +1799,7 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
                 showDialerCustomizeScreen = false,
                 showNavigationSettingsScreen = false,
                 showRecentCallsInfoScreen = false,
+                showSoundNotificationScreen = false,
                 showFloatingOverlayScreen = false,
                 showFloatingOverlayStyleScreen = false,
                 showCallingAccountsScreen = false,
@@ -1992,6 +2005,7 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
                 showDialerCustomizeScreen = false,
                 showNavigationSettingsScreen = false,
                 showRecentCallsInfoScreen = false,
+                showSoundNotificationScreen = false,
                 showFloatingOverlayScreen = false,
                 showFloatingOverlayStyleScreen = false,
                 showCallingAccountsScreen = false,
@@ -2106,11 +2120,62 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
         clearMissedCallBadgesIfViewingRecents()
     }
 
+    fun openSoundNotificationScreen() {
+        _uiState.update {
+            it.copy(
+                showSettingsScreen = true,
+                showSoundNotificationScreen = true,
+                showThemeCustomizationHub = false,
+                showThemeSettingsScreen = false,
+                showDialerCustomizeScreen = false,
+                showNavigationSettingsScreen = false,
+                showRecentCallsInfoScreen = false,
+                showFloatingOverlayScreen = false,
+                showFloatingOverlayStyleScreen = false,
+                showCallingAccountsScreen = false,
+                showAudioCodecsScreen = false,
+                showCallRecordingScreen = false,
+                showBalanceOverviewScreen = false,
+                showBalanceSettingsScreen = false,
+                showCallerIdSpamScreen = false,
+                showAppInfoScreen = false,
+                showBackupRestoreScreen = false,
+                isDialpadOpen = false
+            )
+        }
+    }
+
+    fun closeSoundNotificationScreen() {
+        _uiState.update { it.copy(showSoundNotificationScreen = false) }
+        clearMissedCallBadgesIfViewingRecents()
+    }
+
+    fun setIncomingCallVibrationEnabled(enabled: Boolean) {
+        sessionStore.setIncomingCallVibrationEnabled(enabled)
+        _uiState.update { it.copy(incomingCallVibrationEnabled = enabled) }
+    }
+
+    fun setIncomingCallVibrationStyle(style: IncomingVibrationStyle) {
+        sessionStore.setIncomingCallVibrationStyle(style)
+        _uiState.update { it.copy(incomingCallVibrationStyle = style) }
+    }
+
+    fun setCallEventVibrationEnabled(enabled: Boolean) {
+        sessionStore.setCallEventVibrationEnabled(enabled)
+        _uiState.update { it.copy(callEventVibrationEnabled = enabled) }
+    }
+
+    fun setCallEventVibrationStyle(style: CallEventVibrationStyle) {
+        sessionStore.setCallEventVibrationStyle(style)
+        _uiState.update { it.copy(callEventVibrationStyle = style) }
+    }
+
     fun openFloatingOverlayScreen() {
         syncOverlayPermission(clearPendingIfDenied = false)
         _uiState.update {
             it.copy(
                 showSettingsScreen = true,
+                showSoundNotificationScreen = false,
                 showFloatingOverlayScreen = true,
                 showFloatingOverlayStyleScreen = false,
                 showThemeSettingsScreen = false,
@@ -2297,9 +2362,27 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
     fun openUsageStatisticsScreen() {
         _uiState.update {
             it.copy(
+                showSettingsScreen = true,
                 showUsageStatisticsScreen = true,
+                showCallingAccountsScreen = false,
                 showAudioCodecsScreen = false,
-                showCallLogImporterScreen = false
+                showCallLogImporterScreen = false,
+                showThemeCustomizationHub = false,
+                showThemeSettingsScreen = false,
+                showDialerCustomizeScreen = false,
+                showNavigationSettingsScreen = false,
+                showRecentCallsInfoScreen = false,
+                showSoundNotificationScreen = false,
+                showFloatingOverlayScreen = false,
+                showFloatingOverlayStyleScreen = false,
+                showCallRecordingScreen = false,
+                showBalanceOverviewScreen = false,
+                showBalanceSettingsScreen = false,
+                showCallerIdSpamScreen = false,
+                showScheduledCallsScreen = false,
+                showAppInfoScreen = false,
+                showBackupRestoreScreen = false,
+                isDialpadOpen = false
             )
         }
     }
@@ -2814,6 +2897,7 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
                 showDialerCustomizeScreen = false,
                 showNavigationSettingsScreen = false,
                 showRecentCallsInfoScreen = false,
+                showSoundNotificationScreen = false,
                 showFloatingOverlayScreen = false,
                 showFloatingOverlayStyleScreen = false,
                 showCallingAccountsScreen = false,
@@ -3017,6 +3101,7 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
                 !state.showDialerCustomizeScreen &&
                 !state.showNavigationSettingsScreen &&
                 !state.showRecentCallsInfoScreen &&
+                !state.showSoundNotificationScreen &&
                 !state.showFloatingOverlayScreen &&
                 !state.showFloatingOverlayStyleScreen &&
                 !state.showCallingAccountsScreen &&
@@ -7776,6 +7861,10 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
                 dualSimCallButtonStyle = sessionStore.getDualSimCallButtonStyle(),
                 navigationBarStyle = sessionStore.getNavigationBarStyle(),
                 recentCallsInfoStyle = sessionStore.getRecentCallsInfoStyle(),
+                incomingCallVibrationEnabled = sessionStore.isIncomingCallVibrationEnabled(),
+                incomingCallVibrationStyle = sessionStore.getIncomingCallVibrationStyle(),
+                callEventVibrationEnabled = sessionStore.isCallEventVibrationEnabled(),
+                callEventVibrationStyle = sessionStore.getCallEventVibrationStyle(),
                 spamNumbers = sessionStore.getSpamNumbers() + sessionStore.getBlockedNumbers(),
                 isFloatingOverlayEnabled = sessionStore.isFloatingOverlayEnabled(),
                 floatingOverlayStyle = sessionStore.getFloatingOverlayStyle(),
@@ -7829,6 +7918,7 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
                 !state.showDialerCustomizeScreen &&
                 !state.showNavigationSettingsScreen &&
                 !state.showRecentCallsInfoScreen &&
+                !state.showSoundNotificationScreen &&
                 !state.showFloatingOverlayScreen &&
                 !state.showFloatingOverlayStyleScreen &&
                 !state.showCallingAccountsScreen &&

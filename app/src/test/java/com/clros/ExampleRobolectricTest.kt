@@ -2290,6 +2290,100 @@ class ExampleRobolectricTest {
     composeTestRule.onNodeWithTag("call_detail_lookup_caller_id_button").assertIsDisplayed()
   }
 
+  @Test
+  fun `sound notification screen displays call notifications row and toggles vibration styles`() {
+    var incomingEnabled = true
+    var incomingStyle = com.clros.telecom.IncomingVibrationStyle.BASIC
+    var eventEnabled = true
+    var eventStyle = com.clros.telecom.CallEventVibrationStyle.GENTLE
+    var noiseCancellationEnabled = true
+
+    composeTestRule.setContent {
+      CLrosSipTheme {
+        com.clros.ui.screens.SoundNotificationScreen(
+          incomingVibrationEnabled = incomingEnabled,
+          incomingVibrationStyle = incomingStyle,
+          callEventVibrationEnabled = eventEnabled,
+          callEventVibrationStyle = eventStyle,
+          noiseCancellationEnabled = noiseCancellationEnabled,
+          onBack = {},
+          onToggleNoiseCancellation = { noiseCancellationEnabled = it },
+          onToggleIncomingVibration = { incomingEnabled = it },
+          onSelectIncomingVibrationStyle = { incomingStyle = it },
+          onToggleCallEventVibration = { eventEnabled = it },
+          onSelectCallEventVibrationStyle = { eventStyle = it }
+        )
+      }
+    }
+
+    composeTestRule.onNodeWithTag("sound_notifications_call_notifications_row").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("settings_noise_cancellation_row").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("settings_noise_cancellation_row").performClick()
+    assertFalse(noiseCancellationEnabled)
+    composeTestRule.onNodeWithTag("sound_incoming_vibration_header").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("sound_incoming_vibration_toggle").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("sound_call_event_vibration_header").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("sound_call_event_vibration_toggle").assertIsDisplayed()
+
+    // Collapsed by default: grid tiles and helper note are hidden
+    composeTestRule.onNodeWithTag("incoming_vibration_option_heartbeat").assertDoesNotExist()
+    composeTestRule.onNodeWithTag("sound_incoming_vibration_note").assertDoesNotExist()
+    composeTestRule.onNodeWithTag("call_event_vibration_option_double").assertDoesNotExist()
+
+    // Expanding Incoming reveals 2-column grid + helper note
+    composeTestRule.onNodeWithTag("sound_incoming_vibration_header").performClick()
+    composeTestRule.onNodeWithTag("sound_incoming_vibration_note").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("incoming_vibration_option_heartbeat").performScrollTo().performClick()
+    assertEquals(com.clros.telecom.IncomingVibrationStyle.HEARTBEAT, incomingStyle)
+
+    // Expanding Answer & end collapses Incoming (accordion) and reveals event tiles
+    composeTestRule.onNodeWithTag("sound_call_event_vibration_header").performScrollTo().performClick()
+    composeTestRule.onNodeWithTag("incoming_vibration_option_heartbeat").assertDoesNotExist()
+    composeTestRule.onNodeWithTag("call_event_vibration_option_double").performScrollTo().performClick()
+    assertEquals(com.clros.telecom.CallEventVibrationStyle.DOUBLE, eventStyle)
+  }
+
+  @Test
+  fun `settings screen shows usage statistics row without noise cancellation row`() {
+    var openedUsageStats = false
+    composeTestRule.setContent {
+      CLrosSipTheme {
+        com.clros.ui.screens.SettingsScreen(
+          themeMode = com.clros.ui.theme.AppThemeMode.SYSTEM,
+          colorSource = com.clros.ui.theme.AppColorSource.DEFAULT,
+          customColorShade = com.clros.ui.theme.AppCustomColorShade.OCEAN,
+          callingMode = com.clros.sip.AppCallingMode.DEFAULT_DIALER_PLUS_SIP,
+          isDefaultDialer = true,
+          activeSimCount = 1,
+          configuredAccountCount = 1,
+          autoRecordEnabled = false,
+          recordingsCount = 0,
+          hasOverlayPermission = true,
+          isFloatingOverlayEnabled = true,
+          dialpadHeightScale = 1f,
+          dualSimCallButtonStyle = com.clros.data.DualSimCallButtonStyle.AUTO,
+          onBack = {},
+          onOpenThemeCustomizationHub = {},
+          onSelectCallingMode = {},
+          onRequestDefaultDialerRole = {},
+          onOpenCallingAccounts = {},
+          onOpenCallRecording = {},
+          onOpenUsageStatistics = { openedUsageStats = true },
+          onOpenFloatingOverlay = {},
+          onOpenBlocklist = {},
+          onOpenAdditionalSettings = {}
+        )
+      }
+    }
+
+    composeTestRule.onNodeWithTag("settings_noise_cancellation_row").assertDoesNotExist()
+    composeTestRule.onNodeWithTag("settings_usage_statistics_row")
+      .performScrollTo()
+      .assertIsDisplayed()
+      .performClick()
+    assertTrue(openedUsageStats)
+  }
+
   private fun collectVisibleTexts(view: View): List<String> {
     if (view.visibility != View.VISIBLE) return emptyList()
     val result = mutableListOf<String>()

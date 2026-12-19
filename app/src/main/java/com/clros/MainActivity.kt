@@ -503,7 +503,6 @@ private fun CLrosSipApp(
     val simPickerDetectedHeadline by viewModel.simPickerDetectedHeadline.collectAsStateWithLifecycle()
     val backupUiState by viewModel.backupUiState.collectAsStateWithLifecycle()
     val audioCodecs by viewModel.audioCodecs.collectAsStateWithLifecycle()
-    val weeklyUsagePreviewSummary by viewModel.weeklyUsagePreviewSummary.collectAsStateWithLifecycle()
     val weeklyUsageSummary by viewModel.weeklyUsageSummary.collectAsStateWithLifecycle()
     val activeSims by viewModel.activeSims.collectAsStateWithLifecycle()
     val callLogs by viewModel.callLogs.collectAsStateWithLifecycle()
@@ -1413,6 +1412,7 @@ private fun CLrosSipApp(
         !uiState.showDialerCustomizeScreen &&
         !uiState.showNavigationSettingsScreen &&
         !uiState.showRecentCallsInfoScreen &&
+        !uiState.showSoundNotificationScreen &&
         !uiState.showFloatingOverlayScreen &&
         !uiState.showFloatingOverlayStyleScreen &&
         !uiState.showCallingAccountsScreen &&
@@ -1823,7 +1823,9 @@ private fun CLrosSipApp(
                         onOpenCallerIdSpam = viewModel::openCallerIdSpamScreen,
                         upcomingScheduledCallsCount = upcomingScheduledCallsCount,
                         onOpenScheduledCalls = { viewModel.openScheduledCallsScreen(openSettingsShell = true) },
+                        onOpenUsageStatistics = viewModel::openUsageStatisticsScreen,
                         onOpenFloatingOverlay = viewModel::openFloatingOverlayScreen,
+                        onOpenSoundNotification = viewModel::openSoundNotificationScreen,
                         onOpenBlocklist = ::openSystemBlocklist,
                         onOpenAdditionalSettings = ::openSystemCallSettings,
                         backupCount = backupUiState.previousBackups.size,
@@ -2127,6 +2129,28 @@ private fun CLrosSipApp(
                     )
                 }
 
+                // Sound and notification Sub-Page (Call notifications + Call vibration patterns)
+                AnimatedVisibility(
+                    visible = uiState.showSoundNotificationScreen,
+                    enter = AppMotion.screenEnter(reducedMotion),
+                    exit = AppMotion.screenExit(reducedMotion)
+                ) {
+                    com.clros.ui.screens.SoundNotificationScreen(
+                        incomingVibrationEnabled = uiState.incomingCallVibrationEnabled,
+                        incomingVibrationStyle = uiState.incomingCallVibrationStyle,
+                        callEventVibrationEnabled = uiState.callEventVibrationEnabled,
+                        callEventVibrationStyle = uiState.callEventVibrationStyle,
+                        noiseCancellationEnabled = uiState.noiseCancellationEnabled,
+                        onBack = viewModel::closeSoundNotificationScreen,
+                        onToggleNoiseCancellation = viewModel::setNoiseCancellationEnabled,
+                        onToggleIncomingVibration = viewModel::setIncomingCallVibrationEnabled,
+                        onSelectIncomingVibrationStyle = viewModel::setIncomingCallVibrationStyle,
+                        onToggleCallEventVibration = viewModel::setCallEventVibrationEnabled,
+                        onSelectCallEventVibrationStyle = viewModel::setCallEventVibrationStyle,
+                        onNotify = viewModel::notifyMessage
+                    )
+                }
+
                 // Dedicated Floating Call Overlay Section (Enable + Permission Checker + Style + In-Page Live Preview)
                 AnimatedVisibility(
                     visible = uiState.showFloatingOverlayScreen,
@@ -2211,8 +2235,6 @@ private fun CLrosSipApp(
                         onReorderAccounts = viewModel::reorderCallingAccounts,
                         onOpenCallLogImporter = viewModel::openCallLogImporterScreen,
                         onOpenAudioCodecs = viewModel::openAudioCodecsScreen,
-                        usagePreviewSummary = weeklyUsagePreviewSummary,
-                        onOpenUsageStatistics = viewModel::openUsageStatisticsScreen,
                         universalSipBalanceEnabled = universalSipBalanceEnabled,
                         mizuBalanceStates = mizuBalanceStates,
                         onOpenMizuBalanceDialog = viewModel::openMizuBalanceDialog,
@@ -2228,7 +2250,7 @@ private fun CLrosSipApp(
                     )
                 }
 
-                // Usage Statistics Screen (Calling Accounts -> inline preview card or ⋮ -> Usage statistics)
+                // Usage Statistics Screen (Settings -> Usage statistics)
                 AnimatedVisibility(
                     visible = uiState.showUsageStatisticsScreen,
                     enter = AppMotion.screenEnter(reducedMotion),
@@ -2657,6 +2679,7 @@ private fun CLrosSipApp(
             !uiState.showDialerCustomizeScreen &&
             !uiState.showNavigationSettingsScreen &&
             !uiState.showRecentCallsInfoScreen &&
+            !uiState.showSoundNotificationScreen &&
             !uiState.showFloatingOverlayScreen &&
             !uiState.showFloatingOverlayStyleScreen &&
             !uiState.showCallingAccountsScreen &&

@@ -273,6 +273,10 @@ class BackupRestoreRepository(context: Context) {
             dualSimCallButtonStyle = sessionStore.getDualSimCallButtonStyle().name,
             navigationBarStyle = sessionStore.getNavigationBarStyle().name,
             recentCallsInfoStyle = sessionStore.getRecentCallsInfoStyle().name,
+            incomingCallVibrationEnabled = sessionStore.isIncomingCallVibrationEnabled(),
+            incomingCallVibrationStyle = sessionStore.getIncomingCallVibrationStyle().name,
+            callEventVibrationEnabled = sessionStore.isCallEventVibrationEnabled(),
+            callEventVibrationStyle = sessionStore.getCallEventVibrationStyle().name,
             themeMode = sessionStore.getAppThemeMode().name,
             colorSource = sessionStore.getAppColorSource().name,
             customColorShade = sessionStore.getCustomColorShade().name,
@@ -489,6 +493,16 @@ class BackupRestoreRepository(context: Context) {
         settings.recentCallsInfoStyle?.let { raw ->
             com.clros.data.RecentCallsInfoStyle.fromNameOrDefault(raw)
                 .let(sessionStore::setRecentCallsInfoStyle)
+        }
+        settings.incomingCallVibrationEnabled?.let(sessionStore::setIncomingCallVibrationEnabled)
+        settings.incomingCallVibrationStyle?.let { raw ->
+            com.clros.telecom.IncomingVibrationStyle.fromNameOrDefault(raw)
+                .let(sessionStore::setIncomingCallVibrationStyle)
+        }
+        settings.callEventVibrationEnabled?.let(sessionStore::setCallEventVibrationEnabled)
+        settings.callEventVibrationStyle?.let { raw ->
+            com.clros.telecom.CallEventVibrationStyle.fromNameOrDefault(raw)
+                .let(sessionStore::setCallEventVibrationStyle)
         }
         settings.themeMode?.let { raw ->
             runCatching { AppThemeMode.valueOf(raw) }.getOrNull()

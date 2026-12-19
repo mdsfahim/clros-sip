@@ -95,6 +95,7 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
@@ -183,7 +184,9 @@ fun SettingsScreen(
     onOpenCallerIdSpam: () -> Unit = {},
     upcomingScheduledCallsCount: Int = 0,
     onOpenScheduledCalls: () -> Unit = {},
+    onOpenUsageStatistics: () -> Unit = {},
     onOpenFloatingOverlay: () -> Unit,
+    onOpenSoundNotification: () -> Unit = {},
     onOpenBlocklist: () -> Unit,
     onOpenAdditionalSettings: () -> Unit,
     backupCount: Int = 0,
@@ -269,7 +272,8 @@ fun SettingsScreen(
                 modifier = Modifier
                     .fillMaxSize()
                     .verticalScroll(rememberScrollState())
-                    .padding(horizontal = metrics.horizontalGutter, vertical = AppSpacing.s75),
+                    .padding(horizontal = metrics.horizontalGutter)
+                    .padding(top = AppSpacing.s50, bottom = AppSpacing.s300),
                 verticalArrangement = Arrangement.spacedBy(AppSpacing.s75)
             ) {
                 if (appUpdateState.isUpdateAvailable) {
@@ -279,7 +283,7 @@ fun SettingsScreen(
                     )
                 }
 
-                // Consolidated Theme & customization hub row (Themes, Dialer customize, Navigation, Recent calls screen)
+                // Shared computed labels & states
                 val themeColorLabel = when (colorSource) {
                     AppColorSource.DEFAULT -> stringResource(R.string.theme_color_default_title)
                     AppColorSource.SYSTEM -> stringResource(R.string.theme_color_system_title)
@@ -293,213 +297,8 @@ fun SettingsScreen(
                     com.clros.data.RecentCallsInfoStyle.DEFAULT -> stringResource(R.string.recent_calls_info_default_title)
                     com.clros.data.RecentCallsInfoStyle.COMPACT -> stringResource(R.string.recent_calls_info_compact_title)
                 }
-                SettingsRowCard(
-                    icon = PhosphorIcons.Palette,
-                    iconBg = c.mintSoft,
-                    iconTint = c.mintOnSoft,
-                    title = stringResource(R.string.settings_customization_title),
-                    subtitle = "$themeColorLabel • $navLabel • $recentsInfoLabel",
-                    onClick = onOpenThemeCustomizationHub,
-                    testTag = "settings_customization_row",
-                    trailing = {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Box(
-                                modifier = Modifier
-                                    .size(14.dp)
-                                    .clip(CircleShape)
-                                    .background(c.mint)
-                            )
-                            Spacer(modifier = Modifier.width(AppSpacing.s75))
-                            Icon(
-                                imageVector = PhosphorIcons.CaretRight,
-                                contentDescription = null,
-                                tint = c.inkTertiary,
-                                modifier = Modifier.size(18.dp)
-                            )
-                        }
-                    }
-                )
-
-                // 0. Calling mode
                 val isDefaultMode = callingMode == AppCallingMode.DEFAULT_DIALER_PLUS_SIP
                 val isSipActive = !isDefaultMode || sipFeatureEnabled
-                SettingsRowCard(
-                    icon = if (isDefaultMode) PhosphorIcons.DeviceMobile else PhosphorIcons.Globe,
-                    iconBg = c.mintSoft,
-                    iconTint = c.mintOnSoft,
-                    title = stringResource(R.string.settings_calling_mode),
-                    subtitle = if (isDefaultMode) {
-                        when {
-                            isDefaultDialer && !sipFeatureEnabled -> "Default dialer (SIM only) • SIP calling turned off"
-                            isDefaultDialer -> "Default dialer + SIP • SIM and SIP calling active"
-                            else -> "Default dialer + SIP • Tap to switch or set default"
-                        }
-                    } else {
-                        "Only SIP account • SIM calling turned off"
-                    },
-                    onClick = { showModeSwitcherSheet = true },
-                    testTag = "settings_calling_mode_row",
-                    trailing = {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Surface(
-                                shape = CircleShape,
-                                color = if (isDefaultMode && !isDefaultDialer) c.warningSoft else c.mintSoft
-                            ) {
-                                Text(
-                                    text = when {
-                                        isDefaultMode && isDefaultDialer && !sipFeatureEnabled -> "SIM only"
-                                        isDefaultMode && isDefaultDialer -> "SIM + SIP"
-                                        isDefaultMode -> "Set default"
-                                        else -> "SIP only"
-                                    },
-                                    style = t.caption3,
-                                    color = if (isDefaultMode && !isDefaultDialer) c.warning else c.mintOnSoft,
-                                    modifier = Modifier.padding(horizontal = AppSpacing.s100, vertical = AppSpacing.s50)
-                                )
-                            }
-                            Spacer(modifier = Modifier.width(AppSpacing.s75))
-                            Icon(
-                                imageVector = PhosphorIcons.CaretRight,
-                                contentDescription = null,
-                                tint = c.inkTertiary,
-                                modifier = Modifier.size(18.dp)
-                            )
-                        }
-                    }
-                )
-
-                // 1. Calling accounts
-                SettingsRowCard(
-                    icon = PhosphorIcons.UserGear,
-                    iconBg = if (isSipActive) c.mintSoft else c.surfaceMuted,
-                    iconTint = if (isSipActive) c.mintOnSoft else c.inkSecondary,
-                    title = stringResource(R.string.settings_calling_accounts),
-                    subtitle = when {
-                        !isSipActive && configuredAccountCount > 0 -> "Off • $configuredAccountCount saved paused"
-                        !isSipActive -> "SIP calling turned off"
-                        else -> "$configuredAccountCount of $MAX_SIP_ACCOUNTS SIP accounts configured"
-                    },
-                    onClick = onOpenCallingAccounts,
-                    testTag = "settings_calling_accounts_row",
-                    trailing = {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Surface(
-                                shape = CircleShape,
-                                color = if (isSipActive) c.mintSoft else c.surfaceMuted
-                            ) {
-                                Text(
-                                    text = if (isSipActive) "$configuredAccountCount/$MAX_SIP_ACCOUNTS" else "Off",
-                                    style = if (isSipActive) t.monoCaption else t.caption3,
-                                    color = if (isSipActive) c.mintOnSoft else c.inkSecondary,
-                                    modifier = Modifier.padding(horizontal = AppSpacing.s75, vertical = AppSpacing.s50)
-                                )
-                            }
-                            Spacer(modifier = Modifier.width(AppSpacing.s75))
-                            Icon(
-                                imageVector = PhosphorIcons.CaretRight,
-                                contentDescription = null,
-                                tint = c.inkTertiary,
-                                modifier = Modifier.size(18.dp)
-                            )
-                        }
-                    }
-                )
-
-                // 2. Call recording
-                SettingsRowCard(
-                    icon = PhosphorIcons.Record,
-                    iconBg = c.destructiveSoft,
-                    iconTint = c.destructive,
-                    title = stringResource(R.string.settings_call_recording),
-                    subtitle = buildString {
-                        append(if (autoRecordEnabled) "Auto record on" else "Manual recording")
-                        append(" • ")
-                        append("$recordingsCount saved")
-                    },
-                    onClick = onOpenCallRecording,
-                    testTag = "settings_call_recording_row",
-                    trailing = {
-                        Icon(
-                            imageVector = PhosphorIcons.CaretRight,
-                            contentDescription = null,
-                            tint = c.inkTertiary,
-                            modifier = Modifier.size(18.dp)
-                        )
-                    }
-                )
-
-                // 2b. Noise cancellation (SIM + SIP)
-                Surface(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(cardRadius))
-                        .toggleable(
-                            value = noiseCancellationEnabled,
-                            role = Role.Switch,
-                            onValueChange = onToggleNoiseCancellation
-                        )
-                        .testTag("settings_noise_cancellation_row"),
-                    shape = RoundedCornerShape(cardRadius),
-                    color = c.surface,
-                    border = BorderStroke(1.dp, c.outline)
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(min = 64.dp)
-                            .padding(
-                                horizontal = metrics.cardPaddingHorizontal,
-                                vertical = metrics.cardPaddingVertical
-                            ),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(40.dp)
-                                .clip(RoundedCornerShape(nestedIconRadius))
-                                .background(if (noiseCancellationEnabled) c.mintSoft else c.surfaceMuted),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                imageVector = PhosphorIcons.Waveform,
-                                contentDescription = null,
-                                tint = if (noiseCancellationEnabled) c.mintOnSoft else c.inkSecondary,
-                                modifier = Modifier.size(20.dp)
-                            )
-                        }
-                        Spacer(modifier = Modifier.width(AppSpacing.s100))
-                        Column(
-                            modifier = Modifier.weight(1f),
-                            verticalArrangement = Arrangement.spacedBy(2.dp)
-                        ) {
-                            Text(
-                                text = stringResource(R.string.settings_noise_cancellation_title),
-                                style = t.body3,
-                                color = c.inkPrimary
-                            )
-                            Text(
-                                text = stringResource(R.string.settings_noise_cancellation_desc),
-                                style = t.caption5,
-                                color = c.inkSecondary
-                            )
-                        }
-                        Spacer(modifier = Modifier.width(AppSpacing.s75))
-                        Switch(
-                            checked = noiseCancellationEnabled,
-                            onCheckedChange = null,
-                            colors = SwitchDefaults.colors(
-                                checkedThumbColor = c.onAccent,
-                                checkedTrackColor = c.mint,
-                                uncheckedThumbColor = c.inkSecondary,
-                                uncheckedTrackColor = c.surfaceMuted,
-                                uncheckedBorderColor = c.outline
-                            ),
-                            modifier = Modifier.testTag("settings_noise_cancellation_switch")
-                        )
-                    }
-                }
-
-                // 2c. Balance -> opens dedicated Balance settings section (Universal SIP balance & SIM balance)
                 val anyBalanceEnabled = (sipFeatureEnabled && universalSipBalanceEnabled) ||
                     (isDefaultMode && simBalanceEnabled)
                 val balanceSubtitle = when {
@@ -512,45 +311,14 @@ fun SettingsScreen(
                     else ->
                         stringResource(R.string.settings_balance_subtitle_off)
                 }
-                SettingsRowCard(
-                    icon = PhosphorIcons.Wallet,
-                    iconBg = if (anyBalanceEnabled) c.mintSoft else c.surfaceMuted,
-                    iconTint = if (anyBalanceEnabled) c.mintOnSoft else c.inkSecondary,
-                    title = stringResource(R.string.settings_balance_title),
-                    subtitle = balanceSubtitle,
-                    onClick = onOpenBalanceOverview,
-                    testTag = "settings_balance_row",
-                    trailing = {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Surface(
-                                shape = CircleShape,
-                                color = if (anyBalanceEnabled) c.mintSoft else c.surfaceMuted
-                            ) {
-                                Text(
-                                    text = stringResource(
-                                        if (anyBalanceEnabled) {
-                                            R.string.settings_balance_badge_on
-                                        } else {
-                                            R.string.settings_balance_badge_off
-                                        }
-                                    ),
-                                    style = t.caption3,
-                                    color = if (anyBalanceEnabled) c.mintOnSoft else c.inkSecondary,
-                                    modifier = Modifier.padding(horizontal = AppSpacing.s75, vertical = AppSpacing.s50)
-                                )
-                            }
-                            Spacer(modifier = Modifier.width(AppSpacing.s75))
-                            Icon(
-                                imageVector = PhosphorIcons.CaretRight,
-                                contentDescription = null,
-                                tint = c.inkTertiary,
-                                modifier = Modifier.size(18.dp)
-                            )
-                        }
-                    }
-                )
-
-                // 2c2. Caller ID & Spam -> marked Coming soon & disabled while turned off
+                val overlayActive = supportsOverlay && hasOverlayPermission && isFloatingOverlayEnabled
+                val overlaySavedPaused = supportsOverlay && !hasOverlayPermission && isFloatingOverlayEnabled
+                val overlayBadgeLabel = when {
+                    !supportsOverlay -> stringResource(R.string.device_feature_unavailable_badge)
+                    !hasOverlayPermission -> "Permission"
+                    overlayActive -> "On"
+                    else -> "Off"
+                }
                 val callerIdActive = CALLER_ID_FEATURE_ENABLED &&
                     callerIdSessionState.isLoggedIn &&
                     callerIdSessionState.autoLookupEnabled
@@ -573,43 +341,30 @@ fun SettingsScreen(
                     callerIdSessionState.autoLookupEnabled -> stringResource(R.string.settings_caller_id_badge_active)
                     else -> stringResource(R.string.settings_caller_id_badge_off)
                 }
-                SettingsRowCard(
-                    icon = PhosphorIcons.ShieldCheck,
-                    iconBg = if (callerIdActive) c.mintSoft else c.surfaceMuted,
-                    iconTint = when {
-                        !CALLER_ID_FEATURE_ENABLED -> c.inkTertiary
-                        callerIdActive -> c.mintOnSoft
-                        else -> c.inkSecondary
-                    },
-                    title = stringResource(R.string.settings_caller_id_title),
-                    subtitle = callerIdSubtitle,
-                    enabled = CALLER_ID_FEATURE_ENABLED,
-                    onClick = if (CALLER_ID_FEATURE_ENABLED) onOpenCallerIdSpam else ({}),
-                    testTag = "settings_caller_id_row",
-                    trailing = {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Surface(
-                                shape = CircleShape,
-                                color = when {
-                                    !CALLER_ID_FEATURE_ENABLED -> c.surfaceMuted
-                                    callerIdActive -> c.mintSoft
-                                    callerIdSessionState.isLoggedIn -> c.warningSoft
-                                    else -> c.surfaceMuted
-                                }
-                            ) {
-                                Text(
-                                    text = callerIdBadgeText,
-                                    style = t.caption3,
-                                    color = when {
-                                        !CALLER_ID_FEATURE_ENABLED -> c.inkTertiary
-                                        callerIdActive -> c.mintOnSoft
-                                        callerIdSessionState.isLoggedIn -> c.warning
-                                        else -> c.inkSecondary
-                                    },
-                                    modifier = Modifier.padding(horizontal = AppSpacing.s75, vertical = AppSpacing.s50)
+
+                // 1. Appearance & Display
+                SettingsSectionHeader(
+                    title = stringResource(R.string.settings_section_appearance),
+                    topPadding = AppSpacing.s25
+                )
+                SettingsGroupedCard {
+                    SettingsRowCard(
+                        icon = PhosphorIcons.Palette,
+                        iconBg = c.mintSoft,
+                        iconTint = c.mintOnSoft,
+                        title = stringResource(R.string.settings_customization_title),
+                        subtitle = "$themeColorLabel • $navLabel • $recentsInfoLabel",
+                        onClick = onOpenThemeCustomizationHub,
+                        testTag = "settings_customization_row",
+                        grouped = true,
+                        trailing = {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(14.dp)
+                                        .clip(CircleShape)
+                                        .background(c.mint)
                                 )
-                            }
-                            if (CALLER_ID_FEATURE_ENABLED) {
                                 Spacer(modifier = Modifier.width(AppSpacing.s75))
                                 Icon(
                                     imageVector = PhosphorIcons.CaretRight,
@@ -619,97 +374,107 @@ fun SettingsScreen(
                                 )
                             }
                         }
-                    }
-                )
-
-                // 2d. Scheduled calls -> opens upcoming & past scheduled call reminders
-                SettingsRowCard(
-                    icon = PhosphorIcons.CalendarClock,
-                    iconBg = if (upcomingScheduledCallsCount > 0) c.mintSoft else c.surfaceMuted,
-                    iconTint = if (upcomingScheduledCallsCount > 0) c.mintOnSoft else c.inkSecondary,
-                    title = stringResource(R.string.settings_scheduled_calls_title),
-                    subtitle = stringResource(R.string.settings_scheduled_calls_desc),
-                    onClick = onOpenScheduledCalls,
-                    testTag = "settings_scheduled_calls_row",
-                    trailing = {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            if (upcomingScheduledCallsCount > 0) {
-                                Surface(shape = CircleShape, color = c.mintSoft) {
+                    )
+                    SettingsGroupDivider()
+                    SettingsRowCard(
+                        icon = PhosphorIcons.Stack,
+                        iconBg = when {
+                            overlayActive -> c.mintSoft
+                            overlaySavedPaused -> c.warningSoft
+                            else -> c.surfaceMuted
+                        },
+                        iconTint = when {
+                            overlayActive -> c.mintOnSoft
+                            overlaySavedPaused -> c.warning
+                            else -> c.inkSecondary
+                        },
+                        title = stringResource(R.string.settings_overlay_title),
+                        subtitle = when {
+                            !supportsOverlay -> stringResource(R.string.device_feature_overlay_unsupported)
+                            overlaySavedPaused -> stringResource(R.string.settings_overlay_saved_paused_desc)
+                            !hasOverlayPermission -> "Permission check & interactive preview"
+                            overlayActive -> "Active • Top floating call pill"
+                            else -> "Off • Tap to enable or preview"
+                        },
+                        enabled = supportsOverlay,
+                        onClick = onOpenFloatingOverlay,
+                        testTag = "settings_overlay_row",
+                        grouped = true,
+                        trailing = {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Surface(
+                                    shape = CircleShape,
+                                    color = when {
+                                        !supportsOverlay -> c.surfaceMuted
+                                        overlayActive -> c.mintSoft
+                                        !hasOverlayPermission -> c.warningSoft
+                                        else -> c.surfaceMuted
+                                    }
+                                ) {
                                     Text(
-                                        text = "$upcomingScheduledCallsCount",
-                                        style = t.monoCaption,
-                                        color = c.mintOnSoft,
-                                        modifier = Modifier.padding(horizontal = AppSpacing.s100, vertical = AppSpacing.s50)
+                                        text = overlayBadgeLabel,
+                                        style = t.caption3,
+                                        color = when {
+                                            !supportsOverlay -> c.inkTertiary
+                                            overlayActive -> c.mintOnSoft
+                                            !hasOverlayPermission -> c.warning
+                                            else -> c.inkSecondary
+                                        },
+                                        modifier = Modifier.padding(horizontal = AppSpacing.s75, vertical = AppSpacing.s50)
                                     )
                                 }
-                                Spacer(modifier = Modifier.width(AppSpacing.s75))
+                                if (supportsOverlay) {
+                                    Spacer(modifier = Modifier.width(AppSpacing.s75))
+                                    Icon(
+                                        imageVector = PhosphorIcons.CaretRight,
+                                        contentDescription = null,
+                                        tint = c.inkTertiary,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
                             }
-                            Icon(
-                                imageVector = PhosphorIcons.CaretRight,
-                                contentDescription = null,
-                                tint = c.inkTertiary,
-                                modifier = Modifier.size(18.dp)
-                            )
                         }
-                    }
-                )
-
-                // 3. Floating call overlay -> opens dedicated Floating Overlay section
-                val overlayActive = supportsOverlay && hasOverlayPermission && isFloatingOverlayEnabled
-                val overlaySavedPaused = supportsOverlay && !hasOverlayPermission && isFloatingOverlayEnabled
-                val overlayBadgeLabel = when {
-                    !supportsOverlay -> stringResource(R.string.device_feature_unavailable_badge)
-                    !hasOverlayPermission -> "Permission"
-                    overlayActive -> "On"
-                    else -> "Off"
+                    )
                 }
-                SettingsRowCard(
-                    icon = PhosphorIcons.Stack,
-                    iconBg = when {
-                        overlayActive -> c.mintSoft
-                        overlaySavedPaused -> c.warningSoft
-                        else -> c.surfaceMuted
-                    },
-                    iconTint = when {
-                        overlayActive -> c.mintOnSoft
-                        overlaySavedPaused -> c.warning
-                        else -> c.inkSecondary
-                    },
-                    title = stringResource(R.string.settings_overlay_title),
-                    subtitle = when {
-                        !supportsOverlay -> stringResource(R.string.device_feature_overlay_unsupported)
-                        overlaySavedPaused -> stringResource(R.string.settings_overlay_saved_paused_desc)
-                        !hasOverlayPermission -> "Permission check & interactive preview"
-                        overlayActive -> "Active • Top floating call pill"
-                        else -> "Off • Tap to enable or preview"
-                    },
-                    enabled = supportsOverlay,
-                    onClick = onOpenFloatingOverlay,
-                    testTag = "settings_overlay_row",
-                    trailing = {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Surface(
-                                shape = CircleShape,
-                                color = when {
-                                    !supportsOverlay -> c.surfaceMuted
-                                    overlayActive -> c.mintSoft
-                                    !hasOverlayPermission -> c.warningSoft
-                                    else -> c.surfaceMuted
-                                }
-                            ) {
-                                Text(
-                                    text = overlayBadgeLabel,
-                                    style = t.caption3,
-                                    color = when {
-                                        !supportsOverlay -> c.inkTertiary
-                                        overlayActive -> c.mintOnSoft
-                                        !hasOverlayPermission -> c.warning
-                                        else -> c.inkSecondary
-                                    },
-                                    modifier = Modifier.padding(horizontal = AppSpacing.s75, vertical = AppSpacing.s50)
-                                )
+
+                // 2. Calling & Accounts
+                SettingsSectionHeader(title = stringResource(R.string.settings_section_calling))
+                SettingsGroupedCard {
+                    SettingsRowCard(
+                        icon = if (isDefaultMode) PhosphorIcons.DeviceMobile else PhosphorIcons.Globe,
+                        iconBg = c.mintSoft,
+                        iconTint = c.mintOnSoft,
+                        title = stringResource(R.string.settings_calling_mode),
+                        subtitle = if (isDefaultMode) {
+                            when {
+                                isDefaultDialer && !sipFeatureEnabled -> "Default dialer (SIM only) • SIP calling turned off"
+                                isDefaultDialer -> "Default dialer + SIP • SIM and SIP calling active"
+                                else -> "Default dialer + SIP • Tap to switch or set default"
                             }
-                            if (supportsOverlay) {
+                        } else {
+                            "Only SIP account • SIM calling turned off"
+                        },
+                        onClick = { showModeSwitcherSheet = true },
+                        testTag = "settings_calling_mode_row",
+                        grouped = true,
+                        trailing = {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Surface(
+                                    shape = CircleShape,
+                                    color = if (isDefaultMode && !isDefaultDialer) c.warningSoft else c.mintSoft
+                                ) {
+                                    Text(
+                                        text = when {
+                                            isDefaultMode && isDefaultDialer && !sipFeatureEnabled -> "SIM only"
+                                            isDefaultMode && isDefaultDialer -> "SIM + SIP"
+                                            isDefaultMode -> "Set default"
+                                            else -> "SIP only"
+                                        },
+                                        style = t.caption3,
+                                        color = if (isDefaultMode && !isDefaultDialer) c.warning else c.mintOnSoft,
+                                        modifier = Modifier.padding(horizontal = AppSpacing.s100, vertical = AppSpacing.s50)
+                                    )
+                                }
                                 Spacer(modifier = Modifier.width(AppSpacing.s75))
                                 Icon(
                                     imageVector = PhosphorIcons.CaretRight,
@@ -719,163 +484,141 @@ fun SettingsScreen(
                                 )
                             }
                         }
-                    }
-                )
-
-                // 3b. Call notifications -> opens Android App Notification Settings for banners & status bar icons
-                val openNotifErrorMsg = stringResource(R.string.settings_call_notifications_open_error)
-                SettingsRowCard(
-                    icon = PhosphorIcons.Bell,
-                    iconBg = if (callNotificationsHealthy) c.mintSoft else c.warningSoft,
-                    iconTint = if (callNotificationsHealthy) c.mintOnSoft else c.warning,
-                    title = stringResource(R.string.settings_call_notifications),
-                    subtitle = stringResource(
-                        if (callNotificationsHealthy) {
-                            R.string.settings_call_notifications_desc_active
-                        } else {
-                            R.string.settings_call_notifications_desc_check
-                        }
-                    ),
-                    onClick = {
-                        runCatching {
-                            context.startActivity(
-                                CallNotificationBuilder.createAppNotificationSettingsIntent(context)
-                            )
-                        }.onFailure {
-                            onNotify(openNotifErrorMsg)
-                        }
-                    },
-                    testTag = "settings_call_notifications_row",
-                    trailing = {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Surface(
-                                shape = CircleShape,
-                                color = if (callNotificationsHealthy) c.mintSoft else c.warningSoft
-                            ) {
-                                Text(
-                                    text = stringResource(
-                                        if (callNotificationsHealthy) {
-                                            R.string.settings_call_notifications_badge_active
-                                        } else {
-                                            R.string.settings_call_notifications_badge_check
-                                        }
-                                    ),
-                                    style = t.caption3,
-                                    color = if (callNotificationsHealthy) c.mintOnSoft else c.warning,
-                                    modifier = Modifier.padding(horizontal = AppSpacing.s75, vertical = AppSpacing.s50)
-                                )
-                            }
-                            Spacer(modifier = Modifier.width(AppSpacing.s75))
-                            Icon(
-                                imageVector = PhosphorIcons.CaretRight,
-                                contentDescription = null,
-                                tint = c.inkTertiary,
-                                modifier = Modifier.size(18.dp)
-                            )
-                        }
-                    }
-                )
-
-                // 4. Blocklist (redirects to Android system blocked numbers manager)
-                SettingsRowCard(
-                    icon = PhosphorIcons.Prohibit,
-                    iconBg = if (supportsBlocklist) c.destructiveSoft else c.surfaceMuted,
-                    iconTint = if (supportsBlocklist) c.destructive else c.inkTertiary,
-                    title = stringResource(R.string.settings_blocklist),
-                    subtitle = when {
-                        supportsBlocklist -> stringResource(R.string.settings_blocklist_desc)
-                        !hasTelephony -> stringResource(R.string.device_feature_requires_telephony)
-                        else -> stringResource(R.string.device_feature_blocklist_unavailable)
-                    },
-                    enabled = supportsBlocklist,
-                    onClick = onOpenBlocklist,
-                    testTag = "settings_blocklist_row",
-                    trailing = {
-                        if (supportsBlocklist) {
-                            Icon(
-                                imageVector = PhosphorIcons.CaretRight,
-                                contentDescription = null,
-                                tint = c.inkTertiary,
-                                modifier = Modifier.size(18.dp)
-                            )
-                        } else {
-                            Surface(shape = CircleShape, color = c.surfaceMuted) {
-                                Text(
-                                    text = stringResource(R.string.device_feature_unavailable_badge),
-                                    style = t.caption3,
-                                    color = c.inkTertiary,
-                                    modifier = Modifier.padding(horizontal = AppSpacing.s75, vertical = AppSpacing.s50)
-                                )
-                            }
-                        }
-                    }
-                )
-
-                // 5. Additional settings (redirects to Android Calling Accounts / System Call Settings)
-                SettingsRowCard(
-                    icon = PhosphorIcons.SlidersHorizontal,
-                    iconBg = if (hasTelephony) c.mintSoft else c.surfaceMuted,
-                    iconTint = if (hasTelephony) c.mintOnSoft else c.inkTertiary,
-                    title = stringResource(R.string.settings_additional_settings),
-                    subtitle = if (hasTelephony) {
-                        stringResource(R.string.settings_additional_settings_desc)
-                    } else {
-                        stringResource(R.string.device_feature_requires_telephony)
-                    },
-                    enabled = hasTelephony,
-                    onClick = onOpenAdditionalSettings,
-                    testTag = "settings_additional_settings_row",
-                    trailing = {
-                        if (hasTelephony) {
-                            Icon(
-                                imageVector = PhosphorIcons.CaretRight,
-                                contentDescription = null,
-                                tint = c.inkTertiary,
-                                modifier = Modifier.size(18.dp)
-                            )
-                        } else {
-                            Surface(shape = CircleShape, color = c.surfaceMuted) {
-                                Text(
-                                    text = stringResource(R.string.device_feature_unavailable_badge),
-                                    style = t.caption3,
-                                    color = c.inkTertiary,
-                                    modifier = Modifier.padding(horizontal = AppSpacing.s75, vertical = AppSpacing.s50)
-                                )
-                            }
-                        }
-                    }
-                )
-
-                // 6. Backup & restore (Call logs, SIP accounts, App settings)
-                SettingsRowCard(
-                    icon = PhosphorIcons.ClockCounterClockwise,
-                    iconBg = c.mintSoft,
-                    iconTint = c.mintOnSoft,
-                    title = stringResource(R.string.settings_backup_restore_title),
-                    subtitle = if (backupCount > 0) {
-                        stringResource(
-                            R.string.settings_backup_restore_subtitle_count,
-                            backupCount,
-                            stringResource(R.string.settings_backup_restore_badge)
-                        )
-                    } else {
-                        stringResource(R.string.settings_backup_restore_subtitle_empty)
-                    },
-                    onClick = onOpenBackupRestore,
-                    testTag = "settings_backup_restore_row",
-                    trailing = {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            if (backupCount > 0) {
-                                Surface(shape = CircleShape, color = c.mintSoft) {
+                    )
+                    SettingsGroupDivider()
+                    SettingsRowCard(
+                        icon = PhosphorIcons.UserGear,
+                        iconBg = if (isSipActive) c.mintSoft else c.surfaceMuted,
+                        iconTint = if (isSipActive) c.mintOnSoft else c.inkSecondary,
+                        title = stringResource(R.string.settings_calling_accounts),
+                        subtitle = when {
+                            !isSipActive && configuredAccountCount > 0 -> "Off • $configuredAccountCount saved paused"
+                            !isSipActive -> "SIP calling turned off"
+                            else -> "$configuredAccountCount of $MAX_SIP_ACCOUNTS SIP accounts configured"
+                        },
+                        onClick = onOpenCallingAccounts,
+                        testTag = "settings_calling_accounts_row",
+                        grouped = true,
+                        trailing = {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Surface(
+                                    shape = CircleShape,
+                                    color = if (isSipActive) c.mintSoft else c.surfaceMuted
+                                ) {
                                     Text(
-                                        text = "$backupCount",
-                                        style = t.monoCaption,
-                                        color = c.mintOnSoft,
-                                        modifier = Modifier.padding(horizontal = AppSpacing.s100, vertical = AppSpacing.s50)
+                                        text = if (isSipActive) "$configuredAccountCount/$MAX_SIP_ACCOUNTS" else "Off",
+                                        style = if (isSipActive) t.monoCaption else t.caption3,
+                                        color = if (isSipActive) c.mintOnSoft else c.inkSecondary,
+                                        modifier = Modifier.padding(horizontal = AppSpacing.s75, vertical = AppSpacing.s50)
                                     )
                                 }
                                 Spacer(modifier = Modifier.width(AppSpacing.s75))
+                                Icon(
+                                    imageVector = PhosphorIcons.CaretRight,
+                                    contentDescription = null,
+                                    tint = c.inkTertiary,
+                                    modifier = Modifier.size(18.dp)
+                                )
                             }
+                        }
+                    )
+                    SettingsGroupDivider()
+                    SettingsRowCard(
+                        icon = PhosphorIcons.Wallet,
+                        iconBg = if (anyBalanceEnabled) c.mintSoft else c.surfaceMuted,
+                        iconTint = if (anyBalanceEnabled) c.mintOnSoft else c.inkSecondary,
+                        title = stringResource(R.string.settings_balance_title),
+                        subtitle = balanceSubtitle,
+                        onClick = onOpenBalanceOverview,
+                        testTag = "settings_balance_row",
+                        grouped = true,
+                        trailing = {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Surface(
+                                    shape = CircleShape,
+                                    color = if (anyBalanceEnabled) c.mintSoft else c.surfaceMuted
+                                ) {
+                                    Text(
+                                        text = stringResource(
+                                            if (anyBalanceEnabled) {
+                                                R.string.settings_balance_badge_on
+                                            } else {
+                                                R.string.settings_balance_badge_off
+                                            }
+                                        ),
+                                        style = t.caption3,
+                                        color = if (anyBalanceEnabled) c.mintOnSoft else c.inkSecondary,
+                                        modifier = Modifier.padding(horizontal = AppSpacing.s75, vertical = AppSpacing.s50)
+                                    )
+                                }
+                                Spacer(modifier = Modifier.width(AppSpacing.s75))
+                                Icon(
+                                    imageVector = PhosphorIcons.CaretRight,
+                                    contentDescription = null,
+                                    tint = c.inkTertiary,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        }
+                    )
+                }
+
+                // 3. Calls & Sound
+                SettingsSectionHeader(title = stringResource(R.string.settings_section_calls_sound))
+                SettingsGroupedCard {
+                    SettingsRowCard(
+                        icon = PhosphorIcons.Bell,
+                        iconBg = if (callNotificationsHealthy) c.mintSoft else c.warningSoft,
+                        iconTint = if (callNotificationsHealthy) c.mintOnSoft else c.warning,
+                        title = stringResource(R.string.settings_sound_notification),
+                        subtitle = stringResource(R.string.settings_sound_notification_desc),
+                        onClick = onOpenSoundNotification,
+                        testTag = "settings_sound_notification_row",
+                        grouped = true,
+                        trailing = {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Surface(
+                                    shape = CircleShape,
+                                    color = if (callNotificationsHealthy) c.mintSoft else c.warningSoft
+                                ) {
+                                    Text(
+                                        text = stringResource(
+                                            if (callNotificationsHealthy) {
+                                                R.string.settings_call_notifications_badge_active
+                                            } else {
+                                                R.string.settings_call_notifications_badge_check
+                                            }
+                                        ),
+                                        style = t.caption3,
+                                        color = if (callNotificationsHealthy) c.mintOnSoft else c.warning,
+                                        modifier = Modifier.padding(horizontal = AppSpacing.s75, vertical = AppSpacing.s50)
+                                    )
+                                }
+                                Spacer(modifier = Modifier.width(AppSpacing.s75))
+                                Icon(
+                                    imageVector = PhosphorIcons.CaretRight,
+                                    contentDescription = null,
+                                    tint = c.inkTertiary,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        }
+                    )
+                    SettingsGroupDivider()
+                    SettingsRowCard(
+                        icon = PhosphorIcons.Record,
+                        iconBg = c.destructiveSoft,
+                        iconTint = c.destructive,
+                        title = stringResource(R.string.settings_call_recording),
+                        subtitle = buildString {
+                            append(if (autoRecordEnabled) "Auto record on" else "Manual recording")
+                            append(" • ")
+                            append("$recordingsCount saved")
+                        },
+                        onClick = onOpenCallRecording,
+                        testTag = "settings_call_recording_row",
+                        grouped = true,
+                        trailing = {
                             Icon(
                                 imageVector = PhosphorIcons.CaretRight,
                                 contentDescription = null,
@@ -883,12 +626,163 @@ fun SettingsScreen(
                                 modifier = Modifier.size(18.dp)
                             )
                         }
-                    }
-                )
+                    )
+                    SettingsGroupDivider()
+                    SettingsRowCard(
+                        icon = PhosphorIcons.CalendarClock,
+                        iconBg = if (upcomingScheduledCallsCount > 0) c.mintSoft else c.surfaceMuted,
+                        iconTint = if (upcomingScheduledCallsCount > 0) c.mintOnSoft else c.inkSecondary,
+                        title = stringResource(R.string.settings_scheduled_calls_title),
+                        subtitle = stringResource(R.string.settings_scheduled_calls_desc),
+                        onClick = onOpenScheduledCalls,
+                        testTag = "settings_scheduled_calls_row",
+                        grouped = true,
+                        trailing = {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                if (upcomingScheduledCallsCount > 0) {
+                                    Surface(shape = CircleShape, color = c.mintSoft) {
+                                        Text(
+                                            text = "$upcomingScheduledCallsCount",
+                                            style = t.monoCaption,
+                                            color = c.mintOnSoft,
+                                            modifier = Modifier.padding(horizontal = AppSpacing.s100, vertical = AppSpacing.s50)
+                                        )
+                                    }
+                                    Spacer(modifier = Modifier.width(AppSpacing.s75))
+                                }
+                                Icon(
+                                    imageVector = PhosphorIcons.CaretRight,
+                                    contentDescription = null,
+                                    tint = c.inkTertiary,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        }
+                    )
+                    SettingsGroupDivider()
+                    SettingsRowCard(
+                        icon = PhosphorIcons.ShieldCheck,
+                        iconBg = if (callerIdActive) c.mintSoft else c.surfaceMuted,
+                        iconTint = when {
+                            !CALLER_ID_FEATURE_ENABLED -> c.inkTertiary
+                            callerIdActive -> c.mintOnSoft
+                            else -> c.inkSecondary
+                        },
+                        title = stringResource(R.string.settings_caller_id_title),
+                        subtitle = callerIdSubtitle,
+                        enabled = CALLER_ID_FEATURE_ENABLED,
+                        onClick = if (CALLER_ID_FEATURE_ENABLED) onOpenCallerIdSpam else ({}),
+                        testTag = "settings_caller_id_row",
+                        grouped = true,
+                        trailing = {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Surface(
+                                    shape = CircleShape,
+                                    color = when {
+                                        !CALLER_ID_FEATURE_ENABLED -> c.surfaceMuted
+                                        callerIdActive -> c.mintSoft
+                                        callerIdSessionState.isLoggedIn -> c.warningSoft
+                                        else -> c.surfaceMuted
+                                    }
+                                ) {
+                                    Text(
+                                        text = callerIdBadgeText,
+                                        style = t.caption3,
+                                        color = when {
+                                            !CALLER_ID_FEATURE_ENABLED -> c.inkTertiary
+                                            callerIdActive -> c.mintOnSoft
+                                            callerIdSessionState.isLoggedIn -> c.warning
+                                            else -> c.inkSecondary
+                                        },
+                                        modifier = Modifier.padding(horizontal = AppSpacing.s75, vertical = AppSpacing.s50)
+                                    )
+                                }
+                                if (CALLER_ID_FEATURE_ENABLED) {
+                                    Spacer(modifier = Modifier.width(AppSpacing.s75))
+                                    Icon(
+                                        imageVector = PhosphorIcons.CaretRight,
+                                        contentDescription = null,
+                                        tint = c.inkTertiary,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                            }
+                        }
+                    )
+                    SettingsGroupDivider()
+                    SettingsRowCard(
+                        icon = PhosphorIcons.Prohibit,
+                        iconBg = if (supportsBlocklist) c.destructiveSoft else c.surfaceMuted,
+                        iconTint = if (supportsBlocklist) c.destructive else c.inkTertiary,
+                        title = stringResource(R.string.settings_blocklist),
+                        subtitle = when {
+                            supportsBlocklist -> stringResource(R.string.settings_blocklist_desc)
+                            !hasTelephony -> stringResource(R.string.device_feature_requires_telephony)
+                            else -> stringResource(R.string.device_feature_blocklist_unavailable)
+                        },
+                        enabled = supportsBlocklist,
+                        onClick = onOpenBlocklist,
+                        testTag = "settings_blocklist_row",
+                        grouped = true,
+                        trailing = {
+                            if (supportsBlocklist) {
+                                Icon(
+                                    imageVector = PhosphorIcons.CaretRight,
+                                    contentDescription = null,
+                                    tint = c.inkTertiary,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            } else {
+                                Surface(shape = CircleShape, color = c.surfaceMuted) {
+                                    Text(
+                                        text = stringResource(R.string.device_feature_unavailable_badge),
+                                        style = t.caption3,
+                                        color = c.inkTertiary,
+                                        modifier = Modifier.padding(horizontal = AppSpacing.s75, vertical = AppSpacing.s50)
+                                    )
+                                }
+                            }
+                        }
+                    )
+                    SettingsGroupDivider()
+                    SettingsRowCard(
+                        icon = PhosphorIcons.SlidersHorizontal,
+                        iconBg = if (hasTelephony) c.mintSoft else c.surfaceMuted,
+                        iconTint = if (hasTelephony) c.mintOnSoft else c.inkTertiary,
+                        title = stringResource(R.string.settings_additional_settings),
+                        subtitle = if (hasTelephony) {
+                            stringResource(R.string.settings_additional_settings_desc)
+                        } else {
+                            stringResource(R.string.device_feature_requires_telephony)
+                        },
+                        enabled = hasTelephony,
+                        onClick = onOpenAdditionalSettings,
+                        testTag = "settings_additional_settings_row",
+                        grouped = true,
+                        trailing = {
+                            if (hasTelephony) {
+                                Icon(
+                                    imageVector = PhosphorIcons.CaretRight,
+                                    contentDescription = null,
+                                    tint = c.inkTertiary,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            } else {
+                                Surface(shape = CircleShape, color = c.surfaceMuted) {
+                                    Text(
+                                        text = stringResource(R.string.device_feature_unavailable_badge),
+                                        style = t.caption3,
+                                        color = c.inkTertiary,
+                                        modifier = Modifier.padding(horizontal = AppSpacing.s75, vertical = AppSpacing.s50)
+                                    )
+                                }
+                            }
+                        }
+                    )
+                }
 
-                Spacer(modifier = Modifier.height(AppSpacing.s75))
-
-                // Minimized Security & Encryption card + Screen Privacy Lock toggle
+                // 4. Privacy & Security
+                SettingsSectionHeader(title = stringResource(R.string.settings_section_privacy))
                 Surface(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -990,33 +884,7 @@ fun SettingsScreen(
                     }
                 }
 
-                // Protocol footer info card (hidden when SIP feature is turned off in Default Phone mode)
-                if (isSipActive) {
-                    Surface(
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(AppRadius.xl),
-                        color = c.surfaceMuted,
-                        border = BorderStroke(1.dp, c.outline)
-                    ) {
-                        Column(
-                            modifier = Modifier.padding(horizontal = AppSpacing.s100, vertical = AppSpacing.s100),
-                            verticalArrangement = Arrangement.spacedBy(2.dp)
-                        ) {
-                            Text(
-                                text = "CLros Phone configuration",
-                                style = t.body4,
-                                color = c.inkPrimary
-                            )
-                            Text(
-                                text = "Transport: SIP over UDP / TCP / TLS • Custom port & proxy supported",
-                                style = t.monoCaption,
-                                color = c.inkSecondary
-                            )
-                        }
-                    }
-                }
-
-                // Error & Crash Logs row -> opens dedicated problem-only DiagnosticLogsScreen
+                // 5. Data & Diagnostics
                 val diagnosticLogsEnabled by com.clros.diagnostics.DiagnosticErrorLogger.isEnabled.collectAsStateWithLifecycle()
                 val diagnosticLogEntries by com.clros.diagnostics.DiagnosticErrorLogger.entries.collectAsStateWithLifecycle()
                 val diagnosticLogCount = diagnosticLogEntries.size
@@ -1029,52 +897,19 @@ fun SettingsScreen(
                     diagnosticLogCount == 0 -> stringResource(R.string.settings_diagnostic_logs_subtitle_on_empty)
                     else -> stringResource(R.string.settings_diagnostic_logs_subtitle_on_count, diagnosticLogCount)
                 }
-                SettingsRowCard(
-                    icon = PhosphorIcons.Note,
-                    iconBg = when {
-                        !diagnosticLogsEnabled -> c.surfaceMuted
-                        hasCrashOrError -> c.destructiveSoft
-                        diagnosticLogCount > 0 -> c.warningSoft
-                        else -> c.mintSoft
-                    },
-                    iconTint = when {
-                        !diagnosticLogsEnabled -> c.inkSecondary
-                        hasCrashOrError -> c.destructive
-                        diagnosticLogCount > 0 -> c.warning
-                        else -> c.mintOnSoft
-                    },
-                    title = stringResource(R.string.settings_diagnostic_logs_title),
-                    subtitle = diagnosticSubtitle,
-                    onClick = onOpenDiagnosticLogs,
-                    testTag = "settings_diagnostic_logs_row",
-                    trailing = {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Surface(
-                                shape = CircleShape,
-                                color = when {
-                                    !diagnosticLogsEnabled -> c.surfaceMuted
-                                    hasCrashOrError -> c.destructiveSoft
-                                    diagnosticLogCount > 0 -> c.warningSoft
-                                    else -> c.mintSoft
-                                }
-                            ) {
-                                Text(
-                                    text = when {
-                                        !diagnosticLogsEnabled -> stringResource(R.string.settings_diagnostic_logs_badge_off)
-                                        diagnosticLogCount > 0 -> "$diagnosticLogCount"
-                                        else -> stringResource(R.string.settings_diagnostic_logs_badge_on)
-                                    },
-                                    style = if (diagnosticLogsEnabled && diagnosticLogCount > 0) t.monoCaption else t.caption3,
-                                    color = when {
-                                        !diagnosticLogsEnabled -> c.inkSecondary
-                                        hasCrashOrError -> c.destructive
-                                        diagnosticLogCount > 0 -> c.warning
-                                        else -> c.mintOnSoft
-                                    },
-                                    modifier = Modifier.padding(horizontal = AppSpacing.s75, vertical = AppSpacing.s50)
-                                )
-                            }
-                            Spacer(modifier = Modifier.width(AppSpacing.s75))
+
+                SettingsSectionHeader(title = stringResource(R.string.settings_section_data_diagnostics))
+                SettingsGroupedCard {
+                    SettingsRowCard(
+                        icon = PhosphorIcons.ChartBar,
+                        iconBg = c.mintSoft,
+                        iconTint = c.mintOnSoft,
+                        title = stringResource(R.string.usage_stats_title),
+                        subtitle = stringResource(R.string.usage_stats_preview_subtitle),
+                        onClick = onOpenUsageStatistics,
+                        testTag = "settings_usage_statistics_row",
+                        grouped = true,
+                        trailing = {
                             Icon(
                                 imageVector = PhosphorIcons.CaretRight,
                                 contentDescription = null,
@@ -1082,15 +917,112 @@ fun SettingsScreen(
                                 modifier = Modifier.size(18.dp)
                             )
                         }
-                    }
-                )
+                    )
+                    SettingsGroupDivider()
+                    SettingsRowCard(
+                        icon = PhosphorIcons.ClockCounterClockwise,
+                        iconBg = c.mintSoft,
+                        iconTint = c.mintOnSoft,
+                        title = stringResource(R.string.settings_backup_restore_title),
+                        subtitle = if (backupCount > 0) {
+                            stringResource(
+                                R.string.settings_backup_restore_subtitle_count,
+                                backupCount,
+                                stringResource(R.string.settings_backup_restore_badge)
+                            )
+                        } else {
+                            stringResource(R.string.settings_backup_restore_subtitle_empty)
+                        },
+                        onClick = onOpenBackupRestore,
+                        testTag = "settings_backup_restore_row",
+                        grouped = true,
+                        trailing = {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                if (backupCount > 0) {
+                                    Surface(shape = CircleShape, color = c.mintSoft) {
+                                        Text(
+                                            text = "$backupCount",
+                                            style = t.monoCaption,
+                                            color = c.mintOnSoft,
+                                            modifier = Modifier.padding(horizontal = AppSpacing.s100, vertical = AppSpacing.s50)
+                                        )
+                                    }
+                                    Spacer(modifier = Modifier.width(AppSpacing.s75))
+                                }
+                                Icon(
+                                    imageVector = PhosphorIcons.CaretRight,
+                                    contentDescription = null,
+                                    tint = c.inkTertiary,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        }
+                    )
+                    SettingsGroupDivider()
+                    SettingsRowCard(
+                        icon = PhosphorIcons.Note,
+                        iconBg = when {
+                            !diagnosticLogsEnabled -> c.surfaceMuted
+                            hasCrashOrError -> c.destructiveSoft
+                            diagnosticLogCount > 0 -> c.warningSoft
+                            else -> c.mintSoft
+                        },
+                        iconTint = when {
+                            !diagnosticLogsEnabled -> c.inkSecondary
+                            hasCrashOrError -> c.destructive
+                            diagnosticLogCount > 0 -> c.warning
+                            else -> c.mintOnSoft
+                        },
+                        title = stringResource(R.string.settings_diagnostic_logs_title),
+                        subtitle = diagnosticSubtitle,
+                        onClick = onOpenDiagnosticLogs,
+                        testTag = "settings_diagnostic_logs_row",
+                        grouped = true,
+                        trailing = {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Surface(
+                                    shape = CircleShape,
+                                    color = when {
+                                        !diagnosticLogsEnabled -> c.surfaceMuted
+                                        hasCrashOrError -> c.destructiveSoft
+                                        diagnosticLogCount > 0 -> c.warningSoft
+                                        else -> c.mintSoft
+                                    }
+                                ) {
+                                    Text(
+                                        text = when {
+                                            !diagnosticLogsEnabled -> stringResource(R.string.settings_diagnostic_logs_badge_off)
+                                            diagnosticLogCount > 0 -> "$diagnosticLogCount"
+                                            else -> stringResource(R.string.settings_diagnostic_logs_badge_on)
+                                        },
+                                        style = if (diagnosticLogsEnabled && diagnosticLogCount > 0) t.monoCaption else t.caption3,
+                                        color = when {
+                                            !diagnosticLogsEnabled -> c.inkSecondary
+                                            hasCrashOrError -> c.destructive
+                                            diagnosticLogCount > 0 -> c.warning
+                                            else -> c.mintOnSoft
+                                        },
+                                        modifier = Modifier.padding(horizontal = AppSpacing.s75, vertical = AppSpacing.s50)
+                                    )
+                                }
+                                Spacer(modifier = Modifier.width(AppSpacing.s75))
+                                Icon(
+                                    imageVector = PhosphorIcons.CaretRight,
+                                    contentDescription = null,
+                                    tint = c.inkTertiary,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        }
+                    )
+                }
 
-                // Bottom App info button opening dedicated App Info section
+                // 6. About
+                SettingsSectionHeader(title = stringResource(R.string.settings_section_about))
                 Surface(
                     onClick = onOpenAppInfo,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(top = AppSpacing.s25, bottom = AppSpacing.s200)
                         .heightIn(min = 56.dp)
                         .pressScale()
                         .testTag("settings_app_info_button"),
@@ -1102,15 +1034,15 @@ fun SettingsScreen(
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(
-                                horizontal = metrics.cardPaddingHorizontal,
-                                vertical = metrics.cardPaddingVertical
+                                horizontal = AppSpacing.s100,
+                                vertical = AppSpacing.s100
                             ),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Box(
                             modifier = Modifier
-                                .size(40.dp)
-                                .clip(RoundedCornerShape(nestedIconRadius))
+                                .size(38.dp)
+                                .clip(RoundedCornerShape(nestedIconRadius.coerceAtLeast(AppRadius.md)))
                                 .background(c.surfaceMuted),
                             contentAlignment = Alignment.Center
                         ) {
@@ -1124,7 +1056,7 @@ fun SettingsScreen(
                         Spacer(modifier = Modifier.width(AppSpacing.s100))
                         Text(
                             text = stringResource(R.string.settings_app_info_title),
-                            style = t.body3,
+                            style = t.body2,
                             color = c.inkPrimary,
                             modifier = Modifier.weight(1f)
                         )
@@ -1152,6 +1084,34 @@ fun SettingsScreen(
                             tint = c.inkTertiary,
                             modifier = Modifier.size(18.dp)
                         )
+                    }
+                }
+
+                // Protocol footer info card (hidden when SIP feature is turned off in Default Phone mode)
+                if (isSipActive) {
+                    Surface(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = AppSpacing.s50),
+                        shape = RoundedCornerShape(AppRadius.xl),
+                        color = c.surfaceMuted,
+                        border = BorderStroke(1.dp, c.outline)
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(horizontal = AppSpacing.s100, vertical = AppSpacing.s100),
+                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            Text(
+                                text = "CLros Phone configuration",
+                                style = t.body4,
+                                color = c.inkPrimary
+                            )
+                            Text(
+                                text = "Transport: SIP over UDP / TCP / TLS • Custom port & proxy supported",
+                                style = t.monoCaption,
+                                color = c.inkSecondary
+                            )
+                        }
                     }
                 }
             }
@@ -1244,6 +1204,51 @@ fun SettingsScreen(
 }
 
 @Composable
+private fun SettingsSectionHeader(
+    title: String,
+    topPadding: Dp = AppSpacing.s100
+) {
+    val c = LocalAppColors.current
+    val t = LocalAppTextStyles.current
+    Text(
+        text = title,
+        style = t.caption3,
+        color = c.inkSecondary,
+        modifier = Modifier.padding(
+            start = AppSpacing.s75,
+            top = topPadding
+        )
+    )
+}
+
+@Composable
+private fun SettingsGroupedCard(
+    content: @Composable androidx.compose.foundation.layout.ColumnScope.() -> Unit
+) {
+    val c = LocalAppColors.current
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(AppRadius.xxl),
+        color = c.surface,
+        border = BorderStroke(1.dp, c.outline)
+    ) {
+        Column(
+            modifier = Modifier.fillMaxWidth(),
+            content = content
+        )
+    }
+}
+
+@Composable
+private fun SettingsGroupDivider() {
+    val c = LocalAppColors.current
+    HorizontalDivider(
+        color = c.outline.copy(alpha = 0.7f),
+        modifier = Modifier.padding(start = 62.dp)
+    )
+}
+
+@Composable
 internal fun SettingsRowCard(
     icon: ImageVector,
     iconBg: Color,
@@ -1253,23 +1258,25 @@ internal fun SettingsRowCard(
     onClick: () -> Unit,
     testTag: String,
     enabled: Boolean = true,
+    grouped: Boolean = false,
     trailing: @Composable () -> Unit
 ) {
     val c = LocalAppColors.current
     val t = LocalAppTextStyles.current
     val metrics = LocalAppDisplayMetrics.current
-    val cardRadius = AppRadius.xxl
-    val nestedIconRadius = AppRadius.nested(cardRadius, metrics.cardPaddingHorizontal)
+    val cardRadius = if (grouped) 0.dp else AppRadius.xxl
+    val nestedIconRadius = AppRadius.nested(AppRadius.xxl, metrics.cardPaddingHorizontal)
+    val minHeight = if (grouped) 66.dp else 72.dp
 
     Surface(
         modifier = Modifier
             .fillMaxWidth()
-            .heightIn(min = 72.dp)
+            .heightIn(min = minHeight)
             .clip(RoundedCornerShape(cardRadius))
             .then(
                 if (enabled) {
                     Modifier
-                        .pressScale()
+                        .then(if (grouped) Modifier else Modifier.pressScale())
                         .clickable(onClick = onClick)
                 } else {
                     Modifier
@@ -1278,13 +1285,22 @@ internal fun SettingsRowCard(
             .semantics { if (!enabled) disabled() }
             .testTag(testTag),
         shape = RoundedCornerShape(cardRadius),
-        color = if (enabled) c.surface else c.surfaceMuted.copy(alpha = 0.65f),
-        border = BorderStroke(1.dp, if (enabled) c.outline else c.outline.copy(alpha = 0.6f))
+        color = when {
+            grouped && enabled -> Color.Transparent
+            grouped -> c.surfaceMuted.copy(alpha = 0.45f)
+            enabled -> c.surface
+            else -> c.surfaceMuted.copy(alpha = 0.65f)
+        },
+        border = if (grouped) {
+            null
+        } else {
+            BorderStroke(1.dp, if (enabled) c.outline else c.outline.copy(alpha = 0.6f))
+        }
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .heightIn(min = 72.dp)
+                .heightIn(min = minHeight)
                 .padding(horizontal = AppSpacing.s100, vertical = AppSpacing.s100),
             verticalAlignment = Alignment.CenterVertically
         ) {
@@ -1374,8 +1390,6 @@ fun CallingAccountsScreen(
     onReorderAccounts: (fromIndex: Int, toIndex: Int) -> Unit,
     onOpenCallLogImporter: () -> Unit = {},
     onOpenAudioCodecs: () -> Unit = {},
-    usagePreviewSummary: WeeklyCallUsageSummary = CallUsageStatsCalculator.computeLast7Days(emptyList(), CallUsageFilter.ALL),
-    onOpenUsageStatistics: () -> Unit = {},
     universalSipBalanceEnabled: Boolean = false,
     mizuBalanceStates: Map<String, MizuBalanceUiState> = emptyMap(),
     onOpenMizuBalanceDialog: (String) -> Unit = {},
@@ -1540,28 +1554,6 @@ fun CallingAccountsScreen(
                                     onOpenAudioCodecs()
                                 },
                                 modifier = Modifier.testTag("calling_accounts_menu_audio_codecs")
-                            )
-                            DropdownMenuItem(
-                                text = {
-                                    Text(
-                                        text = stringResource(R.string.calling_accounts_menu_usage_stats),
-                                        style = t.body3,
-                                        color = c.inkPrimary
-                                    )
-                                },
-                                leadingIcon = {
-                                    Icon(
-                                        imageVector = PhosphorIcons.ChartBar,
-                                        contentDescription = null,
-                                        tint = c.mint,
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                },
-                                onClick = {
-                                    showOverflowMenu = false
-                                    onOpenUsageStatistics()
-                                },
-                                modifier = Modifier.testTag("calling_accounts_menu_usage_stats")
                             )
                         }
                     }
@@ -2262,12 +2254,6 @@ fun CallingAccountsScreen(
                         )
                     }
                 }
-
-                // Inline 7-day Usage Statistics preview card (opens full-screen interactive view)
-                UsageStatisticsPreviewCard(
-                    summary = usagePreviewSummary,
-                    onOpenDetails = onOpenUsageStatistics
-                )
 
                 Spacer(modifier = Modifier.height(AppSpacing.s200))
             }

@@ -71,6 +71,7 @@ class CLrosInCallService : InCallService() {
     private var lastNotificationKey: String? = null
     private var incomingPopupShownForCall: Boolean = false
     private var isInForeground: Boolean = false
+    private var lastObservedSimPhase: CallPhase = CallPhase.IDLE
 
     override fun onCreate() {
         super.onCreate()
@@ -265,6 +266,21 @@ class CLrosInCallService : InCallService() {
         sipCallActive: Boolean,
         preferredFocusedLine: ActiveCallLineType
     ) {
+        val nextPhase = if (call.isActive && call.isSimCall) call.phase else CallPhase.IDLE
+        val phaseEvent = CallVibrationPolicy.resolveCallEventTransition(
+            previousPhase = lastObservedSimPhase,
+            nextPhase = nextPhase
+        )
+        lastObservedSimPhase = nextPhase
+        if (phaseEvent != null) {
+            val vibStore = SecureSessionStore(applicationContext)
+            CallVibrationController.playCallEvent(
+                context = applicationContext,
+                enabled = vibStore.isCallEventVibrationEnabled(),
+                style = vibStore.getCallEventVibrationStyle()
+            )
+        }
+
         if (!call.isActive || !call.isSimCall) {
             incomingPopupShownForCall = false
             overlayController.dismiss()

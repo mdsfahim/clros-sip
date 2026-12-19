@@ -380,6 +380,10 @@ object BackupCryptoCodec {
         s.dualSimCallButtonStyle?.let { obj.put("dualSimCallButtonStyle", it) }
         s.navigationBarStyle?.let { obj.put("navigationBarStyle", it) }
         s.recentCallsInfoStyle?.let { obj.put("recentCallsInfoStyle", it) }
+        s.incomingCallVibrationEnabled?.let { obj.put("incomingCallVibrationEnabled", it) }
+        s.incomingCallVibrationStyle?.let { obj.put("incomingCallVibrationStyle", it) }
+        s.callEventVibrationEnabled?.let { obj.put("callEventVibrationEnabled", it) }
+        s.callEventVibrationStyle?.let { obj.put("callEventVibrationStyle", it) }
         s.themeMode?.let { obj.put("themeMode", it) }
         s.colorSource?.let { obj.put("colorSource", it) }
         s.customColorShade?.let { obj.put("customColorShade", it) }
@@ -503,6 +507,10 @@ object BackupCryptoCodec {
             dualSimCallButtonStyle = optStringOrNull("dualSimCallButtonStyle"),
             navigationBarStyle = optStringOrNull("navigationBarStyle"),
             recentCallsInfoStyle = optStringOrNull("recentCallsInfoStyle"),
+            incomingCallVibrationEnabled = optBoolOrNull("incomingCallVibrationEnabled"),
+            incomingCallVibrationStyle = optStringOrNull("incomingCallVibrationStyle"),
+            callEventVibrationEnabled = optBoolOrNull("callEventVibrationEnabled"),
+            callEventVibrationStyle = optStringOrNull("callEventVibrationStyle"),
             themeMode = optStringOrNull("themeMode"),
             colorSource = optStringOrNull("colorSource"),
             customColorShade = optStringOrNull("customColorShade"),
