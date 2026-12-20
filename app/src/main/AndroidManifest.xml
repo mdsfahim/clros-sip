@@ -61,6 +61,9 @@
     <uses-permission
         android:name="android.permission.ACCESS_WIFI_STATE"
         tools:node="remove" />
+    <uses-permission
+        android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE"
+        tools:node="remove" />
 
     <!-- Audio-only VoIP & Telephony hardware declarations for broad Android 8.0+ device compatibility -->
     <uses-feature

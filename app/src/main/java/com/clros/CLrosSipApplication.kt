@@ -52,9 +52,11 @@ class CLrosSipApplication : Application() {
         (getSystemService(NotificationManager::class.java))?.let { nm ->
             CallNotificationBuilder.ensureChannels(applicationContext, nm)
         }
-        com.clros.update.AppUpdateNotifier.ensureChannel(applicationContext)
-        com.clros.update.AppUpdateManager.init(applicationContext)
-        com.clros.update.AppUpdateCheckJobService.schedulePeriodicChecks(applicationContext)
+        if (!BuildConfig.FDROID_BUILD) {
+            com.clros.update.AppUpdateNotifier.ensureChannel(applicationContext)
+            com.clros.update.AppUpdateManager.init(applicationContext)
+            com.clros.update.AppUpdateCheckJobService.schedulePeriodicChecks(applicationContext)
+        }
         ScreenPrivacyController.setEnabled(sessionStore.isScreenPrivacyLockEnabled())
         ThemePreferenceController.setThemeMode(sessionStore.getAppThemeMode())
         ThemePreferenceController.setColorSource(sessionStore.getAppColorSource())

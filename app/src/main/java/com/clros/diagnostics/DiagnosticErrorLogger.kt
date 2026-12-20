@@ -79,26 +79,8 @@ object DiagnosticErrorLogger {
     @Volatile
     private var extraSecretsForTest: List<String> = emptyList()
 
-    private const val TRUECALLER_SECRET_PLACEHOLDER = "your_truecaller_client_secret_here"
-
     private val runtimeSecretLiterals: List<String> by lazy {
-        buildList {
-            val rawTruecaller = runCatching { BuildConfig.TRUECALLER_CLIENT_SECRET }.getOrDefault("")
-            val cleaned = rawTruecaller
-                .replace("\r", "")
-                .replace("\n", "")
-                .trim()
-                .removeSurrounding("\"")
-                .removeSurrounding("'")
-                .trim()
-            if (cleaned.length >= 6 && !cleaned.equals(TRUECALLER_SECRET_PLACEHOLDER, ignoreCase = true)) {
-                add(cleaned)
-                val rawTrimmed = rawTruecaller.trim()
-                if (rawTrimmed.length >= 6 && rawTrimmed != cleaned) {
-                    add(rawTrimmed)
-                }
-            }
-        }
+        com.clros.callerid.CallerIdApiClient.secretLiteralsForRedaction()
     }
 
     // Privacy redaction patterns

@@ -87,6 +87,7 @@ object AppUpdateManager {
      * APK state synchronously/safely on app startup.
      */
     fun init(context: Context) {
+        if (BuildConfig.FDROID_BUILD) return
         val appCtx = context.applicationContext
         appContext = appCtx
         if (initialized) return
@@ -140,6 +141,7 @@ object AppUpdateManager {
         force: Boolean = false,
         source: UpdateCheckSource = UpdateCheckSource.LAUNCH
     ): AppUpdateUiState = withContext(Dispatchers.IO) {
+        if (BuildConfig.FDROID_BUILD) return@withContext _uiState.value
         val appCtx = context.applicationContext
         init(appCtx)
 
@@ -252,6 +254,7 @@ object AppUpdateManager {
      * Triggers an asynchronous launch check on the manager's background scope.
      */
     fun triggerLaunchCheck(context: Context) {
+        if (BuildConfig.FDROID_BUILD) return
         val appCtx = context.applicationContext
         init(appCtx)
         scope.launch {
@@ -263,6 +266,7 @@ object AppUpdateManager {
      * Triggers a forced manual check (used by Settings -> App Info).
      */
     fun triggerManualCheck(context: Context) {
+        if (BuildConfig.FDROID_BUILD) return
         val appCtx = context.applicationContext
         init(appCtx)
         scope.launch {
@@ -315,6 +319,7 @@ object AppUpdateManager {
      * verifies its SHA-256 digest when published, and transitions to [AppUpdateStatus.ReadyToInstall].
      */
     fun startDownload(context: Context) {
+        if (BuildConfig.FDROID_BUILD) return
         val appCtx = context.applicationContext
         init(appCtx)
         val release = _uiState.value.activeRelease ?: return
@@ -404,6 +409,20 @@ object AppUpdateManager {
         if (!AppUpdatePolicy.isAllowedGitHubUrl(candidateUrl)) return false
         return runCatching {
             val intent = Intent(Intent.ACTION_VIEW, Uri.parse(candidateUrl)).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            context.startActivity(intent)
+            true
+        }.getOrDefault(false)
+    }
+
+    /**
+     * Opens the official F-Droid listing for CLros Phone in the user's browser or F-Droid client.
+     */
+    fun openFdroidListing(context: Context): Boolean {
+        val url = "https://f-droid.org/packages/mdsfahim.app.clrosphone/"
+        return runCatching {
+            val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             }
             context.startActivity(intent)

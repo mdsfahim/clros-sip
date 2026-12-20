@@ -1,0 +1,54 @@
+Categories:
+  - Phone & SMS
+  - Internet
+License: GPL-3.0-only
+AuthorName: mdsfahim
+WebSite: https://github.com/mdsfahim/clros-sip
+SourceCode: https://github.com/mdsfahim/clros-sip
+IssueTracker: https://github.com/mdsfahim/clros-sip/issues
+Changelog: https://github.com/mdsfahim/clros-sip/releases
+
+# Optional SIP balance/CDR lookup connects to user-configured third-party provider portals
+# (BanglaCall / Weblink). Caller ID / Truecaller integration is completely stripped from
+# F-Droid builds via -PfdroidBuild=true (inert stub source set).
+AntiFeatures:
+  NonFreeNet:
+    en-US: Optional balance and CDR lookup connects to third-party non-free SIP provider portals only when configured by the user.
+
+AutoName: CLros Phone
+
+RepoType: git
+Repo: https://github.com/mdsfahim/clros-sip.git
+
+# G.729 (bcg729 / msbcg729) Note for F-Droid Maintainers:
+# G.729 is heavily requested by SIP users and is intentionally kept in the project.
+# The repository currently ships prebuilt app/src/main/jniLibs/*/libmsbcg729.so files for
+# convenience on GitHub releases. For official F-Droid inclusion, replace the prebuilt .so
+# binaries during prebuild/build with source-built GPLv3 libraries from:
+#   - https://gitlab.linphone.org/BC/public/bcg729
+#   - https://gitlab.linphone.org/BC/public/msbcg729
+# Also note: Google Services Gradle plugin and dependencies have been completely removed.
+# In-app GitHub updater and Truecaller/Caller ID code are completely disabled/removed via
+# -PfdroidBuild=true.
+
+Builds:
+  - versionName: 1.2.13beta
+    versionCode: 76
+    commit: v1.2.13beta
+    subdir: app
+    gradle:
+      - yes
+    gradleprops:
+      - fdroidBuild=true
+      - onlyUniversalApk=true
+    prebuild:
+      # TODO (before official fdroiddata MR):
+      # Remove prebuilt libmsbcg729.so binaries here once bcg729/msbcg729 source-build steps
+      # (or a pinned source tarball/submodule) are wired into the recipe build block:
+      # rm -f src/main/jniLibs/*/libmsbcg729.so
+      - sed -i '/google-services/d' ../build.gradle.kts || true
+
+AutoUpdateMode: Version
+UpdateCheckMode: Tags
+CurrentVersion: 1.2.13beta
+CurrentVersionCode: 76

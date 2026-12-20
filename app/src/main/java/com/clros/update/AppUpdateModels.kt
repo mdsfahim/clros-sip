@@ -9,7 +9,6 @@ import java.net.URI
 import java.net.URLDecoder
 import java.net.URLEncoder
 import java.util.Locale
-import java.util.zip.ZipFile
 
 /**
  * APK ABI architecture variant published by CLros Phone GitHub Releases.
@@ -745,29 +744,17 @@ object AppUpdatePolicy {
 object InstalledApkVariantDetector {
 
     fun detect(context: Context): InstalledApkVariant {
-        val sourceDir = runCatching { context.applicationInfo?.sourceDir }.getOrNull()
-        val zipEntries = if (!sourceDir.isNullOrBlank()) {
-            runCatching {
-                ZipFile(sourceDir).use { zf ->
-                    val names = mutableListOf<String>()
-                    val entries = zf.entries()
-                    while (entries.hasMoreElements()) {
-                        val name = entries.nextElement().name
-                        if (name.startsWith("lib/")) {
-                            names.add(name)
-                        }
-                    }
-                    names
-                }
-            }.getOrNull()
-        } else {
-            null
+        val nativeLibDir = runCatching { context.applicationInfo?.nativeLibraryDir }.getOrNull().orEmpty()
+        val abiEntries = when {
+            nativeLibDir.endsWith("/arm64", ignoreCase = true) -> listOf("lib/arm64-v8a/")
+            nativeLibDir.endsWith("/arm", ignoreCase = true) -> listOf("lib/armeabi-v7a/")
+            else -> emptyList()
         }
 
         val is64Bit = runCatching { Process.is64Bit() }.getOrDefault(true)
         val supportedAbis = runCatching { Build.SUPPORTED_ABIS ?: emptyArray() }.getOrDefault(emptyArray())
         return classifyFromZipEntries(
-            libEntryNames = zipEntries.orEmpty(),
+            libEntryNames = abiEntries,
             fallbackSupportedAbis = supportedAbis,
             is64BitProcess = is64Bit
         )

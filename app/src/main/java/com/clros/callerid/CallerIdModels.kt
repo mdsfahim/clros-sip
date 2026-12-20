@@ -1,11 +1,12 @@
 package com.clros.callerid
 
+import com.clros.BuildConfig
 import com.clros.data.local.CallerIdCacheEntity
 
 /**
- * Master toggle for the Caller ID & Spam feature.
+ * Master toggle for the Caller ID & Spam feature. Automatically disabled in F-Droid builds.
  */
-const val CALLER_ID_FEATURE_ENABLED: Boolean = true
+val CALLER_ID_FEATURE_ENABLED: Boolean = !BuildConfig.FDROID_BUILD
 
 data class CallerIdCountryPreset(
     val iso: String,

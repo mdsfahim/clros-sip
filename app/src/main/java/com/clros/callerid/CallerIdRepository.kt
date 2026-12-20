@@ -80,6 +80,9 @@ class CallerIdRepository internal constructor(
     }
 
     suspend fun requestOtp(rawPhoneInput: String, iso: String, dialingCode: Int): CallerIdOtpSendResult {
+        if (!CALLER_ID_FEATURE_ENABLED) {
+            return CallerIdOtpSendResult.Failure("Caller ID is not included in this build.")
+        }
         val normalized = CallerIdUtils.normalizeNumberForOtp(rawPhoneInput)
         if (normalized.length !in 7..13) {
             return CallerIdOtpSendResult.Failure("Enter a valid phone number.")
@@ -139,6 +142,9 @@ class CallerIdRepository internal constructor(
     }
 
     suspend fun verifyOtp(otp: String): CallerIdOtpVerifyResult {
+        if (!CALLER_ID_FEATURE_ENABLED) {
+            return CallerIdOtpVerifyResult.Failure("Caller ID is not included in this build.")
+        }
         if (!CallerIdUtils.isValidOtp(otp)) {
             return CallerIdOtpVerifyResult.Failure("Enter a valid numeric OTP code.")
         }
@@ -205,6 +211,9 @@ class CallerIdRepository internal constructor(
         fastScreeningBudget: Boolean = false,
         nowMs: Long = System.currentTimeMillis()
     ): CallerIdLookupResult {
+        if (!CALLER_ID_FEATURE_ENABLED) {
+            return CallerIdLookupResult.Error("Caller ID is not included in this build.")
+        }
         val iso = prefs.getCountryIso()
         val candidates = CallerIdUtils.lookupCandidateKeys(rawHandle, iso)
         val primaryKey = candidates.firstOrNull()

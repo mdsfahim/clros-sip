@@ -1,0 +1,6 @@
+• Version 1.2.13beta (76)
+• Removed unused Google Services Gradle plugin across all builds
+• Added F-Droid build mode (-PfdroidBuild=true) that disables the in-app updater and completely removes Caller ID / Truecaller code
+• Added clean Updates card in App Info for F-Droid builds with GitHub and F-Droid links
+• Kept G.729 (bcg729) codec support intact with F-Droid source-build notes
+• Cleaned up Fastlane store metadata and 19 screenshots for F-Droid

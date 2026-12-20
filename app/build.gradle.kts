@@ -1,11 +1,8 @@
-import com.google.gms.googleservices.GoogleServicesPlugin.MissingGoogleServicesStrategy
-
 plugins {
   alias(libs.plugins.android.application)
   alias(libs.plugins.kotlin.compose)
   alias(libs.plugins.google.devtools.ksp)
   alias(libs.plugins.secrets)
-  alias(libs.plugins.google.services)
 }
 
 android {
@@ -15,15 +12,18 @@ android {
   val airtelAccessibilityBeta = providers.gradleProperty("airtelAccessibilityBeta")
     .map { it.equals("true", ignoreCase = true) }
     .getOrElse(false)
+  val fdroidBuild = providers.gradleProperty("fdroidBuild")
+    .map { it.equals("true", ignoreCase = true) }
+    .getOrElse(false)
   val onlyUniversalApk = providers.gradleProperty("onlyUniversalApk")
     .map { it.equals("true", ignoreCase = true) }
     .getOrElse(false)
   val airtelBetaVersionNameOverride = providers.gradleProperty("airtelBetaVersionName")
     .map { it.trim() }
     .getOrElse("")
-  val standardVersionName = "1.2.12beta"
+  val standardVersionName = "1.2.13beta"
   val resolvedVersionName = if (airtelAccessibilityBeta) {
-    airtelBetaVersionNameOverride.ifEmpty { "1.2.12betaWithAccessability" }
+    airtelBetaVersionNameOverride.ifEmpty { "1.2.13betaWithAccessability" }
   } else {
     standardVersionName
   }
@@ -32,10 +32,11 @@ android {
     applicationId = "mdsfahim.app.clrosphone"
     minSdk = 26
     targetSdk = 36
-    versionCode = 75
+    versionCode = 76
     versionName = resolvedVersionName
 
     buildConfigField("boolean", "AIRTEL_ACCESSIBILITY_BETA", airtelAccessibilityBeta.toString())
+    buildConfigField("boolean", "FDROID_BUILD", fdroidBuild.toString())
     buildConfigField("String", "SIP_PROVIDER_NAME", "\"CLros Phone\"")
     buildConfigField("String", "SIP_DEFAULT_DOMAIN", "\"sip.example.com\"")
     buildConfigField("int", "SIP_DEFAULT_PORT", "5060")
@@ -50,6 +51,12 @@ android {
     sourceSets.getByName("main").res.directories.add("src/airtelAccessibility/res")
   } else {
     sourceSets.getByName("main").kotlin.directories.add("src/standardNoAccessibility/java")
+  }
+
+  if (fdroidBuild) {
+    sourceSets.getByName("main").kotlin.directories.add("src/fdroidNoCallerId/java")
+  } else {
+    sourceSets.getByName("main").kotlin.directories.add("src/standardCallerId/java")
   }
 
   androidResources {
@@ -151,8 +158,6 @@ secrets {
   defaultPropertiesFileName = ".env.example"
   ignoreList.add("FIREBASE_APPCHECK_DEBUG_TOKEN")
 }
-
-googleServices { missingGoogleServicesStrategy = MissingGoogleServicesStrategy.WARN }
 
 // Some unused dependencies are commented out below instead of being removed.
 // This makes it easy to add them back in the future if needed.

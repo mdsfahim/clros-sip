@@ -370,6 +370,18 @@ class CallerIdApiClient(
         private const val SEARCH_USER_AGENT = "Truecaller/14.16.6 (Android;14)"
         private val JSON_MEDIA_TYPE = "application/json; charset=UTF-8".toMediaType()
 
+        internal fun secretLiteralsForRedaction(): List<String> = buildList {
+            val rawTruecaller = runCatching { BuildConfig.TRUECALLER_CLIENT_SECRET }.getOrDefault("")
+            val cleaned = normalizeClientSecret(rawTruecaller)
+            if (cleaned.length >= 6 && !cleaned.equals(CLIENT_SECRET_PLACEHOLDER, ignoreCase = true)) {
+                add(cleaned)
+                val rawTrimmed = rawTruecaller.trim()
+                if (rawTrimmed.length >= 6 && rawTrimmed != cleaned) {
+                    add(rawTrimmed)
+                }
+            }
+        }
+
         internal fun normalizeClientSecret(raw: String?): String {
             var cleaned = raw.orEmpty()
                 .replace("\r", "")

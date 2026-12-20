@@ -28,21 +28,12 @@ object LauncherBadgeHelper {
     }
 
     /**
-     * Applies MIUI / HyperOS numeric badge metadata directly to a posted [Notification] when
-     * running on Xiaomi / Redmi / POCO devices. Silently no-ops on all other devices.
+     * Kept for API compatibility. Avoids private Java reflection on `extraNotification`
+     * (which can trigger antivirus heuristics); standard `Notification.Builder.setNumber()`
+     * handles numeric badges natively on supported launchers.
      */
-    fun applyNotificationBadgeCount(notification: Notification, count: Int) {
-        val safeCount = count.coerceIn(0, MAX_BADGE_COUNT)
-        runCatching {
-            val field = notification.javaClass.getDeclaredField("extraNotification")
-            field.isAccessible = true
-            val extraNotification = field.get(notification) ?: return
-            val setMessageCount = extraNotification.javaClass.getDeclaredMethod(
-                "setMessageCount",
-                Int::class.javaPrimitiveType
-            )
-            setMessageCount.invoke(extraNotification, safeCount)
-        }
+    fun applyNotificationBadgeCount(@Suppress("UNUSED_PARAMETER") notification: Notification, count: Int) {
+        count.coerceIn(0, MAX_BADGE_COUNT)
     }
 
     /**

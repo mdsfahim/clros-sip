@@ -1,0 +1,18 @@
+CLros Phone is an open-source (GPL-3.0) Android dialer that combines regular SIM calling and multi-account SIP VoIP in one modern Material 3 interface—with zero ads, zero trackers, and no Google Services.
+
+Key features:
+• Dual calling modes: use as your default phone dialer + SIP app, or in SIP-only mode alongside your system dialer.
+• Multi-account SIP VoIP: manage and reorder up to 5 SIP accounts over UDP, TCP, or TLS with custom port and outbound proxy support.
+• Full audio codec control including Opus, G.722, PCMU/PCMA, Speex, GSM, iLBC, and G.729 (bcg729).
+• Built-in call recording and local replay for calls.
+• Optional floating active-call overlay pill and customizable dialer layout.
+• Scheduled call reminders, local blocklist screening, and usage statistics.
+• Encrypted local backup & restore for call logs, SIP accounts, and settings.
+• Theme customization: Light, Dark, System, dynamic wallpaper colors (Android 12+), and 8 curated custom color shades.
+• Optional SIM & SIP balance checking (BanglaCall / Weblink portals and carrier USSD codes).
+
+F-Droid build notes:
+• Updates are handled directly by F-Droid—in-app self-update downloads are disabled.
+• Unofficial third-party Caller ID / Truecaller integration is completely removed from F-Droid builds.
+• Google Services plugins and dependencies are completely removed from the project.
+• Optional SIP balance/CDR checking connects to third-party non-free provider portals only when configured by the user (documented under AntiFeature: NonFreeNet).

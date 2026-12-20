@@ -276,7 +276,7 @@ fun SettingsScreen(
                     .padding(top = AppSpacing.s50, bottom = AppSpacing.s300),
                 verticalArrangement = Arrangement.spacedBy(AppSpacing.s75)
             ) {
-                if (appUpdateState.isUpdateAvailable) {
+                if (!com.clros.BuildConfig.FDROID_BUILD && appUpdateState.isUpdateAvailable) {
                     SettingsUpdateHighlightCard(
                         updateState = appUpdateState,
                         onClick = onOpenAppInfo
@@ -659,45 +659,39 @@ fun SettingsScreen(
                             }
                         }
                     )
-                    SettingsGroupDivider()
-                    SettingsRowCard(
-                        icon = PhosphorIcons.ShieldCheck,
-                        iconBg = if (callerIdActive) c.mintSoft else c.surfaceMuted,
-                        iconTint = when {
-                            !CALLER_ID_FEATURE_ENABLED -> c.inkTertiary
-                            callerIdActive -> c.mintOnSoft
-                            else -> c.inkSecondary
-                        },
-                        title = stringResource(R.string.settings_caller_id_title),
-                        subtitle = callerIdSubtitle,
-                        enabled = CALLER_ID_FEATURE_ENABLED,
-                        onClick = if (CALLER_ID_FEATURE_ENABLED) onOpenCallerIdSpam else ({}),
-                        testTag = "settings_caller_id_row",
-                        grouped = true,
-                        trailing = {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Surface(
-                                    shape = CircleShape,
-                                    color = when {
-                                        !CALLER_ID_FEATURE_ENABLED -> c.surfaceMuted
-                                        callerIdActive -> c.mintSoft
-                                        callerIdSessionState.isLoggedIn -> c.warningSoft
-                                        else -> c.surfaceMuted
-                                    }
-                                ) {
-                                    Text(
-                                        text = callerIdBadgeText,
-                                        style = t.caption3,
+                    if (CALLER_ID_FEATURE_ENABLED) {
+                        SettingsGroupDivider()
+                        SettingsRowCard(
+                            icon = PhosphorIcons.ShieldCheck,
+                            iconBg = if (callerIdActive) c.mintSoft else c.surfaceMuted,
+                            iconTint = if (callerIdActive) c.mintOnSoft else c.inkSecondary,
+                            title = stringResource(R.string.settings_caller_id_title),
+                            subtitle = callerIdSubtitle,
+                            enabled = true,
+                            onClick = onOpenCallerIdSpam,
+                            testTag = "settings_caller_id_row",
+                            grouped = true,
+                            trailing = {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Surface(
+                                        shape = CircleShape,
                                         color = when {
-                                            !CALLER_ID_FEATURE_ENABLED -> c.inkTertiary
-                                            callerIdActive -> c.mintOnSoft
-                                            callerIdSessionState.isLoggedIn -> c.warning
-                                            else -> c.inkSecondary
-                                        },
-                                        modifier = Modifier.padding(horizontal = AppSpacing.s75, vertical = AppSpacing.s50)
-                                    )
-                                }
-                                if (CALLER_ID_FEATURE_ENABLED) {
+                                            callerIdActive -> c.mintSoft
+                                            callerIdSessionState.isLoggedIn -> c.warningSoft
+                                            else -> c.surfaceMuted
+                                        }
+                                    ) {
+                                        Text(
+                                            text = callerIdBadgeText,
+                                            style = t.caption3,
+                                            color = when {
+                                                callerIdActive -> c.mintOnSoft
+                                                callerIdSessionState.isLoggedIn -> c.warning
+                                                else -> c.inkSecondary
+                                            },
+                                            modifier = Modifier.padding(horizontal = AppSpacing.s75, vertical = AppSpacing.s50)
+                                        )
+                                    }
                                     Spacer(modifier = Modifier.width(AppSpacing.s75))
                                     Icon(
                                         imageVector = PhosphorIcons.CaretRight,
@@ -707,8 +701,8 @@ fun SettingsScreen(
                                     )
                                 }
                             }
-                        }
-                    )
+                        )
+                    }
                     SettingsGroupDivider()
                     SettingsRowCard(
                         icon = PhosphorIcons.Prohibit,
@@ -1060,7 +1054,7 @@ fun SettingsScreen(
                             color = c.inkPrimary,
                             modifier = Modifier.weight(1f)
                         )
-                        if (appUpdateState.isUpdateAvailable) {
+                        if (!com.clros.BuildConfig.FDROID_BUILD && appUpdateState.isUpdateAvailable) {
                             Surface(
                                 shape = CircleShape,
                                 color = c.mintSoft,
