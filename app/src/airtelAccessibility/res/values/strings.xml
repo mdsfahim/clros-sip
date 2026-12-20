@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="airtel_ussd_accessibility_service_label">CLros SIM Balance Helper</string>
+    <string name="airtel_ussd_accessibility_service_desc">Reads Airtel (*1#) and Banglalink (*124#) USSD balance popups only when you tap Refresh, then taps Cancel immediately. Never sends replies or monitors other apps.</string>
+</resources>

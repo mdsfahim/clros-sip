@@ -236,7 +236,7 @@ fun SettingsUpdateHighlightCard(
 }
 
 /**
- * Full Update Checker, Downloader, and Installer card rendered inside Settings -> App Info.
+ * Full Update Checker, Downloader, GitHub link, and Open in Files card rendered inside Settings -> App Info.
  */
 @Composable
 fun AppUpdateInfoCard(
@@ -244,7 +244,7 @@ fun AppUpdateInfoCard(
     onCheckForUpdates: () -> Unit,
     onDownloadUpdate: () -> Unit,
     onCancelDownload: () -> Unit,
-    onInstallUpdate: () -> Unit,
+    onOpenGitHub: () -> Unit = {},
     onOpenInFiles: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -472,29 +472,61 @@ fun AppUpdateInfoCard(
                 }
 
                 is AppUpdateStatus.UpdateAvailable -> {
-                    Button(
-                        onClick = onDownloadUpdate,
-                        shape = CircleShape,
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = c.mint,
-                            contentColor = c.onAccent
-                        ),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(min = 48.dp)
-                            .pressScale()
-                            .testTag("app_info_download_update_button")
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(AppSpacing.s75)
                     ) {
-                        Icon(
-                            imageVector = PhosphorIcons.DownloadSimple,
-                            contentDescription = null,
-                            modifier = Modifier.size(17.dp)
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text(
-                            text = stringResource(R.string.app_update_action_download),
-                            style = t.buttonMd
-                        )
+                        OutlinedButton(
+                            onClick = onOpenGitHub,
+                            shape = CircleShape,
+                            border = BorderStroke(1.dp, c.outline),
+                            colors = ButtonDefaults.outlinedButtonColors(contentColor = c.inkPrimary),
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = 48.dp)
+                                .pressScale()
+                                .testTag("app_info_github_button")
+                        ) {
+                            Icon(
+                                imageVector = PhosphorIcons.Globe,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = stringResource(R.string.app_update_action_github),
+                                style = t.buttonSm,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+
+                        Button(
+                            onClick = onDownloadUpdate,
+                            shape = CircleShape,
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = c.mint,
+                                contentColor = c.onAccent
+                            ),
+                            modifier = Modifier
+                                .weight(1.15f)
+                                .heightIn(min = 48.dp)
+                                .pressScale()
+                                .testTag("app_info_download_update_button")
+                        ) {
+                            Icon(
+                                imageVector = PhosphorIcons.DownloadSimple,
+                                contentDescription = null,
+                                modifier = Modifier.size(17.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = stringResource(R.string.app_update_action_download),
+                                style = t.buttonMd,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
                     }
                 }
 
@@ -540,12 +572,39 @@ fun AppUpdateInfoCard(
                         horizontalArrangement = Arrangement.spacedBy(AppSpacing.s75)
                     ) {
                         OutlinedButton(
-                            onClick = onOpenInFiles,
+                            onClick = onOpenGitHub,
                             shape = CircleShape,
                             border = BorderStroke(1.dp, c.outline),
                             colors = ButtonDefaults.outlinedButtonColors(contentColor = c.inkPrimary),
                             modifier = Modifier
                                 .weight(1f)
+                                .heightIn(min = 48.dp)
+                                .pressScale()
+                                .testTag("app_info_github_button")
+                        ) {
+                            Icon(
+                                imageVector = PhosphorIcons.Globe,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = stringResource(R.string.app_update_action_github),
+                                style = t.buttonSm,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+
+                        Button(
+                            onClick = onOpenInFiles,
+                            shape = CircleShape,
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = c.mint,
+                                contentColor = c.onAccent
+                            ),
+                            modifier = Modifier
+                                .weight(1.25f)
                                 .heightIn(min = 48.dp)
                                 .pressScale()
                                 .testTag("app_info_open_files_button")
@@ -563,61 +622,66 @@ fun AppUpdateInfoCard(
                                 overflow = TextOverflow.Ellipsis
                             )
                         }
-
-                        Button(
-                            onClick = onInstallUpdate,
-                            shape = CircleShape,
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = c.mint,
-                                contentColor = c.onAccent
-                            ),
-                            modifier = Modifier
-                                .weight(1f)
-                                .heightIn(min = 48.dp)
-                                .pressScale()
-                                .testTag("app_info_install_update_button")
-                        ) {
-                            Icon(
-                                imageVector = PhosphorIcons.CheckCircle,
-                                contentDescription = null,
-                                modifier = Modifier.size(16.dp)
-                            )
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text(
-                                text = stringResource(R.string.app_update_action_install),
-                                style = t.buttonSm,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
                     }
                 }
 
                 is AppUpdateStatus.Error -> {
                     if (status.release != null) {
-                        Button(
-                            onClick = onDownloadUpdate,
-                            shape = CircleShape,
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = c.mint,
-                                contentColor = c.onAccent
-                            ),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .heightIn(min = 48.dp)
-                                .pressScale()
-                                .testTag("app_info_download_update_button")
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(AppSpacing.s75)
                         ) {
-                            Icon(
-                                imageVector = PhosphorIcons.DownloadSimple,
-                                contentDescription = null,
-                                modifier = Modifier.size(17.dp)
-                            )
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text(
-                                text = stringResource(R.string.app_update_action_download),
-                                style = t.buttonMd
-                            )
+                            OutlinedButton(
+                                onClick = onOpenGitHub,
+                                shape = CircleShape,
+                                border = BorderStroke(1.dp, c.outline),
+                                colors = ButtonDefaults.outlinedButtonColors(contentColor = c.inkPrimary),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .heightIn(min = 48.dp)
+                                    .pressScale()
+                                    .testTag("app_info_github_button")
+                            ) {
+                                Icon(
+                                    imageVector = PhosphorIcons.Globe,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    text = stringResource(R.string.app_update_action_github),
+                                    style = t.buttonSm,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+
+                            Button(
+                                onClick = onDownloadUpdate,
+                                shape = CircleShape,
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = c.mint,
+                                    contentColor = c.onAccent
+                                ),
+                                modifier = Modifier
+                                    .weight(1.15f)
+                                    .heightIn(min = 48.dp)
+                                    .pressScale()
+                                    .testTag("app_info_download_update_button")
+                            ) {
+                                Icon(
+                                    imageVector = PhosphorIcons.DownloadSimple,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(17.dp)
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    text = stringResource(R.string.app_update_action_download),
+                                    style = t.buttonMd,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
                         }
                     } else {
                         OutlinedButton(
@@ -651,15 +715,15 @@ fun AppUpdateInfoCard(
 
 /**
  * In-app Update Available popup shown on app launch whenever a newer stable release is detected.
- * Starts downloading immediately inside the dialog with live progress and transitions cleanly into
- * Install + Open in Files controls when complete.
+ * Offers Download beside a direct GitHub release link, and transitions cleanly into GitHub +
+ * Open in Files controls when complete so users install from their file manager.
  */
 @Composable
 fun AppUpdatePopupDialog(
     updateState: AppUpdateUiState,
     onDownload: () -> Unit,
     onCancelDownload: () -> Unit,
-    onInstall: () -> Unit,
+    onOpenGitHub: () -> Unit = {},
     onOpenInFiles: () -> Unit,
     onOpenAppInfo: () -> Unit,
     onDismiss: () -> Unit
@@ -834,12 +898,39 @@ fun AppUpdatePopupDialog(
                             horizontalArrangement = Arrangement.spacedBy(AppSpacing.s75)
                         ) {
                             OutlinedButton(
-                                onClick = onOpenInFiles,
+                                onClick = onOpenGitHub,
                                 shape = CircleShape,
                                 border = BorderStroke(1.dp, c.outline),
                                 colors = ButtonDefaults.outlinedButtonColors(contentColor = c.inkPrimary),
                                 modifier = Modifier
                                     .weight(1f)
+                                    .heightIn(min = 48.dp)
+                                    .pressScale()
+                                    .testTag("update_popup_github_button")
+                            ) {
+                                Icon(
+                                    imageVector = PhosphorIcons.Globe,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    text = stringResource(R.string.app_update_action_github),
+                                    style = t.buttonSm,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+
+                            Button(
+                                onClick = onOpenInFiles,
+                                shape = CircleShape,
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = c.mint,
+                                    contentColor = c.onAccent
+                                ),
+                                modifier = Modifier
+                                    .weight(1.25f)
                                     .heightIn(min = 48.dp)
                                     .pressScale()
                                     .testTag("update_popup_open_files_button")
@@ -852,33 +943,6 @@ fun AppUpdatePopupDialog(
                                 Spacer(modifier = Modifier.width(6.dp))
                                 Text(
                                     text = stringResource(R.string.app_update_action_open_files),
-                                    style = t.buttonSm,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-
-                            Button(
-                                onClick = onInstall,
-                                shape = CircleShape,
-                                colors = ButtonDefaults.buttonColors(
-                                    containerColor = c.mint,
-                                    contentColor = c.onAccent
-                                ),
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .heightIn(min = 48.dp)
-                                    .pressScale()
-                                    .testTag("update_popup_install_button")
-                            ) {
-                                Icon(
-                                    imageVector = PhosphorIcons.CheckCircle,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(16.dp)
-                                )
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text(
-                                    text = stringResource(R.string.app_update_action_install),
                                     style = t.buttonSm,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
@@ -898,18 +962,27 @@ fun AppUpdatePopupDialog(
                             horizontalArrangement = Arrangement.spacedBy(AppSpacing.s75)
                         ) {
                             OutlinedButton(
-                                onClick = onDismiss,
+                                onClick = onOpenGitHub,
                                 shape = CircleShape,
                                 border = BorderStroke(1.dp, c.outline),
-                                colors = ButtonDefaults.outlinedButtonColors(contentColor = c.inkSecondary),
+                                colors = ButtonDefaults.outlinedButtonColors(contentColor = c.inkPrimary),
                                 modifier = Modifier
                                     .weight(1f)
                                     .heightIn(min = 48.dp)
-                                    .testTag("update_popup_later_button")
+                                    .pressScale()
+                                    .testTag("update_popup_github_button")
                             ) {
+                                Icon(
+                                    imageVector = PhosphorIcons.Globe,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
                                 Text(
-                                    text = stringResource(R.string.app_update_action_later),
-                                    style = t.buttonSm
+                                    text = stringResource(R.string.app_update_action_github),
+                                    style = t.buttonSm,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
                                 )
                             }
                             Button(
@@ -920,14 +993,16 @@ fun AppUpdatePopupDialog(
                                     contentColor = c.onAccent
                                 ),
                                 modifier = Modifier
-                                    .weight(1f)
+                                    .weight(1.1f)
                                     .heightIn(min = 48.dp)
                                     .pressScale()
                                     .testTag("update_popup_download_button")
                             ) {
                                 Text(
                                     text = stringResource(R.string.app_update_action_retry),
-                                    style = t.buttonSm
+                                    style = t.buttonSm,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
                                 )
                             }
                         }
@@ -939,18 +1014,27 @@ fun AppUpdatePopupDialog(
                             horizontalArrangement = Arrangement.spacedBy(AppSpacing.s75)
                         ) {
                             OutlinedButton(
-                                onClick = onDismiss,
+                                onClick = onOpenGitHub,
                                 shape = CircleShape,
                                 border = BorderStroke(1.dp, c.outline),
-                                colors = ButtonDefaults.outlinedButtonColors(contentColor = c.inkSecondary),
+                                colors = ButtonDefaults.outlinedButtonColors(contentColor = c.inkPrimary),
                                 modifier = Modifier
                                     .weight(1f)
                                     .heightIn(min = 48.dp)
-                                    .testTag("update_popup_later_button")
+                                    .pressScale()
+                                    .testTag("update_popup_github_button")
                             ) {
+                                Icon(
+                                    imageVector = PhosphorIcons.Globe,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
                                 Text(
-                                    text = stringResource(R.string.app_update_action_later),
-                                    style = t.buttonSm
+                                    text = stringResource(R.string.app_update_action_github),
+                                    style = t.buttonSm,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
                                 )
                             }
                             Button(
@@ -961,7 +1045,7 @@ fun AppUpdatePopupDialog(
                                     contentColor = c.onAccent
                                 ),
                                 modifier = Modifier
-                                    .weight(1.3f)
+                                    .weight(1.25f)
                                     .heightIn(min = 48.dp)
                                     .pressScale()
                                     .testTag("update_popup_download_button")
@@ -974,7 +1058,9 @@ fun AppUpdatePopupDialog(
                                 Spacer(modifier = Modifier.width(6.dp))
                                 Text(
                                     text = stringResource(R.string.app_update_action_download),
-                                    style = t.buttonSm
+                                    style = t.buttonSm,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
                                 )
                             }
                         }

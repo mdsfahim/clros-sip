@@ -12,9 +12,7 @@ import android.os.Build
 import android.os.Environment
 import android.provider.DocumentsContract
 import android.provider.MediaStore
-import android.provider.Settings
 import androidx.core.content.ContextCompat
-import androidx.core.content.FileProvider
 import com.clros.BuildConfig
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -41,8 +39,8 @@ import kotlin.coroutines.coroutineContext
 
 /**
  * Process-wide singleton managing GitHub Releases update detection, exact-architecture APK
- * downloading to `Download/Clros`, SHA-256 verification, APK installer launch, and file manager
- * navigation.
+ * downloading to `Download/Clros`, SHA-256 verification, GitHub release browser links, and file
+ * manager navigation.
  */
 object AppUpdateManager {
 
@@ -389,43 +387,29 @@ object AppUpdateManager {
     }
 
     /**
-     * Initiates Android's system package installer for the downloaded APK, checking
-     * `canRequestPackageInstalls()` first on Android 8+.
+     * Opens the matching GitHub Release tag page in the user's browser, strictly validating the
+     * target URL against HTTPS and the official GitHub host allowlist.
      */
-    fun launchInstall(context: Context): InstallLaunchResult {
-        val ready = _uiState.value.status as? AppUpdateStatus.ReadyToInstall
-            ?: return InstallLaunchResult.FileMissing
-
-        if (!context.packageManager.canRequestPackageInstalls()) {
-            return InstallLaunchResult.NeedsUnknownSourcesPermission
+    fun openReleaseOnGitHub(
+        context: Context,
+        release: GitHubReleaseInfo? = _uiState.value.activeRelease
+    ): Boolean {
+        val candidateUrl = when {
+            release != null && AppUpdatePolicy.isAllowedGitHubUrl(release.htmlUrl) ->
+                release.htmlUrl.trim()
+            release != null && release.tagName.isNotBlank() ->
+                AppUpdatePolicy.releaseTagHtmlUrl(release.tagName)
+            else -> AppUpdatePolicy.LATEST_RELEASE_WEB_URL
         }
-
-        val apkUri = Uri.parse(ready.downloaded.contentUriString)
-        if (!isUriReadable(context, apkUri)) {
-            clearSavedDownloadPrefs(context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE))
-            _uiState.update { it.copy(status = AppUpdateStatus.UpdateAvailable(ready.release)) }
-            return InstallLaunchResult.FileMissing
-        }
-
+        if (!AppUpdatePolicy.isAllowedGitHubUrl(candidateUrl)) return false
         return runCatching {
-            val installIntent = Intent(Intent.ACTION_VIEW).apply {
-                setDataAndType(apkUri, "application/vnd.android.package-archive")
-                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            val intent = Intent(Intent.ACTION_VIEW, Uri.parse(candidateUrl)).apply {
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             }
-            context.startActivity(installIntent)
-            InstallLaunchResult.Launched
-        }.getOrElse { err ->
-            InstallLaunchResult.Failed(
-                err.message?.takeIf { it.isNotBlank() } ?: "Unable to launch package installer."
-            )
-        }
+            context.startActivity(intent)
+            true
+        }.getOrDefault(false)
     }
-
-    fun createUnknownSourcesSettingsIntent(context: Context): Intent =
-        Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES).apply {
-            data = Uri.parse("package:${context.packageName}")
-        }
 
     /**
      * Opens the `Download/Clros` directory in the device's file manager with graceful cross-OEM
@@ -1203,11 +1187,7 @@ object AppUpdateManager {
                 tempFile.delete()
             }
 
-            val contentUri = FileProvider.getUriForFile(
-                context,
-                "${context.packageName}.updateprovider",
-                targetFile
-            )
+            val fileUri = Uri.fromFile(targetFile)
             val displayPath = if (targetDir == publicDir) {
                 "${AppUpdatePolicy.DOWNLOAD_DISPLAY_FOLDER}/$fileName"
             } else {
@@ -1218,7 +1198,7 @@ object AppUpdateManager {
                 versionName = release.versionName,
                 variant = release.variant,
                 fileName = fileName,
-                contentUriString = contentUri.toString(),
+                contentUriString = fileUri.toString(),
                 displayPath = displayPath,
                 sizeBytes = bytesRead
             )
@@ -1306,6 +1286,13 @@ object AppUpdateManager {
     }
 
     private fun isUriReadable(context: Context, uri: Uri): Boolean {
+        if (uri.scheme.equals("file", ignoreCase = true)) {
+            val path = uri.path ?: return false
+            return runCatching {
+                val file = File(path)
+                file.exists() && file.length() > 0L
+            }.getOrDefault(false)
+        }
         return runCatching {
             context.contentResolver.openAssetFileDescriptor(uri, "r")?.use { afd ->
                 afd.length != 0L

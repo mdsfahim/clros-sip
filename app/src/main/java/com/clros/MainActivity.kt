@@ -144,7 +144,6 @@ import com.clros.ui.theme.pressScale
 import com.clros.ui.theme.resolveDarkTheme
 import com.clros.update.AppUpdateManager
 import com.clros.update.AppUpdateNotifier
-import com.clros.update.InstallLaunchResult
 import com.clros.util.DeviceCapabilities
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -630,24 +629,6 @@ private fun CLrosSipApp(
         AppUpdateManager.startDownload(context)
     }
 
-    // System "Install unknown apps" settings launcher: automatically resumes install when granted
-    val unknownSourcesSettingsLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.StartActivityForResult()
-    ) {
-        if (context.packageManager.canRequestPackageInstalls()) {
-            when (val retryResult = AppUpdateManager.launchInstall(context)) {
-                InstallLaunchResult.Launched -> Unit
-                InstallLaunchResult.NeedsUnknownSourcesPermission -> Unit
-                InstallLaunchResult.FileMissing -> {
-                    viewModel.notifyMessage(context.getString(R.string.app_update_file_missing_toast))
-                }
-                is InstallLaunchResult.Failed -> {
-                    viewModel.notifyMessage(retryResult.message)
-                }
-            }
-        }
-    }
-
     fun startUpdateDownloadWithPermission() {
         if (Build.VERSION.SDK_INT <= Build.VERSION_CODES.P &&
             ContextCompat.checkSelfPermission(
@@ -661,25 +642,9 @@ private fun CLrosSipApp(
         }
     }
 
-    fun handleInstallDownloadedUpdate() {
-        when (val result = AppUpdateManager.launchInstall(context)) {
-            InstallLaunchResult.Launched -> Unit
-            InstallLaunchResult.NeedsUnknownSourcesPermission -> {
-                viewModel.notifyMessage(context.getString(R.string.app_update_unknown_sources_prompt))
-                runCatching {
-                    unknownSourcesSettingsLauncher.launch(
-                        AppUpdateManager.createUnknownSourcesSettingsIntent(context)
-                    )
-                }.onFailure {
-                    viewModel.notifyMessage(context.getString(R.string.app_update_unknown_sources_prompt))
-                }
-            }
-            InstallLaunchResult.FileMissing -> {
-                viewModel.notifyMessage(context.getString(R.string.app_update_file_missing_toast))
-            }
-            is InstallLaunchResult.Failed -> {
-                viewModel.notifyMessage(result.message)
-            }
+    fun handleOpenUpdateOnGitHub() {
+        if (!AppUpdateManager.openReleaseOnGitHub(context)) {
+            viewModel.notifyMessage(context.getString(R.string.app_update_open_github_failed_toast))
         }
     }
 
@@ -1995,7 +1960,7 @@ private fun CLrosSipApp(
                         onCheckForUpdates = { AppUpdateManager.triggerManualCheck(context) },
                         onDownloadUpdate = ::startUpdateDownloadWithPermission,
                         onCancelDownload = AppUpdateManager::cancelDownload,
-                        onInstallUpdate = ::handleInstallDownloadedUpdate,
+                        onOpenGitHub = ::handleOpenUpdateOnGitHub,
                         onOpenInFiles = ::handleOpenDownloadedFiles,
                         onBack = viewModel::closeAppInfoScreen,
                         onNotify = viewModel::notifyMessage
@@ -2731,7 +2696,7 @@ private fun CLrosSipApp(
                 updateState = appUpdateState,
                 onDownload = ::startUpdateDownloadWithPermission,
                 onCancelDownload = AppUpdateManager::cancelDownload,
-                onInstall = ::handleInstallDownloadedUpdate,
+                onOpenGitHub = ::handleOpenUpdateOnGitHub,
                 onOpenInFiles = ::handleOpenDownloadedFiles,
                 onOpenAppInfo = {
                     AppUpdateManager.dismissLaunchPopup(context)

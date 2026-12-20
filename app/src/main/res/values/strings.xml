@@ -622,7 +622,7 @@
     <string name="app_update_settings_banner_title">Update Available • v%1$s</string>
     <string name="app_update_settings_banner_subtitle_available">Tap to view details and download in App info</string>
     <string name="app_update_settings_banner_subtitle_downloading">Downloading update (%1$d%%)…</string>
-    <string name="app_update_settings_banner_subtitle_ready">Downloaded to Download/Clros • Tap to install</string>
+    <string name="app_update_settings_banner_subtitle_ready">Downloaded to Download/Clros • Open in Files to install</string>
     <string name="app_update_badge_short">Update</string>
     <string name="app_update_card_title">App updates</string>
     <string name="app_update_status_idle">Check GitHub Releases for the latest version</string>
@@ -637,7 +637,7 @@
     <string name="app_update_variant_pill">Build: %1$s</string>
     <string name="app_update_action_check">Check for updates</string>
     <string name="app_update_action_download">Download</string>
-    <string name="app_update_action_install">Install</string>
+    <string name="app_update_action_github">GitHub</string>
     <string name="app_update_action_open_files">Open in Files</string>
     <string name="app_update_action_cancel">Cancel</string>
     <string name="app_update_action_later">Later</string>
@@ -646,9 +646,8 @@
     <string name="app_update_action_view_in_app_info">Open in App info</string>
     <string name="app_update_popup_title">Update Available</string>
     <string name="app_update_popup_version_line">CLros Phone v%1$s • %2$s</string>
-    <string name="app_update_unknown_sources_prompt">Allow CLros Phone to install apps in Settings, then tap Install again.</string>
+    <string name="app_update_open_github_failed_toast">No browser app found to open GitHub</string>
     <string name="app_update_open_files_fallback_toast">APK saved in Download/Clros</string>
-    <string name="app_update_file_missing_toast">APK file was moved or deleted. Please download again.</string>
     <string name="app_update_whats_new_label">What’s new</string>
 
     <!-- Conference Call (SIM & SIP) -->
@@ -788,9 +787,7 @@
     <string name="diagnostic_logs_cleared_toast">Error logs cleared</string>
     <string name="diagnostic_logs_share_failed">Unable to share error log file</string>
 
-    <!-- Airtel (*1#) & Banglalink (*124#) Offline Accessibility USSD Helper -->
-    <string name="airtel_ussd_accessibility_service_label">CLros SIM Balance Helper</string>
-    <string name="airtel_ussd_accessibility_service_desc">Reads Airtel (*1#) and Banglalink (*124#) USSD balance popups only when you tap Refresh, then taps Cancel immediately. Never sends replies or monitors other apps.</string>
+    <!-- Airtel (*1#) & Banglalink (*124#) Offline USSD Helper -->
     <string name="airtel_consent_title">Enable Airtel *1# Helper</string>
     <string name="airtel_consent_subtitle_format">SIM %1$d · Airtel Offline (*1#)</string>
     <string name="airtel_consent_body">Airtel *1# opens an interactive carrier menu that Android cannot read silently. When you manually tap Refresh, this helper reads your Balance, Expiry, Minutes, SMS, and Data and immediately taps Cancel.</string>

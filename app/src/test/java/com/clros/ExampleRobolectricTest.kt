@@ -406,6 +406,7 @@ class ExampleRobolectricTest {
   fun `app update info card shows download button and settings highlight banner`() {
     val sampleRelease = sampleReleaseInfo()
     var downloadClicked = false
+    var githubClicked = false
     var bannerClicked = false
     composeTestRule.setContent {
       CLrosSipTheme {
@@ -427,7 +428,7 @@ class ExampleRobolectricTest {
             onCheckForUpdates = {},
             onDownloadUpdate = { downloadClicked = true },
             onCancelDownload = {},
-            onInstallUpdate = {},
+            onOpenGitHub = { githubClicked = true },
             onOpenInFiles = {}
           )
         }
@@ -436,12 +437,14 @@ class ExampleRobolectricTest {
     composeTestRule.waitForIdle()
     composeTestRule.onNodeWithTag("settings_update_banner_card").assertIsDisplayed().performClick()
     assertTrue(bannerClicked)
+    composeTestRule.onNodeWithTag("app_info_github_button").assertIsDisplayed().performClick()
+    assertTrue(githubClicked)
     composeTestRule.onNodeWithTag("app_info_download_update_button").assertIsDisplayed().performClick()
     assertTrue(downloadClicked)
   }
 
   @Test
-  fun `app update info card shows install and open in files after download`() {
+  fun `app update info card shows github and open in files after download`() {
     val sampleRelease = sampleReleaseInfo()
     val downloaded = DownloadedApkRecord(
       versionName = sampleRelease.versionName,
@@ -451,7 +454,7 @@ class ExampleRobolectricTest {
       displayPath = "Download/Clros/${sampleRelease.apkAssetName}",
       sizeBytes = sampleRelease.apkSizeBytes
     )
-    var installClicked = false
+    var githubClicked = false
     var openFilesClicked = false
     composeTestRule.setContent {
       CLrosSipTheme {
@@ -464,20 +467,20 @@ class ExampleRobolectricTest {
           onCheckForUpdates = {},
           onDownloadUpdate = {},
           onCancelDownload = {},
-          onInstallUpdate = { installClicked = true },
+          onOpenGitHub = { githubClicked = true },
           onOpenInFiles = { openFilesClicked = true }
         )
       }
     }
     composeTestRule.waitForIdle()
-    composeTestRule.onNodeWithTag("app_info_install_update_button").assertIsDisplayed().performClick()
+    composeTestRule.onNodeWithTag("app_info_github_button").assertIsDisplayed().performClick()
     composeTestRule.onNodeWithTag("app_info_open_files_button").assertIsDisplayed().performClick()
-    assertTrue(installClicked)
+    assertTrue(githubClicked)
     assertTrue(openFilesClicked)
   }
 
   @Test
-  fun `app update popup shows install and open in files actions when ready to install`() {
+  fun `app update popup shows github and open in files actions when downloaded`() {
     val sampleRelease = sampleReleaseInfo()
     val downloaded = DownloadedApkRecord(
       versionName = sampleRelease.versionName,
@@ -487,7 +490,7 @@ class ExampleRobolectricTest {
       displayPath = "Download/Clros/${sampleRelease.apkAssetName}",
       sizeBytes = sampleRelease.apkSizeBytes
     )
-    var installClicked = false
+    var githubClicked = false
     var openFilesClicked = false
 
     composeTestRule.setContent {
@@ -501,7 +504,7 @@ class ExampleRobolectricTest {
           ),
           onDownload = {},
           onCancelDownload = {},
-          onInstall = { installClicked = true },
+          onOpenGitHub = { githubClicked = true },
           onOpenInFiles = { openFilesClicked = true },
           onOpenAppInfo = {},
           onDismiss = {}
@@ -509,9 +512,9 @@ class ExampleRobolectricTest {
       }
     }
     composeTestRule.waitForIdle()
-    composeTestRule.onNodeWithTag("update_popup_install_button").assertIsDisplayed().performClick()
+    composeTestRule.onNodeWithTag("update_popup_github_button").assertIsDisplayed().performClick()
     composeTestRule.onNodeWithTag("update_popup_open_files_button").assertIsDisplayed().performClick()
-    assertTrue(installClicked)
+    assertTrue(githubClicked)
     assertTrue(openFilesClicked)
   }
 

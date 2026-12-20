@@ -135,13 +135,6 @@ enum class UpdateCheckSource {
     BACKGROUND
 }
 
-sealed interface InstallLaunchResult {
-    data object Launched : InstallLaunchResult
-    data object NeedsUnknownSourcesPermission : InstallLaunchResult
-    data object FileMissing : InstallLaunchResult
-    data class Failed(val message: String) : InstallLaunchResult
-}
-
 /**
  * APK and optional SHA-256 checksum download URLs extracted from GitHub's non-API web release page.
  */

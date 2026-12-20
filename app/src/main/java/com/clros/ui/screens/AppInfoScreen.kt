@@ -57,7 +57,7 @@ import com.clros.update.AppUpdateUiState
 /**
  * Dedicated App Info screen launched from Settings.
  * Displays App Name, Version, installed APK architecture, GitHub Release Update controls
- * (Check, Download, Install, Open in Files), Developer info, and Telegram support contact.
+ * (Check, Download, GitHub link, Open in Files), Developer info, and Telegram support contact.
  */
 @Composable
 fun AppInfoScreen(
@@ -65,7 +65,7 @@ fun AppInfoScreen(
     onCheckForUpdates: () -> Unit = {},
     onDownloadUpdate: () -> Unit = {},
     onCancelDownload: () -> Unit = {},
-    onInstallUpdate: () -> Unit = {},
+    onOpenGitHub: () -> Unit = {},
     onOpenInFiles: () -> Unit = {},
     onBack: () -> Unit,
     onNotify: (String) -> Unit = {},
@@ -215,13 +215,13 @@ fun AppInfoScreen(
                         }
                     }
 
-                    // GitHub Releases App Update checker, downloader & installer card
+                    // GitHub Releases App Update checker, downloader, GitHub link & Open in Files card
                     AppUpdateInfoCard(
                         updateState = updateState,
                         onCheckForUpdates = onCheckForUpdates,
                         onDownloadUpdate = onDownloadUpdate,
                         onCancelDownload = onCancelDownload,
-                        onInstallUpdate = onInstallUpdate,
+                        onOpenGitHub = onOpenGitHub,
                         onOpenInFiles = onOpenInFiles
                     )
 
