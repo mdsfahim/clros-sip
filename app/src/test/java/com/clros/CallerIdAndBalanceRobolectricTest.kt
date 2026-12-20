@@ -99,6 +99,10 @@ class CallerIdAndBalanceRobolectricTest {
                     onSelectCountry = { _, _ -> },
                     onRequestOtp = { _, _, _ -> },
                     onVerifyOtp = {},
+                    onSignInWithManualToken = { null },
+                    onSaveClientConfig = { _, _, _ -> null },
+                    onResetClientConfig = {},
+                    onRetryAfterUpgradePause = {},
                     onSignOut = {},
                     onSetAutoLookupEnabled = {},
                     onSetSpamHandlingMode = { selectedSpamMode = it },
@@ -157,6 +161,10 @@ class CallerIdAndBalanceRobolectricTest {
                     onSelectCountry = { _, _ -> },
                     onRequestOtp = { _, _, _ -> },
                     onVerifyOtp = {},
+                    onSignInWithManualToken = { null },
+                    onSaveClientConfig = { _, _, _ -> null },
+                    onResetClientConfig = {},
+                    onRetryAfterUpgradePause = {},
                     onSignOut = { signedOut = true },
                     onSetAutoLookupEnabled = {},
                     onSetSpamHandlingMode = {},
@@ -208,6 +216,10 @@ class CallerIdAndBalanceRobolectricTest {
                     onSelectCountry = { _, _ -> },
                     onRequestOtp = { _, _, _ -> },
                     onVerifyOtp = {},
+                    onSignInWithManualToken = { null },
+                    onSaveClientConfig = { _, _, _ -> null },
+                    onResetClientConfig = {},
+                    onRetryAfterUpgradePause = {},
                     onSignOut = {},
                     onSetAutoLookupEnabled = {},
                     onSetSpamHandlingMode = {},
@@ -587,20 +599,26 @@ class CallerIdAndBalanceRobolectricTest {
     }
 
     @Test
-    fun callerIdPrefsClearSessionRotatesDeviceIdAndRequiresFreshOtp() {
+    fun callerIdPrefsClearSessionKeepsStableDeviceIdAndClientOverrides() {
         val ctx = ApplicationProvider.getApplicationContext<Context>()
         val prefs = CallerIdPrefs(ctx)
         prefs.saveApiKey("stale_installation_token")
+        val customConfig = com.clros.callerid.CallerIdClientConfig(
+            onboardingVersion = "26.51.5",
+            searchVersion = "26.52.1",
+            androidOsVersion = "15"
+        )
+        prefs.saveClientConfig(customConfig)
+        prefs.setUpgradePause(System.currentTimeMillis() + 60_000L, "Client must be upgraded (HTTP 426)")
         val beforeDeviceId = prefs.getOrCreateDeviceId()
         assertTrue(prefs.isLoggedIn())
-        assertFalse(prefs.shouldForceFreshOtp())
 
         prefs.clearSession()
 
         assertFalse(prefs.isLoggedIn())
-        assertTrue(prefs.shouldForceFreshOtp())
-        val afterDeviceId = prefs.getOrCreateDeviceId()
-        assertNotEquals(beforeDeviceId, afterDeviceId)
+        assertEquals(beforeDeviceId, prefs.getOrCreateDeviceId())
+        assertEquals(customConfig, prefs.getClientConfig())
+        assertEquals(0L, prefs.getUpgradePauseUntilMs())
     }
 
     @Test

@@ -87,6 +87,10 @@ fun CallerIdSpamScreen(
     onSelectCountry: (iso: String, dialingCode: Int) -> Unit,
     onRequestOtp: (phoneNumber: String, iso: String, dialingCode: Int) -> Unit,
     onVerifyOtp: (otpCode: String) -> Unit,
+    onSignInWithManualToken: (token: String) -> String?,
+    onSaveClientConfig: (onboardingVersion: String, searchVersion: String, androidOsVersion: String) -> String?,
+    onResetClientConfig: () -> Unit,
+    onRetryAfterUpgradePause: () -> Unit,
     onSignOut: () -> Unit,
     onSetAutoLookupEnabled: (Boolean) -> Unit,
     onSetSpamHandlingMode: (SpamHandlingMode) -> Unit,
@@ -122,6 +126,7 @@ fun CallerIdSpamScreen(
     var otpInput by rememberSaveable { mutableStateOf("") }
     var searchQuery by rememberSaveable { mutableStateOf("") }
     var cacheExpanded by rememberSaveable { mutableStateOf(false) }
+    var compatExpanded by rememberSaveable { mutableStateOf(false) }
 
     val selectedCountry: CallerIdCountryPreset = remember(sessionState.countryIso) {
         CALLER_ID_COUNTRY_PRESETS.firstOrNull {
@@ -216,6 +221,15 @@ fun CallerIdSpamScreen(
                     onRequestCallScreeningRole = onRequestCallScreeningRole
                 )
 
+                // 1b. Calm HTTP 426 upgrade banner (keeps active session intact and pauses lookups)
+                if (sessionState.isUpgradeRequiredPaused) {
+                    CallerIdUpgradeRequiredBanner(
+                        message = sessionState.upgradeRequiredMessage,
+                        onUpdateVersion = { compatExpanded = true },
+                        onRetry = onRetryAfterUpgradePause
+                    )
+                }
+
                 // 2. Contextual Primary Spotlight:
                 //    - Signed in: Instant Number Search Pill right at top
                 //    - Signed out: Guided 2-step OTP Sign-In first
@@ -242,7 +256,8 @@ fun CallerIdSpamScreen(
                         reducedMotion = reducedMotion,
                         onSelectCountry = onSelectCountry,
                         onRequestOtp = onRequestOtp,
-                        onVerifyOtp = onVerifyOtp
+                        onVerifyOtp = onVerifyOtp,
+                        onSignInWithManualToken = onSignInWithManualToken
                     )
                 }
 
@@ -274,6 +289,17 @@ fun CallerIdSpamScreen(
                     onCallNumber = onCallNumber,
                     onDeleteCachedEntry = onDeleteCachedEntry,
                     onClearCache = onClearCache
+                )
+
+                // 6. Expandable Client Compatibility Override Drawer (fixes future HTTP 426 bumps)
+                CallerIdClientCompatibilityDrawer(
+                    clientConfig = sessionState.clientConfig,
+                    expanded = compatExpanded,
+                    onToggleExpanded = { compatExpanded = !compatExpanded },
+                    isImeVisible = isImeVisible,
+                    reducedMotion = reducedMotion,
+                    onSaveConfig = onSaveClientConfig,
+                    onResetDefaults = onResetClientConfig
                 )
 
                 Spacer(modifier = Modifier.height(AppSpacing.s200))

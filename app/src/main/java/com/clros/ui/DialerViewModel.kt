@@ -7261,6 +7261,8 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
         callerIdRepository.setCountrySelection(iso, dialingCode)
     }
 
+    private var lastCallerIdLookupQuery: String = ""
+
     fun requestCallerIdOtp(phoneNumber: String, iso: String, dialingCode: Int) {
         viewModelScope.launch {
             _callerIdOtpStage.value = CallerIdOtpStage.SendingOtp
@@ -7279,6 +7281,10 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
                 is CallerIdOtpSendResult.AlreadyLoggedIn -> {
                     _callerIdOtpStage.value = CallerIdOtpStage.Idle
                     _messages.emit(appContext.getString(R.string.caller_id_signed_in_toast))
+                }
+                is CallerIdOtpSendResult.UpgradeRequired -> {
+                    _callerIdOtpStage.value = CallerIdOtpStage.Error(result.message)
+                    _messages.emit(result.message)
                 }
                 is CallerIdOtpSendResult.Failure -> {
                     _callerIdOtpStage.value = CallerIdOtpStage.Error(result.message)
@@ -7299,10 +7305,81 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
                     _callerIdOtpStage.value = CallerIdOtpStage.Idle
                     _messages.emit(appContext.getString(R.string.caller_id_signed_in_toast))
                 }
+                is CallerIdOtpVerifyResult.UpgradeRequired -> {
+                    _callerIdOtpStage.value = CallerIdOtpStage.Error(result.message)
+                    _messages.emit(result.message)
+                }
                 is CallerIdOtpVerifyResult.Failure -> {
                     _callerIdOtpStage.value = CallerIdOtpStage.OtpSent(message = result.message)
                     _messages.emit(result.message)
                 }
+            }
+        }
+    }
+
+    fun signInCallerIdWithManualToken(rawToken: String): String? {
+        val result = callerIdRepository.signInWithManualToken(rawToken)
+        return result.fold(
+            onSuccess = {
+                _callerIdOtpStage.value = CallerIdOtpStage.Idle
+                _callerIdLookupState.value = CallerIdLookupState.Idle
+                viewModelScope.launch {
+                    _messages.emit(appContext.getString(R.string.caller_id_token_signed_in_toast))
+                }
+                null
+            },
+            onFailure = { err ->
+                err.message ?: appContext.getString(R.string.caller_id_token_invalid_error)
+            }
+        )
+    }
+
+    fun saveCallerIdClientConfig(
+        onboardingVersion: String,
+        searchVersion: String,
+        androidOsVersion: String
+    ): String? {
+        val error = callerIdRepository.saveClientConfig(
+            onboardingVersion = onboardingVersion,
+            searchVersion = searchVersion,
+            androidOsVersion = androidOsVersion
+        )
+        if (error == null) {
+            if (_callerIdLookupState.value is CallerIdLookupState.Error) {
+                _callerIdLookupState.value = CallerIdLookupState.Idle
+            }
+            if (_callerIdOtpStage.value is CallerIdOtpStage.Error) {
+                _callerIdOtpStage.value = CallerIdOtpStage.Idle
+            }
+            viewModelScope.launch {
+                _messages.emit(appContext.getString(R.string.caller_id_client_version_saved_toast))
+            }
+        }
+        return error
+    }
+
+    fun resetCallerIdClientConfig() {
+        callerIdRepository.resetClientConfig()
+        if (_callerIdLookupState.value is CallerIdLookupState.Error) {
+            _callerIdLookupState.value = CallerIdLookupState.Idle
+        }
+        if (_callerIdOtpStage.value is CallerIdOtpStage.Error) {
+            _callerIdOtpStage.value = CallerIdOtpStage.Idle
+        }
+        viewModelScope.launch {
+            _messages.emit(appContext.getString(R.string.caller_id_client_version_reset_toast))
+        }
+    }
+
+    fun retryCallerIdAfterUpgradePause() {
+        callerIdRepository.clearUpgradePause()
+        val lastQuery = lastCallerIdLookupQuery
+        if (lastQuery.isNotBlank() && callerIdRepository.sessionState.value.isLoggedIn) {
+            lookupCallerIdManual(lastQuery, forceRefresh = true)
+        } else {
+            _callerIdLookupState.value = CallerIdLookupState.Idle
+            viewModelScope.launch {
+                _messages.emit(appContext.getString(R.string.caller_id_upgrade_retry_cleared_toast))
             }
         }
     }
@@ -7332,6 +7409,7 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
             )
             return
         }
+        lastCallerIdLookupQuery = trimmed
         viewModelScope.launch {
             _callerIdLookupState.value = CallerIdLookupState.Loading(trimmed)
             val result = withContext(Dispatchers.IO) {
@@ -7347,6 +7425,9 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
                 }
                 is CallerIdRepository.CallerIdLookupResult.NotFound -> {
                     CallerIdLookupState.NotFound(query = trimmed, message = result.message)
+                }
+                is CallerIdRepository.CallerIdLookupResult.UpgradeRequired -> {
+                    CallerIdLookupState.Error(result.message)
                 }
                 is CallerIdRepository.CallerIdLookupResult.Error -> {
                     CallerIdLookupState.Error(result.message)
@@ -7376,6 +7457,9 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
                     is CallerIdRepository.CallerIdLookupResult.NotFound -> {
                         _messages.emit(result.message)
                     }
+                    is CallerIdRepository.CallerIdLookupResult.UpgradeRequired -> {
+                        _messages.emit(result.message)
+                    }
                     is CallerIdRepository.CallerIdLookupResult.Error -> {
                         _messages.emit(result.message)
                     }
@@ -7389,7 +7473,7 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
     fun prefetchUnknownRecents(visibleHandles: List<String>) {
         if (!CALLER_ID_FEATURE_ENABLED) return
         val session = callerIdRepository.sessionState.value
-        if (!session.isLoggedIn || !session.autoLookupEnabled || visibleHandles.isEmpty()) return
+        if (!session.isLoggedIn || !session.autoLookupEnabled || session.isUpgradeRequiredPaused || visibleHandles.isEmpty()) return
         val currentContacts = contacts.value
         val candidates = CallerIdRepository.selectHandlesForPrefetch(
             visibleHandles = visibleHandles,
@@ -7412,7 +7496,7 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
         recentsPrefetchJob = viewModelScope.launch(Dispatchers.IO) {
             for ((index, handle) in candidates.withIndex()) {
                 val latestSession = callerIdRepository.sessionState.value
-                if (!latestSession.isLoggedIn || !latestSession.autoLookupEnabled) break
+                if (!latestSession.isLoggedIn || !latestSession.autoLookupEnabled || latestSession.isUpgradeRequiredPaused) break
                 callerIdRepository.lookupForCall(
                     rawHandle = handle,
                     fastScreeningBudget = false

@@ -276,7 +276,7 @@ fun SettingsScreen(
                     .padding(top = AppSpacing.s50, bottom = AppSpacing.s300),
                 verticalArrangement = Arrangement.spacedBy(AppSpacing.s75)
             ) {
-                if (!com.clros.BuildConfig.FDROID_BUILD && appUpdateState.isUpdateAvailable) {
+                if (appUpdateState.isUpdateAvailable) {
                     SettingsUpdateHighlightCard(
                         updateState = appUpdateState,
                         onClick = onOpenAppInfo
@@ -1054,7 +1054,7 @@ fun SettingsScreen(
                             color = c.inkPrimary,
                             modifier = Modifier.weight(1f)
                         )
-                        if (!com.clros.BuildConfig.FDROID_BUILD && appUpdateState.isUpdateAvailable) {
+                        if (appUpdateState.isUpdateAvailable) {
                             Surface(
                                 shape = CircleShape,
                                 color = c.mintSoft,

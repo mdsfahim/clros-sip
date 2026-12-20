@@ -3,6 +3,13 @@
 All notable changes to **CLros Phone** are documented in this file.
 The GitHub Release workflow automatically pulls the matching version section below for minimal release notes.
 
+## [1.2.14]
+
+### Highlights
+- **Caller ID HTTP 426 Fix & Client Compatibility Override:** Updated Caller ID client version headers to aligned modern defaults (`26.50.6` on Android `14`) and added an expandable **Client compatibility** drawer in **Caller ID & Spam** to adjust or reset reported Search, Onboarding, and Android OS versions without waiting for a new APK.
+- **Safer Caller ID Re-Login & Manual Session Token Sign-In:** Preserved active sessions on HTTP 426 behind a clear upgrade notice with **Update version** and **Retry** actions, switched to a stable device ID with single-shot OTP requests and cooldown protection to prevent number blocks, and added an optional encrypted **Use existing session token** sign-in flow for OTP-blocked numbers.
+- **GitHub-Only Release Flow (`1.2.14` & `1.2.14WithAccessability`):** Returned to GitHub-only releases (version code `77`) with active F-Droid code and in-app links removed while keeping **Check for updates**, **GitHub**, **Download**, and **Open in Files**, G.729 codec support, and archived Fastlane/F-Droid files intact.
+
 ## [1.2.10.3]
 
 ### Highlights

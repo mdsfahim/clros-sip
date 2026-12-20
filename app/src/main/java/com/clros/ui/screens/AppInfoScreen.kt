@@ -66,7 +66,6 @@ fun AppInfoScreen(
     onDownloadUpdate: () -> Unit = {},
     onCancelDownload: () -> Unit = {},
     onOpenGitHub: () -> Unit = {},
-    onOpenFdroid: () -> Unit = {},
     onOpenInFiles: () -> Unit = {},
     onBack: () -> Unit,
     onNotify: (String) -> Unit = {},
@@ -216,22 +215,15 @@ fun AppInfoScreen(
                         }
                     }
 
-                    // Updates card: F-Droid build links to GitHub & F-Droid; standard build includes GitHub updater
-                    if (BuildConfig.FDROID_BUILD) {
-                        FdroidUpdateInfoCard(
-                            onOpenGitHub = onOpenGitHub,
-                            onOpenFdroid = onOpenFdroid
-                        )
-                    } else {
-                        AppUpdateInfoCard(
-                            updateState = updateState,
-                            onCheckForUpdates = onCheckForUpdates,
-                            onDownloadUpdate = onDownloadUpdate,
-                            onCancelDownload = onCancelDownload,
-                            onOpenGitHub = onOpenGitHub,
-                            onOpenInFiles = onOpenInFiles
-                        )
-                    }
+                    // GitHub Releases App Update checker, downloader, GitHub link & Open in Files card
+                    AppUpdateInfoCard(
+                        updateState = updateState,
+                        onCheckForUpdates = onCheckForUpdates,
+                        onDownloadUpdate = onDownloadUpdate,
+                        onCancelDownload = onCancelDownload,
+                        onOpenGitHub = onOpenGitHub,
+                        onOpenInFiles = onOpenInFiles
+                    )
 
                     // Developer info & Contact card
                     Surface(

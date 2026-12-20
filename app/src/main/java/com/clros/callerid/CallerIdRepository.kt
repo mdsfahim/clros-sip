@@ -79,72 +79,117 @@ class CallerIdRepository internal constructor(
         refreshSessionState()
     }
 
-    suspend fun requestOtp(rawPhoneInput: String, iso: String, dialingCode: Int): CallerIdOtpSendResult {
-        if (!CALLER_ID_FEATURE_ENABLED) {
-            return CallerIdOtpSendResult.Failure("Caller ID is not included in this build.")
+    fun signInWithManualToken(rawToken: String): Result<Unit> {
+        val validationError = CallerIdSessionTokenValidator.validate(rawToken)
+        if (validationError != null) {
+            return Result.failure(IllegalArgumentException(validationError))
         }
+        val cleaned = CallerIdSessionTokenValidator.normalize(rawToken)
+        prefs.saveApiKey(cleaned)
+        prefs.clearUpgradePause()
+        negativeSessionCacheMs.clear()
+        rateLimitUntilMs = 0L
+        refreshSessionState()
+        return Result.success(Unit)
+    }
+
+    fun saveClientConfig(
+        onboardingVersion: String,
+        searchVersion: String,
+        androidOsVersion: String
+    ): String? {
+        val validationError = CallerIdClientConfig.validate(
+            onboardingVersion = onboardingVersion,
+            searchVersion = searchVersion,
+            androidOsVersion = androidOsVersion
+        )
+        if (validationError != null) return validationError
+        prefs.saveClientConfig(
+            CallerIdClientConfig(
+                onboardingVersion = onboardingVersion.trim(),
+                searchVersion = searchVersion.trim(),
+                androidOsVersion = androidOsVersion.trim()
+            )
+        )
+        prefs.clearUpgradePause()
+        negativeSessionCacheMs.clear()
+        refreshSessionState()
+        return null
+    }
+
+    fun resetClientConfig() {
+        prefs.resetClientConfig()
+        prefs.clearUpgradePause()
+        negativeSessionCacheMs.clear()
+        refreshSessionState()
+    }
+
+    fun clearUpgradePause() {
+        prefs.clearUpgradePause()
+        refreshSessionState()
+    }
+
+    suspend fun requestOtp(rawPhoneInput: String, iso: String, dialingCode: Int): CallerIdOtpSendResult {
         val normalized = CallerIdUtils.normalizeNumberForOtp(rawPhoneInput)
         if (normalized.length !in 7..13) {
             return CallerIdOtpSendResult.Failure("Enter a valid phone number.")
         }
+        val nowMs = System.currentTimeMillis()
+        val cooldownUntil = prefs.getOtpCooldownUntilMs()
+        if (nowMs < cooldownUntil) {
+            val remainingSeconds = ((cooldownUntil - nowMs) / 1000L).coerceAtLeast(1L)
+            return CallerIdOtpSendResult.Failure(
+                message = "Please wait ${remainingSeconds}s before requesting another OTP to avoid getting your number blocked, or use a manual session token.",
+                isRateLimited = true
+            )
+        }
+
         prefs.saveCountryIso(iso)
         prefs.saveDialingCode(dialingCode)
         prefs.saveNumber(normalized)
         refreshSessionState()
 
-        val initialDeviceId = if (prefs.shouldForceFreshOtp()) {
-            prefs.rotateDeviceId()
-        } else {
-            prefs.getOrCreateDeviceId()
-        }
-        var result = apiClient.requestOtp(normalized, dialingCode, iso, deviceId = initialDeviceId)
+        val stableDeviceId = prefs.getOrCreateDeviceId()
+        val clientConfig = prefs.getClientConfig()
+        val result = apiClient.requestOtp(
+            nationalDigits = normalized,
+            dialingCode = dialingCode,
+            countryIso = iso,
+            deviceId = stableDeviceId,
+            clientConfig = clientConfig
+        )
 
-        // If Truecaller responds with status=3 (AlreadyLoggedIn), rotate deviceId once to force
-        // a genuine fresh OTP instead of blindly reusing a stale/revoked session token.
-        if (result is CallerIdOtpSendResult.AlreadyLoggedIn) {
-            val rotatedDeviceId = prefs.rotateDeviceId()
-            val retryResult = apiClient.requestOtp(normalized, dialingCode, iso, deviceId = rotatedDeviceId)
-            result = retryResult
-        }
-
-        return when (val finalResult = result) {
+        return when (result) {
             is CallerIdOtpSendResult.Sent -> {
-                prefs.saveOtpRequestId(finalResult.requestId)
+                prefs.saveOtpRequestId(result.requestId)
+                prefs.clearUpgradePause()
+                prefs.setOtpCooldownUntilMs(System.currentTimeMillis() + OTP_COOLDOWN_MS)
                 refreshSessionState()
-                finalResult
+                result
             }
             is CallerIdOtpSendResult.AlreadyLoggedIn -> {
-                // Probe-validate any returned status=3 token before persisting so a dead token
-                // is never silently saved as an active session.
-                val probeHandle = "+$dialingCode$normalized"
-                val probe = apiClient.lookupNumber(
-                    rawHandle = probeHandle,
-                    apiKey = finalResult.installationId,
-                    countryIso = iso,
-                    fastScreeningBudget = false
+                // Do NOT rotate deviceId, fire a second OTP request, or probe automatically.
+                prefs.setOtpCooldownUntilMs(System.currentTimeMillis() + OTP_COOLDOWN_MS)
+                refreshSessionState()
+                CallerIdOtpSendResult.Failure(
+                    "The server reports an existing session on this device. Avoid retrying OTP repeatedly—paste an active session token below if needed."
                 )
-                if (probe is CallerIdApiLookupResult.Unauthorized) {
-                    prefs.clearSession()
-                    refreshSessionState()
-                    CallerIdOtpSendResult.Failure(
-                        "Previous Caller ID session expired. Tap Send OTP again for a fresh code."
-                    )
-                } else {
-                    prefs.saveApiKey(finalResult.installationId)
-                    negativeSessionCacheMs.clear()
-                    rateLimitUntilMs = 0L
-                    refreshSessionState()
-                    finalResult
-                }
             }
-            is CallerIdOtpSendResult.Failure -> finalResult
+            is CallerIdOtpSendResult.UpgradeRequired -> {
+                prefs.setUpgradePause(System.currentTimeMillis() + UPGRADE_PAUSE_MS, result.message)
+                refreshSessionState()
+                result
+            }
+            is CallerIdOtpSendResult.Failure -> {
+                if (result.isRateLimited) {
+                    prefs.setOtpCooldownUntilMs(System.currentTimeMillis() + OTP_BLOCK_COOLDOWN_MS)
+                }
+                result
+            }
         }
     }
 
     suspend fun verifyOtp(otp: String): CallerIdOtpVerifyResult {
-        if (!CALLER_ID_FEATURE_ENABLED) {
-            return CallerIdOtpVerifyResult.Failure("Caller ID is not included in this build.")
-        }
         if (!CallerIdUtils.isValidOtp(otp)) {
             return CallerIdOtpVerifyResult.Failure("Enter a valid numeric OTP code.")
         }
@@ -156,11 +201,27 @@ class CallerIdRepository internal constructor(
             return CallerIdOtpVerifyResult.Failure("No pending OTP request found. Send OTP again.")
         }
 
-        return when (val result = apiClient.verifyOtp(otp, requestId, number, dialingCode, iso)) {
+        return when (
+            val result = apiClient.verifyOtp(
+                otp = otp,
+                requestId = requestId,
+                nationalDigits = number,
+                dialingCode = dialingCode,
+                countryIso = iso,
+                clientConfig = prefs.getClientConfig()
+            )
+        ) {
             is CallerIdOtpVerifyResult.Verified -> {
                 prefs.saveApiKey(result.installationId)
+                prefs.clearUpgradePause()
+                prefs.setOtpCooldownUntilMs(0L)
                 negativeSessionCacheMs.clear()
                 rateLimitUntilMs = 0L
+                refreshSessionState()
+                result
+            }
+            is CallerIdOtpVerifyResult.UpgradeRequired -> {
+                prefs.setUpgradePause(System.currentTimeMillis() + UPGRADE_PAUSE_MS, result.message)
                 refreshSessionState()
                 result
             }
@@ -211,9 +272,6 @@ class CallerIdRepository internal constructor(
         fastScreeningBudget: Boolean = false,
         nowMs: Long = System.currentTimeMillis()
     ): CallerIdLookupResult {
-        if (!CALLER_ID_FEATURE_ENABLED) {
-            return CallerIdLookupResult.Error("Caller ID is not included in this build.")
-        }
         val iso = prefs.getCountryIso()
         val candidates = CallerIdUtils.lookupCandidateKeys(rawHandle, iso)
         val primaryKey = candidates.firstOrNull()
@@ -237,6 +295,15 @@ class CallerIdRepository internal constructor(
         }
         if (!CallerIdUtils.isLookupablePhoneNumber(rawHandle)) {
             return CallerIdLookupResult.Error("Enter a valid phone number (7–15 digits).")
+        }
+        if (!forceRefresh && nowMs < prefs.getUpgradePauseUntilMs()) {
+            if (existingCached != null) {
+                return CallerIdLookupResult.Success(existingCached, fromCache = true)
+            }
+            val msg = prefs.getUpgradePauseMessage().ifBlank {
+                "Client version needs an update (HTTP 426). Your session is safe and lookups are paused."
+            }
+            return CallerIdLookupResult.UpgradeRequired(msg)
         }
         if (!forceRefresh && nowMs < rateLimitUntilMs) {
             if (existingCached != null) {
@@ -266,11 +333,16 @@ class CallerIdRepository internal constructor(
                     rawHandle = rawHandle,
                     apiKey = prefs.getApiKey(),
                     countryIso = iso,
-                    fastScreeningBudget = fastScreeningBudget
+                    fastScreeningBudget = fastScreeningBudget,
+                    clientConfig = prefs.getClientConfig()
                 )
             ) {
                 is CallerIdApiLookupResult.Success -> {
                     negativeSessionCacheMs.remove(primaryKey)
+                    if (prefs.getUpgradePauseUntilMs() > 0L) {
+                        prefs.clearUpgradePause()
+                        refreshSessionState()
+                    }
                     dao.upsert(apiRes.entry.toEntity())
                     CallerIdLookupResult.Success(apiRes.entry, fromCache = false)
                 }
@@ -283,8 +355,7 @@ class CallerIdRepository internal constructor(
                     }
                 }
                 is CallerIdApiLookupResult.Unauthorized -> {
-                    // Clear dead session AND rotate deviceId so signing back in with the same
-                    // number triggers a fresh OTP instead of looping on status=3.
+                    // Clear dead session while keeping the stable deviceId and version overrides intact.
                     prefs.clearSession()
                     refreshSessionState()
                     if (!forceRefresh && existingCached != null) {
@@ -299,6 +370,16 @@ class CallerIdRepository internal constructor(
                         CallerIdLookupResult.Success(existingCached, fromCache = true)
                     } else {
                         CallerIdLookupResult.Error(apiRes.message)
+                    }
+                }
+                is CallerIdApiLookupResult.UpgradeRequired -> {
+                    // Keep the active session intact and pause lookups so callers don't hammer 426.
+                    prefs.setUpgradePause(System.currentTimeMillis() + UPGRADE_PAUSE_MS, apiRes.message)
+                    refreshSessionState()
+                    if (!forceRefresh && existingCached != null) {
+                        CallerIdLookupResult.Success(existingCached, fromCache = true)
+                    } else {
+                        CallerIdLookupResult.UpgradeRequired(apiRes.message)
                     }
                 }
                 is CallerIdApiLookupResult.Failure -> {
@@ -363,6 +444,7 @@ class CallerIdRepository internal constructor(
         }
 
         if (!prefs.isAutoLookupEnabled() || !prefs.isLoggedIn()) return cached
+        if (nowMs < prefs.getUpgradePauseUntilMs()) return cached
         if (nowMs < rateLimitUntilMs) return cached
         if (cached == null && isRecentlyAttemptedInSession(rawHandle)) return null
 
@@ -407,12 +489,16 @@ class CallerIdRepository internal constructor(
     sealed interface CallerIdLookupResult {
         data class Success(val entry: CallerIdEntry, val fromCache: Boolean) : CallerIdLookupResult
         data class NotFound(val message: String) : CallerIdLookupResult
+        data class UpgradeRequired(val message: String) : CallerIdLookupResult
         data class Error(val message: String) : CallerIdLookupResult
     }
 
     companion object {
         private const val NEGATIVE_CACHE_TTL_MS = 10 * 60 * 1000L
         private const val RATE_LIMIT_COOLDOWN_MS = 5 * 60 * 1000L
+        private const val UPGRADE_PAUSE_MS = 30 * 60 * 1000L
+        private const val OTP_COOLDOWN_MS = 60 * 1000L
+        private const val OTP_BLOCK_COOLDOWN_MS = 5 * 60 * 1000L
 
         @Volatile
         private var INSTANCE: CallerIdRepository? = null

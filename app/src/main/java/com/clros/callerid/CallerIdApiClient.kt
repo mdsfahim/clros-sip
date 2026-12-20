@@ -25,11 +25,13 @@ sealed interface CallerIdOtpSendResult {
     ) : CallerIdOtpSendResult
 
     data class AlreadyLoggedIn(val installationId: String) : CallerIdOtpSendResult
-    data class Failure(val message: String) : CallerIdOtpSendResult
+    data class UpgradeRequired(val message: String) : CallerIdOtpSendResult
+    data class Failure(val message: String, val isRateLimited: Boolean = false) : CallerIdOtpSendResult
 }
 
 sealed interface CallerIdOtpVerifyResult {
     data class Verified(val installationId: String) : CallerIdOtpVerifyResult
+    data class UpgradeRequired(val message: String) : CallerIdOtpVerifyResult
     data class Failure(val message: String) : CallerIdOtpVerifyResult
 }
 
@@ -38,6 +40,7 @@ sealed interface CallerIdApiLookupResult {
     data class NotFound(val message: String) : CallerIdApiLookupResult
     data class Unauthorized(val message: String) : CallerIdApiLookupResult
     data class RateLimited(val message: String) : CallerIdApiLookupResult
+    data class UpgradeRequired(val message: String) : CallerIdApiLookupResult
     data class Failure(val message: String) : CallerIdApiLookupResult
 }
 
@@ -69,7 +72,8 @@ class CallerIdApiClient(
         nationalDigits: String,
         dialingCode: Int,
         countryIso: String,
-        deviceId: String = CallerIdPrefs.generateRandomDeviceId()
+        deviceId: String = CallerIdPrefs.generateRandomDeviceId(),
+        clientConfig: CallerIdClientConfig = CallerIdClientConfig()
     ): CallerIdOtpSendResult = withContext(Dispatchers.IO) {
         val secret = readClientSecret()
         if (!isValidClientSecret(secret)) {
@@ -82,10 +86,11 @@ class CallerIdApiClient(
         }
 
         runCatching {
+            val (majorVer, minorVer, buildVer) = clientConfig.parseOnboardingVersionTriple()
             val appObj = JSONObject()
-                .put("buildVersion", 5)
-                .put("majorVersion", 11)
-                .put("minorVersion", 7)
+                .put("buildVersion", buildVer)
+                .put("majorVersion", majorVer)
+                .put("minorVersion", minorVer)
                 .put("store", "GOOGLE_PLAY")
 
             val effectiveDeviceId = deviceId.trim().ifBlank { CallerIdPrefs.generateRandomDeviceId() }
@@ -95,7 +100,7 @@ class CallerIdApiClient(
                 .put("manufacturer", Build.MANUFACTURER)
                 .put("model", Build.MODEL)
                 .put("osName", "Android")
-                .put("osVersion", "10")
+                .put("osVersion", clientConfig.androidOsVersion)
                 .put("mobileServices", JSONArray().put("GMS"))
 
             val installationDetails = JSONObject()
@@ -116,15 +121,27 @@ class CallerIdApiClient(
                 .post(payload.toString().toRequestBody(JSON_MEDIA_TYPE))
                 .addHeader("content-type", "application/json; charset=UTF-8")
                 .addHeader("accept-encoding", "gzip")
-                .addHeader("user-agent", ONBOARDING_USER_AGENT)
+                .addHeader("user-agent", clientConfig.onboardingUserAgent())
                 .addHeader("clientsecret", secret)
                 .build()
 
             client.newCall(request).execute().use { response ->
                 val text = decodeBody(response.body?.bytes())
+                if (isUpgradeRequiredResponse(response.code, text)) {
+                    return@withContext CallerIdOtpSendResult.UpgradeRequired(
+                        formatUpgradeRequiredMessage(text)
+                    )
+                }
                 if (!response.isSuccessful) {
+                    val isRateLimited = response.code == 429
+                    val fallback = if (isRateLimited) {
+                        "Too many OTP requests or number temporarily blocked. Wait before retrying or use a manual session token."
+                    } else {
+                        "Could not send OTP."
+                    }
                     return@withContext CallerIdOtpSendResult.Failure(
-                        extractHttpErrorMessage(response.code, text, "Could not send OTP.")
+                        message = extractHttpErrorMessage(response.code, text, fallback),
+                        isRateLimited = isRateLimited
                     )
                 }
                 val json = JSONObject(text)
@@ -154,7 +171,11 @@ class CallerIdApiClient(
                         }
                     }
                     5, 6 -> CallerIdOtpSendResult.Failure(
-                        json.optString("message", "Too many OTP requests. Please try again in 1 hour.")
+                        message = json.optString(
+                            "message",
+                            "Too many OTP requests or number temporarily blocked. Wait before retrying or use a manual session token."
+                        ),
+                        isRateLimited = true
                     )
                     else -> CallerIdOtpSendResult.Failure(
                         json.optString("message", "Unable to send OTP (status $status).")
@@ -171,7 +192,8 @@ class CallerIdApiClient(
         requestId: String,
         nationalDigits: String,
         dialingCode: Int,
-        countryIso: String
+        countryIso: String,
+        clientConfig: CallerIdClientConfig = CallerIdClientConfig()
     ): CallerIdOtpVerifyResult = withContext(Dispatchers.IO) {
         val secret = readClientSecret()
         if (!isValidClientSecret(secret)) {
@@ -190,8 +212,14 @@ class CallerIdApiClient(
             .put("dialingCode", dialingCode)
             .put("countryCode", countryIso.uppercase())
 
+        val userAgent = clientConfig.onboardingUserAgent()
         runCatching {
-            val (code, text) = postOnboardingJson(VERIFY_OTP_URL, payload, secret)
+            val (code, text) = postOnboardingJson(VERIFY_OTP_URL, payload, secret, userAgent)
+            if (isUpgradeRequiredResponse(code, text)) {
+                return@withContext CallerIdOtpVerifyResult.UpgradeRequired(
+                    formatUpgradeRequiredMessage(text)
+                )
+            }
             if (code !in 200..299) {
                 return@withContext CallerIdOtpVerifyResult.Failure(
                     extractHttpErrorMessage(code, text, "OTP verification failed.")
@@ -217,8 +245,10 @@ class CallerIdApiClient(
                 11, 40101 -> CallerIdOtpVerifyResult.Failure("Invalid OTP code. Check and try again.")
                 7 -> CallerIdOtpVerifyResult.Failure("OTP retry limit exceeded. Request a new code.")
                 17 -> {
-                    val (completeCode, completeText) = postOnboardingJson(COMPLETE_ONBOARDING_URL, payload, secret)
-                    if (completeCode !in 200..299) {
+                    val (completeCode, completeText) = postOnboardingJson(COMPLETE_ONBOARDING_URL, payload, secret, userAgent)
+                    if (isUpgradeRequiredResponse(completeCode, completeText)) {
+                        CallerIdOtpVerifyResult.UpgradeRequired(formatUpgradeRequiredMessage(completeText))
+                    } else if (completeCode !in 200..299) {
                         CallerIdOtpVerifyResult.Failure("Onboarding completion failed (HTTP $completeCode).")
                     } else {
                         val completeObj = JSONObject(completeText)
@@ -243,7 +273,8 @@ class CallerIdApiClient(
         rawHandle: String,
         apiKey: String,
         countryIso: String,
-        fastScreeningBudget: Boolean = false
+        fastScreeningBudget: Boolean = false,
+        clientConfig: CallerIdClientConfig = CallerIdClientConfig()
     ): CallerIdApiLookupResult = withContext(Dispatchers.IO) {
         if (apiKey.isBlank()) {
             return@withContext CallerIdApiLookupResult.Unauthorized("Sign in to Caller ID first.")
@@ -265,7 +296,7 @@ class CallerIdApiClient(
             .addHeader("accept", "application/json")
             .addHeader("authorization", "Bearer $apiKey")
             .addHeader("accept-encoding", "gzip")
-            .addHeader("user-agent", SEARCH_USER_AGENT)
+            .addHeader("user-agent", clientConfig.searchUserAgent())
             .build()
 
         val httpClient = if (fastScreeningBudget) screeningClient else client
@@ -274,9 +305,14 @@ class CallerIdApiClient(
             httpClient.newCall(request).execute().use { response ->
                 val rawBytes = response.body?.bytes()
                 val text = decodeBody(rawBytes)
+                if (isUpgradeRequiredResponse(response.code, text)) {
+                    return@withContext CallerIdApiLookupResult.UpgradeRequired(
+                        formatUpgradeRequiredMessage(text)
+                    )
+                }
                 when (response.code) {
                     401, 403 -> return@withContext CallerIdApiLookupResult.Unauthorized(
-                        "Session expired. Sign in again with OTP."
+                        "Session expired. Sign in again or paste an active session token."
                     )
                     429 -> return@withContext CallerIdApiLookupResult.RateLimited(
                         extractHttpErrorMessage(
@@ -301,13 +337,18 @@ class CallerIdApiClient(
         }
     }
 
-    private fun postOnboardingJson(url: String, payload: JSONObject, secret: String): Pair<Int, String> {
+    private fun postOnboardingJson(
+        url: String,
+        payload: JSONObject,
+        secret: String,
+        userAgent: String
+    ): Pair<Int, String> {
         val request = Request.Builder()
             .url(url)
             .post(payload.toString().toRequestBody(JSON_MEDIA_TYPE))
             .addHeader("content-type", "application/json; charset=UTF-8")
             .addHeader("accept-encoding", "gzip")
-            .addHeader("user-agent", ONBOARDING_USER_AGENT)
+            .addHeader("user-agent", userAgent)
             .addHeader("clientsecret", secret)
             .build()
 
@@ -364,11 +405,33 @@ class CallerIdApiClient(
         private const val CLIENT_SECRET_PLACEHOLDER = "your_truecaller_client_secret_here"
         private const val SEND_OTP_URL = "https://account-asia-south1.truecaller.com/v2/sendOnboardingOtp"
         private const val VERIFY_OTP_URL = "https://account-asia-south1.truecaller.com/v1/verifyOnboardingOtp"
-        private const val COMPLETE_ONBOARDING_URL = "https://account-noneu.truecaller.com/v1/completeOnboarding"
+        private const val COMPLETE_ONBOARDING_URL = "https://account-asia-south1.truecaller.com/v1/completeOnboarding"
         private const val SEARCH_URL = "https://search5-noneu.truecaller.com/v2/search"
-        private const val ONBOARDING_USER_AGENT = "Truecaller/11.75.5 (Android;10)"
-        private const val SEARCH_USER_AGENT = "Truecaller/14.16.6 (Android;14)"
+        private const val UPGRADE_REQUIRED_STATUS_CODE = 42601
         private val JSON_MEDIA_TYPE = "application/json; charset=UTF-8".toMediaType()
+
+        internal fun isUpgradeRequiredResponse(httpCode: Int, rawBody: String): Boolean {
+            if (httpCode == 426) return true
+            if (rawBody.isBlank()) return false
+            return runCatching {
+                val obj = JSONObject(rawBody)
+                obj.optInt("status", -1) == UPGRADE_REQUIRED_STATUS_CODE ||
+                    obj.optInt("code", -1) == UPGRADE_REQUIRED_STATUS_CODE
+            }.getOrDefault(false)
+        }
+
+        internal fun formatUpgradeRequiredMessage(rawBody: String): String {
+            val serverMessage = runCatching {
+                val obj = JSONObject(rawBody)
+                obj.optString("message", "").ifBlank { obj.optString("error", "") }
+            }.getOrNull()?.trim().orEmpty()
+            val prefix = if (serverMessage.isNotEmpty()) {
+                DiagnosticErrorLogger.sanitizeText("$serverMessage (HTTP 426)")
+            } else {
+                "Client must be upgraded (HTTP 426)"
+            }
+            return "$prefix. Your session is safe—update the version under Client compatibility."
+        }
 
         internal fun secretLiteralsForRedaction(): List<String> = buildList {
             val rawTruecaller = runCatching { BuildConfig.TRUECALLER_CLIENT_SECRET }.getOrDefault("")

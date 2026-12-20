@@ -647,12 +647,8 @@
     <string name="app_update_popup_title">Update Available</string>
     <string name="app_update_popup_version_line">CLros Phone v%1$s • %2$s</string>
     <string name="app_update_open_github_failed_toast">No browser app found to open GitHub</string>
-    <string name="app_update_open_fdroid_failed_toast">No browser or F-Droid app found to open listing</string>
     <string name="app_update_open_files_fallback_toast">APK saved in Download/Clros</string>
     <string name="app_update_whats_new_label">What’s new</string>
-    <string name="app_update_fdroid_card_subtitle">Updates are managed through F-Droid</string>
-    <string name="app_update_fdroid_card_body">In-app update downloads are disabled in F-Droid builds. View releases on GitHub or open the F-Droid page once published.</string>
-    <string name="app_update_action_fdroid">F-Droid</string>
 
     <!-- Conference Call (SIM & SIP) -->
     <string name="conference_call_title">Conference call</string>
@@ -743,6 +739,30 @@
     <string name="caller_id_step_phone_label">Step 1 · Phone number</string>
     <string name="caller_id_step_otp_label">Step 2 · Verification code</string>
     <string name="caller_id_saved_lookups_title">Saved lookups</string>
+    <string name="caller_id_upgrade_banner_title">Client version needs update</string>
+    <string name="caller_id_upgrade_banner_fallback">The server rejected the current client version (HTTP 426). Your session is safe and lookups are paused.</string>
+    <string name="caller_id_upgrade_update_cta">Update version</string>
+    <string name="caller_id_upgrade_retry_cta">Retry</string>
+    <string name="caller_id_upgrade_retry_cleared_toast">Pause cleared. Ready to retry Caller ID lookups.</string>
+    <string name="caller_id_manual_token_toggle">Use existing session token</string>
+    <string name="caller_id_manual_token_help">If your number is blocked from OTP, paste an active session token (installationId). It is stored encrypted on this device and never logged.</string>
+    <string name="caller_id_manual_token_placeholder">Paste installationId token</string>
+    <string name="caller_id_manual_token_cta">Sign in with token</string>
+    <string name="caller_id_manual_token_show_cd">Show session token</string>
+    <string name="caller_id_manual_token_hide_cd">Hide session token</string>
+    <string name="caller_id_token_signed_in_toast">Signed in with manual session token</string>
+    <string name="caller_id_token_invalid_error">Enter a valid session token.</string>
+    <string name="caller_id_compat_title">Client compatibility</string>
+    <string name="caller_id_compat_badge_default">Default</string>
+    <string name="caller_id_compat_badge_custom">Custom</string>
+    <string name="caller_id_compat_subtitle">Adjust the reported Truecaller client and Android versions if the server returns HTTP 426.</string>
+    <string name="caller_id_compat_search_version_label">Search version</string>
+    <string name="caller_id_compat_onboarding_version_label">Onboarding version</string>
+    <string name="caller_id_compat_os_version_label">Android OS version</string>
+    <string name="caller_id_compat_save_cta">Save version</string>
+    <string name="caller_id_compat_reset_cta">Reset to defaults</string>
+    <string name="caller_id_client_version_saved_toast">Caller ID client version saved</string>
+    <string name="caller_id_client_version_reset_toast">Caller ID client version reset to defaults</string>
 
     <!-- Unified Balance Hub & Balance Settings -->
     <string name="balance_hub_title">Balance</string>

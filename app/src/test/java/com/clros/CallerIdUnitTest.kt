@@ -3,9 +3,11 @@ package com.clros
 import android.app.Application
 import com.clros.callerid.CallerIdApiClient
 import com.clros.callerid.CallerIdApiLookupResult
+import com.clros.callerid.CallerIdClientConfig
 import com.clros.callerid.CallerIdEntry
 import com.clros.callerid.CallerIdPrefs
 import com.clros.callerid.CallerIdRepository
+import com.clros.callerid.CallerIdSessionTokenValidator
 import com.clros.callerid.CallerIdUtils
 import com.clros.callerid.SpamHandlingMode
 import com.clros.sip.CallOverlayController
@@ -297,5 +299,61 @@ class CallerIdUnitTest {
         assertTrue(id1.all { it in '0'..'9' || it in 'a'..'z' })
         assertTrue(id2.all { it in '0'..'9' || it in 'a'..'z' })
         assertTrue(id1 != id2)
+    }
+
+    @Test
+    fun clientConfigFormatsUserAgentsAndValidatesVersions() {
+        val defaults = CallerIdClientConfig()
+        assertFalse(defaults.isCustom)
+        assertEquals("Truecaller/26.50.6 (Android;14)", defaults.onboardingUserAgent())
+        assertEquals("Truecaller/26.50.6 (Android;14)", defaults.searchUserAgent())
+        assertEquals(Triple(26, 50, 6), defaults.parseOnboardingVersionTriple())
+
+        assertEquals(null, CallerIdClientConfig.validate("26.51.5", "26.50.6", "15"))
+        assertTrue(CallerIdClientConfig.validate("bad", "26.50.6", "14") != null)
+        assertTrue(CallerIdClientConfig.validate("26.50.6", "26.50", "14") != null)
+        assertTrue(CallerIdClientConfig.validate("26.50.6", "26.50.6", "5") != null)
+
+        val fallback = CallerIdClientConfig.fromStored("bad", null, "99")
+        assertEquals(CallerIdClientConfig.DEFAULT_ONBOARDING_VERSION, fallback.onboardingVersion)
+        assertEquals(CallerIdClientConfig.DEFAULT_SEARCH_VERSION, fallback.searchVersion)
+        assertEquals(CallerIdClientConfig.DEFAULT_ANDROID_OS_VERSION, fallback.androidOsVersion)
+
+        val custom = CallerIdClientConfig.fromStored("26.51.5", "26.51.5", "15")
+        assertTrue(custom.isCustom)
+    }
+
+    @Test
+    fun detectsHttp426AndBody42601AsUpgradeRequired() {
+        assertTrue(CallerIdApiClient.isUpgradeRequiredResponse(426, ""))
+        assertTrue(
+            CallerIdApiClient.isUpgradeRequiredResponse(
+                400,
+                """{"status":42601,"message":"Client must be upgraded"}"""
+            )
+        )
+        assertFalse(
+            CallerIdApiClient.isUpgradeRequiredResponse(
+                401,
+                """{"status":40101,"message":"Unauthorized"}"""
+            )
+        )
+        val formatted = CallerIdApiClient.formatUpgradeRequiredMessage(
+            """{"status":42601,"message":"Client must be upgraded"}"""
+        )
+        assertTrue(formatted.contains("HTTP 426"))
+        assertTrue(formatted.contains("session is safe"))
+    }
+
+    @Test
+    fun manualSessionTokenValidatorRejectsBlankWhitespaceAndShortValues() {
+        assertTrue(CallerIdSessionTokenValidator.validate("") != null)
+        assertTrue(CallerIdSessionTokenValidator.validate("short") != null)
+        assertTrue(CallerIdSessionTokenValidator.validate("valid_length token_here") != null)
+        assertEquals(null, CallerIdSessionTokenValidator.validate("  a1i0c--valid-installation-id-123  "))
+        assertEquals(
+            "a1i0c--valid-installation-id-123",
+            CallerIdSessionTokenValidator.normalize("  a1i0c--valid-installation-id-123\n")
+        )
     }
 }

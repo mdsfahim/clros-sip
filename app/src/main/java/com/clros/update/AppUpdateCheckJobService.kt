@@ -6,7 +6,6 @@ import android.app.job.JobScheduler
 import android.app.job.JobService
 import android.content.ComponentName
 import android.content.Context
-import com.clros.BuildConfig
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -23,9 +22,6 @@ class AppUpdateCheckJobService : JobService() {
     private var runningJob: Job? = null
 
     override fun onStartJob(params: JobParameters?): Boolean {
-        if (BuildConfig.FDROID_BUILD) {
-            return false
-        }
         runningJob?.cancel()
         runningJob = serviceScope.launch {
             var needsReschedule = false
@@ -57,7 +53,6 @@ class AppUpdateCheckJobService : JobService() {
         private const val FLEX_INTERVAL_MS = 2L * 60L * 60L * 1000L
 
         fun schedulePeriodicChecks(context: Context) {
-            if (BuildConfig.FDROID_BUILD) return
             val appCtx = context.applicationContext
             val scheduler = appCtx.getSystemService(JobScheduler::class.java) ?: return
             if (scheduler.getPendingJob(JOB_ID) != null) return

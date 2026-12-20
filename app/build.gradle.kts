@@ -12,18 +12,15 @@ android {
   val airtelAccessibilityBeta = providers.gradleProperty("airtelAccessibilityBeta")
     .map { it.equals("true", ignoreCase = true) }
     .getOrElse(false)
-  val fdroidBuild = providers.gradleProperty("fdroidBuild")
-    .map { it.equals("true", ignoreCase = true) }
-    .getOrElse(false)
   val onlyUniversalApk = providers.gradleProperty("onlyUniversalApk")
     .map { it.equals("true", ignoreCase = true) }
     .getOrElse(false)
   val airtelBetaVersionNameOverride = providers.gradleProperty("airtelBetaVersionName")
     .map { it.trim() }
     .getOrElse("")
-  val standardVersionName = "1.2.13beta"
+  val standardVersionName = "1.2.14"
   val resolvedVersionName = if (airtelAccessibilityBeta) {
-    airtelBetaVersionNameOverride.ifEmpty { "1.2.13betaWithAccessability" }
+    airtelBetaVersionNameOverride.ifEmpty { "1.2.14WithAccessability" }
   } else {
     standardVersionName
   }
@@ -32,11 +29,10 @@ android {
     applicationId = "mdsfahim.app.clrosphone"
     minSdk = 26
     targetSdk = 36
-    versionCode = 76
+    versionCode = 77
     versionName = resolvedVersionName
 
     buildConfigField("boolean", "AIRTEL_ACCESSIBILITY_BETA", airtelAccessibilityBeta.toString())
-    buildConfigField("boolean", "FDROID_BUILD", fdroidBuild.toString())
     buildConfigField("String", "SIP_PROVIDER_NAME", "\"CLros Phone\"")
     buildConfigField("String", "SIP_DEFAULT_DOMAIN", "\"sip.example.com\"")
     buildConfigField("int", "SIP_DEFAULT_PORT", "5060")
@@ -51,12 +47,6 @@ android {
     sourceSets.getByName("main").res.directories.add("src/airtelAccessibility/res")
   } else {
     sourceSets.getByName("main").kotlin.directories.add("src/standardNoAccessibility/java")
-  }
-
-  if (fdroidBuild) {
-    sourceSets.getByName("main").kotlin.directories.add("src/fdroidNoCallerId/java")
-  } else {
-    sourceSets.getByName("main").kotlin.directories.add("src/standardCallerId/java")
   }
 
   androidResources {

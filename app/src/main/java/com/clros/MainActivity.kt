@@ -648,12 +648,6 @@ private fun CLrosSipApp(
         }
     }
 
-    fun handleOpenFdroidListing() {
-        if (!AppUpdateManager.openFdroidListing(context)) {
-            viewModel.notifyMessage(context.getString(R.string.app_update_open_fdroid_failed_toast))
-        }
-    }
-
     fun handleOpenDownloadedFiles() {
         if (!AppUpdateManager.openDownloadedFolderInFiles(context)) {
             viewModel.notifyMessage(context.getString(R.string.app_update_open_files_fallback_toast))
@@ -1321,11 +1315,9 @@ private fun CLrosSipApp(
         }
     }
 
-    // Check GitHub Releases once on app launch (disabled in F-Droid builds)
+    // Check GitHub Releases once on app launch (cooldown-protected inside AppUpdateManager)
     LaunchedEffect(Unit) {
-        if (!BuildConfig.FDROID_BUILD) {
-            AppUpdateManager.triggerLaunchCheck(context)
-        }
+        AppUpdateManager.triggerLaunchCheck(context)
     }
 
     // Handle taps on the "Update Available" notification -> open Settings -> App Info
@@ -1626,7 +1618,7 @@ private fun CLrosSipApp(
                     balanceRefreshCooldowns = balanceRefreshCooldowns,
                     onCooldownsExpired = viewModel::pruneExpiredBalanceRefreshCooldowns,
                     onOpenSettings = viewModel::openSettingsScreen,
-                    hasAppUpdate = !BuildConfig.FDROID_BUILD && appUpdateState.isUpdateAvailable,
+                    hasAppUpdate = appUpdateState.isUpdateAvailable,
                     upcomingScheduledCallsCount = upcomingScheduledCallsCount,
                     onOpenScheduledCalls = { viewModel.openScheduledCallsScreen(openSettingsShell = false) },
                     onRequestSetDefaultDialer = { launchDefaultDialerSetup(openDialpadWithHint = false) },
@@ -1940,6 +1932,10 @@ private fun CLrosSipApp(
                         onSelectCountry = viewModel::selectCallerIdCountry,
                         onRequestOtp = viewModel::requestCallerIdOtp,
                         onVerifyOtp = viewModel::verifyCallerIdOtp,
+                        onSignInWithManualToken = viewModel::signInCallerIdWithManualToken,
+                        onSaveClientConfig = viewModel::saveCallerIdClientConfig,
+                        onResetClientConfig = viewModel::resetCallerIdClientConfig,
+                        onRetryAfterUpgradePause = viewModel::retryCallerIdAfterUpgradePause,
                         onSignOut = viewModel::signOutCallerId,
                         onSetAutoLookupEnabled = viewModel::setCallerIdAutoLookup,
                         onSetSpamHandlingMode = viewModel::setSpamHandlingMode,
@@ -1969,7 +1965,6 @@ private fun CLrosSipApp(
                         onDownloadUpdate = ::startUpdateDownloadWithPermission,
                         onCancelDownload = AppUpdateManager::cancelDownload,
                         onOpenGitHub = ::handleOpenUpdateOnGitHub,
-                        onOpenFdroid = ::handleOpenFdroidListing,
                         onOpenInFiles = ::handleOpenDownloadedFiles,
                         onBack = viewModel::closeAppInfoScreen,
                         onNotify = viewModel::notifyMessage
@@ -2694,8 +2689,7 @@ private fun CLrosSipApp(
         }
 
         // In-app Update Available popup shown on launch when a newer stable GitHub release is found
-        val canShowUpdatePopup = !BuildConfig.FDROID_BUILD &&
-            appUpdateState.showLaunchPopup &&
+        val canShowUpdatePopup = appUpdateState.showLaunchPopup &&
             appUpdateState.activeRelease != null &&
             !callState.isActive &&
             !uiState.showAppInfoScreen &&

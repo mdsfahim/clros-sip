@@ -73,11 +73,14 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.clros.R
 import com.clros.callerid.CALLER_ID_COUNTRY_PRESETS
+import com.clros.callerid.CallerIdClientConfig
 import com.clros.callerid.CallerIdCountryPreset
 import com.clros.callerid.CallerIdEntry
 import com.clros.callerid.CallerIdLookupState
@@ -1035,6 +1038,7 @@ internal fun CallerIdOnboardingCard(
     onSelectCountry: (iso: String, dialingCode: Int) -> Unit,
     onRequestOtp: (phoneNumber: String, iso: String, dialingCode: Int) -> Unit,
     onVerifyOtp: (otpCode: String) -> Unit,
+    onSignInWithManualToken: (token: String) -> String?,
     modifier: Modifier = Modifier
 ) {
     val c = LocalAppColors.current
@@ -1046,6 +1050,10 @@ internal fun CallerIdOnboardingCard(
     val focusManager = LocalFocusManager.current
     var countryMenuExpanded by remember { mutableStateOf(false) }
     var anyInputFocused by remember { mutableStateOf(false) }
+    var manualTokenExpanded by remember { mutableStateOf(false) }
+    var manualTokenInput by remember { mutableStateOf("") }
+    var manualTokenVisible by remember { mutableStateOf(false) }
+    var manualTokenError by remember { mutableStateOf<String?>(null) }
 
     LaunchedEffect(anyInputFocused, isImeVisible) {
         if (anyInputFocused && isImeVisible) {
@@ -1353,6 +1361,162 @@ internal fun CallerIdOnboardingCard(
                     )
                 }
             }
+
+            HorizontalDivider(color = c.outline)
+
+            // Secondary escape hatch: optional manual session token sign-in when OTP is blocked
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 48.dp)
+                    .clip(RoundedCornerShape(AppRadius.lg))
+                    .clickable {
+                        manualTokenExpanded = !manualTokenExpanded
+                        manualTokenError = null
+                    }
+                    .padding(horizontal = AppSpacing.s50, vertical = AppSpacing.s50)
+                    .testTag("caller_id_manual_token_toggle"),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(AppSpacing.s75)
+            ) {
+                Icon(
+                    imageVector = PhosphorIcons.Lock,
+                    contentDescription = null,
+                    tint = c.inkSecondary,
+                    modifier = Modifier.size(16.dp)
+                )
+                Text(
+                    text = stringResource(R.string.caller_id_manual_token_toggle),
+                    style = t.caption3,
+                    color = c.inkPrimary,
+                    modifier = Modifier.weight(1f)
+                )
+                Icon(
+                    imageVector = if (manualTokenExpanded) PhosphorIcons.CaretUp else PhosphorIcons.CaretDown,
+                    contentDescription = null,
+                    tint = c.inkTertiary,
+                    modifier = Modifier.size(16.dp)
+                )
+            }
+
+            AnimatedVisibility(
+                visible = manualTokenExpanded,
+                enter = fadeIn(tween(if (reducedMotion) 0 else 160)) + expandVertically(),
+                exit = fadeOut(tween(if (reducedMotion) 0 else 120)) + shrinkVertically()
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(AppSpacing.s75)) {
+                    Text(
+                        text = stringResource(R.string.caller_id_manual_token_help),
+                        style = t.caption5,
+                        color = c.inkSecondary
+                    )
+                    OutlinedTextField(
+                        value = manualTokenInput,
+                        onValueChange = {
+                            manualTokenInput = it
+                            if (manualTokenError != null) manualTokenError = null
+                        },
+                        placeholder = { Text(stringResource(R.string.caller_id_manual_token_placeholder)) },
+                        singleLine = true,
+                        visualTransformation = if (manualTokenVisible) {
+                            VisualTransformation.None
+                        } else {
+                            PasswordVisualTransformation()
+                        },
+                        trailingIcon = {
+                            IconButton(
+                                onClick = { manualTokenVisible = !manualTokenVisible },
+                                modifier = Modifier
+                                    .size(48.dp)
+                                    .testTag("caller_id_manual_token_visibility_button")
+                            ) {
+                                Icon(
+                                    imageVector = if (manualTokenVisible) PhosphorIcons.EyeSlash else PhosphorIcons.Eye,
+                                    contentDescription = stringResource(
+                                        if (manualTokenVisible) {
+                                            R.string.caller_id_manual_token_hide_cd
+                                        } else {
+                                            R.string.caller_id_manual_token_show_cd
+                                        }
+                                    ),
+                                    tint = c.inkSecondary,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        },
+                        textStyle = t.monoCaption.copy(color = c.inkPrimary),
+                        keyboardOptions = KeyboardOptions(
+                            keyboardType = KeyboardType.Password,
+                            imeAction = ImeAction.Done
+                        ),
+                        keyboardActions = KeyboardActions(
+                            onDone = {
+                                keyboardController?.hide()
+                                focusManager.clearFocus()
+                                val err = onSignInWithManualToken(manualTokenInput)
+                                manualTokenError = err
+                                if (err == null) {
+                                    manualTokenInput = ""
+                                }
+                            }
+                        ),
+                        shape = RoundedCornerShape(AppRadius.xl),
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedBorderColor = c.mint,
+                            unfocusedBorderColor = c.outline,
+                            focusedTextColor = c.inkPrimary,
+                            unfocusedTextColor = c.inkPrimary
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .onFocusEvent { state ->
+                                anyInputFocused = state.isFocused
+                                if (state.isFocused) {
+                                    coroutineScope.launch {
+                                        delay(180L)
+                                        bringIntoViewRequester.bringIntoView()
+                                    }
+                                }
+                            }
+                            .testTag("caller_id_manual_token_input")
+                    )
+
+                    if (!manualTokenError.isNullOrBlank()) {
+                        Text(
+                            text = manualTokenError.orEmpty(),
+                            style = t.caption5,
+                            color = c.destructive,
+                            modifier = Modifier.testTag("caller_id_manual_token_error")
+                        )
+                    }
+
+                    OutlinedButton(
+                        onClick = {
+                            keyboardController?.hide()
+                            focusManager.clearFocus()
+                            val err = onSignInWithManualToken(manualTokenInput)
+                            manualTokenError = err
+                            if (err == null) {
+                                manualTokenInput = ""
+                            }
+                        },
+                        enabled = manualTokenInput.isNotBlank(),
+                        shape = CircleShape,
+                        border = BorderStroke(1.dp, c.outline),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .pressScale()
+                            .testTag("caller_id_manual_token_submit_button")
+                    ) {
+                        Text(
+                            text = stringResource(R.string.caller_id_manual_token_cta),
+                            style = t.body4,
+                            color = c.inkPrimary
+                        )
+                    }
+                }
+            }
         }
     }
 }
@@ -1533,6 +1697,433 @@ internal fun CallerIdSavedLookupsDrawer(
                                     modifier = Modifier.padding(horizontal = metrics.cardPaddingHorizontal)
                                 )
                             }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Calm amber banner shown whenever HTTP 426 ("Client must be upgraded") pauses lookups.
+ * Reassures the user their session stays signed in and routes directly to Client compatibility.
+ */
+@Composable
+internal fun CallerIdUpgradeRequiredBanner(
+    message: String,
+    onUpdateVersion: () -> Unit,
+    onRetry: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val c = LocalAppColors.current
+    val t = LocalAppTextStyles.current
+    val metrics = LocalAppDisplayMetrics.current
+
+    Surface(
+        modifier = modifier
+            .fillMaxWidth()
+            .testTag("caller_id_upgrade_banner"),
+        shape = RoundedCornerShape(AppRadius.xxl),
+        color = c.warningSoft,
+        border = BorderStroke(1.dp, c.warning.copy(alpha = 0.45f))
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = metrics.cardPaddingHorizontal, vertical = AppSpacing.s100),
+            verticalArrangement = Arrangement.spacedBy(AppSpacing.s75)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(AppSpacing.s75)
+            ) {
+                Icon(
+                    imageVector = PhosphorIcons.Info,
+                    contentDescription = null,
+                    tint = c.warning,
+                    modifier = Modifier.size(20.dp)
+                )
+                Text(
+                    text = stringResource(R.string.caller_id_upgrade_banner_title),
+                    style = t.body3,
+                    color = c.inkPrimary,
+                    modifier = Modifier.weight(1f)
+                )
+            }
+            Text(
+                text = message.ifBlank { stringResource(R.string.caller_id_upgrade_banner_fallback) },
+                style = t.caption5,
+                color = c.inkSecondary
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(AppSpacing.s75)
+            ) {
+                Button(
+                    onClick = onUpdateVersion,
+                    shape = CircleShape,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = c.mint,
+                        contentColor = c.onAccent
+                    ),
+                    modifier = Modifier
+                        .weight(1f)
+                        .heightIn(min = 48.dp)
+                        .pressScale()
+                        .testTag("caller_id_upgrade_update_button")
+                ) {
+                    Text(
+                        text = stringResource(R.string.caller_id_upgrade_update_cta),
+                        style = t.caption3
+                    )
+                }
+                OutlinedButton(
+                    onClick = onRetry,
+                    shape = CircleShape,
+                    border = BorderStroke(1.dp, c.outline),
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .pressScale()
+                        .testTag("caller_id_upgrade_retry_button")
+                ) {
+                    Icon(
+                        imageVector = PhosphorIcons.ArrowsClockwise,
+                        contentDescription = null,
+                        tint = c.inkPrimary,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(modifier = Modifier.width(AppSpacing.s50))
+                    Text(
+                        text = stringResource(R.string.caller_id_upgrade_retry_cta),
+                        style = t.caption3,
+                        color = c.inkPrimary
+                    )
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Expandable drawer allowing users to override reported Truecaller client and Android OS versions
+ * if the upstream server raises its minimum client version (HTTP 426).
+ */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+internal fun CallerIdClientCompatibilityDrawer(
+    clientConfig: CallerIdClientConfig,
+    expanded: Boolean,
+    onToggleExpanded: () -> Unit,
+    isImeVisible: Boolean,
+    reducedMotion: Boolean,
+    onSaveConfig: (onboardingVersion: String, searchVersion: String, androidOsVersion: String) -> String?,
+    onResetDefaults: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val c = LocalAppColors.current
+    val t = LocalAppTextStyles.current
+    val metrics = LocalAppDisplayMetrics.current
+    val coroutineScope = rememberCoroutineScope()
+    val bringIntoViewRequester = remember { BringIntoViewRequester() }
+    val keyboardController = LocalSoftwareKeyboardController.current
+    val focusManager = LocalFocusManager.current
+
+    var searchVersionInput by remember(clientConfig.searchVersion) {
+        mutableStateOf(clientConfig.searchVersion)
+    }
+    var onboardingVersionInput by remember(clientConfig.onboardingVersion) {
+        mutableStateOf(clientConfig.onboardingVersion)
+    }
+    var osVersionInput by remember(clientConfig.androidOsVersion) {
+        mutableStateOf(clientConfig.androidOsVersion)
+    }
+    var validationError by remember { mutableStateOf<String?>(null) }
+    var anyFieldFocused by remember { mutableStateOf(false) }
+
+    LaunchedEffect(expanded) {
+        if (expanded) {
+            delay(200L)
+            bringIntoViewRequester.bringIntoView()
+        }
+    }
+
+    LaunchedEffect(anyFieldFocused, isImeVisible) {
+        if (anyFieldFocused && isImeVisible) {
+            delay(120L)
+            bringIntoViewRequester.bringIntoView()
+        }
+    }
+
+    Surface(
+        modifier = modifier
+            .fillMaxWidth()
+            .bringIntoViewRequester(bringIntoViewRequester)
+            .testTag("caller_id_compat_card"),
+        shape = RoundedCornerShape(AppRadius.xxl),
+        color = c.surface,
+        border = BorderStroke(1.dp, c.outline)
+    ) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 58.dp)
+                    .clickable(onClick = onToggleExpanded)
+                    .padding(horizontal = metrics.cardPaddingHorizontal, vertical = AppSpacing.s75)
+                    .testTag("caller_id_compat_toggle"),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(34.dp)
+                        .clip(CircleShape)
+                        .background(c.surfaceMuted),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = PhosphorIcons.SlidersHorizontal,
+                        contentDescription = null,
+                        tint = c.inkSecondary,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+                Spacer(modifier = Modifier.width(AppSpacing.s100))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = stringResource(R.string.caller_id_compat_title),
+                        style = t.body3,
+                        color = c.inkPrimary
+                    )
+                    Text(
+                        text = "v${clientConfig.searchVersion} · Android ${clientConfig.androidOsVersion}",
+                        style = t.monoCaption,
+                        color = c.inkSecondary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                Surface(
+                    shape = CircleShape,
+                    color = if (clientConfig.isCustom) c.mintSoft else c.surfaceMuted
+                ) {
+                    Text(
+                        text = stringResource(
+                            if (clientConfig.isCustom) {
+                                R.string.caller_id_compat_badge_custom
+                            } else {
+                                R.string.caller_id_compat_badge_default
+                            }
+                        ),
+                        style = t.caption4,
+                        color = if (clientConfig.isCustom) c.mintOnSoft else c.inkSecondary,
+                        modifier = Modifier.padding(horizontal = AppSpacing.s75, vertical = 2.dp)
+                    )
+                }
+                Spacer(modifier = Modifier.width(AppSpacing.s50))
+                Icon(
+                    imageVector = if (expanded) PhosphorIcons.CaretUp else PhosphorIcons.CaretDown,
+                    contentDescription = null,
+                    tint = c.inkTertiary,
+                    modifier = Modifier.size(18.dp)
+                )
+            }
+
+            AnimatedVisibility(
+                visible = expanded,
+                enter = fadeIn(tween(if (reducedMotion) 0 else 160)) + expandVertically(),
+                exit = fadeOut(tween(if (reducedMotion) 0 else 120)) + shrinkVertically()
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(
+                            horizontal = metrics.cardPaddingHorizontal,
+                            vertical = AppSpacing.s100
+                        ),
+                    verticalArrangement = Arrangement.spacedBy(AppSpacing.s75)
+                ) {
+                    HorizontalDivider(color = c.outline)
+                    Text(
+                        text = stringResource(R.string.caller_id_compat_subtitle),
+                        style = t.caption5,
+                        color = c.inkSecondary
+                    )
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(AppSpacing.s75)
+                    ) {
+                        OutlinedTextField(
+                            value = searchVersionInput,
+                            onValueChange = {
+                                searchVersionInput = it.filter { ch -> ch.isDigit() || ch == '.' }.take(11)
+                                validationError = null
+                            },
+                            label = { Text(stringResource(R.string.caller_id_compat_search_version_label)) },
+                            singleLine = true,
+                            textStyle = t.monoCaption.copy(color = c.inkPrimary),
+                            keyboardOptions = KeyboardOptions(
+                                keyboardType = KeyboardType.Number,
+                                imeAction = ImeAction.Next
+                            ),
+                            shape = RoundedCornerShape(AppRadius.xl),
+                            colors = OutlinedTextFieldDefaults.colors(
+                                focusedBorderColor = c.mint,
+                                unfocusedBorderColor = c.outline,
+                                focusedTextColor = c.inkPrimary,
+                                unfocusedTextColor = c.inkPrimary
+                            ),
+                            modifier = Modifier
+                                .weight(1f)
+                                .onFocusEvent { state ->
+                                    anyFieldFocused = state.isFocused
+                                    if (state.isFocused) {
+                                        coroutineScope.launch {
+                                            delay(180L)
+                                            bringIntoViewRequester.bringIntoView()
+                                        }
+                                    }
+                                }
+                                .testTag("caller_id_compat_search_input")
+                        )
+                        OutlinedTextField(
+                            value = osVersionInput,
+                            onValueChange = {
+                                osVersionInput = it.filter { ch -> ch.isDigit() || ch == '.' }.take(5)
+                                validationError = null
+                            },
+                            label = { Text(stringResource(R.string.caller_id_compat_os_version_label)) },
+                            singleLine = true,
+                            textStyle = t.monoCaption.copy(color = c.inkPrimary),
+                            keyboardOptions = KeyboardOptions(
+                                keyboardType = KeyboardType.Number,
+                                imeAction = ImeAction.Next
+                            ),
+                            shape = RoundedCornerShape(AppRadius.xl),
+                            colors = OutlinedTextFieldDefaults.colors(
+                                focusedBorderColor = c.mint,
+                                unfocusedBorderColor = c.outline,
+                                focusedTextColor = c.inkPrimary,
+                                unfocusedTextColor = c.inkPrimary
+                            ),
+                            modifier = Modifier
+                                .weight(0.75f)
+                                .onFocusEvent { state ->
+                                    anyFieldFocused = state.isFocused
+                                    if (state.isFocused) {
+                                        coroutineScope.launch {
+                                            delay(180L)
+                                            bringIntoViewRequester.bringIntoView()
+                                        }
+                                    }
+                                }
+                                .testTag("caller_id_compat_os_input")
+                        )
+                    }
+
+                    OutlinedTextField(
+                        value = onboardingVersionInput,
+                        onValueChange = {
+                            onboardingVersionInput = it.filter { ch -> ch.isDigit() || ch == '.' }.take(11)
+                            validationError = null
+                        },
+                        label = { Text(stringResource(R.string.caller_id_compat_onboarding_version_label)) },
+                        singleLine = true,
+                        textStyle = t.monoCaption.copy(color = c.inkPrimary),
+                        keyboardOptions = KeyboardOptions(
+                            keyboardType = KeyboardType.Number,
+                            imeAction = ImeAction.Done
+                        ),
+                        keyboardActions = KeyboardActions(
+                            onDone = {
+                                keyboardController?.hide()
+                                focusManager.clearFocus()
+                                validationError = onSaveConfig(
+                                    onboardingVersionInput,
+                                    searchVersionInput,
+                                    osVersionInput
+                                )
+                            }
+                        ),
+                        shape = RoundedCornerShape(AppRadius.xl),
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedBorderColor = c.mint,
+                            unfocusedBorderColor = c.outline,
+                            focusedTextColor = c.inkPrimary,
+                            unfocusedTextColor = c.inkPrimary
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .onFocusEvent { state ->
+                                anyFieldFocused = state.isFocused
+                                if (state.isFocused) {
+                                    coroutineScope.launch {
+                                        delay(180L)
+                                        bringIntoViewRequester.bringIntoView()
+                                    }
+                                }
+                            }
+                            .testTag("caller_id_compat_onboarding_input")
+                    )
+
+                    if (!validationError.isNullOrBlank()) {
+                        Text(
+                            text = validationError.orEmpty(),
+                            style = t.caption5,
+                            color = c.destructive,
+                            modifier = Modifier.testTag("caller_id_compat_error")
+                        )
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(AppSpacing.s75),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Button(
+                            onClick = {
+                                keyboardController?.hide()
+                                focusManager.clearFocus()
+                                validationError = onSaveConfig(
+                                    onboardingVersionInput,
+                                    searchVersionInput,
+                                    osVersionInput
+                                )
+                            },
+                            shape = CircleShape,
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = c.mint,
+                                contentColor = c.onAccent
+                            ),
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = 48.dp)
+                                .pressScale()
+                                .testTag("caller_id_compat_save_button")
+                        ) {
+                            Text(
+                                text = stringResource(R.string.caller_id_compat_save_cta),
+                                style = t.caption3
+                            )
+                        }
+                        TextButton(
+                            onClick = {
+                                keyboardController?.hide()
+                                focusManager.clearFocus()
+                                validationError = null
+                                onResetDefaults()
+                            },
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("caller_id_compat_reset_button")
+                        ) {
+                            Text(
+                                text = stringResource(R.string.caller_id_compat_reset_cta),
+                                style = t.caption3,
+                                color = c.inkSecondary
+                            )
                         }
                     }
                 }
