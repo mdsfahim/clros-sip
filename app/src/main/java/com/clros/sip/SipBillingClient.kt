@@ -18,11 +18,13 @@ import java.net.HttpURLConnection
 import java.net.SocketException
 import java.net.SocketTimeoutException
 import java.net.URL
+import java.net.URLEncoder
 import java.net.UnknownHostException
 import java.nio.charset.StandardCharsets
 import java.text.DecimalFormat
 import java.text.DecimalFormatSymbols
 import java.text.SimpleDateFormat
+import java.util.Date
 import java.util.Locale
 import java.util.TimeZone
 import javax.net.ssl.HttpsURLConnection
@@ -38,20 +40,29 @@ enum class SipBillingProvider(
     val id: String,
     val displayName: String,
     val baseUrl: String,
-    val allowedHost: String
+    val allowedHost: String,
+    val fallbackBaseUrls: List<String> = emptyList(),
+    val allowedHosts: Set<String> = setOf(allowedHost)
 ) {
     AMARIP(
         id = "amarip",
         displayName = "BanglaCall / AmarIP",
         baseUrl = "https://billing.amarip.net",
-        allowedHost = "billing.amarip.net"
+        allowedHost = "billing.amarip.net",
+        fallbackBaseUrls = listOf("https://sip.amarip.net"),
+        allowedHosts = setOf("billing.amarip.net", "sip.amarip.net")
     ),
     WEBLINK(
         id = "weblink",
         displayName = "Weblink",
         baseUrl = "https://billing.webvoice.net",
-        allowedHost = "billing.webvoice.net"
-    )
+        allowedHost = "billing.webvoice.net",
+        fallbackBaseUrls = emptyList(),
+        allowedHosts = setOf("billing.webvoice.net")
+    );
+
+    val allBaseUrls: List<String>
+        get() = listOf(baseUrl) + fallbackBaseUrls
 }
 
 enum class SipBalanceTier {
@@ -256,6 +267,28 @@ object SipBillingClient {
         "local_target_unknown"
     )
 
+    private val MISSED_STATUSES = setOf(
+        "no_answer",
+        "noanswer",
+        "missed",
+        "failed",
+        "busy",
+        "cancel",
+        "cancelled",
+        "canceled",
+        "unanswered"
+    )
+
+    private val COMPLETED_STATUSES = setOf(
+        "completed",
+        "answered",
+        "connected",
+        "success",
+        "ok"
+    )
+
+    private val MISSED_SIP_CODES = setOf(408, 480, 486, 487, 488, 500, 502, 503, 504, 600, 603)
+
     private val RATE_LIMIT_HINT_TOKENS = listOf(
         "too many",
         "rate limit",
@@ -439,13 +472,14 @@ object SipBillingClient {
         if (wasConnected) return false
 
         val normStatus = entry.status.trim().lowercase(Locale.ROOT)
+        if (normStatus in COMPLETED_STATUSES) return false
+
         val normCause = entry.hangupCause.trim().lowercase(Locale.ROOT)
         val matchesExplicitCause = OFFLINE_MISSED_HANGUP_CAUSES.any { pattern ->
             normCause == pattern || normCause.contains(pattern)
         }
-        if (normStatus == "failed" || matchesExplicitCause) return true
-        // Any other unanswered incoming server CDR (missed / no_answer / cancelled / busy / 480 / 486 / 487 / 488)
-        return true
+        if (matchesExplicitCause) return true
+        return normStatus in MISSED_STATUSES || entry.sipStatusCode in MISSED_SIP_CODES
     }
 
     /**
@@ -570,7 +604,82 @@ object SipBillingClient {
     private const val READ_TIMEOUT_MS = 30_000
     private const val MAX_TRANSIENT_IO_ATTEMPTS = 2
 
-    private val ALLOWED_HOSTS = SipBillingProvider.entries.map { it.allowedHost }.toSet()
+    private val ALLOWED_HOSTS = SipBillingProvider.entries.flatMap { it.allowedHosts }.toSet()
+
+    fun formatCdrQueryTimeUtc(epochMs: Long): String {
+        val formatter = SimpleDateFormat("yyyy-MM-dd'T'HH:mm", Locale.US).apply {
+            timeZone = TimeZone.getTimeZone("UTC")
+        }
+        return formatter.format(Date(epochMs.coerceAtLeast(0L)))
+    }
+
+    fun buildCdrUrl(
+        baseUrl: String,
+        dateFromUtc: String,
+        dateToUtc: String,
+        page: Int = 1,
+        perPage: Int = 25
+    ): String {
+        val cleanBase = baseUrl.trimEnd('/')
+        val fromEnc = URLEncoder.encode(dateFromUtc, StandardCharsets.UTF_8.name())
+        val toEnc = URLEncoder.encode(dateToUtc, StandardCharsets.UTF_8.name())
+        return "$cleanBase/api/cdr?date_from=$fromEnc&date_to=$toEnc&page=$page&per_page=$perPage"
+    }
+
+    /**
+     * Fetches a bounded window of server CDR records from `/api/cdr` across the provider's
+     * allowlisted hosts (e.g. `billing.amarip.net` with `sip.amarip.net` fallback) when
+     * `/api/clients/me` omits CDRs.
+     */
+    suspend fun fetchCdrPage(
+        provider: SipBillingProvider,
+        token: String,
+        dateFromMillis: Long,
+        dateToMillis: Long,
+        page: Int = 1,
+        perPage: Int = 25
+    ): List<SipCdrEntry> = withContext(Dispatchers.IO) {
+        val cleanToken = sanitizeHeaderValue(token)
+        if (cleanToken.isEmpty()) return@withContext emptyList()
+        val authHeaders = if (cleanToken.startsWith(COOKIE_TOKEN_PREFIX)) {
+            mapOf("Cookie" to cleanToken.removePrefix(COOKIE_TOKEN_PREFIX))
+        } else {
+            mapOf("Authorization" to "Bearer $cleanToken")
+        }
+        val dateFromUtc = formatCdrQueryTimeUtc(dateFromMillis)
+        val dateToUtc = formatCdrQueryTimeUtc(dateToMillis.coerceAtLeast(dateFromMillis))
+
+        for (baseUrl in provider.allBaseUrls) {
+            val url = buildCdrUrl(
+                baseUrl = baseUrl,
+                dateFromUtc = dateFromUtc,
+                dateToUtc = dateToUtc,
+                page = page.coerceAtLeast(1),
+                perPage = perPage.coerceIn(1, 100)
+            )
+            val result = runCatching {
+                executeAllowlistedRequest(
+                    initialUrl = url,
+                    provider = provider,
+                    method = "GET",
+                    headers = authHeaders,
+                    originBaseUrl = baseUrl
+                )
+            }.onFailure { t ->
+                SecureLogger.w(TAG, "CDR page fetch failed for ${provider.id} at $baseUrl", t)
+            }.getOrNull() ?: continue
+
+            if (result.code in 200..299) {
+                val root = runCatching { JSONObject(result.body) }.getOrNull() ?: continue
+                val array = findCdrArray(root) ?: root.optJSONArray("data") ?: continue
+                val parsed = parseCdrArray(array)
+                if (parsed.isNotEmpty() || baseUrl == provider.allBaseUrls.last()) {
+                    return@withContext parsed
+                }
+            }
+        }
+        emptyList()
+    }
 
     /**
      * Detects whether a SIP account belongs to BanglaCall / AmarIP or Weblink based on its
@@ -814,7 +923,8 @@ object SipBillingClient {
         method: String,
         headers: Map<String, String> = emptyMap(),
         jsonBody: String? = null,
-        stopWhenBalanceFound: Boolean = false
+        stopWhenBalanceFound: Boolean = false,
+        originBaseUrl: String = provider.baseUrl
     ): RawHttpResult? {
         var currentUrl = initialUrl
         var currentMethod = method
@@ -826,8 +936,8 @@ object SipBillingClient {
                 conn.requestMethod = currentMethod
                 conn.setRequestProperty("Accept", "application/json, text/plain, */*")
                 conn.setRequestProperty("Connection", "close")
-                conn.setRequestProperty("Origin", provider.baseUrl)
-                conn.setRequestProperty("Referer", "${provider.baseUrl}/")
+                conn.setRequestProperty("Origin", originBaseUrl)
+                conn.setRequestProperty("Referer", "${originBaseUrl.trimEnd('/')}/")
                 headers.forEach { (k, v) ->
                     val safeVal = sanitizeHeaderValue(v)
                     if (safeVal.isNotEmpty()) {
@@ -855,8 +965,9 @@ object SipBillingClient {
                         return RawHttpResult(code, readResponseBody(conn, isError = true), extractCookies(conn))
                     }
                     val resolved = runCatching { URL(URL(currentUrl), location) }.getOrNull() ?: return null
+                    val resolvedHost = resolved.host.lowercase(Locale.ROOT)
                     if (!resolved.protocol.equals("https", ignoreCase = true) ||
-                        !resolved.host.equals(provider.allowedHost, ignoreCase = true)
+                        resolvedHost !in provider.allowedHosts
                     ) {
                         // Never forward credentials or tokens off the allowlisted host
                         return null
@@ -1316,7 +1427,7 @@ object SipBillingClient {
             val parsed = URL(endpointUrl)
             if (!parsed.protocol.equals("https", ignoreCase = true)) return null
             val host = parsed.host.lowercase(Locale.ROOT)
-            if (host != provider.allowedHost || host !in ALLOWED_HOSTS) return null
+            if (host !in provider.allowedHosts || host !in ALLOWED_HOSTS) return null
 
             val conn = parsed.openConnection() as? HttpsURLConnection ?: return null
             conn.instanceFollowRedirects = false

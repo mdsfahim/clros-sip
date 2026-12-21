@@ -4,6 +4,7 @@ import android.content.Context
 import com.clros.data.local.AppDatabase
 import com.clros.data.local.CallerIdCacheDao
 import com.clros.data.local.LocalContactDao
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -391,13 +392,22 @@ class CallerIdRepository internal constructor(
                     }
                 }
             }
+        } catch (ce: CancellationException) {
+            if (!deferred.isCompleted) {
+                deferred.complete(CallerIdLookupResult.Error("Lookup cancelled."))
+            }
+            throw ce
+        } catch (t: Throwable) {
+            CallerIdLookupResult.Error(t.message ?: "Lookup failed.")
         } finally {
             inFlightMutex.withLock {
                 inFlightLookups.remove(primaryKey)
             }
         }
 
-        deferred.complete(result)
+        if (!deferred.isCompleted) {
+            deferred.complete(result)
+        }
         return result
     }
 

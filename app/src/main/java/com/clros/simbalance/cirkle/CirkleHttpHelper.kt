@@ -4,21 +4,42 @@ import java.net.HttpURLConnection
 import java.text.SimpleDateFormat
 import java.util.Locale
 import java.util.TimeZone
+import kotlin.math.abs
 
 internal data class CookieApplyResult(
     val earliestExpiryMs: Long = 0L
 )
 
 /**
- * Self-contained HTTP cookie, expiry, and Next.js Server Action ID helper
- * dedicated exclusively to the Airtel (Cirkle) module.
+ * Self-contained HTTP cookie, expiry, header sanitization, and Next.js Server Action ID
+ * discovery helper dedicated exclusively to the Airtel (Cirkle) module.
  */
 internal object CirkleHttpHelper {
 
     const val BROWSER_USER_AGENT =
-        "Mozilla/5.0 (Linux; Android 14; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Mobile Safari/537.36"
+        "Mozilla/5.0 (Linux; Android 14; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
 
-    private val ACTION_ID_REGEX = Regex("""\b(7f[0-9a-f]{38})\b""", RegexOption.IGNORE_CASE)
+    private val CONTROL_CHAR_REGEX = Regex("[\\r\\n\\u0000]")
+    private val NEXT_ACTION_HASH_REGEX = Regex("""\b([0-9a-f]{40,42})\b""", RegexOption.IGNORE_CASE)
+    private val NEXT_SCRIPT_SRC_REGEX = Regex(
+        """<script[^>]+src=["']([^"']*/_next/static/chunks/[^"']+\.js(?:\?[^"']*)?)["']""",
+        RegexOption.IGNORE_CASE
+    )
+    private val CREATE_SERVER_REF_REGEX = Regex(
+        """createServerReference\)?\(\s*["']([0-9a-f]{40,42})["'][^;)\n]{0,200}?["']([A-Za-z0-9_$]+)["']""",
+        RegexOption.IGNORE_CASE
+    )
+
+    private val AUTH_COOKIE_NAMES = setOf(
+        "session",
+        "connect.sid",
+        "auth",
+        "token",
+        "access_token",
+        "xsrf-token",
+        "next-auth.session-token",
+        "__secure-next-auth.session-token"
+    )
 
     private val HTTP_DATE_PATTERNS = listOf(
         "EEE, dd MMM yyyy HH:mm:ss zzz",
@@ -26,6 +47,9 @@ internal object CirkleHttpHelper {
         "EEE, dd MMM yy HH:mm:ss zzz",
         "EEE, dd-MMM-yy HH:mm:ss zzz"
     )
+
+    fun sanitizeHeaderValue(raw: String): String =
+        CONTROL_CHAR_REGEX.replace(raw.trim(), "")
 
     fun extractSetCookieHeaders(conn: HttpURLConnection): List<String> {
         val result = mutableListOf<String>()
@@ -35,6 +59,16 @@ internal object CirkleHttpHelper {
             }
         }
         return result
+    }
+
+    fun extractFlatHeaders(conn: HttpURLConnection): Map<String, String> {
+        val map = LinkedHashMap<String, String>()
+        conn.headerFields?.forEach { (name, values) ->
+            if (!name.isNullOrBlank() && !values.isNullOrEmpty()) {
+                map[name] = values.joinToString(", ")
+            }
+        }
+        return map
     }
 
     fun readResponseBody(conn: HttpURLConnection, code: Int): String {
@@ -47,7 +81,9 @@ internal object CirkleHttpHelper {
         target: MutableMap<String, String>,
         nowMs: Long = System.currentTimeMillis()
     ): CookieApplyResult {
-        var earliestExpiry = 0L
+        var earliestAuthExpiryMs = 0L
+        var earliestAnyExpiryMs = 0L
+
         for (raw in rawCookies) {
             val segments = raw.split(";").map { it.trim() }.filter { it.isNotEmpty() }
             if (segments.isEmpty()) continue
@@ -55,8 +91,8 @@ internal object CirkleHttpHelper {
             val eqIdx = pair.indexOf('=')
             if (eqIdx <= 0) continue
 
-            val name = pair.substring(0, eqIdx).trim()
-            val value = pair.substring(eqIdx + 1).trim()
+            val name = sanitizeHeaderValue(pair.substring(0, eqIdx).trim())
+            val value = sanitizeHeaderValue(pair.substring(eqIdx + 1).trim())
             if (name.isEmpty()) continue
 
             var cookieExpiryMs = 0L
@@ -70,24 +106,23 @@ internal object CirkleHttpHelper {
                 when (attrName) {
                     "max-age" -> {
                         val seconds = attrVal.toLongOrNull()
-                        if (seconds != null) {
-                            if (seconds <= 0L) {
-                                isDeleted = true
-                            } else {
-                                cookieExpiryMs = nowMs + (seconds * 1_000L)
-                            }
+                        if (seconds == null || seconds <= 0L) {
+                            isDeleted = true
+                        } else {
+                            cookieExpiryMs = nowMs + (seconds * 1_000L)
                         }
                     }
                     "expires" -> {
-                        if (cookieExpiryMs == 0L) {
-                            val parsedMs = parseHttpDateMillis(attrVal)
-                            if (parsedMs != null) {
-                                if (parsedMs <= nowMs) {
-                                    isDeleted = true
-                                } else {
-                                    cookieExpiryMs = parsedMs
-                                }
+                        val parsedMs = parseHttpDateMillis(attrVal)
+                        if (parsedMs != null) {
+                            if (parsedMs <= nowMs) {
+                                isDeleted = true
+                            } else if (cookieExpiryMs == 0L) {
+                                // Per RFC 6265, Max-Age takes precedence over Expires
+                                cookieExpiryMs = parsedMs
                             }
+                        } else if (attrVal.contains("1970")) {
+                            isDeleted = true
                         }
                     }
                 }
@@ -97,12 +132,20 @@ internal object CirkleHttpHelper {
                 target.remove(name)
             } else {
                 target[name] = value
-                if (cookieExpiryMs > 0L) {
-                    earliestExpiry = combineEarliestExpiry(earliestExpiry, cookieExpiryMs)
+                if (cookieExpiryMs > nowMs) {
+                    val lowerKey = name.lowercase(Locale.US)
+                    val isAuthCookie = AUTH_COOKIE_NAMES.any { lowerKey == it || lowerKey.contains(it) }
+                    if (isAuthCookie) {
+                        earliestAuthExpiryMs = combineEarliestExpiry(earliestAuthExpiryMs, cookieExpiryMs)
+                    } else {
+                        earliestAnyExpiryMs = combineEarliestExpiry(earliestAnyExpiryMs, cookieExpiryMs)
+                    }
                 }
             }
         }
-        return CookieApplyResult(earliestExpiryMs = earliestExpiry)
+
+        val resolved = if (earliestAuthExpiryMs > 0L) earliestAuthExpiryMs else earliestAnyExpiryMs
+        return CookieApplyResult(earliestExpiryMs = resolved)
     }
 
     fun combineEarliestExpiry(firstMs: Long, secondMs: Long): Long = when {
@@ -112,25 +155,98 @@ internal object CirkleHttpHelper {
     }
 
     fun discoverActionIdFromHtml(html: String, fallbackActionId: String): String {
-        if (html.isBlank()) return fallbackActionId
-        val matches = ACTION_ID_REGEX.findAll(html)
-            .map { it.groupValues[1].lowercase(Locale.US) }
+        return discoverActionIdFromSource(
+            source = html,
+            fallbackActionId = fallbackActionId,
+            keywords = listOf("balance", "dashboard", "getBalance", "subscriber")
+        ) ?: fallbackActionId
+    }
+
+    /**
+     * Extracts same-origin Next.js static chunk URLs referenced by an HTML page,
+     * prioritizing chunks likely to contain auth/OTP/dashboard server actions.
+     */
+    fun extractNextScriptUrls(html: String, pageBaseUrl: String, maxUrls: Int = 6): List<String> {
+        if (html.isBlank() || maxUrls <= 0) return emptyList()
+        val cleanBase = pageBaseUrl.trim().trimEnd('/')
+        val resolved = NEXT_SCRIPT_SRC_REGEX.findAll(html)
+            .map { it.groupValues[1].trim() }
+            .filter { it.isNotEmpty() }
+            .map { raw ->
+                when {
+                    raw.startsWith("http://") || raw.startsWith("https://") -> raw
+                    raw.startsWith("//") -> "https:$raw"
+                    raw.startsWith("/") -> "$cleanBase$raw"
+                    else -> "$cleanBase/$raw"
+                }
+            }
             .distinct()
             .toList()
-        if (matches.isEmpty()) return fallbackActionId
-        // Prefer an action ID referenced near dashboard/balance context if multiple exist
-        val balanceScoped = matches.firstOrNull { id ->
-            val idx = html.indexOf(id, ignoreCase = true)
-            if (idx < 0) {
-                false
-            } else {
-                val windowStart = (idx - 160).coerceAtLeast(0)
-                val windowEnd = (idx + 160).coerceAtMost(html.length)
-                val snippet = html.substring(windowStart, windowEnd).lowercase(Locale.US)
-                snippet.contains("balance") || snippet.contains("dashboard")
+
+        val priorityTerms = listOf("page", "otp", "auth", "login", "signin", "dashboard", "app", "layout")
+        return resolved
+            .sortedByDescending { url ->
+                val lower = url.lowercase(Locale.US)
+                var score = 0
+                priorityTerms.forEachIndexed { idx, term ->
+                    if (lower.contains(term)) score += (priorityTerms.size - idx)
+                }
+                score
+            }
+            .take(maxUrls)
+    }
+
+    /**
+     * Searches HTML or JS bundle text for a Next.js Server Action hash matching [keywords],
+     * preferring explicit `createServerReference("<hash>", ..., "<exportName>")` bindings.
+     */
+    fun discoverActionIdFromSource(
+        source: String,
+        fallbackActionId: String,
+        keywords: List<String>,
+        excludeIds: Set<String> = emptySet()
+    ): String? {
+        if (source.isBlank()) return null
+        val excluded = (excludeIds + fallbackActionId)
+            .filter { it.isNotBlank() }
+            .map { it.lowercase(Locale.US) }
+            .toSet()
+        val lowerKeywords = keywords.map { it.lowercase(Locale.US) }
+
+        // 1. Prefer explicit createServerReference bindings where the action name matches a keyword.
+        for (match in CREATE_SERVER_REF_REGEX.findAll(source)) {
+            val hash = match.groupValues[1].lowercase(Locale.US)
+            val name = match.groupValues[2].lowercase(Locale.US)
+            if (hash !in excluded && lowerKeywords.any { name.contains(it) }) {
+                return hash
             }
         }
-        return balanceScoped ?: matches.firstOrNull { !it.equals(fallbackActionId, ignoreCase = true) } ?: fallbackActionId
+
+        // 2. Fallback: find the action hash closest to any keyword.
+        for (kw in keywords) {
+            var idx = source.indexOf(kw, ignoreCase = true)
+            while (idx >= 0) {
+                val windowStart = (idx - 350).coerceAtLeast(0)
+                val windowEnd = (idx + 350).coerceAtMost(source.length)
+                val slice = source.substring(windowStart, windowEnd)
+                val relIdx = idx - windowStart
+                val nearest = NEXT_ACTION_HASH_REGEX.findAll(slice)
+                    .map { it.groupValues[1].lowercase(Locale.US) to it.range.first }
+                    .filter { (hash, _) -> hash !in excluded }
+                    .minByOrNull { (_, pos) -> abs(pos - relIdx) }
+                    ?.first
+                if (!nearest.isNullOrBlank()) return nearest
+                idx = source.indexOf(kw, startIndex = idx + kw.length, ignoreCase = true)
+            }
+        }
+
+        // 3. Only return an unmatched hash when there is a single unambiguous candidate.
+        val allMatches = NEXT_ACTION_HASH_REGEX.findAll(source)
+            .map { it.groupValues[1].lowercase(Locale.US) }
+            .distinct()
+            .filter { it !in excluded }
+            .toList()
+        return if (allMatches.size == 1) allMatches.first() else null
     }
 
     internal fun parseHttpDateMillis(rawDate: String): Long? {

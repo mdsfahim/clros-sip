@@ -44,7 +44,7 @@ data class MyBlSession(
     val lastFetchedAtMs: Long = 0L,
     val requiresReauth: Boolean = false
 ) {
-    val isSignedIn: Boolean get() = accessToken.isNotBlank() && !requiresReauth
+    val isSignedIn: Boolean get() = (accessToken.isNotBlank() || refreshToken.isNotBlank()) && !requiresReauth
 }
 
 data class MyBlAuthTokens(

@@ -112,7 +112,7 @@
       "applicationCategory": "CommunicationApplication",
       "applicationSubCategory": "Phone Dialer & SIP Softphone",
       "operatingSystem": "Android 8.0 and up (API 26+)",
-      "softwareVersion": "1.2.5",
+      "softwareVersion": "1.2.15",
       "downloadUrl": "https://github.com/mdsfahim/clros-sip/releases/latest",
       "installUrl": "https://github.com/mdsfahim/clros-sip/releases/latest",
       "releaseNotes": "https://github.com/mdsfahim/clros-sip/blob/main/CHANGELOG.md",
@@ -892,8 +892,16 @@
     display:flex;gap:12px;flex-wrap:wrap;justify-content:center;
     font-size:11.5px;color:var(--muted-2);
   }
-  .dl-foot span{display:flex;align-items:center;gap:6px}
-  .dl-foot span::before{content:"";width:4px;height:4px;border-radius:50%;background:var(--mint);opacity:.7}
+  .dl-foot > span{display:flex;align-items:center;gap:6px}
+  .dl-foot > span::before{content:"";width:4px;height:4px;border-radius:50%;background:var(--mint);opacity:.7;flex:0 0 auto}
+  .dl-note{
+    margin:14px auto 0;max-width:680px;text-align:center;
+    font-size:11.5px;line-height:1.5;color:var(--muted-2);
+  }
+  .dl-note code{
+    font-family:ui-monospace,SFMono-Regular,Menlo,Monaco,Consolas,monospace;
+    font-size:11px;color:var(--mint-soft);
+  }
 
   /* ---------- STACK ---------- */
   .stack{padding:64px 0;border-top:1px solid var(--divider)}
@@ -995,7 +1003,7 @@
   }
   .creator-bio{font-size:13px;color:var(--muted);line-height:1.6;margin-bottom:14px}
   .creator-tags{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:16px}
-  .creator-tags span{
+  .creator-tags > span{
     font-size:11px;font-weight:600;color:var(--muted);
     padding:4px 10px;border-radius:8px;
     background:var(--stack-bg);border:1px solid var(--border);
@@ -1192,7 +1200,7 @@
 <header class="hero" id="top">
   <div class="hero-inner">
     <div class="hero-copy">
-      <span class="pill"><span class="dot"></span> v1.2.5 · GPL-3.0 · Open Source · Privacy-first</span>
+      <span class="pill"><span class="dot"></span> <span><span data-clros-version>v1.2.15</span> · GPL-3.0 · Open Source · Privacy-first</span></span>
       <h1>Your SIM. Your SIP.<br><span class="grad">One dialer.</span></h1>
       <p class="lead">
         CLros Phone brings dual-SIM calling and multi-account SIP/IPTSP VoIP together inside a single
@@ -1609,12 +1617,15 @@
     </div>
 
     <div class="dl-foot">
-      <span>Latest Release · v1.2.5</span>
+      <span><span>Latest Release · <span data-clros-version>v1.2.15</span></span></span>
       <span>Android 8.0+ · API 26+ (Target SDK 36)</span>
       <span>mdsfahim.app.clrosphone</span>
       <span>GPL-3.0 Licensed</span>
       <span>Verify with SHA-256</span>
     </div>
+    <p class="dl-note">
+      Need offline Airtel &amp; Banglalink balance checking? An optional Accessibility build (<code data-clros-beta-version>1.2.15WithAccessability</code>) is also available on the GitHub Releases page.
+    </p>
   </div>
 </section>
 
@@ -1804,7 +1815,7 @@
           Independent Android &amp; VoIP developer building fast, privacy-first communication tools with Kotlin, Jetpack Compose, Android Telecom, and low-bandwidth SIP audio engines. CLros Phone is developed openly under the GPL-3.0 license with zero ads and zero tracking.
         </p>
         <div class="creator-tags">
-          <span>v1.2.5 Stable</span>
+          <span><span data-clros-version>v1.2.15</span> Stable</span>
           <span>GPL-3.0 Open Source</span>
           <span>Android Telecom &amp; SIP</span>
           <span>SHA-256 Verified Releases</span>
@@ -1872,7 +1883,7 @@
 
     <div class="foot-bottom">
       <div>© <span id="year"></span> CLros Phone · Created &amp; Maintained by <a href="https://msf.pro.bd" target="_blank" rel="me noopener">MD SHAMSUZZAMAN FAHIM</a></div>
-      <div>Open source · GPL-3.0 · v1.2.5</div>
+      <div>Open source · GPL-3.0 · <span data-clros-version>v1.2.15</span></div>
     </div>
   </div>
 </footer>

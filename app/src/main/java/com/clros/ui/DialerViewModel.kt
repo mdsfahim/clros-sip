@@ -6003,6 +6003,55 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
             }
             return
         }
+        if (SimBalancePolicy.isManualOnlyInteractiveUssd(item.operator, item.balanceMode)) {
+            if (!isManual) return
+            if (item.status == SimBalanceStatus.CHECKING) return
+            if (!tryAcquireManualBalanceRefresh(BalanceRefreshRateLimiter.simKey(storageKey))) {
+                return
+            }
+            if (!simUssdClient.hasRequiredUssdPermissions()) {
+                _simBalanceStates.update { list ->
+                    list.map {
+                        if (it.storageKey == storageKey) {
+                            it.copy(
+                                status = SimBalanceStatus.PERMISSION_REQUIRED,
+                                errorMessage = "Phone permission required"
+                            )
+                        } else it
+                    }
+                }
+                return
+            }
+            val freshSims = TelecomHelper.getActiveSims(appContext)
+            val targetSim = freshSims.firstOrNull { SimBalancePolicy.storageKey(it) == storageKey }
+                ?: _activeSims.value.firstOrNull { SimBalancePolicy.storageKey(it) == storageKey }
+            if (targetSim == null) {
+                viewModelScope.launch {
+                    _messages.emit(
+                        appContext.getString(R.string.ussd_sim_unavailable, item.operator.displayName)
+                    )
+                }
+                return
+            }
+            val dialed = AirtelUssdSessionCoordinator.dialInteractiveUssdForSim(
+                context = appContext,
+                ussdCode = item.operator.balanceUssd,
+                simInfo = targetSim,
+                totalActiveSims = freshSims.size.coerceAtLeast(_activeSims.value.size)
+            )
+            if (!dialed) {
+                viewModelScope.launch {
+                    _messages.emit(
+                        appContext.getString(
+                            R.string.ussd_dial_failed,
+                            item.operator.displayName,
+                            item.operator.balanceUssd
+                        )
+                    )
+                }
+            }
+            return
+        }
 
         val now = System.currentTimeMillis()
         if (isManual &&
@@ -6026,7 +6075,7 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
         openAuthOnUnauthorized: Boolean
     ): Boolean {
         val session = sessionStore.getMyBlSession(storageKey)
-        if (session == null || !session.isSignedIn) {
+        if (session == null || session.requiresReauth || (session.accessToken.isBlank() && session.refreshToken.isBlank())) {
             markApiSimLoginRequired(storageKey, "Please sign in with your Banglalink number.")
             if (openAuthOnUnauthorized) {
                 openSimOperatorAuth(storageKey, BdSimOperator.BANGLALINK)
@@ -6042,7 +6091,24 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
             }
         }
 
-        return when (val result = MyBlApiClient.fetchAllBalanceDetails(session.accessToken)) {
+        return when (
+            val result = MyBlApiClient.fetchAllBalanceDetails(
+                accessToken = session.accessToken,
+                refreshToken = session.refreshToken,
+                fallbackMsisdn = session.msisdn,
+                onTokensRefreshed = { refreshed ->
+                    sessionStore.saveMyBlSession(
+                        storageKey,
+                        session.copy(
+                            msisdn = refreshed.normalizedMsisdn.ifBlank { session.msisdn },
+                            accessToken = refreshed.accessToken,
+                            refreshToken = refreshed.refreshToken.ifBlank { session.refreshToken },
+                            requiresReauth = false
+                        )
+                    )
+                }
+            )
+        ) {
             is MyBlApiResult.Success -> {
                 applyMyBlBalanceSummary(storageKey, result.data, session.msisdn, isAutoPostCall)
                 true

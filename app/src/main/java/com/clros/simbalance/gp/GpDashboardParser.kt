@@ -235,6 +235,29 @@ object GpDashboardParser {
         return title to connType
     }
 
+    fun extractFallbackBalance(accountObj: JSONObject): Double? {
+        val rootData = accountObj.optJSONObject("data")
+        return extractBalanceFromObject(rootData) ?: extractBalanceFromObject(accountObj)
+    }
+
+    private fun extractBalanceFromObject(obj: JSONObject?): Double? {
+        if (obj == null) return null
+        val keys = listOf(
+            "balance",
+            "mainBalance",
+            "main_balance",
+            "accountBalance",
+            "account_balance",
+            "availableBalance",
+            "available_balance"
+        )
+        for (key in keys) {
+            val value = parseDoubleElement(obj.opt(key))
+            if (value != null) return value
+        }
+        return null
+    }
+
     private fun extractNextDataJson(pageHtml: String): String? {
         val idIdx = pageHtml.indexOf("__NEXT_DATA__")
         if (idIdx >= 0) {
@@ -257,7 +280,8 @@ object GpDashboardParser {
         pageHtml: String,
         accountTitle: String = "",
         connectionType: String = "",
-        fetchedAtMs: Long = System.currentTimeMillis()
+        fetchedAtMs: Long = System.currentTimeMillis(),
+        fallbackBalance: Double? = null
     ): GpDashboardParseResult {
         val nextDataRaw = extractNextDataJson(pageHtml)
             ?: return GpDashboardParseResult.Failure("Dashboard did not include its Next.js data block.")
@@ -274,23 +298,35 @@ object GpDashboardParser {
         val dashboardData = pagePropsObj.optJSONObject("dashboard_basic_data") ?: JSONObject()
 
         val requiredFields = listOf("balance", "int_available", "voice_available", "sms_available")
-        val missingFields = requiredFields.filter { field ->
-            !dashboardData.has(field) || dashboardData.isNull(field)
+        val missingKeys = requiredFields.filter { field -> !dashboardData.has(field) }
+        val hasAnyNonNull = requiredFields.any { field ->
+            dashboardData.has(field) && !dashboardData.isNull(field)
         }
 
-        if (missingFields.isNotEmpty()) {
+        if (missingKeys.isNotEmpty() || (!hasAnyNonNull && fallbackBalance == null)) {
+            val nullOrMissingFields = requiredFields.filter { field ->
+                !dashboardData.has(field) || dashboardData.isNull(field)
+            }
+            val fieldsDesc = describeResponseShape(dashboardData, "dashboard_basic_data")
+                .joinToString("; ")
+                .ifBlank { "(none)" }
             return GpDashboardParseResult.Failure(
-                "Dashboard did not return all expected balance fields (${missingFields.joinToString(", ")})."
+                "Dashboard did not return all expected balance fields. " +
+                    "Missing fields: ${nullOrMissingFields.joinToString(", ")}. " +
+                    "Available dashboard fields and types: $fieldsDesc"
             )
         }
 
         val balanceEl = dashboardData.opt("balance")
+        val rawBalanceText = elementToDisplayString(balanceEl)
         val numericBalance = parseDoubleElement(balanceEl)
-        val balanceFormatted = when {
-            numericBalance != null -> String.format(Locale.US, "%.2f", numericBalance)
-            else -> elementToDisplayString(balanceEl).ifBlank { "0.00" }
+            ?: extractBalanceFromObject(pagePropsObj)
+            ?: fallbackBalance
+        val mainBalanceText = when {
+            numericBalance != null -> "৳ ${String.format(Locale.US, "%.2f", numericBalance)}"
+            rawBalanceText.isNotBlank() -> "৳ $rawBalanceText"
+            else -> "—"
         }
-        val mainBalanceText = "৳ $balanceFormatted"
 
         val internetStr = elementToDisplayString(dashboardData.opt("int_available")).ifBlank { "0 MB" }
         val voiceRaw = formatNumericOrString(dashboardData.opt("voice_available")).ifBlank { "0" }
@@ -313,6 +349,68 @@ object GpDashboardParser {
                 fetchedAtMs = fetchedAtMs
             )
         )
+    }
+
+    fun describeResponseShape(
+        value: Any?,
+        path: String = "data",
+        fields: MutableList<String> = mutableListOf()
+    ): List<String> {
+        if (fields.size >= 40) return fields
+        if (value == null || value === JSONObject.NULL) {
+            fields.add("$path: NoneType")
+            return fields
+        }
+        when (value) {
+            is JSONObject -> {
+                if (value.length() == 0) {
+                    fields.add("$path: empty object")
+                }
+                val keys = value.keys()
+                while (keys.hasNext()) {
+                    val key = keys.next()
+                    val item = value.opt(key)
+                    val itemPath = "$path.$key"
+                    if (item is JSONObject || item is JSONArray) {
+                        describeResponseShape(item, itemPath, fields)
+                    } else {
+                        fields.add("$itemPath: ${jsonTypeName(item)}")
+                    }
+                    if (fields.size >= 40) break
+                }
+            }
+            is JSONArray -> {
+                if (value.length() == 0) {
+                    fields.add("$path: empty array")
+                }
+                val limit = minOf(value.length(), 3)
+                for (idx in 0 until limit) {
+                    val item = value.opt(idx)
+                    val itemPath = "$path[$idx]"
+                    if (item is JSONObject || item is JSONArray) {
+                        describeResponseShape(item, itemPath, fields)
+                    } else {
+                        fields.add("$itemPath: ${jsonTypeName(item)}")
+                    }
+                    if (fields.size >= 40) break
+                }
+            }
+            else -> fields.add("$path: ${jsonTypeName(value)}")
+        }
+        return fields
+    }
+
+    private fun jsonTypeName(value: Any?): String {
+        if (value == null || value === JSONObject.NULL) return "null"
+        return when (value) {
+            is JSONObject -> "object"
+            is JSONArray -> "array"
+            is Boolean -> "bool"
+            is Int, is Long, is Short, is Byte -> "int"
+            is Float, is Double -> "float"
+            is Number -> if (value.toString().contains('.')) "float" else "int"
+            else -> "str"
+        }
     }
 
     fun summaryToJson(summary: GpBalanceSummary): String {

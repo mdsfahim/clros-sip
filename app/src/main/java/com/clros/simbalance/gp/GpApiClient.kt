@@ -5,14 +5,18 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
+import okhttp3.ConnectionPool
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONObject
-import java.net.HttpURLConnection
 import java.net.SocketTimeoutException
 import java.net.URI
-import java.net.URL
 import java.net.URLDecoder
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.TimeUnit
 
 internal data class GpHttpRequest(
     val method: String,
@@ -50,8 +54,9 @@ internal interface GpHttpTransport {
 object GpApiClient {
 
     const val TIMEOUT_MS = 12_000
-    private const val CONNECT_TIMEOUT_MS = 8_000
-    private const val READ_TIMEOUT_MS = 12_000
+    private const val CONNECT_TIMEOUT_MS = 8_000L
+    private const val READ_TIMEOUT_MS = 12_000L
+    private const val WRITE_TIMEOUT_MS = 8_000L
     private const val MAX_REDIRECTS = 8
     private const val BROWSER_USER_AGENT =
         "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) " +
@@ -275,8 +280,11 @@ object GpApiClient {
 
         val token = GpDashboardParser.extractAccessToken(verifyJson)
         if (token.isNullOrBlank()) {
+            val fields = GpDashboardParser.describeResponseShape(verifyJson, "verify_otp")
+                .joinToString("; ")
+                .ifBlank { "(none)" }
             return@withContext GpApiResult.Failure(
-                message = "OTP verification succeeded, but Grameenphone did not return a session token.",
+                message = "OTP verification succeeded, but Grameenphone did not return a session token. Fields: $fields",
                 httpCode = verifyResponse.code
             )
         }
@@ -434,6 +442,7 @@ object GpApiClient {
 
         var accountTitle = cachedAccountTitle
         var connectionType = cachedConnectionType
+        var accountFallbackBalance: Double? = null
         var earliestCookieExp = 0L
         var accountAuthFailure: GpApiResult.Failure? = null
 
@@ -472,6 +481,7 @@ object GpApiClient {
                         val parsedMeta = GpDashboardParser.parseAccountMetadata(accountJson)
                         accountTitle = parsedMeta.first
                         connectionType = parsedMeta.second
+                        accountFallbackBalance = GpDashboardParser.extractFallbackBalance(accountJson)
                     }
                 }
             }
@@ -498,14 +508,52 @@ object GpApiClient {
                     GpHttpHelper.applySetCookieHeaders(dashRes.setCookies, sessionCookies).earliestExpiryMs
                 )
                 outCookieExpiryMs[0] = earliestCookieExp
-                parseDashboardHttpResponse(
+                val firstParsed = parseDashboardHttpResponse(
                     dashRes = dashRes,
                     accountTitle = accountTitle,
                     connectionType = connectionType,
                     sessionCookies = sessionCookies,
                     earliestCookieExp = earliestCookieExp,
-                    fallbackAuthFailure = accountAuthFailure
+                    fallbackAuthFailure = accountAuthFailure,
+                    fallbackBalance = accountFallbackBalance
                 )
+                if (allowTimeoutRetry && shouldRetryDashboardForNullBalance(firstParsed)) {
+                    delay(350L)
+                    val retryCookies = LinkedHashMap(sessionCookies)
+                    val retryRes = executeChecked(
+                        method = "GET",
+                        url = DEFAULT_GP_DASHBOARD_URL,
+                        sessionCookies = retryCookies,
+                        headers = mapOf(
+                            "Authorization" to "Bearer $token",
+                            "channelId" to "weblogin",
+                            "Accept" to "text/html,application/xhtml+xml"
+                        )
+                    )
+                    if (retryRes is GpHttpResponse.Response) {
+                        sessionCookies.putAll(retryCookies)
+                        val retryExpiry = GpHttpHelper.combineEarliestExpiry(
+                            earliestCookieExp,
+                            GpHttpHelper.applySetCookieHeaders(retryRes.setCookies, sessionCookies).earliestExpiryMs
+                        )
+                        outCookieExpiryMs[0] = retryExpiry
+                        val retryParsed = parseDashboardHttpResponse(
+                            dashRes = retryRes,
+                            accountTitle = accountTitle,
+                            connectionType = connectionType,
+                            sessionCookies = sessionCookies,
+                            earliestCookieExp = retryExpiry,
+                            fallbackAuthFailure = accountAuthFailure,
+                            fallbackBalance = accountFallbackBalance
+                        )
+                        if (retryParsed is GpApiResult.Success &&
+                            (retryParsed.data.mainBalance != null || firstParsed !is GpApiResult.Success)
+                        ) {
+                            return@coroutineScope retryParsed
+                        }
+                    }
+                }
+                firstParsed
             }
         }
     }
@@ -552,13 +600,17 @@ object GpApiClient {
         )
     }
 
+    private fun shouldRetryDashboardForNullBalance(result: GpApiResult<GpBalanceSummary>): Boolean =
+        result is GpApiResult.Success && result.data.mainBalance == null
+
     private fun parseDashboardHttpResponse(
         dashRes: GpHttpResponse.Response,
         accountTitle: String,
         connectionType: String,
         sessionCookies: MutableMap<String, String>,
         earliestCookieExp: Long,
-        fallbackAuthFailure: GpApiResult.Failure?
+        fallbackAuthFailure: GpApiResult.Failure?,
+        fallbackBalance: Double? = null
     ): GpApiResult<GpBalanceSummary> {
         if (dashRes.code >= 400) {
             val unauth = dashRes.code == 401 || dashRes.code == 403
@@ -593,7 +645,8 @@ object GpApiClient {
             val parsed = GpDashboardParser.parseDashboardHtml(
                 pageHtml = dashRes.body,
                 accountTitle = accountTitle,
-                connectionType = connectionType
+                connectionType = connectionType,
+                fallbackBalance = fallbackBalance
             )
         ) {
             is GpDashboardParseResult.Success -> GpApiResult.Success(parsed.summary)
@@ -656,6 +709,18 @@ object GpApiClient {
     }
 
     private object StandardHttpGpTransport : GpHttpTransport {
+        private val okHttpClient: OkHttpClient by lazy {
+            OkHttpClient.Builder()
+                .connectionPool(ConnectionPool(5, 5, TimeUnit.MINUTES))
+                .connectTimeout(CONNECT_TIMEOUT_MS, TimeUnit.MILLISECONDS)
+                .readTimeout(READ_TIMEOUT_MS, TimeUnit.MILLISECONDS)
+                .writeTimeout(WRITE_TIMEOUT_MS, TimeUnit.MILLISECONDS)
+                .followRedirects(false)
+                .followSslRedirects(false)
+                .retryOnConnectionFailure(true)
+                .build()
+        }
+
         override fun execute(
             request: GpHttpRequest,
             sessionCookies: MutableMap<String, String>
@@ -670,75 +735,64 @@ object GpApiClient {
                     return GpHttpResponse.NetworkError("Blocked redirect to untrusted domain.")
                 }
 
-                var conn: HttpURLConnection? = null
                 try {
-                    val bodyBytes = if (currentMethod == "POST") {
-                        (currentBody ?: "").toByteArray(Charsets.UTF_8)
+                    val reqBuilder = Request.Builder()
+                        .url(currentUrl)
+                        .header("Accept", "application/json, text/plain, */*")
+                        .header("User-Agent", BROWSER_USER_AGENT)
+                    if (sessionCookies.isNotEmpty()) {
+                        reqBuilder.header("Cookie", formatCookieHeader(sessionCookies))
+                    }
+                    for ((k, v) in currentHeaders) {
+                        reqBuilder.header(k, GpDashboardParser.sanitizeHeaderValue(v))
+                    }
+                    if (currentMethod == "POST") {
+                        val contentType = currentHeaders.entries
+                            .firstOrNull { it.key.equals("Content-Type", ignoreCase = true) }
+                            ?.value
+                            ?.takeIf { it.isNotBlank() }
+                            ?: "application/json; charset=utf-8"
+                        val bodyBytes = (currentBody ?: "").toByteArray(Charsets.UTF_8)
+                        reqBuilder.method(currentMethod, bodyBytes.toRequestBody(contentType.toMediaType()))
                     } else {
-                        null
+                        reqBuilder.method(currentMethod, null)
                     }
-                    conn = (URL(currentUrl).openConnection() as HttpURLConnection).apply {
-                        instanceFollowRedirects = false
-                        requestMethod = currentMethod
-                        connectTimeout = CONNECT_TIMEOUT_MS
-                        readTimeout = READ_TIMEOUT_MS
-                        setRequestProperty("Accept", "application/json, text/plain, */*")
-                        setRequestProperty("User-Agent", BROWSER_USER_AGENT)
-                        if (sessionCookies.isNotEmpty()) {
-                            setRequestProperty("Cookie", formatCookieHeader(sessionCookies))
-                        }
-                        for ((k, v) in currentHeaders) {
-                            setRequestProperty(k, GpDashboardParser.sanitizeHeaderValue(v))
-                        }
-                        if (bodyBytes != null) {
-                            if (currentHeaders.keys.none { it.equals("Content-Type", ignoreCase = true) }) {
-                                setRequestProperty("Content-Type", "application/json; charset=utf-8")
+
+                    okHttpClient.newCall(reqBuilder.build()).execute().use { resp ->
+                        val code = resp.code
+                        val setCookies = resp.headers("Set-Cookie")
+                        GpHttpHelper.applySetCookieHeaders(setCookies, sessionCookies)
+
+                        if (request.followRedirects && code in setOf(301, 302, 303, 307, 308)) {
+                            val location = resp.header("Location")
+                            if (location.isNullOrBlank()) {
+                                return GpHttpResponse.Response(code, currentUrl, "", setCookies)
                             }
-                            doOutput = true
-                            setFixedLengthStreamingMode(bodyBytes.size)
-                        }
-                    }
-
-                    if (bodyBytes != null) {
-                        conn.outputStream.use { os ->
-                            os.write(bodyBytes)
-                        }
-                    }
-
-                    val code = conn.responseCode
-                    val setCookies = GpHttpHelper.extractSetCookieHeaders(conn)
-                    GpHttpHelper.applySetCookieHeaders(setCookies, sessionCookies)
-
-                    if (request.followRedirects && code in setOf(301, 302, 303, 307, 308)) {
-                        val location = conn.getHeaderField("Location")
-                        conn.disconnect()
-                        if (location.isNullOrBlank()) {
-                            return GpHttpResponse.Response(code, currentUrl, "", setCookies)
-                        }
-                        val nextUrl = URI(currentUrl).resolve(location).toString()
-                        if (!isTrustedGpUrl(nextUrl)) {
-                            return GpHttpResponse.NetworkError("Blocked redirect outside Grameenphone HTTPS domain.")
-                        }
-                        if (code != 307 && code != 308 && currentMethod == "POST") {
-                            currentMethod = "GET"
-                            currentBody = null
-                            val cleaned = LinkedHashMap<String, String>()
-                            for ((k, v) in currentHeaders) {
-                                if (!k.equals("Content-Type", ignoreCase = true) &&
-                                    !k.equals("Content-Length", ignoreCase = true) &&
-                                    !k.equals("Origin", ignoreCase = true)
-                                ) {
-                                    cleaned[k] = v
+                            val nextUrl = URI(currentUrl).resolve(location).toString()
+                            if (!isTrustedGpUrl(nextUrl)) {
+                                return GpHttpResponse.NetworkError("Blocked redirect outside Grameenphone HTTPS domain.")
+                            }
+                            if (code != 307 && code != 308 && currentMethod == "POST") {
+                                currentMethod = "GET"
+                                currentBody = null
+                                val cleaned = LinkedHashMap<String, String>()
+                                for ((k, v) in currentHeaders) {
+                                    if (!k.equals("Content-Type", ignoreCase = true) &&
+                                        !k.equals("Content-Length", ignoreCase = true) &&
+                                        !k.equals("Origin", ignoreCase = true)
+                                    ) {
+                                        cleaned[k] = v
+                                    }
                                 }
+                                currentHeaders = cleaned
                             }
-                            currentHeaders = cleaned
+                            currentUrl = nextUrl
+                            return@use
                         }
-                        currentUrl = nextUrl
-                        continue
-                    }
 
-                    val responseBody = GpHttpHelper.readResponseBody(conn, code)
-                    return GpHttpResponse.Response(code, currentUrl, responseBody, setCookies)
+                        val responseBody = resp.body?.string().orEmpty()
+                        return GpHttpResponse.Response(code, currentUrl, responseBody, setCookies)
+                    }
                 } catch (_: SocketTimeoutException) {
                     return GpHttpResponse.NetworkError(
                         message = "Grameenphone request timed out after ${TIMEOUT_MS / 1000} seconds.",
@@ -746,8 +800,6 @@ object GpApiClient {
                     )
                 } catch (_: Exception) {
                     return GpHttpResponse.NetworkError("Unable to connect to Grameenphone. Check your internet connection.")
-                } finally {
-                    try { conn?.disconnect() } catch (_: Exception) {}
                 }
             }
             return GpHttpResponse.NetworkError("Too many redirects from Grameenphone.")

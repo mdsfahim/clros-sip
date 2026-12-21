@@ -3,6 +3,14 @@
 All notable changes to **CLros Phone** are documented in this file.
 The GitHub Release workflow automatically pulls the matching version section below for minimal release notes.
 
+## [1.2.15]
+
+### Highlights
+- **Airtel / Cirkle Online Login & Dual-Mode Defaults:** Enabled **MyAirtel / Cirkle** online login and dual **Online / USSD (`*1#`)** mode in both builds—defaulting to **Online** in standard `1.2.15` (with zero Accessibility permissions and manual-only `*1#` dialing) and **USSD** in `1.2.15WithAccessability`.
+- **Upgraded Cirkle, MyGP & MyBL Clients:** Added dynamic Next.js chunk Server Action discovery, `1:E{...}` error parsing, and HTTP 409 conflict handling for Cirkle; pooled OkHttp transport, account fallback balance, and null-balance retry for Grameenphone; and automatic MyBL access-token refresh with single 401 retry.
+- **Enhanced SIP CDR Offline Missed-Call Sync:** Kept all existing CDR call-log import and offline missed-call notifications intact while tightening missed-call status/SIP-code matching and adding `sip.amarip.net` fallback with `/api/cdr` sync when `/api/clients/me` omits CDRs.
+- **Caller ID Cancellation Safety:** Guaranteed in-flight Caller ID lookups complete cleanly on cancellation or unexpected errors so awaiting screens never stall, while keeping all `1.2.14` HTTP 426 and stable-device-ID protections intact.
+
 ## [1.2.14]
 
 ### Highlights

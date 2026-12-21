@@ -3690,23 +3690,25 @@ class ExampleUnitTest {
         if (BuildConfig.AIRTEL_ACCESSIBILITY_BETA) {
             assertFalse(BdSimOperator.AIRTEL.isUnderDevelopment)
             assertTrue(BdSimOperator.AIRTEL.isSupportedForCheck)
-            assertFalse(BdSimOperator.AIRTEL.isOnlineLoginAvailable)
+            assertTrue(BdSimOperator.AIRTEL.isOnlineLoginAvailable)
             assertFalse(BdSimOperator.AIRTEL.usesApiOtpLogin)
             assertEquals("*1#", BdSimOperator.AIRTEL.balanceUssd)
             assertTrue(BdSimOperator.AIRTEL.requiresInteractiveUssdAccessibility)
             assertEquals(SimBalanceCheckMethod.USSD, BdSimOperator.AIRTEL.checkMethod)
-            assertEquals(SimBalanceCheckMethod.USSD, BdSimOperator.AIRTEL.resolveCheckMethod(SimBalanceMode.ONLINE_API))
+            assertEquals(SimBalanceMode.OFFLINE_USSD, BdSimOperator.AIRTEL.defaultBalanceMode)
+            assertEquals(SimBalanceCheckMethod.CIRKLE_API, BdSimOperator.AIRTEL.resolveCheckMethod(SimBalanceMode.ONLINE_API))
             assertEquals(SimBalanceCheckMethod.USSD, BdSimOperator.AIRTEL.resolveCheckMethod(SimBalanceMode.OFFLINE_USSD))
         } else {
-            assertTrue(BdSimOperator.AIRTEL.isUnderDevelopment)
-            assertFalse(BdSimOperator.AIRTEL.isSupportedForCheck)
-            assertFalse(BdSimOperator.AIRTEL.isOnlineLoginAvailable)
-            assertFalse(BdSimOperator.AIRTEL.usesApiOtpLogin)
-            assertEquals("", BdSimOperator.AIRTEL.balanceUssd)
+            assertFalse(BdSimOperator.AIRTEL.isUnderDevelopment)
+            assertTrue(BdSimOperator.AIRTEL.isSupportedForCheck)
+            assertTrue(BdSimOperator.AIRTEL.isOnlineLoginAvailable)
+            assertTrue(BdSimOperator.AIRTEL.usesApiOtpLogin)
+            assertEquals("*1#", BdSimOperator.AIRTEL.balanceUssd)
             assertFalse(BdSimOperator.AIRTEL.requiresInteractiveUssdAccessibility)
             assertEquals(SimBalanceCheckMethod.CIRKLE_API, BdSimOperator.AIRTEL.checkMethod)
-            assertEquals(SimBalanceCheckMethod.NONE, BdSimOperator.AIRTEL.resolveCheckMethod(SimBalanceMode.ONLINE_API))
-            assertEquals(SimBalanceCheckMethod.NONE, BdSimOperator.AIRTEL.resolveCheckMethod(SimBalanceMode.OFFLINE_USSD))
+            assertEquals(SimBalanceMode.ONLINE_API, BdSimOperator.AIRTEL.defaultBalanceMode)
+            assertEquals(SimBalanceCheckMethod.CIRKLE_API, BdSimOperator.AIRTEL.resolveCheckMethod(SimBalanceMode.ONLINE_API))
+            assertEquals(SimBalanceCheckMethod.USSD, BdSimOperator.AIRTEL.resolveCheckMethod(SimBalanceMode.OFFLINE_USSD))
         }
 
         val robi = BdSimOperator.detect("Robi", "Robi Axiata")
@@ -3916,8 +3918,32 @@ class ExampleUnitTest {
                 isSignedInForApi = true
             )
         )
-        // Airtel (Cirkle) is parked/unavailable and never auto-refreshes post-call
+        // Airtel offline USSD (*1#) is always manual-only and never auto-refreshes post-call;
+        // Airtel online Cirkle auto-refreshes when signed in (default in Standard, opt-in in Beta).
         assertFalse(
+            SimBalancePolicy.canAutoRefreshPostCall(
+                enabled = true,
+                operator = BdSimOperator.AIRTEL,
+                lastAutoRefreshMillis = 0L,
+                nowMillis = now,
+                hasActiveCall = false,
+                isSignedInForApi = true,
+                balanceMode = SimBalanceMode.OFFLINE_USSD
+            )
+        )
+        assertTrue(
+            SimBalancePolicy.canAutoRefreshPostCall(
+                enabled = true,
+                operator = BdSimOperator.AIRTEL,
+                lastAutoRefreshMillis = 0L,
+                nowMillis = now,
+                hasActiveCall = false,
+                isSignedInForApi = true,
+                balanceMode = SimBalanceMode.ONLINE_API
+            )
+        )
+        assertEquals(
+            !BuildConfig.AIRTEL_ACCESSIBILITY_BETA,
             SimBalancePolicy.canAutoRefreshPostCall(
                 enabled = true,
                 operator = BdSimOperator.AIRTEL,
@@ -4474,21 +4500,22 @@ class ExampleUnitTest {
             assertEquals(SimBalanceCheckMethod.MYBL_API, BdSimOperator.BANGLALINK.resolveCheckMethod(SimBalanceMode.OFFLINE_USSD))
         }
 
-        // Airtel enables Offline (*1#) with Accessibility ONLY in the dedicated Accessibility Beta build;
-        // standard 64-bit / 32-bit / Universal APKs keep Airtel marked Unavailable with zero Accessibility.
+        // Airtel supports dual-mode (Cirkle Online + manual *1# USSD) in both builds:
+        // Accessibility defaults to Offline USSD; Standard defaults to Online Cirkle with zero Accessibility.
+        assertFalse(BdSimOperator.AIRTEL.isUnderDevelopment)
+        assertTrue(BdSimOperator.AIRTEL.supportsOfflineUssd)
+        assertTrue(BdSimOperator.AIRTEL.isOnlineLoginAvailable)
+        assertTrue(BdSimOperator.AIRTEL.supportsOnlineApi)
+        assertTrue(BdSimOperator.AIRTEL.supportsDualMode)
+        assertTrue(BdSimOperator.AIRTEL.showsModeToggleRow)
+        assertEquals("*1#", BdSimOperator.AIRTEL.balanceUssd)
+        assertEquals(SimBalanceCheckMethod.USSD, BdSimOperator.AIRTEL.resolveCheckMethod(SimBalanceMode.OFFLINE_USSD))
+        assertEquals(SimBalanceCheckMethod.CIRKLE_API, BdSimOperator.AIRTEL.resolveCheckMethod(SimBalanceMode.ONLINE_API))
+        assertFalse(SimBalancePolicy.canBatchAutoRefresh(BdSimOperator.AIRTEL, SimBalanceMode.OFFLINE_USSD))
         if (BuildConfig.AIRTEL_ACCESSIBILITY_BETA) {
-            assertFalse(BdSimOperator.AIRTEL.isUnderDevelopment)
-            assertTrue(BdSimOperator.AIRTEL.supportsOfflineUssd)
             assertTrue(BdSimOperator.AIRTEL.requiresInteractiveUssdAccessibility)
-            assertEquals("*1#", BdSimOperator.AIRTEL.balanceUssd)
-            assertFalse(BdSimOperator.AIRTEL.isOnlineLoginAvailable)
-            assertFalse(BdSimOperator.AIRTEL.supportsOnlineApi)
-            assertFalse(BdSimOperator.AIRTEL.supportsDualMode)
-            assertTrue(BdSimOperator.AIRTEL.showsModeToggleRow)
-            assertEquals(SimBalanceMode.OFFLINE_USSD, BdSimOperator.AIRTEL.effectiveMode(SimBalanceMode.ONLINE_API))
-            assertEquals(SimBalanceCheckMethod.USSD, BdSimOperator.AIRTEL.resolveCheckMethod(SimBalanceMode.OFFLINE_USSD))
-            assertEquals(SimBalanceCheckMethod.USSD, BdSimOperator.AIRTEL.resolveCheckMethod(SimBalanceMode.ONLINE_API))
-            assertFalse(SimBalancePolicy.canBatchAutoRefresh(BdSimOperator.AIRTEL, SimBalanceMode.OFFLINE_USSD))
+            assertEquals(SimBalanceMode.OFFLINE_USSD, BdSimOperator.AIRTEL.defaultBalanceMode)
+            assertEquals(SimBalanceMode.ONLINE_API, BdSimOperator.AIRTEL.effectiveMode(SimBalanceMode.ONLINE_API))
             assertEquals(
                 "Offline (USSD *1#)",
                 SimBalanceUiState(
@@ -4500,11 +4527,19 @@ class ExampleUnitTest {
                 ).activeModeLabel
             )
         } else {
-            assertTrue(BdSimOperator.AIRTEL.isUnderDevelopment)
-            assertFalse(BdSimOperator.AIRTEL.supportsOfflineUssd)
             assertFalse(BdSimOperator.AIRTEL.requiresInteractiveUssdAccessibility)
-            assertEquals("", BdSimOperator.AIRTEL.balanceUssd)
-            assertEquals(SimBalanceCheckMethod.NONE, BdSimOperator.AIRTEL.resolveCheckMethod(SimBalanceMode.OFFLINE_USSD))
+            assertEquals(SimBalanceMode.ONLINE_API, BdSimOperator.AIRTEL.defaultBalanceMode)
+            assertEquals(SimBalanceMode.OFFLINE_USSD, BdSimOperator.AIRTEL.effectiveMode(SimBalanceMode.OFFLINE_USSD))
+            assertEquals(
+                "Online (Cirkle)",
+                SimBalanceUiState(
+                    storageKey = "sub_1",
+                    slotIndex = 2,
+                    subscriptionId = 1,
+                    carrierLabel = "Airtel",
+                    operator = BdSimOperator.AIRTEL
+                ).activeModeLabel
+            )
         }
 
         assertFalse(BdSimOperator.UNSUPPORTED.supportsDualMode)
@@ -5378,16 +5413,12 @@ class ExampleUnitTest {
             dualRows
         )
 
-        // Airtel row is filtered in standard build (isUnderDevelopment=true) and included in Beta build
+        // Airtel is enabled in both Standard (Cirkle online) and Accessibility Beta builds
         val airtelInput = listOf(
             SipForegroundService.SimNotificationRowInput(1, BdSimOperator.AIRTEL, "24.70", "49", "6.95 GB")
         )
         val airtelRows = SipForegroundService.formatSimNotificationRows(airtelInput, includePacks = true)
-        if (BuildConfig.AIRTEL_ACCESSIBILITY_BETA) {
-            assertEquals(listOf("Airtel • ৳24.70 • 49 min • 6.95 GB"), airtelRows)
-        } else {
-            assertTrue(airtelRows.isEmpty())
-        }
+        assertEquals(listOf("Airtel • ৳24.70 • 49 min • 6.95 GB"), airtelRows)
     }
 
     @Test
@@ -5731,5 +5762,52 @@ class ExampleUnitTest {
                 CallPhase.IDLE
             )
         )
+    }
+
+    @Test
+    fun cirkle_discoversServerReferenceAndDistinguishesConflict409() {
+        val jsSource = """
+            const a=createServerReference("00abcdef1234567890abcdef1234567890abcdef12",callServer,void 0,findSourceMapURL,"sendOtp");
+        """.trimIndent()
+        val discovered = com.clros.simbalance.cirkle.CirkleHttpHelper.discoverActionIdFromSource(
+            source = jsSource,
+            fallbackActionId = "000000000000000000000000000000000000000000",
+            keywords = listOf("sendotp")
+        )
+        assertEquals("00abcdef1234567890abcdef1234567890abcdef12", discovered)
+    }
+
+    @Test
+    fun sipBillingClient_tightensMissedCallMatchingAndBuildsCdrFallbackUrl() {
+        assertTrue(com.clros.sip.SipBillingProvider.AMARIP.allowedHosts.contains("sip.amarip.net"))
+        assertTrue(com.clros.sip.SipBillingProvider.AMARIP.fallbackBaseUrls.contains("https://sip.amarip.net"))
+        val url = com.clros.sip.SipBillingClient.buildCdrUrl(
+            baseUrl = "https://sip.amarip.net",
+            dateFromUtc = com.clros.sip.SipBillingClient.formatCdrQueryTimeUtc(0L),
+            dateToUtc = com.clros.sip.SipBillingClient.formatCdrQueryTimeUtc(60_000L),
+            page = 1,
+            perPage = 25
+        )
+        assertTrue(url.startsWith("https://sip.amarip.net/api/cdr?date_from=1970-01-01T00%3A00&date_to=1970-01-01T00%3A01&page=1&per_page=25"))
+
+        val entryBase = SipCdrEntry(
+            id = 7L,
+            callUuid = "uuid-7",
+            callerNumber = "01712345678",
+            calleeNumber = "09649644260",
+            status = "unknown_status",
+            sipStatusCode = 200,
+            hangupCause = "normal_clearing",
+            startTimeRaw = "2026-12-20T10:00:00Z",
+            timestampMillis = 1_797_760_800_000L,
+            durationSeconds = 0,
+            billableDuration = 0,
+            callCost = 0.0,
+            ratePerMinute = 0.0
+        )
+        assertFalse(SipBillingClient.isServerMissedCallCdr(entryBase, "09649644260"))
+        assertFalse(SipBillingClient.isServerMissedCallCdr(entryBase.copy(status = "answered", sipStatusCode = 480), "09649644260"))
+        assertTrue(SipBillingClient.isServerMissedCallCdr(entryBase.copy(status = "no_answer"), "09649644260"))
+        assertTrue(SipBillingClient.isServerMissedCallCdr(entryBase.copy(sipStatusCode = 487), "09649644260"))
     }
 }

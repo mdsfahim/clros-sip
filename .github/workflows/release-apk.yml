@@ -695,6 +695,72 @@ jobs:
 
           echo "Successfully published GitHub Release ${RELEASE_TAG} with 6 CLros Phone APKs (3 standard + 3 Accessibility) and 6 SHA-256 checksums."
 
+      - name: Update website version in index.html
+        if: steps.version.outputs.is_prerelease == 'false'
+        env:
+          APP_VERSION: ${{ steps.version.outputs.app_version }}
+          BETA_VERSION: ${{ steps.version.outputs.beta_version }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          if [ ! -f "index.html" ]; then
+            echo "::warning::index.html not found; skipping website version update."
+            exit 0
+          fi
+
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          if ! git fetch origin main; then
+            echo "::warning::Could not fetch origin main; skipping index.html version update."
+            exit 0
+          fi
+          git checkout -B main origin/main
+
+          python3 - "$APP_VERSION" "$BETA_VERSION" << 'EOF'
+          import re, sys
+          from pathlib import Path
+
+          app_version, beta_version = sys.argv[1], sys.argv[2]
+          path = Path("index.html")
+          text = path.read_text(encoding="utf-8")
+
+          text, n_json = re.subn(
+              r'("softwareVersion"\s*:\s*")[^"]*(")',
+              lambda m: f"{m.group(1)}{app_version}{m.group(2)}",
+              text,
+          )
+          text, n_ver = re.subn(
+              r'(<[^>]*\bdata-clros-version\b[^>]*>)[^<]*(</[^>]+>)',
+              lambda m: f"{m.group(1)}v{app_version}{m.group(2)}",
+              text,
+          )
+          text, n_beta = re.subn(
+              r'(<[^>]*\bdata-clros-beta-version\b[^>]*>)[^<]*(</[^>]+>)',
+              lambda m: f"{m.group(1)}{beta_version}{m.group(2)}",
+              text,
+          )
+
+          if n_json == 0 or n_ver == 0 or n_beta == 0:
+              print(f"::warning::Expected version markers missing in index.html (json={n_json}, version={n_ver}, beta={n_beta}).")
+              sys.exit(0)
+
+          path.write_text(text, encoding="utf-8")
+          print(f"Updated index.html markers: json={n_json}, version={n_ver}, beta={n_beta} -> v{app_version} ({beta_version})")
+          EOF
+
+          if git diff --quiet index.html; then
+            echo "index.html is already at v${APP_VERSION}; nothing to commit."
+            exit 0
+          fi
+
+          git add index.html
+          git commit -m "chore(site): update latest stable version to v${APP_VERSION} [skip ci]"
+          if ! git push origin HEAD:main; then
+            echo "::warning::Could not push updated index.html to main (for example, due to branch protection). GitHub Release v${APP_VERSION} was still published."
+            exit 0
+          fi
+
       - name: Clean up temporary secrets and keystore
         if: always()
         run: rm -f "${GITHUB_WORKSPACE}/.env" "${GITHUB_WORKSPACE}/my-upload-key.jks"

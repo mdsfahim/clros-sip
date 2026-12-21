@@ -115,9 +115,9 @@ enum class BdSimOperator(
     AIRTEL(
         displayName = "Airtel",
         shortLabel = "Airtel",
-        balanceUssd = if (BuildConfig.AIRTEL_ACCESSIBILITY_BETA) "*1#" else "",
-        isUnderDevelopment = !BuildConfig.AIRTEL_ACCESSIBILITY_BETA,
-        isSupportedForCheck = BuildConfig.AIRTEL_ACCESSIBILITY_BETA,
+        balanceUssd = "*1#",
+        isUnderDevelopment = false,
+        isSupportedForCheck = true,
         checkMethod = if (BuildConfig.AIRTEL_ACCESSIBILITY_BETA) {
             SimBalanceCheckMethod.USSD
         } else {
@@ -125,8 +125,13 @@ enum class BdSimOperator(
         },
         onlineCheckMethod = SimBalanceCheckMethod.CIRKLE_API,
         onlineProviderLabel = "Cirkle",
-        isOnlineLoginAvailable = false,
-        requiresInteractiveUssdAccessibility = BuildConfig.AIRTEL_ACCESSIBILITY_BETA
+        isOnlineLoginAvailable = true,
+        requiresInteractiveUssdAccessibility = BuildConfig.AIRTEL_ACCESSIBILITY_BETA,
+        preferredDefaultMode = if (BuildConfig.AIRTEL_ACCESSIBILITY_BETA) {
+            SimBalanceMode.OFFLINE_USSD
+        } else {
+            SimBalanceMode.ONLINE_API
+        }
     ),
     UNSUPPORTED(
         displayName = "Unsupported",
@@ -140,7 +145,9 @@ enum class BdSimOperator(
 
     val supportsOfflineUssd: Boolean
         get() = balanceUssd.isNotBlank() &&
-            (checkMethod == SimBalanceCheckMethod.USSD || requiresInteractiveUssdAccessibility)
+            (checkMethod == SimBalanceCheckMethod.USSD ||
+                requiresInteractiveUssdAccessibility ||
+                this == AIRTEL)
 
     val supportsOnlineApi: Boolean
         get() = onlineCheckMethod.isOnlineApi && isOnlineLoginAvailable
@@ -661,12 +668,20 @@ object SimBalancePolicy {
             operator.resolveCheckMethod(balanceMode) == SimBalanceCheckMethod.USSD
     }
 
+    fun isManualOnlyInteractiveUssd(
+        operator: BdSimOperator,
+        balanceMode: SimBalanceMode? = null
+    ): Boolean {
+        return operator.resolveCheckMethod(balanceMode) == SimBalanceCheckMethod.USSD &&
+            (operator.requiresInteractiveUssdAccessibility || operator == BdSimOperator.AIRTEL)
+    }
+
     fun canBatchAutoRefresh(
         operator: BdSimOperator,
         balanceMode: SimBalanceMode? = null
     ): Boolean {
         if (!operator.isSupportedForCheck || operator.isUnderDevelopment) return false
-        if (usesInteractiveAccessibilityUssd(operator, balanceMode)) return false
+        if (isManualOnlyInteractiveUssd(operator, balanceMode)) return false
         return operator.resolveCheckMethod(balanceMode) != SimBalanceCheckMethod.NONE
     }
 
@@ -684,7 +699,7 @@ object SimBalancePolicy {
         if (!operator.isSupportedForCheck || operator.isUnderDevelopment) return false
         val resolvedMethod = operator.resolveCheckMethod(balanceMode)
         if (resolvedMethod == SimBalanceCheckMethod.NONE) return false
-        if (usesInteractiveAccessibilityUssd(operator, balanceMode)) return false
+        if (isManualOnlyInteractiveUssd(operator, balanceMode)) return false
         if (resolvedMethod.isOnlineApi && !isSignedInForApi) return false
         if (lastAutoRefreshMillis > 0L && (nowMillis - lastAutoRefreshMillis) < AUTO_REFRESH_COOLDOWN_MS) {
             return false

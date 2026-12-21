@@ -1513,15 +1513,13 @@ class ExampleRobolectricTest {
       }
     }
     composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("sim_balance_detail_main_value").assert(hasText("৳24.70"))
+    composeTestRule.onNodeWithTag("sim_balance_metric_internet").assert(hasAnyDescendant(hasText("6.95 GB")))
+    composeTestRule.onNodeWithTag("sim_balance_metric_minutes").assert(hasAnyDescendant(hasText("49 min")))
+    composeTestRule.onNodeWithTag("sim_balance_metric_sms").assert(hasAnyDescendant(hasText("0 SMS")))
+    composeTestRule.onNodeWithTag("sim_balance_metric_expiry").assert(hasAnyDescendant(hasText("01-01-27")))
     if (BuildConfig.AIRTEL_ACCESSIBILITY_BETA) {
-      composeTestRule.onNodeWithTag("sim_balance_detail_main_value").assert(hasText("৳24.70"))
-      composeTestRule.onNodeWithTag("sim_balance_metric_internet").assert(hasAnyDescendant(hasText("6.95 GB")))
-      composeTestRule.onNodeWithTag("sim_balance_metric_minutes").assert(hasAnyDescendant(hasText("49 min")))
-      composeTestRule.onNodeWithTag("sim_balance_metric_sms").assert(hasAnyDescendant(hasText("0 SMS")))
-      composeTestRule.onNodeWithTag("sim_balance_metric_expiry").assert(hasAnyDescendant(hasText("01-01-27")))
       composeTestRule.onNodeWithTag("sim_detail_airtel_accessibility_note").assertIsDisplayed()
-    } else {
-      composeTestRule.onNodeWithText("Unavailable").assertIsDisplayed()
     }
   }
 
@@ -2385,6 +2383,123 @@ class ExampleRobolectricTest {
       .assertIsDisplayed()
       .performClick()
     assertTrue(openedUsageStats)
+  }
+
+  @Test
+  fun `cirkle extracts RSC error messages and ignores HTML error pages`() {
+    val rscError = """
+      0:["abc"]
+      1:E{"message":"Invalid OTP code entered."}
+    """.trimIndent()
+    assertEquals(
+      "Invalid OTP code entered.",
+      CirkleBalanceParser.extractErrorMessage(rscError)
+    )
+    assertNull(
+      CirkleBalanceParser.extractErrorMessage("<html><body>502 Bad Gateway</body></html>")
+    )
+    assertTrue(
+      com.clros.simbalance.cirkle.CirkleApiClient.shouldRetryWithDiscoveredAction(
+        com.clros.simbalance.cirkle.CirkleApiClient.RawHttpResult.HttpError(
+          code = 404,
+          body = "",
+          rawCookies = emptyList(),
+          headers = mapOf("x-nextjs-action-not-found" to "1")
+        )
+      )
+    )
+    assertFalse(
+      com.clros.simbalance.cirkle.CirkleApiClient.shouldRetryWithDiscoveredAction(
+        com.clros.simbalance.cirkle.CirkleApiClient.RawHttpResult.HttpError(
+          code = 409,
+          body = """{"error":"Another OTP request is already in progress"}""",
+          rawCookies = emptyList(),
+          headers = emptyMap()
+        )
+      )
+    )
+  }
+
+  @Test
+  fun `gpDashboardParser extracts fallback balance and describes response shape`() {
+    val accountJson = org.json.JSONObject("""{"data":{"name":"Test","available_balance":"55.25"}}""")
+    assertEquals(55.25, GpDashboardParser.extractFallbackBalance(accountJson))
+
+    val htmlWithNullBalance = """
+      <html><body><script id="__NEXT_DATA__" type="application/json">
+      {"props":{"pageProps":{"dashboard_basic_data":{"balance":null,"int_available":"1.5 GB","voice_available":20,"sms_available":5}}}}
+      </script></body></html>
+    """.trimIndent()
+    val parsed = GpDashboardParser.parseDashboardHtml(
+      pageHtml = htmlWithNullBalance,
+      accountTitle = "Test",
+      connectionType = "Prepaid",
+      fallbackBalance = 55.25
+    )
+    assertTrue(parsed is com.clros.simbalance.gp.GpDashboardParseResult.Success)
+    val summary = (parsed as com.clros.simbalance.gp.GpDashboardParseResult.Success).summary
+    assertEquals(55.25, summary.mainBalance)
+    assertEquals("৳ 55.25", summary.mainBalanceText)
+
+    val shape = GpDashboardParser.describeResponseShape(
+      org.json.JSONObject("""{"status":true,"count":3}"""),
+      "verify_otp"
+    )
+    assertTrue(shape.contains("verify_otp.status: bool"))
+    assertTrue(shape.contains("verify_otp.count: int"))
+  }
+
+  @Test
+  fun `myBlApiClient refreshes expired access token once and retries balance fetch`() = kotlinx.coroutines.runBlocking {
+    var balanceCalls = 0
+    var refreshCalls = 0
+    var refreshedPair: Pair<String, String>? = null
+    com.clros.simbalance.mybl.MyBlApiClient.transport = object : com.clros.simbalance.mybl.MyBlApiClient.MyBlHttpTransport {
+      override fun get(
+        urlString: String,
+        cookies: MutableMap<String, String>?,
+        extraHeaders: Map<String, String>
+      ): com.clros.simbalance.mybl.MyBlApiClient.HttpRawResult {
+        balanceCalls++
+        return if (extraHeaders["Authorization"] == "Bearer old-token") {
+          com.clros.simbalance.mybl.MyBlApiClient.HttpRawResult.Error(401, """{"message":"Token expired"}""")
+        } else {
+          com.clros.simbalance.mybl.MyBlApiClient.HttpRawResult.Success(
+            200,
+            """{"data":{"main_balance":{"amount":123.45,"unit":"TK"},"internet":{"total":"2 GB"}}}"""
+          )
+        }
+      }
+
+      override fun post(
+        urlString: String,
+        payload: org.json.JSONObject,
+        cookies: MutableMap<String, String>?,
+        extraHeaders: Map<String, String>
+      ): com.clros.simbalance.mybl.MyBlApiClient.HttpRawResult {
+        refreshCalls++
+        assertEquals(com.clros.simbalance.mybl.MyBlApiClient.REFRESH_TOKEN_URL, urlString)
+        assertEquals("ref-123", payload.getString("refresh_token"))
+        return com.clros.simbalance.mybl.MyBlApiClient.HttpRawResult.Success(
+          200,
+          """{"data":{"access_token":"new-token","refresh_token":"ref-456"}}"""
+        )
+      }
+    }
+    try {
+      val result = com.clros.simbalance.mybl.MyBlApiClient.fetchAllBalanceDetails(
+        accessToken = "old-token",
+        refreshToken = "ref-123",
+        fallbackMsisdn = "01912345678",
+        onTokensRefreshed = { tokens -> refreshedPair = tokens.accessToken to tokens.refreshToken }
+      )
+      assertTrue(result is com.clros.simbalance.mybl.MyBlApiResult.Success)
+      assertEquals(1, refreshCalls)
+      assertEquals(2, balanceCalls)
+      assertEquals("new-token" to "ref-456", refreshedPair)
+    } finally {
+      com.clros.simbalance.mybl.MyBlApiClient.resetTransportForTests()
+    }
   }
 
   private fun collectVisibleTexts(view: View): List<String> {

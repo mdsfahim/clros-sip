@@ -220,7 +220,20 @@ class CLrosSipApplication : Application() {
                             val slotIdx = (savedAccounts.indexOfFirst { it.id == account.id }.takeIf { it >= 0 } ?: 0) + 1
                             val accountLabel = account.callLineLabel(slotIdx)
 
-                            val candidateMissedDrafts = result.cdrEntries
+                            val cdrEntries = if (result.cdrEntries.isNotEmpty()) {
+                                result.cdrEntries
+                            } else {
+                                SipBillingClient.fetchCdrPage(
+                                    provider = provider,
+                                    token = result.token,
+                                    dateFromMillis = windowStart,
+                                    dateToMillis = now,
+                                    page = 1,
+                                    perPage = 25
+                                )
+                            }
+
+                            val candidateMissedDrafts = cdrEntries
                                 .filter { entry ->
                                     entry.timestampMillis >= windowStart &&
                                         entry.callUuid !in notifiedUuids &&
