@@ -60,6 +60,7 @@ enum class SimBalanceCheckMethod {
  *   Online (dedicated MyGP / MyRobi / MyTeletalk API).
  * - Banglalink: dedicated MyBL API (OTP with Password fallback).
  * - Airtel: dedicated Cirkle API (OTP session login).
+ * - Skitto & Ryze: Accessibility beta offline USSD only (unsupported in standard builds).
  */
 enum class BdSimOperator(
     val displayName: String,
@@ -132,6 +133,40 @@ enum class BdSimOperator(
         } else {
             SimBalanceMode.ONLINE_API
         }
+    ),
+    SKITTO(
+        displayName = "Skitto",
+        shortLabel = "Skitto",
+        balanceUssd = if (BuildConfig.AIRTEL_ACCESSIBILITY_BETA) "*566#" else "",
+        isUnderDevelopment = false,
+        isSupportedForCheck = BuildConfig.AIRTEL_ACCESSIBILITY_BETA,
+        checkMethod = if (BuildConfig.AIRTEL_ACCESSIBILITY_BETA) {
+            SimBalanceCheckMethod.USSD
+        } else {
+            SimBalanceCheckMethod.NONE
+        },
+        onlineCheckMethod = SimBalanceCheckMethod.NONE,
+        onlineProviderLabel = "",
+        isOnlineLoginAvailable = false,
+        requiresInteractiveUssdAccessibility = false,
+        preferredDefaultMode = SimBalanceMode.OFFLINE_USSD
+    ),
+    RYZE(
+        displayName = "Ryze",
+        shortLabel = "Ryze",
+        balanceUssd = if (BuildConfig.AIRTEL_ACCESSIBILITY_BETA) "*121*1#" else "",
+        isUnderDevelopment = false,
+        isSupportedForCheck = BuildConfig.AIRTEL_ACCESSIBILITY_BETA,
+        checkMethod = if (BuildConfig.AIRTEL_ACCESSIBILITY_BETA) {
+            SimBalanceCheckMethod.USSD
+        } else {
+            SimBalanceCheckMethod.NONE
+        },
+        onlineCheckMethod = SimBalanceCheckMethod.NONE,
+        onlineProviderLabel = "",
+        isOnlineLoginAvailable = false,
+        requiresInteractiveUssdAccessibility = BuildConfig.AIRTEL_ACCESSIBILITY_BETA,
+        preferredDefaultMode = SimBalanceMode.OFFLINE_USSD
     ),
     UNSUPPORTED(
         displayName = "Unsupported",
@@ -214,13 +249,13 @@ enum class BdSimOperator(
          * Priority:
          * 1. Hardware SIM MCC/MNC (`SubscriptionInfo` + `TelephonyManager.simOperator`).
          *    - Non-470 MCCs (foreign SIMs) always resolve to [UNSUPPORTED].
-         *    - `470-01` -> Grameenphone (Skitto sub-brand excluded -> [UNSUPPORTED])
+         *    - `470-01` -> Grameenphone (`skitto`/`skito` sub-brand -> [SKITTO])
          *    - `470-02` -> Disambiguates merged Airtel vs Robi using SIM/carrier names (defaulting to Robi)
-         *    - `470-03` -> Banglalink (Ryze sub-brand excluded -> [UNSUPPORTED])
+         *    - `470-03` -> Banglalink (`ryze` sub-brand -> [RYZE])
          *    - `470-04` -> Teletalk
          *    - `470-07` -> Airtel
          * 2. Fallback to authentic SIM/carrier/network name matching only when numeric MCC/MNC is absent,
-         *    checking "airtel" before "robi" so Airtel SIMs are never mislabeled as Robi.
+         *    checking sub-brands (`skitto`/`skito`, `ryze`) and "airtel" before parent brands.
          */
         fun detect(
             carrierName: String?,
@@ -251,7 +286,7 @@ enum class BdSimOperator(
                 if (resolvedMcc != BANGLADESH_MCC) return UNSUPPORTED
                 val mncInt = resolvedMnc.toIntOrNull()
                 return when (mncInt) {
-                    1 -> if (isExcludedSubBrand(allNames)) UNSUPPORTED else GRAMEENPHONE
+                    1 -> if (isSkittoBrand(allNames)) SKITTO else GRAMEENPHONE
                     2 -> if (simAuthenticNames.contains("airtel") ||
                         (simAuthenticNames.isBlank() && allNames.contains("airtel"))
                     ) {
@@ -259,22 +294,27 @@ enum class BdSimOperator(
                     } else {
                         ROBI
                     }
-                    3 -> if (isExcludedSubBrand(allNames)) UNSUPPORTED else BANGLALINK
+                    3 -> if (isRyzeBrand(allNames)) RYZE else BANGLALINK
                     4 -> TELETALK
                     7 -> AIRTEL
                     else -> UNSUPPORTED
                 }
             }
 
-            if (isExcludedSubBrand(allNames)) return UNSUPPORTED
+            detectFromOperatorText(allNames)?.takeIf { it == SKITTO || it == RYZE }?.let { return it }
             detectFromOperatorText(simAuthenticNames)?.let { return it }
             detectFromOperatorText(displayName?.trim()?.lowercase().orEmpty())?.let { return it }
             return UNSUPPORTED
         }
 
-        private fun isExcludedSubBrand(text: String): Boolean {
+        private fun isSkittoBrand(text: String): Boolean {
             if (text.isEmpty()) return false
-            return text.contains("skitto") || text.contains("skito") || text.contains("ryze")
+            return text.contains("skitto") || text.contains("skito")
+        }
+
+        private fun isRyzeBrand(text: String): Boolean {
+            if (text.isEmpty()) return false
+            return text.contains("ryze")
         }
 
         private fun resolveMccMnc(
@@ -305,7 +345,8 @@ enum class BdSimOperator(
         private fun detectFromOperatorText(text: String): BdSimOperator? {
             if (text.isEmpty()) return null
             return when {
-                isExcludedSubBrand(text) -> UNSUPPORTED
+                isSkittoBrand(text) -> SKITTO
+                isRyzeBrand(text) -> RYZE
                 text.contains("airtel") -> AIRTEL
                 text.contains("grameen") ||
                     gpWordRegex.containsMatchIn(text) -> GRAMEENPHONE
@@ -322,14 +363,27 @@ enum class BdSimOperator(
             return runCatching { valueOf(raw.trim()) }.getOrNull()
         }
 
-        val selectableOptions: List<BdSimOperator> = listOf(
-            GRAMEENPHONE,
-            ROBI,
-            BANGLALINK,
-            TELETALK,
-            AIRTEL,
-            UNSUPPORTED
-        )
+        val selectableOptions: List<BdSimOperator> = if (BuildConfig.AIRTEL_ACCESSIBILITY_BETA) {
+            listOf(
+                GRAMEENPHONE,
+                SKITTO,
+                ROBI,
+                BANGLALINK,
+                RYZE,
+                TELETALK,
+                AIRTEL,
+                UNSUPPORTED
+            )
+        } else {
+            listOf(
+                GRAMEENPHONE,
+                ROBI,
+                BANGLALINK,
+                TELETALK,
+                AIRTEL,
+                UNSUPPORTED
+            )
+        }
     }
 }
 

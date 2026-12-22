@@ -18,12 +18,24 @@ object CirkleApiClient {
 
     private val ALLOWED_HOSTS = setOf("cirkle.digital", "www.cirkle.digital")
 
+    private const val CHECK_NUMBER_ACTION = "40f5d7b77ba989a60f5067e4497f145a321f940169"
     private const val SEND_OTP_ACTION = "7f363f342ca6f7d606aae3f94c1c2b6de01e49cf22"
     private const val VERIFY_OTP_ACTION = "7f4ff382c15c0353202d1aec5bccbba7d851de2595"
     private const val GET_BALANCE_ACTION = "7fc528431644cd94a8263237f6040a1bdcca3423e9"
+    private const val LAYOUT_ACTION = "6051fafb02c7496ae0de2298b0dee6df02666be1fe"
 
     private const val PATH_EN = "/en"
     private const val PATH_DASHBOARD = "/en/dashboard"
+
+    private const val MAX_VERIFY_ACTION_RETRIES = 4
+    private const val MAX_SCAN_CHUNKS = 16
+    private const val MAX_NESTED_CHUNKS = 6
+
+    private val VERIFY_OTP_KEYWORDS = listOf(
+        "verifyOtp", "validateOtp", "verify_otp", "submitOtp",
+        "confirmOtp", "checkOtp", "otpVerify", "verifyCode",
+        "verifyLogin", "loginWithOtp", "otpLogin", "verify", "signIn"
+    )
 
     private const val ROUTER_STATE_EN =
         """["",{"children":[["locale","en","d"],{"children":["__PAGE__",{},null,null]},null,null]},null,null,true]"""
@@ -32,7 +44,10 @@ object CirkleApiClient {
 
     private data class PendingOtpSession(
         val reference: String,
-        val cookies: Map<String, String>
+        val cookies: Map<String, String>,
+        val loginPageUrl: String = "",
+        val originUrl: String = "",
+        val loginPageHtml: String = ""
     )
 
     internal interface CirkleHttpTransport {
@@ -148,7 +163,7 @@ object CirkleApiClient {
                 cookies = sessionCookies,
                 fallbackActionId = usedActionId,
                 keywords = listOf("sendOtp", "requestOtp", "send_otp", "request_otp", "otp"),
-                excludeIds = setOf(VERIFY_OTP_ACTION, GET_BALANCE_ACTION)
+                excludeIds = setOf(CHECK_NUMBER_ACTION, VERIFY_OTP_ACTION, GET_BALANCE_ACTION, LAYOUT_ACTION)
             )
             if (discovered != null && discovered != usedActionId) {
                 usedActionId = discovered
@@ -179,7 +194,10 @@ object CirkleApiClient {
                         }
                         pendingOtpSessions[local] = PendingOtpSession(
                             reference = ref,
-                            cookies = LinkedHashMap(sessionCookies)
+                            cookies = LinkedHashMap(sessionCookies),
+                            loginPageUrl = loginPageUrl,
+                            originUrl = activeOrigin,
+                            loginPageHtml = loginPageHtml
                         )
                         val msg = CirkleBalanceParser.extractMessage(parsed.payload)
                             ?: "6-digit OTP sent to ${CirkleBalanceParser.formatMsisdnDisplay(local)}"
@@ -232,28 +250,46 @@ object CirkleApiClient {
 
         val verifyMsg: String
         var cookieExpiryMs = 0L
+        val verifyUrl = pending.loginPageUrl.takeIf { it.isNotBlank() && isAllowedCirkleUrl(it) } ?: "$cleanBase$PATH_EN"
+        val verifyOrigin = pending.originUrl.takeIf { it.isNotBlank() && isAllowedCirkleUrl(it) } ?: cleanBase
         var verifyActionId = discoveredVerifyOtpActionByBase[cleanBase] ?: VERIFY_OTP_ACTION
-        var verifyRes = postAction("$cleanBase$PATH_EN", verifyActionId, ROUTER_STATE_EN, verifyPayload, sessionCookies, cleanBase)
+        var verifyRes = postAction(verifyUrl, verifyActionId, ROUTER_STATE_EN, verifyPayload, sessionCookies, verifyOrigin)
 
         if (shouldRetryWithDiscoveredAction(verifyRes)) {
-            val discovered = discoverActionFromPageAndChunks(
+            if (discoveredVerifyOtpActionByBase[cleanBase] == verifyActionId) {
+                discoveredVerifyOtpActionByBase.remove(cleanBase)
+            }
+            val excludeIds = setOf(
+                verifyActionId,
+                CHECK_NUMBER_ACTION,
+                SEND_OTP_ACTION,
+                GET_BALANCE_ACTION,
+                LAYOUT_ACTION,
+                discoveredSendOtpActionByBase[cleanBase].orEmpty(),
+                discoveredBalanceActionByBase[cleanBase].orEmpty()
+            ).filter { it.isNotBlank() }.toSet()
+            val candidates = discoverActionCandidatesFromPageAndChunks(
                 pageHtml = "",
-                pageUrl = "$cleanBase$PATH_EN",
-                baseOrigin = cleanBase,
+                fallbackHtml = pending.loginPageHtml,
+                pageUrl = verifyUrl,
+                baseOrigin = verifyOrigin,
                 cookies = sessionCookies,
                 fallbackActionId = verifyActionId,
-                keywords = listOf("verifyOtp", "validateOtp", "verify_otp", "submitOtp"),
-                excludeIds = setOf(SEND_OTP_ACTION, GET_BALANCE_ACTION, discoveredSendOtpActionByBase[cleanBase].orEmpty())
+                keywords = VERIFY_OTP_KEYWORDS,
+                excludeIds = excludeIds,
+                maxCandidates = MAX_VERIFY_ACTION_RETRIES
             )
-            if (discovered != null && discovered != verifyActionId) {
-                verifyActionId = discovered
-                verifyRes = postAction("$cleanBase$PATH_EN", verifyActionId, ROUTER_STATE_EN, verifyPayload, sessionCookies, cleanBase)
+            for (candidate in candidates) {
+                verifyActionId = candidate
+                verifyRes = postAction(verifyUrl, verifyActionId, ROUTER_STATE_EN, verifyPayload, sessionCookies, verifyOrigin)
                 if (verifyRes is RawHttpResult.Success &&
                     CirkleBalanceParser.parseActionResponse(verifyRes.body, verifyRes.code) is CirkleActionParseResult.Success
                 ) {
                     discoveredVerifyOtpActionByBase[cleanBase] = verifyActionId
-                } else if (shouldRetryWithDiscoveredAction(verifyRes)) {
-                    discoveredVerifyOtpActionByBase.remove(cleanBase)
+                    break
+                }
+                if (!shouldRetryWithDiscoveredAction(verifyRes)) {
+                    break
                 }
             }
         }
@@ -379,18 +415,25 @@ object CirkleApiClient {
         var res = firstRes
         var retriedActionDiscovery = false
 
-        if (shouldRetryWithDiscoveredAction(res)) {
+        if (shouldDiscoverNewActionId(res)) {
+            val excludeIds = setOf(
+                CHECK_NUMBER_ACTION,
+                SEND_OTP_ACTION,
+                VERIFY_OTP_ACTION,
+                LAYOUT_ACTION,
+                discoveredSendOtpActionByBase[baseUrl].orEmpty(),
+                discoveredVerifyOtpActionByBase[baseUrl].orEmpty()
+            ).filter { it.isNotBlank() }.toSet()
             val discovered = discoverActionFromPageAndChunks(
                 pageHtml = "",
                 pageUrl = "$baseUrl$PATH_DASHBOARD",
                 baseOrigin = baseUrl,
                 cookies = sessionCookies,
                 fallbackActionId = actionId,
-                keywords = listOf("balance", "dashboard", "getBalance", "subscriber"),
-                excludeIds = setOf(SEND_OTP_ACTION, VERIFY_OTP_ACTION)
+                keywords = listOf("getBalance", "getDashboard", "dashboard", "balance", "subscriber", "accountSummary"),
+                excludeIds = excludeIds
             )
             if (discovered != null && discovered != actionId) {
-                discoveredBalanceActionByBase[baseUrl] = discovered
                 retriedActionDiscovery = true
                 res = postAction(
                     urlString = "$baseUrl$PATH_DASHBOARD",
@@ -401,6 +444,16 @@ object CirkleApiClient {
                     originUrl = baseUrl,
                     accessToken = accessToken
                 )
+                if (res is RawHttpResult.Success) {
+                    val parsedRetry = CirkleBalanceParser.parseActionResponse(res.body, res.code)
+                    if (parsedRetry is CirkleActionParseResult.Success &&
+                        parsedRetry.payload.optJSONObject("data") != null
+                    ) {
+                        discoveredBalanceActionByBase[baseUrl] = discovered
+                    } else if (parsedRetry is CirkleActionParseResult.Unreadable) {
+                        discoveredBalanceActionByBase.remove(baseUrl)
+                    }
+                }
             }
         }
 
@@ -510,6 +563,12 @@ object CirkleApiClient {
         return first
     }
 
+    private fun shouldDiscoverNewActionId(res: RawHttpResult): Boolean = when (res) {
+        is RawHttpResult.Success -> CirkleBalanceParser.parseActionResponse(res.body, res.code) is CirkleActionParseResult.Unreadable
+        is RawHttpResult.HttpError -> res.code == 400 || res.code == 404 || res.code == 409
+        is RawHttpResult.NetworkError -> false
+    }
+
     internal fun shouldRetryWithDiscoveredAction(res: RawHttpResult): Boolean {
         if (res is RawHttpResult.NetworkError) return false
         val headers = when (res) {
@@ -541,8 +600,10 @@ object CirkleApiClient {
 
         val lowerBody = body.lowercase(Locale.US)
         val mentionsStaleAction = lowerBody.contains("server action") ||
+            lowerBody.contains("action unavailable") ||
             lowerBody.contains("action not found") ||
             lowerBody.contains("unrecognized action") ||
+            lowerBody.contains("invalid server action") ||
             lowerBody.contains("deployment skew")
         if (mentionsStaleAction) return true
 
@@ -585,42 +646,117 @@ object CirkleApiClient {
         fallbackActionId: String,
         keywords: List<String>,
         excludeIds: Set<String>
-    ): String? {
+    ): String? = discoverActionCandidatesFromPageAndChunks(
+        pageHtml = pageHtml,
+        fallbackHtml = "",
+        pageUrl = pageUrl,
+        baseOrigin = baseOrigin,
+        cookies = cookies,
+        fallbackActionId = fallbackActionId,
+        keywords = keywords,
+        excludeIds = excludeIds,
+        maxCandidates = 1
+    ).firstOrNull()
+
+    private fun discoverActionCandidatesFromPageAndChunks(
+        pageHtml: String,
+        fallbackHtml: String,
+        pageUrl: String,
+        baseOrigin: String,
+        cookies: MutableMap<String, String>,
+        fallbackActionId: String,
+        keywords: List<String>,
+        excludeIds: Set<String>,
+        maxCandidates: Int
+    ): List<String> {
         val htmlToScan = if (pageHtml.isNotBlank()) {
             pageHtml
         } else {
             val fetched = getPage(pageUrl, cookies)
             if (fetched is RawHttpResult.Success) {
                 CirkleHttpHelper.applySetCookieHeaders(fetched.rawCookies, cookies)
-                fetched.body
+                fetched.body.ifBlank { fallbackHtml }
             } else {
-                ""
+                fallbackHtml
             }
         }
-        if (htmlToScan.isBlank()) return null
+        if (htmlToScan.isBlank()) return emptyList()
 
-        CirkleHttpHelper.discoverActionIdFromSource(
-            source = htmlToScan,
-            fallbackActionId = fallbackActionId,
-            keywords = keywords,
-            excludeIds = excludeIds
-        )?.let { return it }
+        val exactCandidates = LinkedHashSet<String>()
+        val proximityCandidates = LinkedHashSet<String>()
+        val fallbackCandidates = LinkedHashSet<String>()
+        val scannedUrls = LinkedHashSet<String>()
 
-        val chunkUrls = CirkleHttpHelper.extractNextScriptUrls(htmlToScan, baseOrigin, maxUrls = 6)
-        for (chunkUrl in chunkUrls) {
-            if (!isAllowedCirkleUrl(chunkUrl)) continue
-            val chunkRes = getPage(chunkUrl, cookies)
-            if (chunkRes is RawHttpResult.Success) {
-                val found = CirkleHttpHelper.discoverActionIdFromSource(
-                    source = chunkRes.body,
+        fun collectFromSource(source: String) {
+            CirkleHttpHelper.discoverActionCandidatesFromSource(
+                source = source,
+                fallbackActionId = fallbackActionId,
+                keywords = keywords,
+                excludeIds = excludeIds,
+                includeUnmatched = false,
+                exactBindingOnly = true
+            ).forEach { exactCandidates.add(it) }
+            if (exactCandidates.size < maxCandidates) {
+                CirkleHttpHelper.discoverActionCandidatesFromSource(
+                    source = source,
                     fallbackActionId = fallbackActionId,
                     keywords = keywords,
-                    excludeIds = excludeIds
-                )
-                if (!found.isNullOrBlank()) return found
+                    excludeIds = excludeIds,
+                    includeUnmatched = false
+                ).filter { it !in exactCandidates }.forEach { proximityCandidates.add(it) }
+                CirkleHttpHelper.discoverActionCandidatesFromSource(
+                    source = source,
+                    fallbackActionId = fallbackActionId,
+                    keywords = keywords,
+                    excludeIds = excludeIds,
+                    includeUnmatched = true
+                ).filter { it !in exactCandidates && it !in proximityCandidates }
+                    .forEach { fallbackCandidates.add(it) }
             }
         }
-        return null
+
+        collectFromSource(htmlToScan)
+
+        val nestedChunkPool = LinkedHashSet<String>()
+        val chunkUrls = CirkleHttpHelper.extractNextScriptUrls(
+            html = htmlToScan,
+            pageBaseUrl = baseOrigin,
+            maxUrls = MAX_SCAN_CHUNKS,
+            includeInlineChunkPaths = true
+        )
+
+        fun scanChunkList(urls: List<String>, collectNested: Boolean) {
+            for (chunkUrl in urls) {
+                if (!isAllowedCirkleUrl(chunkUrl) || !scannedUrls.add(chunkUrl)) continue
+                val chunkRes = getPage(chunkUrl, cookies)
+                if (chunkRes !is RawHttpResult.Success) continue
+                collectFromSource(chunkRes.body)
+                if (collectNested && nestedChunkPool.size < MAX_NESTED_CHUNKS * 2) {
+                    CirkleHttpHelper.extractNextScriptUrls(
+                        html = chunkRes.body,
+                        pageBaseUrl = baseOrigin,
+                        maxUrls = MAX_NESTED_CHUNKS,
+                        includeInlineChunkPaths = true
+                    ).filter { it !in scannedUrls }.forEach { nestedChunkPool.add(it) }
+                }
+                if (exactCandidates.size >= maxCandidates) return
+            }
+        }
+
+        if (exactCandidates.size < maxCandidates) {
+            scanChunkList(chunkUrls, collectNested = true)
+        }
+        if (exactCandidates.size < maxCandidates && nestedChunkPool.isNotEmpty()) {
+            scanChunkList(nestedChunkPool.take(MAX_NESTED_CHUNKS), collectNested = false)
+        }
+
+        val combined = LinkedHashSet<String>(
+            exactCandidates.size + proximityCandidates.size + fallbackCandidates.size
+        )
+        combined.addAll(exactCandidates)
+        combined.addAll(proximityCandidates)
+        combined.addAll(fallbackCandidates)
+        return combined.take(maxCandidates)
     }
 
     private fun extractOrigin(urlString: String, fallback: String): String =

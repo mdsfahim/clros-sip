@@ -98,6 +98,7 @@ import com.clros.data.ActiveCallNoteStore
 import com.clros.data.BangladeshNumberUtils
 import com.clros.data.SecureSessionStore
 import com.clros.sip.CallNetworkQuality
+import com.clros.sip.CallOverlayController
 import com.clros.sip.CallPhase
 import com.clros.sip.CallUiState
 import com.clros.sip.NetworkQualityTier
@@ -257,6 +258,7 @@ fun ActiveCallScreen(
     val t = LocalAppTextStyles.current
     val haptics = LocalHapticFeedback.current
     val reducedMotion = remember(context) { AppMotion.isReducedMotion(context) }
+    val pulseStyle by CallOverlayController.runtimePulseStyle.collectAsState()
 
     var showNetworkQualitySheet by remember { mutableStateOf(false) }
     var showAddCallSheet by remember { mutableStateOf(false) }
@@ -766,6 +768,13 @@ fun ActiveCallScreen(
                                             .height(12.dp)
                                             .background(c.outline)
                                     )
+                                    CallPulseIndicator(
+                                        phase = state.phase,
+                                        pulseStyle = pulseStyle,
+                                        color = if (state.phase == CallPhase.ON_HOLD) c.warning else c.mint,
+                                        dotSize = 6.dp,
+                                        reducedMotion = reducedMotion
+                                    )
                                     Text(
                                         text = pillRightText,
                                         style = if (isOngoingTimerVisible) t.monoCaption else t.caption3,
@@ -796,12 +805,25 @@ fun ActiveCallScreen(
                             CallPhase.CONNECTED -> "Connected"
                             else -> state.statusDetail
                         }
-                        Text(
-                            text = statusLabel,
-                            style = t.body5,
-                            color = if (state.phase == CallPhase.ON_HOLD) c.warning else c.inkSecondary,
-                            modifier = Modifier.testTag("active_call_phase_status")
-                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(AppSpacing.s25)
+                        ) {
+                            CallPulseIndicator(
+                                phase = state.phase,
+                                pulseStyle = pulseStyle,
+                                color = if (state.phase == CallPhase.ON_HOLD) c.warning else c.mint,
+                                dotSize = 7.dp,
+                                reducedMotion = reducedMotion,
+                                modifier = Modifier.testTag("active_call_phase_pulse")
+                            )
+                            Text(
+                                text = statusLabel,
+                                style = t.body5,
+                                color = if (state.phase == CallPhase.ON_HOLD) c.warning else c.inkSecondary,
+                                modifier = Modifier.testTag("active_call_phase_status")
+                            )
+                        }
 
                         if (isOngoingTimerVisible) {
                             Spacer(modifier = Modifier.height(AppSpacing.s25))

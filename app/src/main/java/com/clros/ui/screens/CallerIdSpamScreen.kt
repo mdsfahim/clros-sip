@@ -43,6 +43,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
@@ -101,7 +103,14 @@ fun CallerIdSpamScreen(
     onBack: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    BackHandler(onBack = onBack)
+    val focusManager = LocalFocusManager.current
+    val keyboardController = LocalSoftwareKeyboardController.current
+    val safeBack: () -> Unit = {
+        keyboardController?.hide()
+        focusManager.clearFocus(force = true)
+        onBack()
+    }
+    BackHandler(onBack = safeBack)
     val c = LocalAppColors.current
     val t = LocalAppTextStyles.current
     val metrics = LocalAppDisplayMetrics.current
@@ -109,6 +118,13 @@ fun CallerIdSpamScreen(
     val lifecycleOwner = LocalLifecycleOwner.current
     val reducedMotion = remember(context) { AppMotion.isReducedMotion(context) }
     val isImeVisible = WindowInsets.isImeVisible
+
+    DisposableEffect(Unit) {
+        onDispose {
+            keyboardController?.hide()
+            focusManager.clearFocus(force = true)
+        }
+    }
 
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
@@ -156,7 +172,7 @@ fun CallerIdSpamScreen(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 IconButton(
-                    onClick = onBack,
+                    onClick = safeBack,
                     modifier = Modifier
                         .size(48.dp)
                         .pressScale()

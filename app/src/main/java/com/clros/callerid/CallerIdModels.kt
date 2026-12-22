@@ -111,9 +111,9 @@ data class CallerIdClientConfig(
     fun parseOnboardingVersionTriple(): Triple<Int, Int, Int> = parseVersionTriple(onboardingVersion)
 
     companion object {
-        const val DEFAULT_ONBOARDING_VERSION = "26.50.6"
-        const val DEFAULT_SEARCH_VERSION = "26.50.6"
-        const val DEFAULT_ANDROID_OS_VERSION = "14"
+        const val DEFAULT_ONBOARDING_VERSION = "26.51.5"
+        const val DEFAULT_SEARCH_VERSION = "26.51.5"
+        const val DEFAULT_ANDROID_OS_VERSION = "16"
 
         private val APP_VERSION_REGEX = Regex("^\\d{1,3}\\.\\d{1,3}\\.\\d{1,3}$")
         private val OS_VERSION_REGEX = Regex("^\\d{1,2}(\\.\\d{1,2})?$")
@@ -133,8 +133,8 @@ data class CallerIdClientConfig(
         fun parseVersionTriple(version: String): Triple<Int, Int, Int> {
             val parts = version.trim().split('.')
             val major = parts.getOrNull(0)?.toIntOrNull() ?: 26
-            val minor = parts.getOrNull(1)?.toIntOrNull() ?: 50
-            val build = parts.getOrNull(2)?.toIntOrNull() ?: 6
+            val minor = parts.getOrNull(1)?.toIntOrNull() ?: 51
+            val build = parts.getOrNull(2)?.toIntOrNull() ?: 5
             return Triple(major, minor, build)
         }
 
@@ -144,13 +144,13 @@ data class CallerIdClientConfig(
             androidOsVersion: String
         ): String? {
             if (!isValidAppVersion(searchVersion)) {
-                return "Search version must use X.Y.Z format (for example, 26.50.6)."
+                return "Search version must use X.Y.Z format (for example, 26.51.5)."
             }
             if (!isValidAppVersion(onboardingVersion)) {
-                return "Onboarding version must use X.Y.Z format (for example, 26.50.6)."
+                return "Onboarding version must use X.Y.Z format (for example, 26.51.5)."
             }
             if (!isValidOsVersion(androidOsVersion)) {
-                return "Android OS version must be a number between 8 and 20 (for example, 14)."
+                return "Android OS version must be a number between 8 and 20 (for example, 16)."
             }
             return null
         }

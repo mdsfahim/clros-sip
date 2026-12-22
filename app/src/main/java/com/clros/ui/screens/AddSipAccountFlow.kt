@@ -52,6 +52,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -66,6 +67,8 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.ImeAction
@@ -169,6 +172,8 @@ fun AddSipAccountBottomSheet(
     val c = LocalAppColors.current
     val t = LocalAppTextStyles.current
     val density = LocalDensity.current
+    val focusManager = LocalFocusManager.current
+    val keyboardController = LocalSoftwareKeyboardController.current
 
     var isExpanded by remember { mutableStateOf(startExpanded) }
     var dragDeltaPx by remember { mutableFloatStateOf(0f) }
@@ -183,6 +188,16 @@ fun AddSipAccountBottomSheet(
             formError = null
             passwordVisible = false
             showRestrictedConfirmDialog = false
+        } else {
+            keyboardController?.hide()
+            focusManager.clearFocus(force = true)
+        }
+    }
+
+    DisposableEffect(Unit) {
+        onDispose {
+            keyboardController?.hide()
+            focusManager.clearFocus(force = true)
         }
     }
 
@@ -589,7 +604,20 @@ fun AddSipAccountFullScreen(
     onSave: (AddSipAccountDraft) -> String?,
     modifier: Modifier = Modifier
 ) {
-    BackHandler(onBack = onBack)
+    val focusManager = LocalFocusManager.current
+    val keyboardController = LocalSoftwareKeyboardController.current
+    val safeBack: () -> Unit = {
+        keyboardController?.hide()
+        focusManager.clearFocus(force = true)
+        onBack()
+    }
+    BackHandler(onBack = safeBack)
+    DisposableEffect(Unit) {
+        onDispose {
+            keyboardController?.hide()
+            focusManager.clearFocus(force = true)
+        }
+    }
     val c = LocalAppColors.current
     val t = LocalAppTextStyles.current
     val metrics = LocalAppDisplayMetrics.current

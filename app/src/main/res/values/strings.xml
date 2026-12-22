@@ -739,9 +739,9 @@
     <string name="caller_id_step_phone_label">Step 1 · Phone number</string>
     <string name="caller_id_step_otp_label">Step 2 · Verification code</string>
     <string name="caller_id_saved_lookups_title">Saved lookups</string>
-    <string name="caller_id_upgrade_banner_title">Client version needs update</string>
-    <string name="caller_id_upgrade_banner_fallback">The server rejected the current client version (HTTP 426). Your session is safe and lookups are paused.</string>
-    <string name="caller_id_upgrade_update_cta">Update version</string>
+    <string name="caller_id_upgrade_banner_title">Client version outdated</string>
+    <string name="caller_id_upgrade_banner_fallback">HTTP 426 · Session safe · Update client version</string>
+    <string name="caller_id_upgrade_update_cta">Update</string>
     <string name="caller_id_upgrade_retry_cta">Retry</string>
     <string name="caller_id_upgrade_retry_cleared_toast">Pause cleared. Ready to retry Caller ID lookups.</string>
     <string name="caller_id_manual_token_toggle">Use existing session token</string>
@@ -914,6 +914,11 @@
     <string name="settings_customization_navigation_desc">Recent calls and contacts button placement</string>
     <string name="settings_customization_recent_calls_title">Recent calls screen</string>
     <string name="settings_customization_recent_calls_desc">Informations shown on each call log row</string>
+    <string name="settings_customization_call_pulse_title">Call pulse animation</string>
+    <string name="settings_customization_call_pulse_desc">Motion cues for call bar, overlays, and call screen</string>
+    <string name="call_pulse_settings_title">Call pulse animation</string>
+    <string name="call_pulse_section_label">Motion style</string>
+    <string name="call_pulse_reduced_motion_note">System animator duration scale is off, so looping pulses are paused automatically.</string>
 
     <!-- Navigation Settings -->
     <string name="navigation_settings_title">Navigation</string>
@@ -933,6 +938,28 @@
     <string name="recent_calls_info_compact_title">Compact</string>
     <string name="recent_calls_info_compact_desc">Hide numbers for saved contacts, show SIM and Wi-Fi SIM icons</string>
     <string name="recent_calls_info_preview_label">Live preview</string>
+
+    <!-- Offline Missed Call Checker Settings -->
+    <string name="calling_accounts_menu_missed_calls">Missed calls</string>
+    <string name="missed_calls_settings_title">Missed calls</string>
+    <string name="missed_calls_checker_toggle_title">Offline missed call checker</string>
+    <string name="missed_calls_checker_toggle_desc">Checks supported AmarIP / BanglaCall and Weblink accounts with Balance check turned on after reconnecting.</string>
+    <string name="missed_calls_timer_title">Minimum offline timer</string>
+    <string name="missed_calls_timer_option_min">%1$d min</string>
+    <string name="missed_calls_timer_caption">Sets both the minimum offline time before checking and the cooldown between checks. Daily safety limit: %1$d checks per account.</string>
+    <string name="missed_calls_warning_title">Important notice</string>
+    <string name="missed_calls_warning_providers">Supported providers only: Automatic missed-call checks currently work only for AmarIP / BanglaCall and Weblink accounts.</string>
+    <string name="missed_calls_warning_balance_required">Balance check required: This feature works only when Balance check is turned on for that account. If your web portal password is different from your SIP password, add your web password in your account\'s balance settings so sign-in can succeed.</string>
+    <string name="missed_calls_warning_account_safety">Account safety: Checking too often or using an outdated password can cause your provider to temporarily slow down or block portal sign-ins. Shorter timers check sooner, while longer timers are safer for your account and battery.</string>
+    <string name="missed_calls_warning_auto_protection">Automatic protection: If your provider rejects a sign-in or asks the app to slow down, checks pause automatically until you update your password or tap Resume.</string>
+    <string name="missed_calls_support_title">Need another SIP provider added?</string>
+    <string name="missed_calls_support_desc">Currently only AmarIP / BanglaCall and Weblink web portals are connected. Contact support to formally request adding your SIP provider to the offline missed-call checker.</string>
+    <string name="missed_calls_support_cta">Contact support</string>
+    <string name="missed_calls_accounts_section_label">Account status</string>
+    <string name="missed_calls_empty_title">No SIP accounts added yet</string>
+    <string name="missed_calls_empty_desc">Add an AmarIP / BanglaCall or Weblink account and turn on Balance check to receive offline missed-call alerts.</string>
+    <string name="missed_calls_resume_action">Resume</string>
+    <string name="missed_calls_resumed_toast">Missed-call checks resumed for %1$s</string>
 </resources>
 
 

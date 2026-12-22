@@ -79,6 +79,8 @@ class CLrosSipApplication : Application() {
         CallOverlayController.setRuntimeOptIn(overlayEnabled)
         CallOverlayController.setRuntimeStyle(sessionStore.getFloatingOverlayStyle())
         CallOverlayController.setRuntimeThemeMode(sessionStore.getFloatingOverlayThemeMode())
+        CallOverlayController.setRuntimePulseStyle(sessionStore.getCallPulseMotionStyle())
+        CallOverlayController.setRuntimePulseStyle(sessionStore.getCallPulseMotionStyle())
 
         // Persist completed SIP calls even if MainActivity / DialerViewModel was never opened
         appScope.launch {
@@ -143,7 +145,9 @@ class CLrosSipApplication : Application() {
         appScope.launch {
             sipManager.accountReconnectedAfterOffline.collect { reconnect ->
                 val account = reconnect.account
+                if (!sessionStore.isOfflineMissedCheckEnabled()) return@collect
                 if (SipBillingClient.detectBillingProvider(account) == null) return@collect
+                if (sessionStore.getBalanceConsent(account.id) != com.clros.sip.SipBalanceConsent.ENABLED) return@collect
                 if (!queuedOrInFlightOfflineChecks.add(account.id)) return@collect
                 val sent = offlineReconnectQueue.trySend(reconnect).isSuccess
                 if (!sent) {
@@ -157,7 +161,9 @@ class CLrosSipApplication : Application() {
             for (reconnect in offlineReconnectQueue) {
                 val account = reconnect.account
                 try {
+                    if (!sessionStore.isOfflineMissedCheckEnabled()) continue
                     val provider = SipBillingClient.detectBillingProvider(account) ?: continue
+                    if (sessionStore.getBalanceConsent(account.id) != com.clros.sip.SipBalanceConsent.ENABLED) continue
 
                     // Wait brief settle delay so flapping connections abort locally without server traffic
                     val elapsedSinceReconnect = (System.currentTimeMillis() - reconnect.reconnectedAtMillis)
@@ -166,6 +172,8 @@ class CLrosSipApplication : Application() {
                     if (remainingSettleMs > 0L) {
                         delay(remainingSettleMs)
                     }
+                    if (!sessionStore.isOfflineMissedCheckEnabled()) continue
+                    if (sessionStore.getBalanceConsent(account.id) != com.clros.sip.SipBalanceConsent.ENABLED) continue
                     if (!sipManager.isAccountCurrentlyRegistered(account.id)) continue
 
                     // Stagger sequential checks if multiple accounts reconnected together
@@ -177,15 +185,22 @@ class CLrosSipApplication : Application() {
                         if (remainingStaggerMs > 0L) {
                             delay(remainingStaggerMs)
                         }
+                        if (!sessionStore.isOfflineMissedCheckEnabled()) continue
+                        if (sessionStore.getBalanceConsent(account.id) != com.clros.sip.SipBalanceConsent.ENABLED) continue
                         if (!sipManager.isAccountCurrentlyRegistered(account.id)) continue
                     }
 
                     val now = System.currentTimeMillis()
+                    val intervalMs = SipBillingClient.offlineMissedCheckIntervalMs(
+                        sessionStore.getOfflineMissedCheckMinutes()
+                    )
                     val safetyState = sessionStore.getOfflineMissedCheckSafetyState(account.id)
                     val decision = SipBillingClient.evaluateOfflineMissedCallSafety(
                         wentOfflineAtMillis = reconnect.wentOfflineAtMillis,
                         safetyState = safetyState,
-                        nowMillis = now
+                        nowMillis = now,
+                        minOfflineMs = intervalMs,
+                        cooldownMs = intervalMs
                     )
                     if (decision != OfflineMissedCheckDecision.ALLOWED) continue
 

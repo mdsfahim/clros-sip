@@ -1384,6 +1384,7 @@ fun CallingAccountsScreen(
     onReorderAccounts: (fromIndex: Int, toIndex: Int) -> Unit,
     onOpenCallLogImporter: () -> Unit = {},
     onOpenAudioCodecs: () -> Unit = {},
+    onOpenMissedCallsSettings: () -> Unit = {},
     universalSipBalanceEnabled: Boolean = false,
     mizuBalanceStates: Map<String, MizuBalanceUiState> = emptyMap(),
     onOpenMizuBalanceDialog: (String) -> Unit = {},
@@ -1548,6 +1549,28 @@ fun CallingAccountsScreen(
                                     onOpenAudioCodecs()
                                 },
                                 modifier = Modifier.testTag("calling_accounts_menu_audio_codecs")
+                            )
+                            DropdownMenuItem(
+                                text = {
+                                    Text(
+                                        text = stringResource(R.string.calling_accounts_menu_missed_calls),
+                                        style = t.body3,
+                                        color = c.inkPrimary
+                                    )
+                                },
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = PhosphorIcons.PhoneMissed,
+                                        contentDescription = null,
+                                        tint = c.mint,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                },
+                                onClick = {
+                                    showOverflowMenu = false
+                                    onOpenMissedCallsSettings()
+                                },
+                                modifier = Modifier.testTag("calling_accounts_menu_missed_calls")
                             )
                         }
                     }

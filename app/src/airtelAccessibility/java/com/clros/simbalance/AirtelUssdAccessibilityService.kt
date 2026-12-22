@@ -116,7 +116,8 @@ class AirtelUssdAccessibilityService : AccessibilityService() {
         val combinedBody = bodyLines.distinct().joinToString("\n")
         if (!AirtelUssdDialogAnalyzer.isLikelyBalanceSummary(combinedBody, session.operator)) return
 
-        val parsePacks = session.operator == BdSimOperator.AIRTEL
+        val parsePacks = session.operator == BdSimOperator.AIRTEL ||
+            session.operator == BdSimOperator.RYZE
         val parsed = SimBalanceParser.parse(combinedBody, parsePacks = parsePacks)
         val clickedCancel = clickNodeOrClickableParent(cancelNode)
         val dismissedCleanly = if (clickedCancel) {

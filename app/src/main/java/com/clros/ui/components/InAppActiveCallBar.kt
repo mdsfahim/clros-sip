@@ -31,6 +31,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -38,14 +40,19 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.layout.offset
 import com.clros.R
 import com.clros.sip.CallOverlayController
 import com.clros.sip.CallPhase
 import com.clros.sip.CallUiState
+import com.clros.ui.screens.CallPulseIndicator
+import com.clros.ui.theme.AppMotion
 import com.clros.ui.theme.AppSpacing
+import com.clros.ui.theme.CallPulseMotionStyle
 import com.clros.ui.theme.LocalAppColors
 import com.clros.ui.theme.LocalAppTextStyles
 import com.clros.ui.theme.PhosphorIcons
+import com.clros.ui.theme.ResolvedCallPulseEffect
 import com.clros.ui.theme.pressScale
 
 /**
@@ -60,12 +67,15 @@ fun InAppActiveCallBar(
     onReturnToCall: () -> Unit,
     onAnswer: () -> Unit,
     onHangup: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    pulseStyle: CallPulseMotionStyle = CallPulseMotionStyle.ADAPTIVE
 ) {
     if (!callState.isActive) return
 
+    val context = LocalContext.current
     val c = LocalAppColors.current
     val t = LocalAppTextStyles.current
+    val reducedMotion = androidx.compose.runtime.remember(context) { AppMotion.isReducedMotion(context) }
 
     val isIncoming = callState.phase == CallPhase.INCOMING_RINGING
     val isOnHold = callState.phase == CallPhase.ON_HOLD
@@ -74,17 +84,23 @@ fun InAppActiveCallBar(
         isIncoming -> Color(0xFF047857)
         else -> Color(0xFF0E8A5F)
     }
-
-    val pulseTransition = rememberInfiniteTransition(label = "in_app_call_pulse")
-    val pulseAlpha by pulseTransition.animateFloat(
-        initialValue = 0.45f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 800),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "in_app_call_dot_alpha"
-    )
+    val pulseDotColor = if (isOnHold) Color(0xFFFDE68A) else Color(0xFFA7F3D0)
+    val resolvedEffect = pulseStyle.resolveEffect(callState.phase, reducedMotion)
+    val badgeScale = if (resolvedEffect == ResolvedCallPulseEffect.RIPPLE || resolvedEffect == ResolvedCallPulseEffect.BEACON) {
+        val transition = rememberInfiniteTransition(label = "in_app_call_badge_${resolvedEffect.name}")
+        val animated by transition.animateFloat(
+            initialValue = 1f,
+            targetValue = if (resolvedEffect == ResolvedCallPulseEffect.RIPPLE) 1.05f else 1.035f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = resolvedEffect.cycleDurationMs / 2),
+                repeatMode = RepeatMode.Reverse
+            ),
+            label = "in_app_call_badge_scale"
+        )
+        animated
+    } else {
+        1f
+    }
 
     val slotBadge = CallOverlayController.formatSlotBadge(callState)
     val subtitleText = when (callState.phase) {
@@ -126,26 +142,37 @@ fun InAppActiveCallBar(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Box(
-                    modifier = Modifier
-                        .size(36.dp)
-                        .clip(CircleShape)
-                        .background(Color.White.copy(alpha = 0.18f)),
+                    modifier = Modifier.size(36.dp),
                     contentAlignment = Alignment.Center
                 ) {
-                    Icon(
-                        imageVector = PhosphorIcons.Phone,
-                        contentDescription = null,
-                        tint = Color.White,
-                        modifier = Modifier.size(18.dp)
-                    )
                     Box(
                         modifier = Modifier
-                            .align(Alignment.TopEnd)
-                            .padding(3.dp)
-                            .size(7.dp)
-                            .alpha(pulseAlpha)
+                            .size(36.dp)
+                            .graphicsLayer {
+                                scaleX = badgeScale
+                                scaleY = badgeScale
+                            }
                             .clip(CircleShape)
-                            .background(Color(0xFFA7F3D0))
+                            .background(Color.White.copy(alpha = 0.18f)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = PhosphorIcons.Phone,
+                            contentDescription = null,
+                            tint = Color.White,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                    CallPulseIndicator(
+                        phase = callState.phase,
+                        pulseStyle = pulseStyle,
+                        color = pulseDotColor,
+                        dotSize = 7.dp,
+                        reducedMotion = reducedMotion,
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .offset(x = 4.dp, y = (-4).dp)
+                            .testTag("in_app_call_bar_pulse_indicator")
                     )
                 }
 

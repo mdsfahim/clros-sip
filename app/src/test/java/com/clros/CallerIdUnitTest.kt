@@ -305,21 +305,22 @@ class CallerIdUnitTest {
     fun clientConfigFormatsUserAgentsAndValidatesVersions() {
         val defaults = CallerIdClientConfig()
         assertFalse(defaults.isCustom)
-        assertEquals("Truecaller/26.50.6 (Android;14)", defaults.onboardingUserAgent())
-        assertEquals("Truecaller/26.50.6 (Android;14)", defaults.searchUserAgent())
-        assertEquals(Triple(26, 50, 6), defaults.parseOnboardingVersionTriple())
+        assertEquals("Truecaller/26.51.5 (Android;16)", defaults.onboardingUserAgent())
+        assertEquals("Truecaller/26.51.5 (Android;16)", defaults.searchUserAgent())
+        assertEquals("Truecaller/26.51.5 (Android;16)", CallerIdApiClient.FALLBACK_SEARCH_USER_AGENT)
+        assertEquals(Triple(26, 51, 5), defaults.parseOnboardingVersionTriple())
 
-        assertEquals(null, CallerIdClientConfig.validate("26.51.5", "26.50.6", "15"))
-        assertTrue(CallerIdClientConfig.validate("bad", "26.50.6", "14") != null)
-        assertTrue(CallerIdClientConfig.validate("26.50.6", "26.50", "14") != null)
-        assertTrue(CallerIdClientConfig.validate("26.50.6", "26.50.6", "5") != null)
+        assertEquals(null, CallerIdClientConfig.validate("26.51.5", "26.50.6", "16"))
+        assertTrue(CallerIdClientConfig.validate("bad", "26.51.5", "16") != null)
+        assertTrue(CallerIdClientConfig.validate("26.51.5", "26.51", "16") != null)
+        assertTrue(CallerIdClientConfig.validate("26.51.5", "26.51.5", "5") != null)
 
         val fallback = CallerIdClientConfig.fromStored("bad", null, "99")
         assertEquals(CallerIdClientConfig.DEFAULT_ONBOARDING_VERSION, fallback.onboardingVersion)
         assertEquals(CallerIdClientConfig.DEFAULT_SEARCH_VERSION, fallback.searchVersion)
         assertEquals(CallerIdClientConfig.DEFAULT_ANDROID_OS_VERSION, fallback.androidOsVersion)
 
-        val custom = CallerIdClientConfig.fromStored("26.51.5", "26.51.5", "15")
+        val custom = CallerIdClientConfig.fromStored("26.52.1", "26.52.1", "15")
         assertTrue(custom.isCustom)
     }
 
@@ -341,8 +342,7 @@ class CallerIdUnitTest {
         val formatted = CallerIdApiClient.formatUpgradeRequiredMessage(
             """{"status":42601,"message":"Client must be upgraded"}"""
         )
-        assertTrue(formatted.contains("HTTP 426"))
-        assertTrue(formatted.contains("session is safe"))
+        assertEquals("HTTP 426 · Session safe · Update client version", formatted)
     }
 
     @Test

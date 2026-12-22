@@ -85,7 +85,7 @@ object AirtelUssdDialogAnalyzer {
     ): Boolean {
         val trimmed = text.trim()
         if (trimmed.isEmpty() || isTransientProgressDialog(trimmed)) return false
-        val parsePacks = operator == BdSimOperator.AIRTEL
+        val parsePacks = operator == BdSimOperator.AIRTEL || operator == BdSimOperator.RYZE
         val parsed = SimBalanceParser.parse(trimmed, parsePacks = parsePacks)
         if (!parsed.balance.isNullOrBlank()) return true
         if (!parsePacks) return false

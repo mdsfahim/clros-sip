@@ -32,11 +32,15 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.input.InputTransformation
+import androidx.compose.foundation.text.input.TextFieldLineLimits
+import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -44,6 +48,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
@@ -53,10 +58,11 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.InterceptPlatformTextInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.TextRange
-import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -80,6 +86,8 @@ import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
+
+private val AllowedDialChars = setOf('+', '*', '#', ',', ';')
 
 private data class DialKeySpec(
     val primary: Char,
@@ -329,19 +337,63 @@ fun DialpadSheet(
     val scaledPillHeight = DialerHeightConfig.resolvePillHeightDp(metrics.dialpadPillMinHeight.value, clampedScale).dp
     val scaledVerticalPad = (if (metrics.isShortViewport) 6f else 10f * clampedScale).coerceIn(4f, 18f).dp
 
-    var selection by remember { mutableStateOf(TextRange(dialedNumber.length)) }
+    val focusManager = LocalFocusManager.current
+    val keyboardController = LocalSoftwareKeyboardController.current
+    val textFieldState = remember {
+        TextFieldState(
+            initialText = dialedNumber,
+            initialSelection = TextRange(dialedNumber.length)
+        )
+    }
     var lastLocalEditText by remember { mutableStateOf(dialedNumber) }
+    val dialpadInputTransformation = remember {
+        InputTransformation {
+            val currentText = asCharSequence()
+            var hasInvalid = false
+            for (i in 0 until currentText.length) {
+                val ch = currentText[i]
+                if (!ch.isDigit() && ch !in AllowedDialChars) {
+                    hasInvalid = true
+                    break
+                }
+            }
+            if (hasInvalid || length > DialpadTextEditor.MAX_LENGTH) {
+                val filtered = buildString(minOf(length, DialpadTextEditor.MAX_LENGTH)) {
+                    for (i in 0 until currentText.length) {
+                        if (this.length >= DialpadTextEditor.MAX_LENGTH) break
+                        val ch = currentText[i]
+                        if (ch.isDigit() || ch in AllowedDialChars) append(ch)
+                    }
+                }
+                replace(0, length, filtered)
+            }
+        }
+    }
 
     LaunchedEffect(dialedNumber) {
-        if (dialedNumber != lastLocalEditText) {
+        if (dialedNumber != textFieldState.text.toString()) {
             lastLocalEditText = dialedNumber
-            selection = TextRange(dialedNumber.length)
-        } else {
-            val clampedStart = selection.start.coerceIn(0, dialedNumber.length)
-            val clampedEnd = selection.end.coerceIn(0, dialedNumber.length)
-            if (clampedStart != selection.start || clampedEnd != selection.end) {
-                selection = TextRange(clampedStart, clampedEnd)
+            textFieldState.edit {
+                replace(0, length, dialedNumber)
+                selection = TextRange(dialedNumber.length)
             }
+        }
+    }
+
+    LaunchedEffect(textFieldState) {
+        snapshotFlow { textFieldState.text.toString() }
+            .collect { current ->
+                if (current != lastLocalEditText && current != dialedNumber && onUpdateDialedNumber != null) {
+                    lastLocalEditText = current
+                    onUpdateDialedNumber(current, null)
+                }
+            }
+    }
+
+    DisposableEffect(Unit) {
+        onDispose {
+            keyboardController?.hide()
+            focusManager.clearFocus(force = true)
         }
     }
 
@@ -352,14 +404,19 @@ fun DialpadSheet(
             onDismissClipboardNumber()
         }
         if (onUpdateDialedNumber != null) {
+            val current = textFieldState.text.toString()
+            val currentSelection = textFieldState.selection
             val result = DialpadTextEditor.insertDigit(
-                current = dialedNumber,
-                selectionStart = selection.start,
-                selectionEnd = selection.end,
+                current = current,
+                selectionStart = currentSelection.start,
+                selectionEnd = currentSelection.end,
                 digit = digit
             )
             lastLocalEditText = result.text
-            selection = TextRange(result.cursor)
+            textFieldState.edit {
+                replace(0, length, result.text)
+                selection = TextRange(result.cursor)
+            }
             onUpdateDialedNumber(result.text, digit)
         } else {
             onDigitPress(digit)
@@ -370,13 +427,18 @@ fun DialpadSheet(
         if (hasClipboardPrefill) {
             onDismissClipboardNumber()
         } else if (onUpdateDialedNumber != null) {
+            val current = textFieldState.text.toString()
+            val currentSelection = textFieldState.selection
             val result = DialpadTextEditor.deleteBackward(
-                current = dialedNumber,
-                selectionStart = selection.start,
-                selectionEnd = selection.end
+                current = current,
+                selectionStart = currentSelection.start,
+                selectionEnd = currentSelection.end
             )
             lastLocalEditText = result.text
-            selection = TextRange(result.cursor)
+            textFieldState.edit {
+                replace(0, length, result.text)
+                selection = TextRange(result.cursor)
+            }
             if (result.text != dialedNumber) {
                 onUpdateDialedNumber(result.text, null)
             }
@@ -390,7 +452,10 @@ fun DialpadSheet(
             onDismissClipboardNumber()
         }
         lastLocalEditText = ""
-        selection = TextRange(0)
+        textFieldState.edit {
+            replace(0, length, "")
+            selection = TextRange(0)
+        }
         onClearAll()
     }
 
@@ -513,33 +578,18 @@ fun DialpadSheet(
                         }
 
                         val displayStyle = if (dialedNumber.length > 13) t.monoTitle else t.monoHeading
-                        val safeSelection = TextRange(
-                            selection.start.coerceIn(0, dialedNumber.length),
-                            selection.end.coerceIn(0, dialedNumber.length)
-                        )
+                        DisposableEffect(Unit) {
+                            onDispose {
+                                focusManager.clearFocus(force = true)
+                            }
+                        }
                         InterceptPlatformTextInput(
                             interceptor = { _, _ -> awaitCancellation() }
                         ) {
                             BasicTextField(
-                                value = TextFieldValue(
-                                    text = dialedNumber,
-                                    selection = safeSelection
-                                ),
-                                onValueChange = { updated ->
-                                    val filtered = updated.text
-                                        .filter { it.isDigit() || it in setOf('+', '*', '#', ',', ';') }
-                                        .take(DialpadTextEditor.MAX_LENGTH)
-                                    val nextSel = TextRange(
-                                        updated.selection.start.coerceIn(0, filtered.length),
-                                        updated.selection.end.coerceIn(0, filtered.length)
-                                    )
-                                    selection = nextSel
-                                    if (filtered != dialedNumber && onUpdateDialedNumber != null) {
-                                        lastLocalEditText = filtered
-                                        onUpdateDialedNumber(filtered, null)
-                                    }
-                                },
-                                singleLine = true,
+                                state = textFieldState,
+                                inputTransformation = dialpadInputTransformation,
+                                lineLimits = TextFieldLineLimits.SingleLine,
                                 textStyle = displayStyle.copy(
                                     color = c.inkPrimary,
                                     textAlign = TextAlign.Center

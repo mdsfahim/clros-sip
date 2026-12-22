@@ -230,6 +230,28 @@ enum class OfflineMissedCheckDecision {
     DAILY_CAP_REACHED
 }
 
+enum class OfflineMissedAccountStatusTone {
+    READY,
+    ATTENTION,
+    MUTED
+}
+
+/**
+ * Plain-language UI row representing whether automatic offline missed-call checks can run
+ * for a configured SIP account. Intentionally avoids HTTP or server error codes.
+ */
+data class OfflineMissedAccountStatusRow(
+    val accountId: String,
+    val accountLabel: String,
+    val providerName: String,
+    val isSupportedProvider: Boolean,
+    val isBalanceEnabled: Boolean,
+    val statusLabel: String,
+    val detailText: String,
+    val tone: OfflineMissedAccountStatusTone,
+    val canResume: Boolean
+)
+
 /**
  * Pure-Kotlin HTTPS client for BanglaCall / AmarIP and Weblink billing portals.
  *
@@ -245,12 +267,151 @@ object SipBillingClient {
     const val BALANCE_COOLDOWN_MS = 45L * 60L * 1000L // 45 minutes (within 30-60 min policy)
     const val MANUAL_CDR_IMPORT_COOLDOWN_MS = 24L * 60L * 60L * 1000L // 1 import per 24 hours per account
     const val DAILY_CDR_CHECK_COOLDOWN_MS = 24L * 60L * 60L * 1000L // 1 server diff check per 24 hours per account
-    const val OFFLINE_MIN_DURATION_MS = 30L * 1000L // Anti-flicker: require >= 30s offline before checking
-    const val OFFLINE_MISSED_CHECK_COOLDOWN_MS = 10L * 60L * 1000L // Max 1 check per 10-minute period per account
+    const val OFFLINE_MIN_DURATION_MS = 30L * 1000L // Legacy default floor constant
+    const val OFFLINE_MISSED_CHECK_COOLDOWN_MS = 10L * 60L * 1000L // Default 10-minute cooldown
+    const val DEFAULT_OFFLINE_MISSED_CHECK_ENABLED = true
+    const val DEFAULT_OFFLINE_MISSED_CHECK_MINUTES = 10
+    val OFFLINE_MISSED_CHECK_MINUTE_OPTIONS: List<Int> = listOf(5, 10, 20)
     const val OFFLINE_MISSED_SETTLE_DELAY_MS = 5_000L // Wait 5s after SIP REGISTERED before contacting portal
     const val OFFLINE_MISSED_MULTI_ACCOUNT_STAGGER_MS = 3_000L // Sequential delay between multiple accounts
     const val OFFLINE_MISSED_DAILY_WINDOW_MS = 24L * 60L * 60L * 1000L // 24-hour rolling safety cap window
     const val OFFLINE_MISSED_MAX_DAILY_CHECKS = 12 // Max 12 automatic offline checks per account per 24h
+
+    fun normalizeOfflineMissedCheckMinutes(rawMinutes: Int): Int {
+        return if (rawMinutes in OFFLINE_MISSED_CHECK_MINUTE_OPTIONS) {
+            rawMinutes
+        } else {
+            DEFAULT_OFFLINE_MISSED_CHECK_MINUTES
+        }
+    }
+
+    fun offlineMissedCheckIntervalMs(minutes: Int): Long {
+        return normalizeOfflineMissedCheckMinutes(minutes) * 60L * 1000L
+    }
+
+    /**
+     * Resolves a user-friendly status row for the Missed calls settings screen without exposing
+     * HTTP numbers or technical error codes.
+     */
+    fun resolveOfflineMissedAccountStatus(
+        accountId: String,
+        accountLabel: String,
+        provider: SipBillingProvider?,
+        isBalanceEnabled: Boolean,
+        checkerEnabled: Boolean,
+        safetyState: OfflineMissedCheckSafetyState,
+        nowMillis: Long,
+        dailyWindowMs: Long = OFFLINE_MISSED_DAILY_WINDOW_MS,
+        maxDailyChecks: Int = OFFLINE_MISSED_MAX_DAILY_CHECKS
+    ): OfflineMissedAccountStatusRow {
+        val providerLabel = when (provider) {
+            SipBillingProvider.AMARIP -> "AmarIP / BanglaCall"
+            SipBillingProvider.WEBLINK -> "Weblink"
+            null -> ""
+        }
+        if (provider == null) {
+            return OfflineMissedAccountStatusRow(
+                accountId = accountId,
+                accountLabel = accountLabel,
+                providerName = providerLabel,
+                isSupportedProvider = false,
+                isBalanceEnabled = isBalanceEnabled,
+                statusLabel = "Not supported",
+                detailText = "Currently only AmarIP / BanglaCall and Weblink accounts are supported.",
+                tone = OfflineMissedAccountStatusTone.MUTED,
+                canResume = false
+            )
+        }
+        if (!checkerEnabled) {
+            return OfflineMissedAccountStatusRow(
+                accountId = accountId,
+                accountLabel = accountLabel,
+                providerName = providerLabel,
+                isSupportedProvider = true,
+                isBalanceEnabled = isBalanceEnabled,
+                statusLabel = "Off",
+                detailText = "Turn on the missed call checker above to check this account after reconnecting.",
+                tone = OfflineMissedAccountStatusTone.MUTED,
+                canResume = false
+            )
+        }
+        if (!isBalanceEnabled) {
+            return OfflineMissedAccountStatusRow(
+                accountId = accountId,
+                accountLabel = accountLabel,
+                providerName = providerLabel,
+                isSupportedProvider = true,
+                isBalanceEnabled = false,
+                statusLabel = "Balance check off",
+                detailText = "Turn on Balance check for this account (add your web portal password if different from your SIP password) to enable checks.",
+                tone = OfflineMissedAccountStatusTone.ATTENTION,
+                canResume = false
+            )
+        }
+        if (safetyState.pausedUntilRecovery) {
+            val detail = if (safetyState.pauseReason == "rate_limited") {
+                "Your provider asked the app to slow down. Wait a little, then tap Resume."
+            } else {
+                "Could not sign in to your web portal. Check your web password in balance settings, then tap Resume."
+            }
+            return OfflineMissedAccountStatusRow(
+                accountId = accountId,
+                accountLabel = accountLabel,
+                providerName = providerLabel,
+                isSupportedProvider = true,
+                isBalanceEnabled = true,
+                statusLabel = "Paused",
+                detailText = detail,
+                tone = OfflineMissedAccountStatusTone.ATTENTION,
+                canResume = true
+            )
+        }
+        if (safetyState.backoffUntilMillis > nowMillis) {
+            return OfflineMissedAccountStatusRow(
+                accountId = accountId,
+                accountLabel = accountLabel,
+                providerName = providerLabel,
+                isSupportedProvider = true,
+                isBalanceEnabled = true,
+                statusLabel = "Resting",
+                detailText = "Waiting briefly after a connection problem before checking again.",
+                tone = OfflineMissedAccountStatusTone.ATTENTION,
+                canResume = true
+            )
+        }
+        val inActiveDailyWindow = safetyState.dailyWindowStartMillis > 0L &&
+            (nowMillis - safetyState.dailyWindowStartMillis) in 0L until dailyWindowMs
+        val checksToday = if (inActiveDailyWindow) safetyState.dailyCheckCount.coerceAtLeast(0) else 0
+        if (checksToday >= maxDailyChecks) {
+            return OfflineMissedAccountStatusRow(
+                accountId = accountId,
+                accountLabel = accountLabel,
+                providerName = providerLabel,
+                isSupportedProvider = true,
+                isBalanceEnabled = true,
+                statusLabel = "Daily limit reached",
+                detailText = "Used $maxDailyChecks of $maxDailyChecks checks today. Automatic checks resume tomorrow.",
+                tone = OfflineMissedAccountStatusTone.MUTED,
+                canResume = false
+            )
+        }
+        val readyDetail = if (checksToday == 0) {
+            "Ready to check after your line stays offline. No checks used today."
+        } else {
+            "$checksToday of $maxDailyChecks checks used today."
+        }
+        return OfflineMissedAccountStatusRow(
+            accountId = accountId,
+            accountLabel = accountLabel,
+            providerName = providerLabel,
+            isSupportedProvider = true,
+            isBalanceEnabled = true,
+            statusLabel = "Ready",
+            detailText = readyDetail,
+            tone = OfflineMissedAccountStatusTone.READY,
+            canResume = false
+        )
+    }
     const val OFFLINE_MISSED_BASE_BACKOFF_MS = 20L * 60L * 1000L // 20m -> 40m -> 80m -> 160m -> 4h max
     const val OFFLINE_MISSED_MAX_BACKOFF_MS = 4L * 60L * 60L * 1000L
     const val MAX_BALANCE_RETRIES = 2

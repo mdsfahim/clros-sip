@@ -3719,8 +3719,8 @@ class ExampleUnitTest {
         assertTrue(robi.usesUssd)
 
         assertEquals(BdSimOperator.GRAMEENPHONE, BdSimOperator.detect("Grameenphone", "GP"))
-        assertEquals(BdSimOperator.UNSUPPORTED, BdSimOperator.detect("Skitto", "SIM 2"))
-        assertEquals(BdSimOperator.UNSUPPORTED, BdSimOperator.detect("RYZE", "SIM 2"))
+        assertEquals(BdSimOperator.SKITTO, BdSimOperator.detect("Skitto", "SIM 2"))
+        assertEquals(BdSimOperator.RYZE, BdSimOperator.detect("RYZE", "SIM 2"))
         assertEquals("*121*1*1*1#", BdSimOperator.GRAMEENPHONE.balanceUssd)
         assertTrue(BdSimOperator.GRAMEENPHONE.usesUssd)
 
@@ -3827,21 +3827,21 @@ class ExampleUnitTest {
                 simOperatorCode = "40445" // India Airtel MCC 404 -> unsupported for BD balance
             )
         )
-        // Skitto (GP sub-brand on 470-01) and Ryze (BL sub-brand on 470-03) must resolve to UNSUPPORTED
+        // Skitto (GP sub-brand on 470-01) and Ryze (BL sub-brand on 470-03) resolve distinctly
         assertEquals(
-            BdSimOperator.UNSUPPORTED,
+            BdSimOperator.SKITTO,
             BdSimOperator.detect(carrierName = "skitto", displayName = "Skitto", mcc = "470", mnc = "01")
         )
         assertEquals(
-            BdSimOperator.UNSUPPORTED,
+            BdSimOperator.SKITTO,
             BdSimOperator.detect(carrierName = "Grameenphone", displayName = "skitto", simOperatorCode = "47001")
         )
         assertEquals(
-            BdSimOperator.UNSUPPORTED,
+            BdSimOperator.RYZE,
             BdSimOperator.detect(carrierName = "RYZE", displayName = "Ryze", mcc = "470", mnc = "03")
         )
         assertEquals(
-            BdSimOperator.UNSUPPORTED,
+            BdSimOperator.RYZE,
             BdSimOperator.detect(carrierName = "Banglalink", displayName = "Ryze", simOperatorCode = "47003")
         )
 
@@ -5809,5 +5809,342 @@ class ExampleUnitTest {
         assertFalse(SipBillingClient.isServerMissedCallCdr(entryBase.copy(status = "answered", sipStatusCode = 480), "09649644260"))
         assertTrue(SipBillingClient.isServerMissedCallCdr(entryBase.copy(status = "no_answer"), "09649644260"))
         assertTrue(SipBillingClient.isServerMissedCallCdr(entryBase.copy(sipStatusCode = 487), "09649644260"))
+    }
+
+    @Test
+    fun cirkle_extractsSameOriginInlineChunksAndRanksActionCandidates() {
+        val html = """
+            <script src="/_next/static/chunks/polyfills-111.js"></script>
+            <script src="https://evil.example/_next/static/chunks/login-999.js"></script>
+            self.__next_f.push([1,"static/chunks/app/verify-otp-abc.js"])
+        """.trimIndent()
+        val urls = CirkleHttpHelper.extractNextScriptUrls(
+            html = html,
+            pageBaseUrl = "https://cirkle.bd",
+            maxUrls = 6,
+            includeInlineChunkPaths = true
+        )
+        assertTrue(urls.contains("https://cirkle.bd/_next/static/chunks/app/verify-otp-abc.js"))
+        assertTrue(urls.contains("https://cirkle.bd/_next/static/chunks/polyfills-111.js"))
+        assertFalse(urls.any { it.contains("evil.example") })
+        assertEquals("https://cirkle.bd/_next/static/chunks/app/verify-otp-abc.js", urls.first())
+
+        val source = """
+            const url = "static/chunks/verify-00112233445566778899aabbccddeeff00112233.js";
+            const x = createServerReference("1111111111111111111111111111111111111111", callServer, void 0, fn, "otherAction");
+            const y = createServerReference("2222222222222222222222222222222222222222", callServer, void 0, fn, "verifyOtp");
+        """.trimIndent()
+        val ranked = CirkleHttpHelper.discoverActionCandidatesFromSource(
+            source = source,
+            fallbackActionId = "0000000000000000000000000000000000000000",
+            keywords = listOf("verifyOtp")
+        )
+        assertEquals("2222222222222222222222222222222222222222", ranked.first())
+        assertFalse(ranked.contains("00112233445566778899aabbccddeeff00112233"))
+        assertTrue(ranked.contains("1111111111111111111111111111111111111111"))
+    }
+
+    @Test
+    fun callPulseMotionStyle_resolvesSceneEffectsAndHonorsReducedMotion() {
+        val adaptive = com.clros.ui.theme.CallPulseMotionStyle.ADAPTIVE
+        assertEquals(
+            com.clros.ui.theme.ResolvedCallPulseEffect.RIPPLE,
+            adaptive.resolveEffect(CallPhase.INCOMING_RINGING, reducedMotion = false)
+        )
+        assertEquals(
+            com.clros.ui.theme.ResolvedCallPulseEffect.BEACON,
+            adaptive.resolveEffect(CallPhase.OUTGOING_CALLING, reducedMotion = false)
+        )
+        assertEquals(
+            com.clros.ui.theme.ResolvedCallPulseEffect.BREATH,
+            adaptive.resolveEffect(CallPhase.CONNECTED, reducedMotion = false)
+        )
+        assertEquals(
+            com.clros.ui.theme.ResolvedCallPulseEffect.HOLD_FADE,
+            adaptive.resolveEffect(CallPhase.ON_HOLD, reducedMotion = false)
+        )
+        assertEquals(
+            com.clros.ui.theme.ResolvedCallPulseEffect.NONE,
+            adaptive.resolveEffect(CallPhase.IDLE, reducedMotion = false)
+        )
+        assertEquals(
+            com.clros.ui.theme.ResolvedCallPulseEffect.NONE,
+            adaptive.resolveEffect(CallPhase.INCOMING_RINGING, reducedMotion = true)
+        )
+        assertEquals(
+            com.clros.ui.theme.ResolvedCallPulseEffect.NONE,
+            com.clros.ui.theme.CallPulseMotionStyle.OFF.resolveEffect(CallPhase.CONNECTED, reducedMotion = false)
+        )
+        assertEquals(
+            com.clros.ui.theme.CallPulseMotionStyle.RIPPLE,
+            com.clros.ui.theme.CallPulseMotionStyle.fromNameOrDefault("ripple")
+        )
+        assertEquals(
+            com.clros.ui.theme.CallPulseMotionStyle.ADAPTIVE,
+            com.clros.ui.theme.CallPulseMotionStyle.fromNameOrDefault("unknown_value")
+        )
+    }
+
+    @Test
+    fun offlineMissedCallSettings_defaultsNormalizationAndCombinedGate() {
+        assertTrue(SipBillingClient.DEFAULT_OFFLINE_MISSED_CHECK_ENABLED)
+        assertEquals(10, SipBillingClient.DEFAULT_OFFLINE_MISSED_CHECK_MINUTES)
+        assertEquals(listOf(5, 10, 20), SipBillingClient.OFFLINE_MISSED_CHECK_MINUTE_OPTIONS)
+        assertEquals(5, SipBillingClient.normalizeOfflineMissedCheckMinutes(5))
+        assertEquals(10, SipBillingClient.normalizeOfflineMissedCheckMinutes(10))
+        assertEquals(20, SipBillingClient.normalizeOfflineMissedCheckMinutes(20))
+        assertEquals(10, SipBillingClient.normalizeOfflineMissedCheckMinutes(0))
+        assertEquals(10, SipBillingClient.normalizeOfflineMissedCheckMinutes(15))
+        assertEquals(10, SipBillingClient.normalizeOfflineMissedCheckMinutes(99))
+        assertEquals(300_000L, SipBillingClient.offlineMissedCheckIntervalMs(5))
+        assertEquals(600_000L, SipBillingClient.offlineMissedCheckIntervalMs(10))
+        assertEquals(1_200_000L, SipBillingClient.offlineMissedCheckIntervalMs(20))
+
+        val now = 2_000_000L
+        val fiveMinMs = SipBillingClient.offlineMissedCheckIntervalMs(5)
+        assertEquals(
+            OfflineMissedCheckDecision.OFFLINE_TOO_BRIEF,
+            SipBillingClient.evaluateOfflineMissedCallSafety(
+                wentOfflineAtMillis = now - 240_000L,
+                safetyState = OfflineMissedCheckSafetyState(),
+                nowMillis = now,
+                minOfflineMs = fiveMinMs,
+                cooldownMs = fiveMinMs
+            )
+        )
+        assertEquals(
+            OfflineMissedCheckDecision.COOLDOWN_ACTIVE,
+            SipBillingClient.evaluateOfflineMissedCallSafety(
+                wentOfflineAtMillis = now - 300_000L,
+                safetyState = OfflineMissedCheckSafetyState(lastCheckAtMillis = now - 240_000L),
+                nowMillis = now,
+                minOfflineMs = fiveMinMs,
+                cooldownMs = fiveMinMs
+            )
+        )
+        assertEquals(
+            OfflineMissedCheckDecision.ALLOWED,
+            SipBillingClient.evaluateOfflineMissedCallSafety(
+                wentOfflineAtMillis = now - 300_000L,
+                safetyState = OfflineMissedCheckSafetyState(lastCheckAtMillis = now - 300_000L),
+                nowMillis = now,
+                minOfflineMs = fiveMinMs,
+                cooldownMs = fiveMinMs
+            )
+        )
+    }
+
+    @Test
+    fun offlineMissedCallStatus_mapsAllStatesInPlainLanguageWithoutCodes() {
+        val now = 10_000_000L
+        val unsupported = SipBillingClient.resolveOfflineMissedAccountStatus(
+            accountId = "a1",
+            accountLabel = "SIP1",
+            provider = null,
+            isBalanceEnabled = false,
+            checkerEnabled = true,
+            safetyState = OfflineMissedCheckSafetyState(),
+            nowMillis = now
+        )
+        assertEquals("Not supported", unsupported.statusLabel)
+        assertTrue(unsupported.detailText.contains("AmarIP / BanglaCall"))
+        assertTrue(unsupported.detailText.contains("Weblink"))
+        assertFalse(unsupported.canResume)
+
+        val off = SipBillingClient.resolveOfflineMissedAccountStatus(
+            accountId = "a2",
+            accountLabel = "SIP2",
+            provider = SipBillingProvider.AMARIP,
+            isBalanceEnabled = true,
+            checkerEnabled = false,
+            safetyState = OfflineMissedCheckSafetyState(),
+            nowMillis = now
+        )
+        assertEquals("Off", off.statusLabel)
+        assertFalse(off.canResume)
+
+        val balanceOff = SipBillingClient.resolveOfflineMissedAccountStatus(
+            accountId = "a3",
+            accountLabel = "SIP3",
+            provider = SipBillingProvider.WEBLINK,
+            isBalanceEnabled = false,
+            checkerEnabled = true,
+            safetyState = OfflineMissedCheckSafetyState(),
+            nowMillis = now
+        )
+        assertEquals("Balance check off", balanceOff.statusLabel)
+        assertTrue(balanceOff.detailText.contains("Balance check"))
+        assertTrue(balanceOff.detailText.contains("web portal password"))
+        assertFalse(balanceOff.canResume)
+
+        val ratePaused = SipBillingClient.resolveOfflineMissedAccountStatus(
+            accountId = "a4",
+            accountLabel = "SIP4",
+            provider = SipBillingProvider.AMARIP,
+            isBalanceEnabled = true,
+            checkerEnabled = true,
+            safetyState = OfflineMissedCheckSafetyState(
+                pausedUntilRecovery = true,
+                pauseReason = "rate_limited"
+            ),
+            nowMillis = now
+        )
+        assertEquals("Paused", ratePaused.statusLabel)
+        assertTrue(ratePaused.canResume)
+        assertFalse(ratePaused.detailText.contains("429"))
+        assertFalse(ratePaused.detailText.contains("HTTP", ignoreCase = true))
+
+        val authPaused = SipBillingClient.resolveOfflineMissedAccountStatus(
+            accountId = "a5",
+            accountLabel = "SIP5",
+            provider = SipBillingProvider.WEBLINK,
+            isBalanceEnabled = true,
+            checkerEnabled = true,
+            safetyState = OfflineMissedCheckSafetyState(
+                pausedUntilRecovery = true,
+                pauseReason = "auth_error"
+            ),
+            nowMillis = now
+        )
+        assertEquals("Paused", authPaused.statusLabel)
+        assertTrue(authPaused.canResume)
+        assertFalse(authPaused.detailText.contains("401"))
+        assertFalse(authPaused.detailText.contains("HTTP", ignoreCase = true))
+
+        val resting = SipBillingClient.resolveOfflineMissedAccountStatus(
+            accountId = "a6",
+            accountLabel = "SIP6",
+            provider = SipBillingProvider.AMARIP,
+            isBalanceEnabled = true,
+            checkerEnabled = true,
+            safetyState = OfflineMissedCheckSafetyState(backoffUntilMillis = now + 60_000L),
+            nowMillis = now
+        )
+        assertEquals("Resting", resting.statusLabel)
+        assertTrue(resting.canResume)
+
+        val capped = SipBillingClient.resolveOfflineMissedAccountStatus(
+            accountId = "a7",
+            accountLabel = "SIP7",
+            provider = SipBillingProvider.AMARIP,
+            isBalanceEnabled = true,
+            checkerEnabled = true,
+            safetyState = OfflineMissedCheckSafetyState(
+                dailyWindowStartMillis = now - 60_000L,
+                dailyCheckCount = SipBillingClient.OFFLINE_MISSED_MAX_DAILY_CHECKS
+            ),
+            nowMillis = now
+        )
+        assertEquals("Daily limit reached", capped.statusLabel)
+        assertFalse(capped.canResume)
+
+        val ready = SipBillingClient.resolveOfflineMissedAccountStatus(
+            accountId = "a8",
+            accountLabel = "SIP8",
+            provider = SipBillingProvider.AMARIP,
+            isBalanceEnabled = true,
+            checkerEnabled = true,
+            safetyState = OfflineMissedCheckSafetyState(
+                dailyWindowStartMillis = now - 60_000L,
+                dailyCheckCount = 2
+            ),
+            nowMillis = now
+        )
+        assertEquals("Ready", ready.statusLabel)
+        assertTrue(ready.detailText.contains("2 of 12"))
+        assertFalse(ready.canResume)
+    }
+
+    @Test
+    fun skittoAndRyze_detectionBuildGatingAndModeFlags() {
+        assertEquals(
+            BdSimOperator.SKITTO,
+            BdSimOperator.detect(carrierName = "Skitto", mcc = "470", mnc = "01")
+        )
+        assertEquals(
+            BdSimOperator.SKITTO,
+            BdSimOperator.detect(carrierName = "Grameenphone", displayName = "skito SIM", mcc = "470", mnc = "01")
+        )
+        assertEquals(
+            BdSimOperator.GRAMEENPHONE,
+            BdSimOperator.detect(carrierName = "Grameenphone", mcc = "470", mnc = "01")
+        )
+        assertEquals(
+            BdSimOperator.RYZE,
+            BdSimOperator.detect(carrierName = "Ryze", mcc = "470", mnc = "03")
+        )
+        assertEquals(
+            BdSimOperator.RYZE,
+            BdSimOperator.detect(carrierName = "Banglalink", displayName = "RYZE", mcc = "470", mnc = "03")
+        )
+        assertEquals(
+            BdSimOperator.BANGLALINK,
+            BdSimOperator.detect(carrierName = "Banglalink", mcc = "470", mnc = "03")
+        )
+        assertEquals(
+            BdSimOperator.SKITTO,
+            BdSimOperator.detect(carrierName = "Skitto")
+        )
+        assertEquals(
+            BdSimOperator.RYZE,
+            BdSimOperator.detect(carrierName = "Ryze")
+        )
+
+        assertFalse(BdSimOperator.SKITTO.supportsOnlineApi)
+        assertFalse(BdSimOperator.RYZE.supportsOnlineApi)
+        assertFalse(BdSimOperator.SKITTO.requiresInteractiveUssdAccessibility)
+
+        if (com.clros.BuildConfig.AIRTEL_ACCESSIBILITY_BETA) {
+            assertTrue(BdSimOperator.SKITTO.isSupportedForCheck)
+            assertEquals("*566#", BdSimOperator.SKITTO.balanceUssd)
+            assertTrue(BdSimOperator.SKITTO.supportsOfflineUssd)
+
+            assertTrue(BdSimOperator.RYZE.isSupportedForCheck)
+            assertEquals("*121*1#", BdSimOperator.RYZE.balanceUssd)
+            assertTrue(BdSimOperator.RYZE.supportsOfflineUssd)
+            assertTrue(BdSimOperator.RYZE.requiresInteractiveUssdAccessibility)
+            assertTrue(SimBalancePolicy.isManualOnlyInteractiveUssd(BdSimOperator.RYZE))
+        } else {
+            assertFalse(BdSimOperator.SKITTO.isSupportedForCheck)
+            assertEquals("", BdSimOperator.SKITTO.balanceUssd)
+            assertFalse(BdSimOperator.RYZE.isSupportedForCheck)
+            assertEquals("", BdSimOperator.RYZE.balanceUssd)
+            assertFalse(BdSimOperator.RYZE.requiresInteractiveUssdAccessibility)
+        }
+    }
+
+    @Test
+    fun skittoAndRyze_parseExactCarrierReplies() {
+        val skittoReply = "Balance Tk101.11 Valid till 27-12-2027;"
+        val parsedSkitto = SimBalanceParser.parse(skittoReply, parsePacks = false)
+        assertEquals("101.11", parsedSkitto.balance)
+        assertEquals("27-12-2027", parsedSkitto.expiry)
+
+        val ryzeReply = """
+            My Number:
+            01411304001
+
+            Balance: 1.6 TK;
+            EXP:01-04-2027;
+
+            Left: 54 Min 30 Sec,
+            7.19 GB,
+
+            1)Detail Balance
+            0:BACK 00:HOME
+        """.trimIndent()
+        assertTrue(AirtelUssdDialogAnalyzer.isLikelyBalanceSummary(ryzeReply, BdSimOperator.RYZE))
+        val parsedRyze = SimBalanceParser.parse(ryzeReply, parsePacks = true)
+        assertEquals("1.6", parsedRyze.balance)
+        assertEquals("01-04-2027", parsedRyze.expiry)
+        assertEquals("54", parsedRyze.minutes)
+        assertEquals("7.19 GB", parsedRyze.dataPack)
+
+        val ryzeNoColon = "Balance: 1.6 TK;\nEXP01-04-2027;\nLeft: 54 Min 30 Sec,\n7.19 GB,"
+        val parsedRyzeNoColon = SimBalanceParser.parse(ryzeNoColon, parsePacks = true)
+        assertEquals("01-04-2027", parsedRyzeNoColon.expiry)
+
+        val blOfferMenu = "1)5GB-7 Days-50TK\n2)150MIN-30 Days-97Tk"
+        assertFalse(AirtelUssdDialogAnalyzer.isLikelyBalanceSummary(blOfferMenu, BdSimOperator.BANGLALINK))
     }
 }

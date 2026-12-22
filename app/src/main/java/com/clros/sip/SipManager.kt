@@ -2989,12 +2989,17 @@ class SipManager private constructor(context: Context) {
         if (offlineSince <= 0L) return
         val now = System.currentTimeMillis()
         store.setAccountOfflineSinceMillis(account.id, 0L)
+        if (!store.isOfflineMissedCheckEnabled()) return
         if (SipBillingClient.detectBillingProvider(account) == null) return
+        if (store.getBalanceConsent(account.id) != SipBalanceConsent.ENABLED) return
+        val intervalMs = SipBillingClient.offlineMissedCheckIntervalMs(store.getOfflineMissedCheckMinutes())
         val safetyState = store.getOfflineMissedCheckSafetyState(account.id)
         if (SipBillingClient.evaluateOfflineMissedCallSafety(
                 wentOfflineAtMillis = offlineSince,
                 safetyState = safetyState,
-                nowMillis = now
+                nowMillis = now,
+                minOfflineMs = intervalMs,
+                cooldownMs = intervalMs
             ) == OfflineMissedCheckDecision.ALLOWED
         ) {
             _accountReconnectedAfterOffline.tryEmit(

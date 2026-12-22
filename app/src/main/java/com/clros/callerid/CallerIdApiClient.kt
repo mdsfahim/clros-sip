@@ -291,49 +291,74 @@ class CallerIdApiClient(
             "&countryCode=${Uri.encode(countryIso.uppercase())}" +
             "&type=4&locAddr=&encoding=json"
 
+        val initialUserAgent = clientConfig.searchUserAgent()
+        val httpClient = if (fastScreeningBudget) screeningClient else client
+
+        runCatching {
+            var response = executeSearchCall(httpClient, url, apiKey, initialUserAgent)
+            if (isUpgradeRequiredResponse(response.code, response.bodyText) &&
+                !initialUserAgent.equals(FALLBACK_SEARCH_USER_AGENT, ignoreCase = true)
+            ) {
+                response = executeSearchCall(httpClient, url, apiKey, FALLBACK_SEARCH_USER_AGENT)
+            }
+            if (isUpgradeRequiredResponse(response.code, response.bodyText)) {
+                return@withContext CallerIdApiLookupResult.UpgradeRequired(
+                    formatUpgradeRequiredMessage(response.bodyText)
+                )
+            }
+            when (response.code) {
+                401, 403 -> return@withContext CallerIdApiLookupResult.Unauthorized(
+                    "Session expired. Sign in again or paste an active session token."
+                )
+                429 -> return@withContext CallerIdApiLookupResult.RateLimited(
+                    extractHttpErrorMessage(
+                        response.code,
+                        response.bodyText,
+                        "Lookup rate limit reached. Try again shortly."
+                    )
+                )
+            }
+            if (!response.isSuccessful) {
+                return@withContext CallerIdApiLookupResult.Failure(
+                    extractHttpErrorMessage(response.code, response.bodyText, "Lookup failed.")
+                )
+            }
+            if (response.bodyText.isBlank()) {
+                return@withContext CallerIdApiLookupResult.Failure("Empty response from server.")
+            }
+            parseSearchResponse(response.bodyText, rawHandle, phoneNumber, countryIso)
+        }.getOrElse { err ->
+            CallerIdApiLookupResult.Failure(friendlyNetworkError(err, "Lookup failed."))
+        }
+    }
+
+    private data class RawSearchResponse(
+        val code: Int,
+        val isSuccessful: Boolean,
+        val bodyText: String
+    )
+
+    private fun executeSearchCall(
+        httpClient: OkHttpClient,
+        url: String,
+        apiKey: String,
+        userAgent: String
+    ): RawSearchResponse {
         val request = Request.Builder()
             .url(url)
             .addHeader("accept", "application/json")
             .addHeader("authorization", "Bearer $apiKey")
             .addHeader("accept-encoding", "gzip")
-            .addHeader("user-agent", clientConfig.searchUserAgent())
+            .addHeader("user-agent", userAgent)
             .build()
 
-        val httpClient = if (fastScreeningBudget) screeningClient else client
-
-        runCatching {
-            httpClient.newCall(request).execute().use { response ->
-                val rawBytes = response.body?.bytes()
-                val text = decodeBody(rawBytes)
-                if (isUpgradeRequiredResponse(response.code, text)) {
-                    return@withContext CallerIdApiLookupResult.UpgradeRequired(
-                        formatUpgradeRequiredMessage(text)
-                    )
-                }
-                when (response.code) {
-                    401, 403 -> return@withContext CallerIdApiLookupResult.Unauthorized(
-                        "Session expired. Sign in again or paste an active session token."
-                    )
-                    429 -> return@withContext CallerIdApiLookupResult.RateLimited(
-                        extractHttpErrorMessage(
-                            response.code,
-                            text,
-                            "Lookup rate limit reached. Try again shortly."
-                        )
-                    )
-                }
-                if (!response.isSuccessful) {
-                    return@withContext CallerIdApiLookupResult.Failure(
-                        extractHttpErrorMessage(response.code, text, "Lookup failed.")
-                    )
-                }
-                if (text.isBlank()) {
-                    return@withContext CallerIdApiLookupResult.Failure("Empty response from server.")
-                }
-                parseSearchResponse(text, rawHandle, phoneNumber, countryIso)
-            }
-        }.getOrElse { err ->
-            CallerIdApiLookupResult.Failure(friendlyNetworkError(err, "Lookup failed."))
+        httpClient.newCall(request).execute().use { response ->
+            val rawBytes = response.body?.bytes()
+            return RawSearchResponse(
+                code = response.code,
+                isSuccessful = response.isSuccessful,
+                bodyText = decodeBody(rawBytes)
+            )
         }
     }
 
@@ -408,6 +433,7 @@ class CallerIdApiClient(
         private const val COMPLETE_ONBOARDING_URL = "https://account-asia-south1.truecaller.com/v1/completeOnboarding"
         private const val SEARCH_URL = "https://search5-noneu.truecaller.com/v2/search"
         private const val UPGRADE_REQUIRED_STATUS_CODE = 42601
+        internal const val FALLBACK_SEARCH_USER_AGENT = "Truecaller/26.51.5 (Android;16)"
         private val JSON_MEDIA_TYPE = "application/json; charset=UTF-8".toMediaType()
 
         internal fun isUpgradeRequiredResponse(httpCode: Int, rawBody: String): Boolean {
@@ -425,12 +451,11 @@ class CallerIdApiClient(
                 val obj = JSONObject(rawBody)
                 obj.optString("message", "").ifBlank { obj.optString("error", "") }
             }.getOrNull()?.trim().orEmpty()
-            val prefix = if (serverMessage.isNotEmpty()) {
-                DiagnosticErrorLogger.sanitizeText("$serverMessage (HTTP 426)")
+            return if (serverMessage.isNotEmpty() && !serverMessage.equals("Client must be upgraded", ignoreCase = true)) {
+                DiagnosticErrorLogger.sanitizeText("HTTP 426 · Session safe · ${serverMessage.take(80)}")
             } else {
-                "Client must be upgraded (HTTP 426)"
+                "HTTP 426 · Session safe · Update client version"
             }
-            return "$prefix. Your session is safe—update the version under Client compatibility."
         }
 
         internal fun secretLiteralsForRedaction(): List<String> = buildList {

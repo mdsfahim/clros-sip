@@ -302,7 +302,7 @@ class CallerIdRepository internal constructor(
                 return CallerIdLookupResult.Success(existingCached, fromCache = true)
             }
             val msg = prefs.getUpgradePauseMessage().ifBlank {
-                "Client version needs an update (HTTP 426). Your session is safe and lookups are paused."
+                "HTTP 426 · Session safe · Update client version"
             }
             return CallerIdLookupResult.UpgradeRequired(msg)
         }

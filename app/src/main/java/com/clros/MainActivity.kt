@@ -123,12 +123,15 @@ import com.clros.ui.screens.FloatingOverlayStyleScreen
 import com.clros.ui.screens.LaunchSplashScreen
 import com.clros.ui.screens.LoginScreen
 import com.clros.ui.screens.NewContactBottomSheet
+import com.clros.ui.screens.OfflineMissedCallsSettingsScreen
 import com.clros.ui.screens.OverlayPermissionDialog
 import com.clros.ui.screens.ScheduledCallsSettingsScreen
 import com.clros.ui.screens.SettingsScreen
 import com.clros.ui.screens.SipAccountDialDialog
 import com.clros.ui.screens.DialerCustomizeScreen
 import com.clros.ui.screens.NavigationSettingsScreen
+import com.clros.ui.screens.CallPulseSettingsScreen
+import com.clros.ui.screens.CallPulseSettingsScreen
 import com.clros.ui.screens.RecentCallsInfoSettingsScreen
 import com.clros.ui.screens.ThemeCustomizationHubScreen
 import com.clros.ui.screens.ThemeSettingsScreen
@@ -1377,11 +1380,13 @@ private fun CLrosSipApp(
         !uiState.showDialerCustomizeScreen &&
         !uiState.showNavigationSettingsScreen &&
         !uiState.showRecentCallsInfoScreen &&
+        !uiState.showCallPulseSettingsScreen &&
         !uiState.showSoundNotificationScreen &&
         !uiState.showFloatingOverlayScreen &&
         !uiState.showFloatingOverlayStyleScreen &&
         !uiState.showCallingAccountsScreen &&
         !uiState.showAudioCodecsScreen &&
+        !uiState.showMissedCallsSettingsScreen &&
         !uiState.showUsageStatisticsScreen &&
         !uiState.showCallLogImporterScreen &&
         !uiState.showCallRecordingScreen &&
@@ -1480,6 +1485,7 @@ private fun CLrosSipApp(
             ) {
                 InAppActiveCallBar(
                     callState = callState,
+                    pulseStyle = uiState.callPulseMotionStyle,
                     onReturnToCall = { CallActivity.launch(context) },
                     onAnswer = viewModel::answerActiveCall,
                     onHangup = viewModel::hangupActiveCall
@@ -2027,11 +2033,13 @@ private fun CLrosSipApp(
                         dialpadHeightScale = uiState.dialpadHeightScale,
                         navigationBarStyle = uiState.navigationBarStyle,
                         recentCallsInfoStyle = uiState.recentCallsInfoStyle,
+                        callPulseMotionStyle = uiState.callPulseMotionStyle,
                         onBack = viewModel::closeThemeCustomizationHub,
                         onOpenThemes = viewModel::openThemeSettingsScreen,
                         onOpenDialerCustomize = viewModel::openDialerCustomizeScreen,
                         onOpenNavigationSettings = viewModel::openNavigationSettingsScreen,
-                        onOpenRecentCallsInfoSettings = viewModel::openRecentCallsInfoScreen
+                        onOpenRecentCallsInfoSettings = viewModel::openRecentCallsInfoScreen,
+                        onOpenCallPulseSettings = viewModel::openCallPulseSettingsScreen
                     )
                 }
 
@@ -2095,6 +2103,19 @@ private fun CLrosSipApp(
                         recentCallsInfoStyle = uiState.recentCallsInfoStyle,
                         onBack = viewModel::closeRecentCallsInfoScreen,
                         onSelectRecentCallsInfoStyle = viewModel::setRecentCallsInfoStyle
+                    )
+                }
+
+                // 5. Call Pulse Animation Sub-Page
+                AnimatedVisibility(
+                    visible = uiState.showCallPulseSettingsScreen,
+                    enter = AppMotion.screenEnter(reducedMotion),
+                    exit = AppMotion.screenExit(reducedMotion)
+                ) {
+                    CallPulseSettingsScreen(
+                        selectedStyle = uiState.callPulseMotionStyle,
+                        onBack = viewModel::closeCallPulseSettingsScreen,
+                        onSelectStyle = viewModel::setCallPulseMotionStyle
                     )
                 }
 
@@ -2204,6 +2225,7 @@ private fun CLrosSipApp(
                         onReorderAccounts = viewModel::reorderCallingAccounts,
                         onOpenCallLogImporter = viewModel::openCallLogImporterScreen,
                         onOpenAudioCodecs = viewModel::openAudioCodecsScreen,
+                        onOpenMissedCallsSettings = viewModel::openMissedCallsSettingsScreen,
                         universalSipBalanceEnabled = universalSipBalanceEnabled,
                         mizuBalanceStates = mizuBalanceStates,
                         onOpenMizuBalanceDialog = viewModel::openMizuBalanceDialog,
@@ -2245,6 +2267,24 @@ private fun CLrosSipApp(
                         onToggleCodec = viewModel::toggleAudioCodec,
                         onMoveCodec = viewModel::moveAudioCodec,
                         onResetToDefaults = viewModel::resetAudioCodecsToDefaults
+                    )
+                }
+
+                // Offline Missed Call Checker Screen (Calling Accounts -> ⋮ -> Missed calls)
+                AnimatedVisibility(
+                    visible = uiState.showMissedCallsSettingsScreen,
+                    enter = AppMotion.screenEnter(reducedMotion),
+                    exit = AppMotion.screenExit(reducedMotion)
+                ) {
+                    OfflineMissedCallsSettingsScreen(
+                        enabled = uiState.offlineMissedCheckEnabled,
+                        selectedMinutes = uiState.offlineMissedCheckMinutes,
+                        accountStatuses = uiState.offlineMissedAccountStatuses,
+                        onBack = viewModel::closeMissedCallsSettingsScreen,
+                        onToggleEnabled = viewModel::setOfflineMissedCheckEnabled,
+                        onSelectMinutes = viewModel::setOfflineMissedCheckMinutes,
+                        onResumeAccount = viewModel::resumeOfflineMissedCheckForAccount,
+                        onNotify = viewModel::notifyMessage
                     )
                 }
 
@@ -2648,11 +2688,13 @@ private fun CLrosSipApp(
             !uiState.showDialerCustomizeScreen &&
             !uiState.showNavigationSettingsScreen &&
             !uiState.showRecentCallsInfoScreen &&
+            !uiState.showCallPulseSettingsScreen &&
             !uiState.showSoundNotificationScreen &&
             !uiState.showFloatingOverlayScreen &&
             !uiState.showFloatingOverlayStyleScreen &&
             !uiState.showCallingAccountsScreen &&
             !uiState.showAudioCodecsScreen &&
+            !uiState.showMissedCallsSettingsScreen &&
             !uiState.showUsageStatisticsScreen &&
             !uiState.showCallLogImporterScreen &&
             !uiState.showCallRecordingScreen &&

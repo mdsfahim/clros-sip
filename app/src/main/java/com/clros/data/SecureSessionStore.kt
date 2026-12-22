@@ -23,6 +23,7 @@ import com.clros.sip.CachedBillingSnapshot
 import com.clros.sip.CdrCallLogDraft
 import com.clros.sip.FloatingOverlayStyle
 import com.clros.sip.FloatingOverlayThemeMode
+import com.clros.ui.theme.CallPulseMotionStyle
 import com.clros.sip.MAX_SIP_ACCOUNTS
 import com.clros.sip.OfflineMissedCheckSafetyState
 import com.clros.telecom.CallEventVibrationStyle
@@ -429,6 +430,13 @@ class SecureSessionStore(context: Context) {
         prefs.edit().putString(KEY_FLOATING_OVERLAY_THEME_MODE, mode.name).apply()
     }
 
+    fun getCallPulseMotionStyle(): CallPulseMotionStyle =
+        CallPulseMotionStyle.fromNameOrDefault(prefs.getString(KEY_CALL_PULSE_MOTION_STYLE, null))
+
+    fun setCallPulseMotionStyle(style: CallPulseMotionStyle) {
+        prefs.edit().putString(KEY_CALL_PULSE_MOTION_STYLE, style.name).apply()
+    }
+
     fun getAppThemeMode(): AppThemeMode {
         val raw = prefs.getString(KEY_APP_THEME_MODE, null) ?: return AppThemeMode.SYSTEM
         return runCatching { AppThemeMode.valueOf(raw) }.getOrDefault(AppThemeMode.SYSTEM)
@@ -703,6 +711,29 @@ class SecureSessionStore(context: Context) {
             accountId,
             SipBillingClient.clearOfflineMissedCheckSafetyLock(current)
         )
+    }
+
+    fun isOfflineMissedCheckEnabled(): Boolean =
+        prefs.getBoolean(
+            KEY_OFFLINE_MISSED_CHECK_ENABLED,
+            SipBillingClient.DEFAULT_OFFLINE_MISSED_CHECK_ENABLED
+        )
+
+    fun setOfflineMissedCheckEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_OFFLINE_MISSED_CHECK_ENABLED, enabled).apply()
+    }
+
+    fun getOfflineMissedCheckMinutes(): Int =
+        SipBillingClient.normalizeOfflineMissedCheckMinutes(
+            prefs.getInt(
+                KEY_OFFLINE_MISSED_CHECK_MINUTES,
+                SipBillingClient.DEFAULT_OFFLINE_MISSED_CHECK_MINUTES
+            )
+        )
+
+    fun setOfflineMissedCheckMinutes(minutes: Int) {
+        val normalized = SipBillingClient.normalizeOfflineMissedCheckMinutes(minutes)
+        prefs.edit().putInt(KEY_OFFLINE_MISSED_CHECK_MINUTES, normalized).apply()
     }
 
     fun getNotifiedOfflineMissedUuids(): Set<String> {
@@ -1552,6 +1583,8 @@ class SecureSessionStore(context: Context) {
         private const val KEY_OFFLINE_SINCE_PREFIX = "pref_sip_offline_since_"
         private const val KEY_LAST_OFFLINE_MISSED_CHECK_PREFIX = "pref_sip_last_offline_missed_check_"
         private const val KEY_OFFLINE_MISSED_SAFETY_PREFIX = "pref_sip_offline_missed_safety_v1_"
+        private const val KEY_OFFLINE_MISSED_CHECK_ENABLED = "pref_sip_offline_missed_check_enabled_v1"
+        private const val KEY_OFFLINE_MISSED_CHECK_MINUTES = "pref_sip_offline_missed_check_minutes_v1"
         private const val KEY_NOTIFIED_OFFLINE_MISSED_UUIDS = "pref_notified_offline_missed_uuids_v1"
         private const val KEY_BILLING_PASS_PREFIX = "pref_sip_billing_pass_"
         private const val KEY_BILLING_TOKEN_PREFIX = "pref_sip_billing_token_"
@@ -1566,6 +1599,7 @@ class SecureSessionStore(context: Context) {
         private const val KEY_LAST_DETECTED_CLIPBOARD_NUMBER = "pref_last_detected_clipboard_number_v1"
         private const val KEY_FLOATING_OVERLAY_STYLE = "pref_floating_overlay_style_v1"
         private const val KEY_FLOATING_OVERLAY_THEME_MODE = "pref_floating_overlay_theme_mode_v1"
+        private const val KEY_CALL_PULSE_MOTION_STYLE = "pref_call_pulse_motion_style_v1"
         private const val KEY_SIM_BALANCE_CONSENT = "pref_sim_balance_consent_v1"
         private const val KEY_SIM_OPERATOR_MAP = "pref_sim_operator_map_v1"
         private const val KEY_SIM_BALANCE_MODE_MAP = "sim_balance_mode_map_v1"

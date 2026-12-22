@@ -26,6 +26,7 @@ import com.clros.data.SecureSessionStore
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import com.clros.ui.theme.CallPulseMotionStyle
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
@@ -576,6 +577,9 @@ class CallOverlayController(
         private val _runtimeThemeMode = MutableStateFlow(FloatingOverlayThemeMode.SYSTEM)
         val runtimeThemeMode: StateFlow<FloatingOverlayThemeMode> = _runtimeThemeMode.asStateFlow()
 
+        private val _runtimePulseStyle = MutableStateFlow(CallPulseMotionStyle.ADAPTIVE)
+        val runtimePulseStyle: StateFlow<CallPulseMotionStyle> = _runtimePulseStyle.asStateFlow()
+
         private val _popupDismissed = MutableStateFlow(false)
         val popupDismissed: StateFlow<Boolean> = _popupDismissed.asStateFlow()
 
@@ -605,6 +609,10 @@ class CallOverlayController(
 
         fun setRuntimeThemeMode(mode: FloatingOverlayThemeMode) {
             _runtimeThemeMode.value = mode
+        }
+
+        fun setRuntimePulseStyle(style: CallPulseMotionStyle) {
+            _runtimePulseStyle.value = style
         }
 
         fun markPopupDismissed() {

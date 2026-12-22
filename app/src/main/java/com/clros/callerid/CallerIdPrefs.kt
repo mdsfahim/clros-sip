@@ -150,7 +150,7 @@ class CallerIdPrefs(context: Context) {
             isUpgradeRequiredPaused = isPaused,
             upgradeRequiredMessage = if (isPaused) {
                 getUpgradePauseMessage().ifBlank {
-                    "Client version needs an update (HTTP 426). Your session is safe and lookups are paused."
+                    "HTTP 426 · Session safe · Update client version"
                 }
             } else {
                 ""

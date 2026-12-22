@@ -51,6 +51,8 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -1718,87 +1720,89 @@ internal fun CallerIdUpgradeRequiredBanner(
 ) {
     val c = LocalAppColors.current
     val t = LocalAppTextStyles.current
-    val metrics = LocalAppDisplayMetrics.current
+    val compactText = message
+        .replace("Your session is safe—update the version under Client compatibility.", "Session safe · Update version")
+        .replace("Your session is safe and lookups are paused.", "Session safe · Update version")
+        .trim()
+        .ifBlank { stringResource(R.string.caller_id_upgrade_banner_fallback) }
 
     Surface(
         modifier = modifier
             .fillMaxWidth()
             .testTag("caller_id_upgrade_banner"),
-        shape = RoundedCornerShape(AppRadius.xxl),
+        shape = RoundedCornerShape(AppRadius.lg),
         color = c.warningSoft,
-        border = BorderStroke(1.dp, c.warning.copy(alpha = 0.45f))
+        border = BorderStroke(1.dp, c.warning.copy(alpha = 0.4f))
     ) {
-        Column(
+        Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = metrics.cardPaddingHorizontal, vertical = AppSpacing.s100),
-            verticalArrangement = Arrangement.spacedBy(AppSpacing.s75)
+                .padding(horizontal = AppSpacing.s100, vertical = AppSpacing.s50),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(AppSpacing.s75)
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(AppSpacing.s75)
+            Icon(
+                imageVector = PhosphorIcons.Info,
+                contentDescription = null,
+                tint = c.warning,
+                modifier = Modifier.size(18.dp)
+            )
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(1.dp)
             ) {
-                Icon(
-                    imageVector = PhosphorIcons.Info,
-                    contentDescription = null,
-                    tint = c.warning,
-                    modifier = Modifier.size(20.dp)
-                )
                 Text(
                     text = stringResource(R.string.caller_id_upgrade_banner_title),
-                    style = t.body3,
+                    style = t.caption2,
                     color = c.inkPrimary,
-                    modifier = Modifier.weight(1f)
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = compactText,
+                    style = t.caption5,
+                    color = c.inkSecondary,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
                 )
             }
-            Text(
-                text = message.ifBlank { stringResource(R.string.caller_id_upgrade_banner_fallback) },
-                style = t.caption5,
-                color = c.inkSecondary
-            )
             Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(AppSpacing.s75)
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(AppSpacing.s25)
             ) {
-                Button(
-                    onClick = onUpdateVersion,
-                    shape = CircleShape,
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = c.mint,
-                        contentColor = c.onAccent
-                    ),
+                Box(
                     modifier = Modifier
-                        .weight(1f)
-                        .heightIn(min = 48.dp)
+                        .minimumInteractiveComponentSize()
+                        .clip(CircleShape)
                         .pressScale()
-                        .testTag("caller_id_upgrade_update_button")
+                        .clickable(role = Role.Button, onClick = onUpdateVersion)
+                        .testTag("caller_id_upgrade_update_button"),
+                    contentAlignment = Alignment.Center
                 ) {
-                    Text(
-                        text = stringResource(R.string.caller_id_upgrade_update_cta),
-                        style = t.caption3
-                    )
+                    Surface(
+                        shape = CircleShape,
+                        color = c.mint
+                    ) {
+                        Text(
+                            text = stringResource(R.string.caller_id_upgrade_update_cta),
+                            style = t.caption3,
+                            color = c.onAccent,
+                            maxLines = 1,
+                            modifier = Modifier.padding(horizontal = AppSpacing.s100, vertical = 7.dp)
+                        )
+                    }
                 }
-                OutlinedButton(
+                IconButton(
                     onClick = onRetry,
-                    shape = CircleShape,
-                    border = BorderStroke(1.dp, c.outline),
                     modifier = Modifier
-                        .heightIn(min = 48.dp)
                         .pressScale()
                         .testTag("caller_id_upgrade_retry_button")
                 ) {
                     Icon(
                         imageVector = PhosphorIcons.ArrowsClockwise,
-                        contentDescription = null,
+                        contentDescription = stringResource(R.string.caller_id_upgrade_retry_cta),
                         tint = c.inkPrimary,
-                        modifier = Modifier.size(16.dp)
-                    )
-                    Spacer(modifier = Modifier.width(AppSpacing.s50))
-                    Text(
-                        text = stringResource(R.string.caller_id_upgrade_retry_cta),
-                        style = t.caption3,
-                        color = c.inkPrimary
+                        modifier = Modifier.size(18.dp)
                     )
                 }
             }

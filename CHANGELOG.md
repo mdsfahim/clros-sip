@@ -3,6 +3,16 @@
 All notable changes to **CLros Phone** are documented in this file.
 The GitHub Release workflow automatically pulls the matching version section below for minimal release notes.
 
+## [1.2.16]
+
+### Highlights
+- **Crash Fix for Text Fields & Dialpad:** Fixed a recurring crash when typing, editing, or closing text fields on newer Android devices, and moved the dialpad number display to a modern text input system while keeping cursor editing intact.
+- **Skitto & Ryze Balance Checking (Accessibility Build):** Added experimental offline balance checking for Skitto and Ryze SIMs exclusively in the Accessibility build, keeping standard builds unchanged and free of Accessibility permissions. Ryze reads your balance, validity, remaining minutes, and data directly from the carrier balance prompt and closes it automatically.
+- **SIP Missed Calls Controls & Notices:** Added a dedicated **Missed calls** page under **Calling accounts → ⋮** with a global on/off switch (default **On**), a combined **5 / 10 / 20 minute** offline wait and check cooldown selector (default **10 min**), plain-language guidance noting support for **AmarIP / BanglaCall** and **Weblink** only with **Balance check** required, a formal **Contact support** option, and live account status rows with **Resume** recovery.
+- **Customizable Call Pulse Animations:** Added subtle, scene-aware pulsing indicators across the in-app call bar, all 8 floating call overlays, and the active call screen, respecting system reduced-motion settings and customizable under **Theme & Customize → Call pulse animation**.
+- **Improved Caller ID Compatibility & Compact Notice:** Refreshed Caller ID defaults with automatic compatibility fallback and redesigned the version-update notice into a compact banner.
+- **Improved Balance Portal Compatibility:** Expanded online balance portal detection to stay more resilient against provider site updates while keeping all existing security protections intact.
+
 ## [1.2.15]
 
 ### Highlights
