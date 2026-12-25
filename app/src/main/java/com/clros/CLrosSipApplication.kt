@@ -80,7 +80,6 @@ class CLrosSipApplication : Application() {
         CallOverlayController.setRuntimeStyle(sessionStore.getFloatingOverlayStyle())
         CallOverlayController.setRuntimeThemeMode(sessionStore.getFloatingOverlayThemeMode())
         CallOverlayController.setRuntimePulseStyle(sessionStore.getCallPulseMotionStyle())
-        CallOverlayController.setRuntimePulseStyle(sessionStore.getCallPulseMotionStyle())
 
         // Persist completed SIP calls even if MainActivity / DialerViewModel was never opened
         appScope.launch {

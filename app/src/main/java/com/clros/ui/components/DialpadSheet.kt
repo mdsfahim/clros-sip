@@ -29,8 +29,10 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.input.InputTransformation
 import androidx.compose.foundation.text.input.TextFieldLineLimits
@@ -317,6 +319,7 @@ fun DialpadSheet(
     dialpadHeightScale: Float = DialerHeightConfig.DEFAULT_SCALE,
     dualSimCallButtonStyle: DualSimCallButtonStyle = DualSimCallButtonStyle.AUTO,
     sipFeatureEnabled: Boolean = true,
+    isLandscapeSidePane: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     val buttonMode = remember(callingMode, activeSims.size, accounts.size, dualSimCallButtonStyle, sipFeatureEnabled) {
@@ -336,6 +339,21 @@ fun DialpadSheet(
     val scaledRowSpacing = DialerHeightConfig.resolveRowSpacingDp(metrics.dialpadRowSpacing.value, clampedScale).dp
     val scaledPillHeight = DialerHeightConfig.resolvePillHeightDp(metrics.dialpadPillMinHeight.value, clampedScale).dp
     val scaledVerticalPad = (if (metrics.isShortViewport) 6f else 10f * clampedScale).coerceIn(4f, 18f).dp
+    val hasClipboardPrefill = dialedNumber.isEmpty() && !clipboardSuggestedNumber.isNullOrBlank()
+    val hasPreview = dialedNumber.isNotEmpty() || hasClipboardPrefill
+    val effectiveKeyHeight = if (isLandscapeSidePane) {
+        if (hasPreview) 48.dp else 54.dp
+    } else {
+        scaledKeyHeight
+    }
+    val effectiveRowSpacing = if (isLandscapeSidePane) {
+        if (hasPreview) 3.dp else 5.dp
+    } else {
+        scaledRowSpacing
+    }
+    val effectivePillHeight = if (isLandscapeSidePane) 48.dp else scaledPillHeight
+    val effectiveVerticalPad = if (isLandscapeSidePane) 6.dp else scaledVerticalPad
+    val effectiveHorizontalPad = if (isLandscapeSidePane) 12.dp else metrics.horizontalGutter
 
     val focusManager = LocalFocusManager.current
     val keyboardController = LocalSoftwareKeyboardController.current
@@ -396,8 +414,6 @@ fun DialpadSheet(
             focusManager.clearFocus(force = true)
         }
     }
-
-    val hasClipboardPrefill = dialedNumber.isEmpty() && !clipboardSuggestedNumber.isNullOrBlank()
 
     val handleDigitInput: (Char) -> Unit = { digit ->
         if (hasClipboardPrefill) {
@@ -460,36 +476,42 @@ fun DialpadSheet(
     }
 
     Surface(
-        modifier = modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(topStart = AppRadius.xxl, topEnd = AppRadius.xxl),
+        modifier = if (isLandscapeSidePane) modifier.fillMaxSize() else modifier.fillMaxWidth(),
+        shape = if (isLandscapeSidePane) {
+            RoundedCornerShape(topStart = AppRadius.xxl, bottomStart = AppRadius.xxl)
+        } else {
+            RoundedCornerShape(topStart = AppRadius.xxl, topEnd = AppRadius.xxl)
+        },
         color = c.surface,
         border = BorderStroke(1.dp, c.outline)
     ) {
         Column(
             modifier = Modifier
-                .fillMaxWidth()
+                .then(if (isLandscapeSidePane) Modifier.fillMaxSize() else Modifier.fillMaxWidth())
                 .navigationBarsPadding()
                 .padding(
-                    horizontal = metrics.horizontalGutter,
-                    vertical = scaledVerticalPad
+                    horizontal = effectiveHorizontalPad,
+                    vertical = effectiveVerticalPad
                 ),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            // Drag Handle Pill
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clickable(onClick = onCollapseClick)
-                    .padding(vertical = AppSpacing.s50),
-                contentAlignment = Alignment.Center
-            ) {
+            if (!isLandscapeSidePane) {
+                // Drag Handle Pill (portrait bottom sheet only)
                 Box(
                     modifier = Modifier
-                        .width(AppSpacing.s400)
-                        .height(AppSpacing.s50)
-                        .clip(CircleShape)
-                        .background(c.outline)
-                )
+                        .fillMaxWidth()
+                        .clickable(onClick = onCollapseClick)
+                        .padding(vertical = AppSpacing.s50),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .width(AppSpacing.s400)
+                            .height(AppSpacing.s50)
+                            .clip(CircleShape)
+                            .background(c.outline)
+                    )
+                }
             }
 
             // Expandable Dialed Number Preview (or Launch Clipboard Prefill)
@@ -514,7 +536,11 @@ fun DialpadSheet(
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.spacedBy(AppSpacing.s50)
                     ) {
-                        val prefillStyle = if (clipNum.length > 13) t.monoTitle else t.monoHeading
+                        val prefillStyle = if (clipNum.length > (if (isLandscapeSidePane) 10 else 13)) {
+                            t.monoTitle
+                        } else {
+                            t.monoHeading
+                        }
                         Text(
                             text = clipNum,
                             style = prefillStyle,
@@ -555,7 +581,10 @@ fun DialpadSheet(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(top = AppSpacing.s25, bottom = AppSpacing.s75),
+                        .padding(
+                            top = if (isLandscapeSidePane) 0.dp else AppSpacing.s25,
+                            bottom = if (isLandscapeSidePane) 4.dp else AppSpacing.s75
+                        ),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
                     Row(
@@ -577,7 +606,11 @@ fun DialpadSheet(
                             )
                         }
 
-                        val displayStyle = if (dialedNumber.length > 13) t.monoTitle else t.monoHeading
+                        val displayStyle = if (dialedNumber.length > (if (isLandscapeSidePane) 10 else 13)) {
+                            t.monoTitle
+                        } else {
+                            t.monoHeading
+                        }
                         DisposableEffect(Unit) {
                             onDispose {
                                 focusManager.clearFocus(force = true)
@@ -661,8 +694,19 @@ fun DialpadSheet(
 
             // 3x4 T9 Keypad Grid
             Column(
-                modifier = Modifier.fillMaxWidth(),
-                verticalArrangement = Arrangement.spacedBy(scaledRowSpacing)
+                modifier = if (isLandscapeSidePane) {
+                    Modifier
+                        .weight(1f)
+                        .fillMaxWidth()
+                        .verticalScroll(rememberScrollState())
+                } else {
+                    Modifier.fillMaxWidth()
+                },
+                verticalArrangement = if (isLandscapeSidePane) {
+                    Arrangement.spacedBy(effectiveRowSpacing, Alignment.CenterVertically)
+                } else {
+                    Arrangement.spacedBy(effectiveRowSpacing)
+                }
             ) {
                 DialpadRows.forEach { row ->
                     Row(
@@ -673,8 +717,11 @@ fun DialpadSheet(
                             Box(
                                 modifier = Modifier
                                     .weight(1f)
-                                    .heightIn(min = scaledKeyHeight)
-                                    .padding(horizontal = AppSpacing.s50, vertical = AppSpacing.s25)
+                                    .heightIn(min = effectiveKeyHeight)
+                                    .padding(
+                                        horizontal = AppSpacing.s50,
+                                        vertical = if (isLandscapeSidePane) 1.dp else AppSpacing.s25
+                                    )
                                     .pressScale()
                                     .clip(RoundedCornerShape(AppRadius.xl))
                                     .combinedClickable(
@@ -757,7 +804,7 @@ fun DialpadSheet(
                 }
             }
 
-            Spacer(modifier = Modifier.height(AppSpacing.s100))
+            Spacer(modifier = Modifier.height(if (isLandscapeSidePane) 4.dp else AppSpacing.s100))
 
             // Bottom Action Row: Hide Dialpad | Smart Call Pill | Backspace
             Row(
@@ -787,7 +834,7 @@ fun DialpadSheet(
                         Box(
                             modifier = Modifier
                                 .weight(1f)
-                                .height(scaledPillHeight)
+                                .height(effectivePillHeight)
                                 .pressScale()
                                 .clip(RoundedCornerShape(AppRadius.xl))
                                 .background(c.mint)
@@ -810,7 +857,7 @@ fun DialpadSheet(
                                 carrierName = "SIM 1"
                             ),
                             account = accounts.first(),
-                            pillHeightDp = scaledPillHeight,
+                            pillHeightDp = effectivePillHeight,
                             onCallWithSim = onCallWithSim,
                             onCallWithAccount = { onCallWithAccount(0) },
                             modifier = Modifier.weight(1f)
@@ -821,7 +868,7 @@ fun DialpadSheet(
                         val totalLines = activeSims.size.coerceAtLeast(1) + accounts.size
                         UnifiedAccountPickerCallPill(
                             totalLines = totalLines,
-                            pillHeightDp = scaledPillHeight,
+                            pillHeightDp = effectivePillHeight,
                             onClick = onOpenUnifiedAccountPicker,
                             modifier = Modifier.weight(1f)
                         )
@@ -831,7 +878,7 @@ fun DialpadSheet(
                         SwipeableSimSipCallPill(
                             activeSims = activeSims,
                             accounts = accounts,
-                            pillHeightDp = scaledPillHeight,
+                            pillHeightDp = effectivePillHeight,
                             showDiscoveryPeek = showSipSwipeHint,
                             onDismissHint = onDismissSipSwipeHint,
                             onCallWithSim = onCallWithSim,
@@ -845,7 +892,7 @@ fun DialpadSheet(
                         Box(
                             modifier = Modifier
                                 .weight(1f)
-                                .height(scaledPillHeight)
+                                .height(effectivePillHeight)
                                 .pressScale()
                                 .clip(RoundedCornerShape(AppRadius.xl))
                                 .background(c.mint)

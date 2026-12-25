@@ -31,6 +31,7 @@ import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
@@ -131,15 +132,18 @@ import com.clros.ui.screens.SipAccountDialDialog
 import com.clros.ui.screens.DialerCustomizeScreen
 import com.clros.ui.screens.NavigationSettingsScreen
 import com.clros.ui.screens.CallPulseSettingsScreen
-import com.clros.ui.screens.CallPulseSettingsScreen
 import com.clros.ui.screens.RecentCallsInfoSettingsScreen
+import com.clros.ui.screens.SettingsDetailDestination
+import com.clros.ui.screens.SplitPaneSettingsShell
 import com.clros.ui.screens.ThemeCustomizationHubScreen
 import com.clros.ui.screens.ThemeSettingsScreen
 import com.clros.ui.screens.UsageStatisticsScreen
+import com.clros.ui.screens.resolveSettingsDetailDestination
 import com.clros.ui.theme.AppMotion
 import com.clros.ui.theme.AppRadius
 import com.clros.ui.theme.AppSpacing
 import com.clros.ui.theme.CLrosSipTheme
+import com.clros.ui.theme.LandscapeTwoPaneMinWidth
 import com.clros.ui.theme.LocalAppColors
 import com.clros.ui.theme.LocalAppTextStyles
 import com.clros.ui.theme.ThemePreferenceController
@@ -1742,597 +1746,695 @@ private fun CLrosSipApp(
                     }
                 }
 
-                // Settings Screen (includes Calling Mode switcher)
-                AnimatedVisibility(
-                    visible = uiState.showSettingsScreen,
-                    enter = AppMotion.screenEnter(reducedMotion),
-                    exit = AppMotion.screenExit(reducedMotion)
-                ) {
-                    SettingsScreen(
-                        themeMode = uiState.themeMode,
-                        colorSource = uiState.colorSource,
-                        customColorShade = uiState.customColorShade,
-                        callingMode = uiState.callingMode,
-                        isDefaultDialer = uiState.isDefaultDialer,
-                        sipFeatureEnabled = uiState.effectiveSipEnabled,
-                        activeSimCount = activeSims.size,
-                        configuredAccountCount = configuredAccounts.size,
-                        autoRecordEnabled = uiState.autoRecordCalls,
-                        noiseCancellationEnabled = uiState.noiseCancellationEnabled,
-                        universalSipBalanceEnabled = universalSipBalanceEnabled,
-                        recordingsCount = recordings.size,
-                        hasOverlayPermission = uiState.hasOverlayPermission,
-                        isFloatingOverlayEnabled = uiState.isFloatingOverlayEnabled,
-                        dialpadHeightScale = uiState.dialpadHeightScale,
-                        dualSimCallButtonStyle = uiState.dualSimCallButtonStyle,
-                        navigationBarStyle = uiState.navigationBarStyle,
-                        recentCallsInfoStyle = uiState.recentCallsInfoStyle,
-                        screenPrivacyLockEnabled = uiState.screenPrivacyLockEnabled,
-                        onBack = viewModel::closeSettingsScreen,
-                        onOpenThemeCustomizationHub = viewModel::openThemeCustomizationHub,
-                        onSelectCallingMode = { newMode ->
-                            when (newMode) {
-                                AppCallingMode.DEFAULT_DIALER_PLUS_SIP -> {
-                                    launchDefaultDialerSetup(openDialpadWithHint = false)
+                // Settings & Sub-Screens (full-screen stack on portrait, split-pane two-column layout on landscape/big screens)
+                val settingsDetailDestination = resolveSettingsDetailDestination(
+                    uiState = uiState,
+                    showDiagnosticLogsScreen = showDiagnosticLogsScreen
+                )
+                BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+                    val isSettingsSplitPane = maxWidth >= LandscapeTwoPaneMinWidth && maxWidth > maxHeight
+                    val useSplitPaneShell = uiState.showSettingsScreen && isSettingsSplitPane
+
+                    LaunchedEffect(useSplitPaneShell, settingsDetailDestination) {
+                        if (useSplitPaneShell && settingsDetailDestination == SettingsDetailDestination.NONE) {
+                            viewModel.openThemeCustomizationHub()
+                        }
+                    }
+
+                    val closeRootOrSettings: (() -> Unit) -> (() -> Unit) = { portraitClose ->
+                        if (useSplitPaneShell) viewModel::closeSettingsScreen else portraitClose
+                    }
+
+                    val renderRootSettingsPane: @Composable (Boolean) -> Unit = { splitMode ->
+                        SettingsScreen(
+                            themeMode = uiState.themeMode,
+                            colorSource = uiState.colorSource,
+                            customColorShade = uiState.customColorShade,
+                            callingMode = uiState.callingMode,
+                            isDefaultDialer = uiState.isDefaultDialer,
+                            sipFeatureEnabled = uiState.effectiveSipEnabled,
+                            activeSimCount = activeSims.size,
+                            configuredAccountCount = configuredAccounts.size,
+                            autoRecordEnabled = uiState.autoRecordCalls,
+                            noiseCancellationEnabled = uiState.noiseCancellationEnabled,
+                            universalSipBalanceEnabled = universalSipBalanceEnabled,
+                            recordingsCount = recordings.size,
+                            hasOverlayPermission = uiState.hasOverlayPermission,
+                            isFloatingOverlayEnabled = uiState.isFloatingOverlayEnabled,
+                            dialpadHeightScale = uiState.dialpadHeightScale,
+                            dualSimCallButtonStyle = uiState.dualSimCallButtonStyle,
+                            navigationBarStyle = uiState.navigationBarStyle,
+                            recentCallsInfoStyle = uiState.recentCallsInfoStyle,
+                            screenPrivacyLockEnabled = uiState.screenPrivacyLockEnabled,
+                            selectedSection = settingsDetailDestination.rootSection(),
+                            isSplitPane = splitMode,
+                            onBack = viewModel::closeSettingsScreen,
+                            onOpenThemeCustomizationHub = {
+                                showDiagnosticLogsScreen = false
+                                viewModel.openThemeCustomizationHub()
+                            },
+                            onSelectCallingMode = { newMode ->
+                                when (newMode) {
+                                    AppCallingMode.DEFAULT_DIALER_PLUS_SIP -> {
+                                        launchDefaultDialerSetup(openDialpadWithHint = false)
+                                    }
+                                    AppCallingMode.ONLY_SIP -> {
+                                        viewModel.activateOnlySipMode()
+                                    }
+                                    AppCallingMode.UNSET -> Unit
                                 }
-                                AppCallingMode.ONLY_SIP -> {
-                                    viewModel.activateOnlySipMode()
+                            },
+                            onRequestDefaultDialerRole = {
+                                launchDefaultDialerSetup(openDialpadWithHint = false)
+                            },
+                            onOpenCallingAccounts = {
+                                showDiagnosticLogsScreen = false
+                                viewModel.openCallingAccountsScreen(fromSettings = true)
+                            },
+                            onOpenCallRecording = {
+                                showDiagnosticLogsScreen = false
+                                viewModel.openCallRecordingScreen()
+                            },
+                            onToggleNoiseCancellation = viewModel::setNoiseCancellationEnabled,
+                            simBalanceEnabled = simBalanceEnabled,
+                            onOpenBalanceSettings = {
+                                showDiagnosticLogsScreen = false
+                                viewModel.openBalanceSettingsScreen()
+                            },
+                            onOpenBalanceOverview = {
+                                showDiagnosticLogsScreen = false
+                                viewModel.openBalanceOverviewScreen(openSettingsShell = true)
+                            },
+                            callerIdSessionState = callerIdSessionState,
+                            onOpenCallerIdSpam = {
+                                showDiagnosticLogsScreen = false
+                                viewModel.openCallerIdSpamScreen()
+                            },
+                            upcomingScheduledCallsCount = upcomingScheduledCallsCount,
+                            onOpenScheduledCalls = {
+                                showDiagnosticLogsScreen = false
+                                viewModel.openScheduledCallsScreen(openSettingsShell = true)
+                            },
+                            onOpenUsageStatistics = {
+                                showDiagnosticLogsScreen = false
+                                viewModel.openUsageStatisticsScreen()
+                            },
+                            onOpenFloatingOverlay = {
+                                showDiagnosticLogsScreen = false
+                                viewModel.openFloatingOverlayScreen()
+                            },
+                            onOpenSoundNotification = {
+                                showDiagnosticLogsScreen = false
+                                viewModel.openSoundNotificationScreen()
+                            },
+                            onOpenBlocklist = ::openSystemBlocklist,
+                            onOpenAdditionalSettings = ::openSystemCallSettings,
+                            backupCount = backupUiState.previousBackups.size,
+                            onOpenBackupRestore = {
+                                showDiagnosticLogsScreen = false
+                                viewModel.openBackupRestoreScreen()
+                            },
+                            appUpdateState = appUpdateState,
+                            onOpenDiagnosticLogs = {
+                                viewModel.clearActiveSettingsSubScreen()
+                                showDiagnosticLogsScreen = true
+                            },
+                            onOpenAppInfo = {
+                                showDiagnosticLogsScreen = false
+                                viewModel.openAppInfoScreen()
+                            },
+                            onToggleScreenPrivacyLock = viewModel::setScreenPrivacyLockEnabled,
+                            onNotify = viewModel::notifyMessage
+                        )
+                    }
+
+                    val renderDiagnosticLogs: @Composable () -> Unit = {
+                        DiagnosticLogsScreen(
+                            onBack = closeRootOrSettings { showDiagnosticLogsScreen = false },
+                            onNotify = viewModel::notifyMessage
+                        )
+                    }
+                    val renderScheduledCalls: @Composable () -> Unit = {
+                        ScheduledCallsSettingsScreen(
+                            scheduledCalls = scheduledCalls,
+                            onBack = closeRootOrSettings(viewModel::closeScheduledCallsScreen),
+                            onCallNow = { item ->
+                                viewModel.markScheduledCallCompleted(item.id)
+                                if (uiState.callingMode == AppCallingMode.DEFAULT_DIALER_PLUS_SIP) {
+                                    viewModel.initiateSmartCall(item.number, item.displayName)
+                                } else {
+                                    runWithSipMicPermission(PendingCallAction.SmartCall(item.number, item.displayName))
                                 }
-                                AppCallingMode.UNSET -> Unit
-                            }
-                        },
-                        onRequestDefaultDialerRole = {
-                            launchDefaultDialerSetup(openDialpadWithHint = false)
-                        },
-                        onOpenCallingAccounts = { viewModel.openCallingAccountsScreen(fromSettings = true) },
-                        onOpenCallRecording = viewModel::openCallRecordingScreen,
-                        onToggleNoiseCancellation = viewModel::setNoiseCancellationEnabled,
-                        simBalanceEnabled = simBalanceEnabled,
-                        onOpenBalanceSettings = viewModel::openBalanceSettingsScreen,
-                        onOpenBalanceOverview = { viewModel.openBalanceOverviewScreen(openSettingsShell = true) },
-                        callerIdSessionState = callerIdSessionState,
-                        onOpenCallerIdSpam = viewModel::openCallerIdSpamScreen,
-                        upcomingScheduledCallsCount = upcomingScheduledCallsCount,
-                        onOpenScheduledCalls = { viewModel.openScheduledCallsScreen(openSettingsShell = true) },
-                        onOpenUsageStatistics = viewModel::openUsageStatisticsScreen,
-                        onOpenFloatingOverlay = viewModel::openFloatingOverlayScreen,
-                        onOpenSoundNotification = viewModel::openSoundNotificationScreen,
-                        onOpenBlocklist = ::openSystemBlocklist,
-                        onOpenAdditionalSettings = ::openSystemCallSettings,
-                        backupCount = backupUiState.previousBackups.size,
-                        onOpenBackupRestore = viewModel::openBackupRestoreScreen,
-                        appUpdateState = appUpdateState,
-                        onOpenDiagnosticLogs = { showDiagnosticLogsScreen = true },
-                        onOpenAppInfo = viewModel::openAppInfoScreen,
-                        onToggleScreenPrivacyLock = viewModel::setScreenPrivacyLockEnabled,
-                        onNotify = viewModel::notifyMessage
-                    )
-                }
-
-                // Diagnostic Error & Crash Logs Sub-Screen
-                AnimatedVisibility(
-                    visible = showDiagnosticLogsScreen,
-                    enter = AppMotion.screenEnter(reducedMotion),
-                    exit = AppMotion.screenExit(reducedMotion)
-                ) {
-                    DiagnosticLogsScreen(
-                        onBack = { showDiagnosticLogsScreen = false },
-                        onNotify = viewModel::notifyMessage
-                    )
-                }
-
-                // Scheduled Calls Sub-Screen
-                AnimatedVisibility(
-                    visible = uiState.showScheduledCallsScreen,
-                    enter = AppMotion.screenEnter(reducedMotion),
-                    exit = AppMotion.screenExit(reducedMotion)
-                ) {
-                    ScheduledCallsSettingsScreen(
-                        scheduledCalls = scheduledCalls,
-                        onBack = viewModel::closeScheduledCallsScreen,
-                        onCallNow = { item ->
-                            viewModel.markScheduledCallCompleted(item.id)
-                            if (uiState.callingMode == AppCallingMode.DEFAULT_DIALER_PLUS_SIP) {
-                                viewModel.initiateSmartCall(item.number, item.displayName)
-                            } else {
-                                runWithSipMicPermission(PendingCallAction.SmartCall(item.number, item.displayName))
-                            }
-                        },
-                        onUpdateSchedule = { existing, scheduledAtMillis, note, offsets ->
-                            viewModel.saveScheduledCall(
-                                number = existing.number,
-                                displayName = existing.displayName,
-                                scheduledAtMillis = scheduledAtMillis,
-                                note = note,
-                                reminderOffsetsMinutes = offsets,
-                                editingId = existing.id
-                            )
-                        },
-                        onDeleteSchedule = viewModel::deleteScheduledCall
-                    )
-                }
-
-                // Unified Balance Overview Hub (SIM balances + SIP balances + top-right Balance Settings shortcut)
-                AnimatedVisibility(
-                    visible = uiState.showBalanceOverviewScreen,
-                    enter = AppMotion.screenEnter(reducedMotion),
-                    exit = AppMotion.screenExit(reducedMotion)
-                ) {
-                    BalanceOverviewScreen(
-                        callingMode = uiState.callingMode,
-                        sipFeatureEnabled = uiState.effectiveSipEnabled,
-                        accounts = configuredAccounts,
-                        accountStates = accountStates,
-                        billingStates = billingStates,
-                        universalSipBalanceEnabled = universalSipBalanceEnabled,
-                        mizuBalanceStates = mizuBalanceStates,
-                        simBalanceEnabled = simBalanceEnabled,
-                        simBalanceStates = simBalanceStates,
-                        onBack = viewModel::closeBalanceOverviewScreen,
-                        onOpenBalanceSettings = viewModel::openBalanceSettingsScreen,
-                        onRefreshSimBalance = { storageKey ->
-                            runWithSimBalanceUssdPermissions(PendingSimBalanceAction.RefreshSim(storageKey))
-                        },
-                        onOpenSimBalanceDetail = viewModel::openSimBalanceDetail,
-                        onRetrySipBalance = viewModel::retryAccountBalance,
-                        onOpenSipBalanceOptIn = viewModel::openBalanceOptInPrompt,
-                        onOpenSipBalanceUnavailable = viewModel::openBalanceUnavailableDialog,
-                        onOpenMizuBalanceDialog = viewModel::openMizuBalanceDialog,
-                        refreshCooldownUntilByKey = balanceRefreshCooldowns,
-                        onCooldownsExpired = viewModel::pruneExpiredBalanceRefreshCooldowns
-                    )
-                }
-
-                // Balance Settings Screen (Universal SIP balance + SIM balance toggles & SIM setup)
-                AnimatedVisibility(
-                    visible = uiState.showBalanceSettingsScreen,
-                    enter = AppMotion.screenEnter(reducedMotion),
-                    exit = AppMotion.screenExit(reducedMotion)
-                ) {
-                    BalanceSettingsScreen(
-                        callingMode = uiState.callingMode,
-                        sipFeatureEnabled = uiState.effectiveSipEnabled,
-                        universalSipBalanceEnabled = universalSipBalanceEnabled,
-                        sipNotificationDisplayMode = uiState.sipNotificationDisplayMode,
-                        simBalanceEnabled = simBalanceEnabled,
-                        simBalanceStates = simBalanceStates,
-                        showSimBalanceOnNotification = uiState.showSimBalanceOnNotification,
-                        includeSimPacksOnNotification = uiState.includeSimPacksOnNotification,
-                        onBack = viewModel::closeBalanceSettingsScreen,
-                        onToggleUniversalSipBalance = viewModel::setUniversalSipBalanceEnabled,
-                        onSetSipNotificationDisplayMode = viewModel::setSipNotificationDisplayMode,
-                        onToggleSimBalance = { enabled ->
-                            if (enabled && !viewModel.hasUssdPermissionsForSimBalance()) {
+                            },
+                            onUpdateSchedule = { existing, scheduledAtMillis, note, offsets ->
+                                viewModel.saveScheduledCall(
+                                    number = existing.number,
+                                    displayName = existing.displayName,
+                                    scheduledAtMillis = scheduledAtMillis,
+                                    note = note,
+                                    reminderOffsetsMinutes = offsets,
+                                    editingId = existing.id
+                                )
+                            },
+                            onDeleteSchedule = viewModel::deleteScheduledCall
+                        )
+                    }
+                    val renderBalanceOverview: @Composable () -> Unit = {
+                        BalanceOverviewScreen(
+                            callingMode = uiState.callingMode,
+                            sipFeatureEnabled = uiState.effectiveSipEnabled,
+                            accounts = configuredAccounts,
+                            accountStates = accountStates,
+                            billingStates = billingStates,
+                            universalSipBalanceEnabled = universalSipBalanceEnabled,
+                            mizuBalanceStates = mizuBalanceStates,
+                            simBalanceEnabled = simBalanceEnabled,
+                            simBalanceStates = simBalanceStates,
+                            onBack = closeRootOrSettings(viewModel::closeBalanceOverviewScreen),
+                            onOpenBalanceSettings = viewModel::openBalanceSettingsScreen,
+                            onRefreshSimBalance = { storageKey ->
+                                runWithSimBalanceUssdPermissions(PendingSimBalanceAction.RefreshSim(storageKey))
+                            },
+                            onOpenSimBalanceDetail = viewModel::openSimBalanceDetail,
+                            onRetrySipBalance = viewModel::retryAccountBalance,
+                            onOpenSipBalanceOptIn = viewModel::openBalanceOptInPrompt,
+                            onOpenSipBalanceUnavailable = viewModel::openBalanceUnavailableDialog,
+                            onOpenMizuBalanceDialog = viewModel::openMizuBalanceDialog,
+                            refreshCooldownUntilByKey = balanceRefreshCooldowns,
+                            onCooldownsExpired = viewModel::pruneExpiredBalanceRefreshCooldowns
+                        )
+                    }
+                    val renderBalanceSettings: @Composable () -> Unit = {
+                        BalanceSettingsScreen(
+                            callingMode = uiState.callingMode,
+                            sipFeatureEnabled = uiState.effectiveSipEnabled,
+                            universalSipBalanceEnabled = universalSipBalanceEnabled,
+                            sipNotificationDisplayMode = uiState.sipNotificationDisplayMode,
+                            simBalanceEnabled = simBalanceEnabled,
+                            simBalanceStates = simBalanceStates,
+                            showSimBalanceOnNotification = uiState.showSimBalanceOnNotification,
+                            includeSimPacksOnNotification = uiState.includeSimPacksOnNotification,
+                            onBack = viewModel::closeBalanceSettingsScreen,
+                            onToggleUniversalSipBalance = viewModel::setUniversalSipBalanceEnabled,
+                            onSetSipNotificationDisplayMode = viewModel::setSipNotificationDisplayMode,
+                            onToggleSimBalance = { enabled ->
+                                if (enabled && !viewModel.hasUssdPermissionsForSimBalance()) {
+                                    runWithSimBalanceUssdPermissions(PendingSimBalanceAction.OpenCarrierPicker)
+                                } else {
+                                    viewModel.setSimBalanceEnabled(enabled)
+                                }
+                            },
+                            onToggleShowSimBalanceOnNotification = viewModel::setShowSimBalanceOnNotification,
+                            onToggleIncludeSimPacksOnNotification = viewModel::setIncludeSimPacksOnNotification,
+                            onOpenSimOperatorPicker = {
                                 runWithSimBalanceUssdPermissions(PendingSimBalanceAction.OpenCarrierPicker)
-                            } else {
-                                viewModel.setSimBalanceEnabled(enabled)
+                            },
+                            onRefreshSimBalance = { storageKey ->
+                                runWithSimBalanceUssdPermissions(PendingSimBalanceAction.RefreshSim(storageKey))
+                            },
+                            onOpenSimBalanceDetail = viewModel::openSimBalanceDetail
+                        )
+                    }
+                    val renderCallerIdSpam: @Composable () -> Unit = {
+                        CallerIdSpamScreen(
+                            sessionState = callerIdSessionState,
+                            otpStage = callerIdOtpStage,
+                            lookupState = callerIdLookupState,
+                            cachedEntries = callerIdEntries,
+                            supportsCallScreeningRole = uiState.supportsCallScreeningRole,
+                            isDefaultCallScreeningApp = uiState.isDefaultCallScreeningApp,
+                            onRefreshCallScreeningRole = viewModel::refreshCallScreeningRoleState,
+                            onRequestCallScreeningRole = ::requestCallScreeningRole,
+                            onSelectCountry = viewModel::selectCallerIdCountry,
+                            onRequestOtp = viewModel::requestCallerIdOtp,
+                            onVerifyOtp = viewModel::verifyCallerIdOtp,
+                            onSignInWithManualToken = viewModel::signInCallerIdWithManualToken,
+                            onSaveClientConfig = viewModel::saveCallerIdClientConfig,
+                            onResetClientConfig = viewModel::resetCallerIdClientConfig,
+                            onRetryAfterUpgradePause = viewModel::retryCallerIdAfterUpgradePause,
+                            onSignOut = viewModel::signOutCallerId,
+                            onSetAutoLookupEnabled = viewModel::setCallerIdAutoLookup,
+                            onSetSpamHandlingMode = viewModel::setSpamHandlingMode,
+                            onLookupNumber = viewModel::lookupCallerIdManual,
+                            onCallNumber = { number ->
+                                if (uiState.callingMode == AppCallingMode.DEFAULT_DIALER_PLUS_SIP) {
+                                    viewModel.initiateSmartCall(number, null)
+                                } else {
+                                    runWithSipMicPermission(PendingCallAction.SmartCall(number, null))
+                                }
+                            },
+                            onDeleteCachedEntry = viewModel::deleteCallerIdCacheEntry,
+                            onClearCache = viewModel::clearCallerIdCache,
+                            onBack = closeRootOrSettings(viewModel::closeCallerIdSpamScreen)
+                        )
+                    }
+                    val renderAppInfo: @Composable () -> Unit = {
+                        AppInfoScreen(
+                            updateState = appUpdateState,
+                            onCheckForUpdates = { AppUpdateManager.triggerManualCheck(context) },
+                            onDownloadUpdate = ::startUpdateDownloadWithPermission,
+                            onCancelDownload = AppUpdateManager::cancelDownload,
+                            onOpenGitHub = ::handleOpenUpdateOnGitHub,
+                            onOpenInFiles = ::handleOpenDownloadedFiles,
+                            onBack = closeRootOrSettings(viewModel::closeAppInfoScreen),
+                            onNotify = viewModel::notifyMessage
+                        )
+                    }
+                    val renderBackupRestore: @Composable () -> Unit = {
+                        BackupRestoreScreen(
+                            state = backupUiState,
+                            onBack = closeRootOrSettings(viewModel::closeBackupRestoreScreen),
+                            onToggleCallLogs = viewModel::setBackupCategoryCallLogs,
+                            onToggleSipAccounts = viewModel::setBackupCategorySipAccounts,
+                            onToggleAppSettings = viewModel::setBackupCategoryAppSettings,
+                            onBaseNameChange = viewModel::updateBackupBaseName,
+                            onChooseFolder = {
+                                runCatching {
+                                    backupFolderTreeLauncher.launch(null)
+                                }.onFailure {
+                                    viewModel.notifyMessage("Unable to open folder picker")
+                                }
+                            },
+                            onResetFolder = viewModel::resetBackupFolderToDefault,
+                            onOpenCreatePasswordDialog = viewModel::requestCreateBackup,
+                            onDismissCreatePasswordDialog = viewModel::dismissCreateBackupPasswordDialog,
+                            onConfirmBackupPassword = viewModel::submitCreateBackupPassword,
+                            onRefreshList = viewModel::refreshPreviousBackups,
+                            onPickExternalBackup = {
+                                runCatching {
+                                    backupFilePickerLauncher.launch(arrayOf("*/*"))
+                                }.onFailure {
+                                    viewModel.notifyMessage("Unable to open file picker")
+                                }
+                            },
+                            onRequestUnlockBackup = viewModel::requestRestoreBackup,
+                            onDismissUnlockDialog = viewModel::dismissUnlockBackupDialog,
+                            onSubmitUnlockPassword = viewModel::submitUnlockBackupPassword,
+                            onDismissRestoreModeDialog = viewModel::dismissRestoreModeDialog,
+                            onConfirmRestoreMode = viewModel::confirmRestoreMode,
+                            onRequestDeleteBackup = viewModel::requestDeleteBackup,
+                            onDismissDeleteDialog = viewModel::dismissDeleteBackupDialog,
+                            onConfirmDeleteBackup = viewModel::confirmDeleteBackup
+                        )
+                    }
+                    val renderThemeCustomizationHub: @Composable () -> Unit = {
+                        ThemeCustomizationHubScreen(
+                            themeMode = uiState.themeMode,
+                            colorSource = uiState.colorSource,
+                            customColorShade = uiState.customColorShade,
+                            dialpadHeightScale = uiState.dialpadHeightScale,
+                            navigationBarStyle = uiState.navigationBarStyle,
+                            recentCallsInfoStyle = uiState.recentCallsInfoStyle,
+                            callPulseMotionStyle = uiState.callPulseMotionStyle,
+                            onBack = closeRootOrSettings(viewModel::closeThemeCustomizationHub),
+                            onOpenThemes = viewModel::openThemeSettingsScreen,
+                            onOpenDialerCustomize = viewModel::openDialerCustomizeScreen,
+                            onOpenNavigationSettings = viewModel::openNavigationSettingsScreen,
+                            onOpenRecentCallsInfoSettings = viewModel::openRecentCallsInfoScreen,
+                            onOpenCallPulseSettings = viewModel::openCallPulseSettingsScreen
+                        )
+                    }
+                    val renderThemeSettings: @Composable () -> Unit = {
+                        ThemeSettingsScreen(
+                            themeMode = uiState.themeMode,
+                            colorSource = uiState.colorSource,
+                            customColorShade = uiState.customColorShade,
+                            onBack = viewModel::closeThemeSettingsScreen,
+                            onSelectThemeMode = viewModel::setThemeMode,
+                            onSelectColorSource = viewModel::setColorSource,
+                            onSelectCustomShade = viewModel::setCustomColorShade
+                        )
+                    }
+                    val renderDialerCustomize: @Composable () -> Unit = {
+                        DialerCustomizeScreen(
+                            callingMode = uiState.callingMode,
+                            sipFeatureEnabled = uiState.effectiveSipEnabled,
+                            activeSimCount = activeSims.size,
+                            configuredAccountCount = configuredAccounts.size,
+                            dialpadHeightScale = uiState.dialpadHeightScale,
+                            dualSimCallButtonStyle = uiState.dualSimCallButtonStyle,
+                            onDialpadHeightScaleChange = viewModel::setDialpadHeightScale,
+                            onResetDialpadHeightScale = viewModel::resetDialpadHeightScale,
+                            onDualSimCallButtonStyleChange = viewModel::setDualSimCallButtonStyle,
+                            onBack = viewModel::closeDialerCustomizeScreen
+                        )
+                    }
+                    val renderNavigationSettings: @Composable () -> Unit = {
+                        NavigationSettingsScreen(
+                            navigationBarStyle = uiState.navigationBarStyle,
+                            onBack = viewModel::closeNavigationSettingsScreen,
+                            onSelectNavigationBarStyle = viewModel::setNavigationBarStyle
+                        )
+                    }
+                    val renderRecentCallsInfo: @Composable () -> Unit = {
+                        RecentCallsInfoSettingsScreen(
+                            recentCallsInfoStyle = uiState.recentCallsInfoStyle,
+                            onBack = viewModel::closeRecentCallsInfoScreen,
+                            onSelectRecentCallsInfoStyle = viewModel::setRecentCallsInfoStyle
+                        )
+                    }
+                    val renderCallPulse: @Composable () -> Unit = {
+                        CallPulseSettingsScreen(
+                            selectedStyle = uiState.callPulseMotionStyle,
+                            onBack = viewModel::closeCallPulseSettingsScreen,
+                            onSelectStyle = viewModel::setCallPulseMotionStyle
+                        )
+                    }
+                    val renderSoundNotification: @Composable () -> Unit = {
+                        com.clros.ui.screens.SoundNotificationScreen(
+                            incomingVibrationEnabled = uiState.incomingCallVibrationEnabled,
+                            incomingVibrationStyle = uiState.incomingCallVibrationStyle,
+                            callEventVibrationEnabled = uiState.callEventVibrationEnabled,
+                            callEventVibrationStyle = uiState.callEventVibrationStyle,
+                            noiseCancellationEnabled = uiState.noiseCancellationEnabled,
+                            onBack = closeRootOrSettings(viewModel::closeSoundNotificationScreen),
+                            onToggleNoiseCancellation = viewModel::setNoiseCancellationEnabled,
+                            onToggleIncomingVibration = viewModel::setIncomingCallVibrationEnabled,
+                            onSelectIncomingVibrationStyle = viewModel::setIncomingCallVibrationStyle,
+                            onToggleCallEventVibration = viewModel::setCallEventVibrationEnabled,
+                            onSelectCallEventVibrationStyle = viewModel::setCallEventVibrationStyle,
+                            onNotify = viewModel::notifyMessage
+                        )
+                    }
+                    val renderFloatingOverlay: @Composable () -> Unit = {
+                        FloatingOverlaySettingsScreen(
+                            hasOverlayPermission = uiState.hasOverlayPermission,
+                            isFloatingOverlayEnabled = uiState.isFloatingOverlayEnabled,
+                            selectedStyle = uiState.floatingOverlayStyle,
+                            selectedThemeMode = uiState.floatingOverlayThemeMode,
+                            onBack = closeRootOrSettings(viewModel::closeFloatingOverlayScreen),
+                            onToggleFloatingOverlay = viewModel::toggleFloatingOverlay,
+                            onRequestOverlayPermission = {
+                                if (!uiState.hasOverlayPermission) {
+                                    viewModel.markOverlayPromptVisited()
+                                }
+                                launchOverlayPermissionSettings()
+                            },
+                            onRecheckPermission = viewModel::recheckOverlayPermissionWithFeedback,
+                            onOpenOverlayStyle = viewModel::openFloatingOverlayStyleScreen
+                        )
+                    }
+                    val renderFloatingOverlayStyle: @Composable () -> Unit = {
+                        FloatingOverlayStyleScreen(
+                            selectedStyle = uiState.floatingOverlayStyle,
+                            selectedThemeMode = uiState.floatingOverlayThemeMode,
+                            onBack = viewModel::closeFloatingOverlayStyleScreen,
+                            onSelectStyle = viewModel::setFloatingOverlayStyle,
+                            onSelectThemeMode = viewModel::setFloatingOverlayThemeMode
+                        )
+                    }
+                    val renderCallingAccounts: @Composable () -> Unit = {
+                        CallingAccountsScreen(
+                            callingMode = uiState.callingMode,
+                            sipFeatureEnabled = uiState.isSipFeatureEnabled,
+                            accounts = configuredAccounts,
+                            accountStates = accountStates,
+                            displayNameHistory = uiState.displayNameHistory,
+                            serverSuggestionHistory = uiState.serverSuggestionHistory,
+                            onBack = closeRootOrSettings(viewModel::closeCallingAccountsScreen),
+                            onSetSipFeatureEnabled = viewModel::setSipFeatureEnabled,
+                            onUpdateAccountCallOptions = viewModel::updateSipAccountCallOptions,
+                            onAddAccount = { customName, username, authUsername, password, serverDomain, rawPort, transport, outboundProxy ->
+                                viewModel.addCallingAccount(
+                                    customName = customName,
+                                    rawUsername = username,
+                                    rawAuthUsername = authUsername,
+                                    password = password,
+                                    serverDomain = serverDomain,
+                                    rawPort = rawPort,
+                                    transport = transport,
+                                    rawOutboundProxy = outboundProxy
+                                )
+                            },
+                            onEditAccount = { accountId, customName, username, authUsername, password, serverDomain, rawPort, transport, outboundProxy ->
+                                viewModel.updateCallingAccount(
+                                    accountId = accountId,
+                                    customName = customName,
+                                    rawUsername = username,
+                                    rawAuthUsername = authUsername,
+                                    password = password,
+                                    serverDomain = serverDomain,
+                                    rawPort = rawPort,
+                                    transport = transport,
+                                    rawOutboundProxy = outboundProxy
+                                )
+                            },
+                            onRemoveAccount = viewModel::removeCallingAccount,
+                            onReorderAccounts = viewModel::reorderCallingAccounts,
+                            onOpenCallLogImporter = viewModel::openCallLogImporterScreen,
+                            onOpenAudioCodecs = viewModel::openAudioCodecsScreen,
+                            onOpenMissedCallsSettings = viewModel::openMissedCallsSettingsScreen,
+                            universalSipBalanceEnabled = universalSipBalanceEnabled,
+                            mizuBalanceStates = mizuBalanceStates,
+                            onOpenMizuBalanceDialog = viewModel::openMizuBalanceDialog,
+                            simBalanceEnabled = simBalanceEnabled,
+                            simBalanceStates = simBalanceStates,
+                            onConfigureSimOperators = {
+                                runWithSimBalanceUssdPermissions(PendingSimBalanceAction.OpenCarrierPicker)
+                            },
+                            onRefreshSimBalance = { storageKey ->
+                                runWithSimBalanceUssdPermissions(PendingSimBalanceAction.RefreshSim(storageKey))
+                            },
+                            onOpenSimBalanceDetail = viewModel::openSimBalanceDetail
+                        )
+                    }
+                    val renderUsageStatistics: @Composable () -> Unit = {
+                        UsageStatisticsScreen(
+                            summary = weeklyUsageSummary,
+                            activeFilter = uiState.usageStatsFilter,
+                            onSelectFilter = viewModel::setUsageStatsFilter,
+                            onBack = closeRootOrSettings(viewModel::closeUsageStatisticsScreen)
+                        )
+                    }
+                    val renderAudioCodecs: @Composable () -> Unit = {
+                        AudioCodecsScreen(
+                            codecs = audioCodecs,
+                            onBack = viewModel::closeAudioCodecsScreen,
+                            onToggleCodec = viewModel::toggleAudioCodec,
+                            onMoveCodec = viewModel::moveAudioCodec,
+                            onResetToDefaults = viewModel::resetAudioCodecsToDefaults
+                        )
+                    }
+                    val renderMissedCalls: @Composable () -> Unit = {
+                        OfflineMissedCallsSettingsScreen(
+                            enabled = uiState.offlineMissedCheckEnabled,
+                            selectedMinutes = uiState.offlineMissedCheckMinutes,
+                            accountStatuses = uiState.offlineMissedAccountStatuses,
+                            onBack = viewModel::closeMissedCallsSettingsScreen,
+                            onToggleEnabled = viewModel::setOfflineMissedCheckEnabled,
+                            onSelectMinutes = viewModel::setOfflineMissedCheckMinutes,
+                            onResumeAccount = viewModel::resumeOfflineMissedCheckForAccount,
+                            onNotify = viewModel::notifyMessage
+                        )
+                    }
+                    val renderCallLogImporter: @Composable () -> Unit = {
+                        CallLogImporterScreen(
+                            accounts = configuredAccounts,
+                            billingStates = billingStates,
+                            importingAccountIds = uiState.importingCdrAccountIds,
+                            authPromptAccountId = uiState.callLogImporterAuthAccountId,
+                            onBack = viewModel::closeCallLogImporterScreen,
+                            onImportAccountLogs = { accountId ->
+                                viewModel.importAccountCallLogsFromImporter(accountId)
+                            },
+                            onRequestPasswordPrompt = viewModel::openCallLogImporterPasswordPrompt,
+                            onSubmitBillingPassword = { accountId, password ->
+                                viewModel.submitCallLogImporterPassword(
+                                    accountId = accountId,
+                                    password = password
+                                )
+                            },
+                            onDismissAuthPrompt = viewModel::dismissCallLogImporterAuthPrompt,
+                            onNotify = viewModel::notifyMessage
+                        )
+                    }
+                    val renderCallRecording: @Composable () -> Unit = {
+                        CallRecordingScreen(
+                            autoRecordEnabled = uiState.autoRecordCalls,
+                            hasPrivilegedSimRecording = uiState.hasPrivilegedSimRecording,
+                            recordings = recordings,
+                            playbackState = playbackState,
+                            onBack = closeRootOrSettings(viewModel::closeCallRecordingScreen),
+                            onToggleAutoRecord = viewModel::setAutoRecordCalls,
+                            onTogglePlay = viewModel::togglePlayRecording,
+                            onSeek = viewModel::seekRecording,
+                            onDismissReceiverTip = viewModel::dismissReceiverModeTip,
+                            onDeleteRecording = viewModel::deleteRecording
+                        )
+                    }
+
+                    if (useSplitPaneShell) {
+                        SplitPaneSettingsShell(
+                            detailDestination = settingsDetailDestination,
+                            reducedMotion = reducedMotion,
+                            leftPane = { renderRootSettingsPane(true) },
+                            detailPane = { dest ->
+                                when (dest) {
+                                    SettingsDetailDestination.NONE -> renderThemeCustomizationHub()
+                                    SettingsDetailDestination.THEME_CUSTOMIZATION_HUB -> renderThemeCustomizationHub()
+                                    SettingsDetailDestination.THEMES -> renderThemeSettings()
+                                    SettingsDetailDestination.DIALER_CUSTOMIZE -> renderDialerCustomize()
+                                    SettingsDetailDestination.NAVIGATION -> renderNavigationSettings()
+                                    SettingsDetailDestination.RECENT_CALLS_INFO -> renderRecentCallsInfo()
+                                    SettingsDetailDestination.CALL_PULSE -> renderCallPulse()
+                                    SettingsDetailDestination.FLOATING_OVERLAY -> renderFloatingOverlay()
+                                    SettingsDetailDestination.FLOATING_OVERLAY_STYLE -> renderFloatingOverlayStyle()
+                                    SettingsDetailDestination.CALLING_ACCOUNTS -> renderCallingAccounts()
+                                    SettingsDetailDestination.AUDIO_CODECS -> renderAudioCodecs()
+                                    SettingsDetailDestination.MISSED_CALLS -> renderMissedCalls()
+                                    SettingsDetailDestination.CALL_LOG_IMPORTER -> renderCallLogImporter()
+                                    SettingsDetailDestination.BALANCE_OVERVIEW -> renderBalanceOverview()
+                                    SettingsDetailDestination.BALANCE_SETTINGS -> renderBalanceSettings()
+                                    SettingsDetailDestination.SOUND_NOTIFICATION -> renderSoundNotification()
+                                    SettingsDetailDestination.CALL_RECORDING -> renderCallRecording()
+                                    SettingsDetailDestination.SCHEDULED_CALLS -> renderScheduledCalls()
+                                    SettingsDetailDestination.CALLER_ID_SPAM -> renderCallerIdSpam()
+                                    SettingsDetailDestination.USAGE_STATISTICS -> renderUsageStatistics()
+                                    SettingsDetailDestination.BACKUP_RESTORE -> renderBackupRestore()
+                                    SettingsDetailDestination.DIAGNOSTIC_LOGS -> renderDiagnosticLogs()
+                                    SettingsDetailDestination.APP_INFO -> renderAppInfo()
+                                }
                             }
-                        },
-                        onToggleShowSimBalanceOnNotification = viewModel::setShowSimBalanceOnNotification,
-                        onToggleIncludeSimPacksOnNotification = viewModel::setIncludeSimPacksOnNotification,
-                        onOpenSimOperatorPicker = {
-                            runWithSimBalanceUssdPermissions(PendingSimBalanceAction.OpenCarrierPicker)
-                        },
-                        onRefreshSimBalance = { storageKey ->
-                            runWithSimBalanceUssdPermissions(PendingSimBalanceAction.RefreshSim(storageKey))
-                        },
-                        onOpenSimBalanceDetail = viewModel::openSimBalanceDetail
-                    )
-                }
+                        )
+                    } else {
+                        AnimatedVisibility(
+                            visible = uiState.showSettingsScreen,
+                            enter = AppMotion.screenEnter(reducedMotion),
+                            exit = AppMotion.screenExit(reducedMotion)
+                        ) { renderRootSettingsPane(false) }
 
-                // Caller ID & Spam Screen (Default screening role, OTP sign-in, spam handling, manual lookup & cache)
-                AnimatedVisibility(
-                    visible = com.clros.callerid.CALLER_ID_FEATURE_ENABLED && uiState.showCallerIdSpamScreen,
-                    enter = AppMotion.screenEnter(reducedMotion),
-                    exit = AppMotion.screenExit(reducedMotion)
-                ) {
-                    CallerIdSpamScreen(
-                        sessionState = callerIdSessionState,
-                        otpStage = callerIdOtpStage,
-                        lookupState = callerIdLookupState,
-                        cachedEntries = callerIdEntries,
-                        supportsCallScreeningRole = uiState.supportsCallScreeningRole,
-                        isDefaultCallScreeningApp = uiState.isDefaultCallScreeningApp,
-                        onRefreshCallScreeningRole = viewModel::refreshCallScreeningRoleState,
-                        onRequestCallScreeningRole = ::requestCallScreeningRole,
-                        onSelectCountry = viewModel::selectCallerIdCountry,
-                        onRequestOtp = viewModel::requestCallerIdOtp,
-                        onVerifyOtp = viewModel::verifyCallerIdOtp,
-                        onSignInWithManualToken = viewModel::signInCallerIdWithManualToken,
-                        onSaveClientConfig = viewModel::saveCallerIdClientConfig,
-                        onResetClientConfig = viewModel::resetCallerIdClientConfig,
-                        onRetryAfterUpgradePause = viewModel::retryCallerIdAfterUpgradePause,
-                        onSignOut = viewModel::signOutCallerId,
-                        onSetAutoLookupEnabled = viewModel::setCallerIdAutoLookup,
-                        onSetSpamHandlingMode = viewModel::setSpamHandlingMode,
-                        onLookupNumber = viewModel::lookupCallerIdManual,
-                        onCallNumber = { number ->
-                            if (uiState.callingMode == AppCallingMode.DEFAULT_DIALER_PLUS_SIP) {
-                                viewModel.initiateSmartCall(number, null)
-                            } else {
-                                runWithSipMicPermission(PendingCallAction.SmartCall(number, null))
-                            }
-                        },
-                        onDeleteCachedEntry = viewModel::deleteCallerIdCacheEntry,
-                        onClearCache = viewModel::clearCallerIdCache,
-                        onBack = viewModel::closeCallerIdSpamScreen
-                    )
-                }
+                        AnimatedVisibility(
+                            visible = showDiagnosticLogsScreen,
+                            enter = AppMotion.screenEnter(reducedMotion),
+                            exit = AppMotion.screenExit(reducedMotion)
+                        ) { renderDiagnosticLogs() }
 
-                // App Info Screen (App Name, Version, Developer Info, Contact)
-                AnimatedVisibility(
-                    visible = uiState.showAppInfoScreen,
-                    enter = AppMotion.screenEnter(reducedMotion),
-                    exit = AppMotion.screenExit(reducedMotion)
-                ) {
-                    AppInfoScreen(
-                        updateState = appUpdateState,
-                        onCheckForUpdates = { AppUpdateManager.triggerManualCheck(context) },
-                        onDownloadUpdate = ::startUpdateDownloadWithPermission,
-                        onCancelDownload = AppUpdateManager::cancelDownload,
-                        onOpenGitHub = ::handleOpenUpdateOnGitHub,
-                        onOpenInFiles = ::handleOpenDownloadedFiles,
-                        onBack = viewModel::closeAppInfoScreen,
-                        onNotify = viewModel::notifyMessage
-                    )
-                }
+                        AnimatedVisibility(
+                            visible = uiState.showScheduledCallsScreen,
+                            enter = AppMotion.screenEnter(reducedMotion),
+                            exit = AppMotion.screenExit(reducedMotion)
+                        ) { renderScheduledCalls() }
 
-                // Encrypted Backup & Restore Screen (Call logs, SIP accounts, App settings)
-                AnimatedVisibility(
-                    visible = uiState.showBackupRestoreScreen,
-                    enter = AppMotion.screenEnter(reducedMotion),
-                    exit = AppMotion.screenExit(reducedMotion)
-                ) {
-                    BackupRestoreScreen(
-                        state = backupUiState,
-                        onBack = viewModel::closeBackupRestoreScreen,
-                        onToggleCallLogs = viewModel::setBackupCategoryCallLogs,
-                        onToggleSipAccounts = viewModel::setBackupCategorySipAccounts,
-                        onToggleAppSettings = viewModel::setBackupCategoryAppSettings,
-                        onBaseNameChange = viewModel::updateBackupBaseName,
-                        onChooseFolder = {
-                            runCatching {
-                                backupFolderTreeLauncher.launch(null)
-                            }.onFailure {
-                                viewModel.notifyMessage("Unable to open folder picker")
-                            }
-                        },
-                        onResetFolder = viewModel::resetBackupFolderToDefault,
-                        onOpenCreatePasswordDialog = viewModel::requestCreateBackup,
-                        onDismissCreatePasswordDialog = viewModel::dismissCreateBackupPasswordDialog,
-                        onConfirmBackupPassword = viewModel::submitCreateBackupPassword,
-                        onRefreshList = viewModel::refreshPreviousBackups,
-                        onPickExternalBackup = {
-                            runCatching {
-                                backupFilePickerLauncher.launch(arrayOf("*/*"))
-                            }.onFailure {
-                                viewModel.notifyMessage("Unable to open file picker")
-                            }
-                        },
-                        onRequestUnlockBackup = viewModel::requestRestoreBackup,
-                        onDismissUnlockDialog = viewModel::dismissUnlockBackupDialog,
-                        onSubmitUnlockPassword = viewModel::submitUnlockBackupPassword,
-                        onDismissRestoreModeDialog = viewModel::dismissRestoreModeDialog,
-                        onConfirmRestoreMode = viewModel::confirmRestoreMode,
-                        onRequestDeleteBackup = viewModel::requestDeleteBackup,
-                        onDismissDeleteDialog = viewModel::dismissDeleteBackupDialog,
-                        onConfirmDeleteBackup = viewModel::confirmDeleteBackup
-                    )
-                }
+                        AnimatedVisibility(
+                            visible = uiState.showBalanceOverviewScreen,
+                            enter = AppMotion.screenEnter(reducedMotion),
+                            exit = AppMotion.screenExit(reducedMotion)
+                        ) { renderBalanceOverview() }
 
-                // Theme and customization Hub Screen (Themes, Dialer customize, Navigation, Recent calls screen)
-                AnimatedVisibility(
-                    visible = uiState.showThemeCustomizationHub,
-                    enter = AppMotion.screenEnter(reducedMotion),
-                    exit = AppMotion.screenExit(reducedMotion)
-                ) {
-                    ThemeCustomizationHubScreen(
-                        themeMode = uiState.themeMode,
-                        colorSource = uiState.colorSource,
-                        customColorShade = uiState.customColorShade,
-                        dialpadHeightScale = uiState.dialpadHeightScale,
-                        navigationBarStyle = uiState.navigationBarStyle,
-                        recentCallsInfoStyle = uiState.recentCallsInfoStyle,
-                        callPulseMotionStyle = uiState.callPulseMotionStyle,
-                        onBack = viewModel::closeThemeCustomizationHub,
-                        onOpenThemes = viewModel::openThemeSettingsScreen,
-                        onOpenDialerCustomize = viewModel::openDialerCustomizeScreen,
-                        onOpenNavigationSettings = viewModel::openNavigationSettingsScreen,
-                        onOpenRecentCallsInfoSettings = viewModel::openRecentCallsInfoScreen,
-                        onOpenCallPulseSettings = viewModel::openCallPulseSettingsScreen
-                    )
-                }
+                        AnimatedVisibility(
+                            visible = uiState.showBalanceSettingsScreen,
+                            enter = AppMotion.screenEnter(reducedMotion),
+                            exit = AppMotion.screenExit(reducedMotion)
+                        ) { renderBalanceSettings() }
 
-                // 1. Themes Sub-Page (Brightness + Default / System / Custom 8-shade palette)
-                AnimatedVisibility(
-                    visible = uiState.showThemeSettingsScreen,
-                    enter = AppMotion.screenEnter(reducedMotion),
-                    exit = AppMotion.screenExit(reducedMotion)
-                ) {
-                    ThemeSettingsScreen(
-                        themeMode = uiState.themeMode,
-                        colorSource = uiState.colorSource,
-                        customColorShade = uiState.customColorShade,
-                        onBack = viewModel::closeThemeSettingsScreen,
-                        onSelectThemeMode = viewModel::setThemeMode,
-                        onSelectColorSource = viewModel::setColorSource,
-                        onSelectCustomShade = viewModel::setCustomColorShade
-                    )
-                }
+                        AnimatedVisibility(
+                            visible = com.clros.callerid.CALLER_ID_FEATURE_ENABLED && uiState.showCallerIdSpamScreen,
+                            enter = AppMotion.screenEnter(reducedMotion),
+                            exit = AppMotion.screenExit(reducedMotion)
+                        ) { renderCallerIdSpam() }
 
-                // 2. Dialer Customize Sub-Page (Live phone preview, height slider, call button style)
-                AnimatedVisibility(
-                    visible = uiState.showDialerCustomizeScreen,
-                    enter = AppMotion.screenEnter(reducedMotion),
-                    exit = AppMotion.screenExit(reducedMotion)
-                ) {
-                    DialerCustomizeScreen(
-                        callingMode = uiState.callingMode,
-                        sipFeatureEnabled = uiState.effectiveSipEnabled,
-                        activeSimCount = activeSims.size,
-                        configuredAccountCount = configuredAccounts.size,
-                        dialpadHeightScale = uiState.dialpadHeightScale,
-                        dualSimCallButtonStyle = uiState.dualSimCallButtonStyle,
-                        onDialpadHeightScaleChange = viewModel::setDialpadHeightScale,
-                        onResetDialpadHeightScale = viewModel::resetDialpadHeightScale,
-                        onDualSimCallButtonStyleChange = viewModel::setDualSimCallButtonStyle,
-                        onBack = viewModel::closeDialerCustomizeScreen
-                    )
-                }
+                        AnimatedVisibility(
+                            visible = uiState.showAppInfoScreen,
+                            enter = AppMotion.screenEnter(reducedMotion),
+                            exit = AppMotion.screenExit(reducedMotion)
+                        ) { renderAppInfo() }
 
-                // 3. Navigation Sub-Page (Standard vs Bottom)
-                AnimatedVisibility(
-                    visible = uiState.showNavigationSettingsScreen,
-                    enter = AppMotion.screenEnter(reducedMotion),
-                    exit = AppMotion.screenExit(reducedMotion)
-                ) {
-                    NavigationSettingsScreen(
-                        navigationBarStyle = uiState.navigationBarStyle,
-                        onBack = viewModel::closeNavigationSettingsScreen,
-                        onSelectNavigationBarStyle = viewModel::setNavigationBarStyle
-                    )
-                }
+                        AnimatedVisibility(
+                            visible = uiState.showBackupRestoreScreen,
+                            enter = AppMotion.screenEnter(reducedMotion),
+                            exit = AppMotion.screenExit(reducedMotion)
+                        ) { renderBackupRestore() }
 
-                // 4. Recent calls screen - Informations Sub-Page (Default vs Compact)
-                AnimatedVisibility(
-                    visible = uiState.showRecentCallsInfoScreen,
-                    enter = AppMotion.screenEnter(reducedMotion),
-                    exit = AppMotion.screenExit(reducedMotion)
-                ) {
-                    RecentCallsInfoSettingsScreen(
-                        recentCallsInfoStyle = uiState.recentCallsInfoStyle,
-                        onBack = viewModel::closeRecentCallsInfoScreen,
-                        onSelectRecentCallsInfoStyle = viewModel::setRecentCallsInfoStyle
-                    )
-                }
+                        AnimatedVisibility(
+                            visible = uiState.showThemeCustomizationHub,
+                            enter = AppMotion.screenEnter(reducedMotion),
+                            exit = AppMotion.screenExit(reducedMotion)
+                        ) { renderThemeCustomizationHub() }
 
-                // 5. Call Pulse Animation Sub-Page
-                AnimatedVisibility(
-                    visible = uiState.showCallPulseSettingsScreen,
-                    enter = AppMotion.screenEnter(reducedMotion),
-                    exit = AppMotion.screenExit(reducedMotion)
-                ) {
-                    CallPulseSettingsScreen(
-                        selectedStyle = uiState.callPulseMotionStyle,
-                        onBack = viewModel::closeCallPulseSettingsScreen,
-                        onSelectStyle = viewModel::setCallPulseMotionStyle
-                    )
-                }
+                        AnimatedVisibility(
+                            visible = uiState.showThemeSettingsScreen,
+                            enter = AppMotion.screenEnter(reducedMotion),
+                            exit = AppMotion.screenExit(reducedMotion)
+                        ) { renderThemeSettings() }
 
-                // Sound and notification Sub-Page (Call notifications + Call vibration patterns)
-                AnimatedVisibility(
-                    visible = uiState.showSoundNotificationScreen,
-                    enter = AppMotion.screenEnter(reducedMotion),
-                    exit = AppMotion.screenExit(reducedMotion)
-                ) {
-                    com.clros.ui.screens.SoundNotificationScreen(
-                        incomingVibrationEnabled = uiState.incomingCallVibrationEnabled,
-                        incomingVibrationStyle = uiState.incomingCallVibrationStyle,
-                        callEventVibrationEnabled = uiState.callEventVibrationEnabled,
-                        callEventVibrationStyle = uiState.callEventVibrationStyle,
-                        noiseCancellationEnabled = uiState.noiseCancellationEnabled,
-                        onBack = viewModel::closeSoundNotificationScreen,
-                        onToggleNoiseCancellation = viewModel::setNoiseCancellationEnabled,
-                        onToggleIncomingVibration = viewModel::setIncomingCallVibrationEnabled,
-                        onSelectIncomingVibrationStyle = viewModel::setIncomingCallVibrationStyle,
-                        onToggleCallEventVibration = viewModel::setCallEventVibrationEnabled,
-                        onSelectCallEventVibrationStyle = viewModel::setCallEventVibrationStyle,
-                        onNotify = viewModel::notifyMessage
-                    )
-                }
+                        AnimatedVisibility(
+                            visible = uiState.showDialerCustomizeScreen,
+                            enter = AppMotion.screenEnter(reducedMotion),
+                            exit = AppMotion.screenExit(reducedMotion)
+                        ) { renderDialerCustomize() }
 
-                // Dedicated Floating Call Overlay Section (Enable + Permission Checker + Style + In-Page Live Preview)
-                AnimatedVisibility(
-                    visible = uiState.showFloatingOverlayScreen,
-                    enter = AppMotion.screenEnter(reducedMotion),
-                    exit = AppMotion.screenExit(reducedMotion)
-                ) {
-                    FloatingOverlaySettingsScreen(
-                        hasOverlayPermission = uiState.hasOverlayPermission,
-                        isFloatingOverlayEnabled = uiState.isFloatingOverlayEnabled,
-                        selectedStyle = uiState.floatingOverlayStyle,
-                        selectedThemeMode = uiState.floatingOverlayThemeMode,
-                        onBack = viewModel::closeFloatingOverlayScreen,
-                        onToggleFloatingOverlay = viewModel::toggleFloatingOverlay,
-                        onRequestOverlayPermission = {
-                            if (!uiState.hasOverlayPermission) {
-                                viewModel.markOverlayPromptVisited()
-                            }
-                            launchOverlayPermissionSettings()
-                        },
-                        onRecheckPermission = viewModel::recheckOverlayPermissionWithFeedback,
-                        onOpenOverlayStyle = viewModel::openFloatingOverlayStyleScreen
-                    )
-                }
+                        AnimatedVisibility(
+                            visible = uiState.showNavigationSettingsScreen,
+                            enter = AppMotion.screenEnter(reducedMotion),
+                            exit = AppMotion.screenExit(reducedMotion)
+                        ) { renderNavigationSettings() }
 
-                // Dedicated Floating Call Overlay Style Gallery (8 styles + Light/Dark/System mode + Incoming/Received previews)
-                AnimatedVisibility(
-                    visible = uiState.showFloatingOverlayStyleScreen,
-                    enter = AppMotion.screenEnter(reducedMotion),
-                    exit = AppMotion.screenExit(reducedMotion)
-                ) {
-                    FloatingOverlayStyleScreen(
-                        selectedStyle = uiState.floatingOverlayStyle,
-                        selectedThemeMode = uiState.floatingOverlayThemeMode,
-                        onBack = viewModel::closeFloatingOverlayStyleScreen,
-                        onSelectStyle = viewModel::setFloatingOverlayStyle,
-                        onSelectThemeMode = viewModel::setFloatingOverlayThemeMode
-                    )
-                }
+                        AnimatedVisibility(
+                            visible = uiState.showRecentCallsInfoScreen,
+                            enter = AppMotion.screenEnter(reducedMotion),
+                            exit = AppMotion.screenExit(reducedMotion)
+                        ) { renderRecentCallsInfo() }
 
-                // Calling Accounts Screen (Multi-SIP UDP/TCP/TLS + Custom Port/Proxy + Drag-to-Reorder + Edit)
-                AnimatedVisibility(
-                    visible = uiState.showCallingAccountsScreen,
-                    enter = AppMotion.screenEnter(reducedMotion),
-                    exit = AppMotion.screenExit(reducedMotion)
-                ) {
-                    CallingAccountsScreen(
-                        callingMode = uiState.callingMode,
-                        sipFeatureEnabled = uiState.isSipFeatureEnabled,
-                        accounts = configuredAccounts,
-                        accountStates = accountStates,
-                        displayNameHistory = uiState.displayNameHistory,
-                        serverSuggestionHistory = uiState.serverSuggestionHistory,
-                        onBack = viewModel::closeCallingAccountsScreen,
-                        onSetSipFeatureEnabled = viewModel::setSipFeatureEnabled,
-                        onUpdateAccountCallOptions = viewModel::updateSipAccountCallOptions,
-                        onAddAccount = { customName, username, authUsername, password, serverDomain, rawPort, transport, outboundProxy ->
-                            viewModel.addCallingAccount(
-                                customName = customName,
-                                rawUsername = username,
-                                rawAuthUsername = authUsername,
-                                password = password,
-                                serverDomain = serverDomain,
-                                rawPort = rawPort,
-                                transport = transport,
-                                rawOutboundProxy = outboundProxy
-                            )
-                        },
-                        onEditAccount = { accountId, customName, username, authUsername, password, serverDomain, rawPort, transport, outboundProxy ->
-                            viewModel.updateCallingAccount(
-                                accountId = accountId,
-                                customName = customName,
-                                rawUsername = username,
-                                rawAuthUsername = authUsername,
-                                password = password,
-                                serverDomain = serverDomain,
-                                rawPort = rawPort,
-                                transport = transport,
-                                rawOutboundProxy = outboundProxy
-                            )
-                        },
-                        onRemoveAccount = viewModel::removeCallingAccount,
-                        onReorderAccounts = viewModel::reorderCallingAccounts,
-                        onOpenCallLogImporter = viewModel::openCallLogImporterScreen,
-                        onOpenAudioCodecs = viewModel::openAudioCodecsScreen,
-                        onOpenMissedCallsSettings = viewModel::openMissedCallsSettingsScreen,
-                        universalSipBalanceEnabled = universalSipBalanceEnabled,
-                        mizuBalanceStates = mizuBalanceStates,
-                        onOpenMizuBalanceDialog = viewModel::openMizuBalanceDialog,
-                        simBalanceEnabled = simBalanceEnabled,
-                        simBalanceStates = simBalanceStates,
-                        onConfigureSimOperators = {
-                            runWithSimBalanceUssdPermissions(PendingSimBalanceAction.OpenCarrierPicker)
-                        },
-                        onRefreshSimBalance = { storageKey ->
-                            runWithSimBalanceUssdPermissions(PendingSimBalanceAction.RefreshSim(storageKey))
-                        },
-                        onOpenSimBalanceDetail = viewModel::openSimBalanceDetail
-                    )
-                }
+                        AnimatedVisibility(
+                            visible = uiState.showCallPulseSettingsScreen,
+                            enter = AppMotion.screenEnter(reducedMotion),
+                            exit = AppMotion.screenExit(reducedMotion)
+                        ) { renderCallPulse() }
 
-                // Usage Statistics Screen (Settings -> Usage statistics)
-                AnimatedVisibility(
-                    visible = uiState.showUsageStatisticsScreen,
-                    enter = AppMotion.screenEnter(reducedMotion),
-                    exit = AppMotion.screenExit(reducedMotion)
-                ) {
-                    UsageStatisticsScreen(
-                        summary = weeklyUsageSummary,
-                        activeFilter = uiState.usageStatsFilter,
-                        onSelectFilter = viewModel::setUsageStatsFilter,
-                        onBack = viewModel::closeUsageStatisticsScreen
-                    )
-                }
+                        AnimatedVisibility(
+                            visible = uiState.showSoundNotificationScreen,
+                            enter = AppMotion.screenEnter(reducedMotion),
+                            exit = AppMotion.screenExit(reducedMotion)
+                        ) { renderSoundNotification() }
 
-                // Audio Codecs Screen (Calling Accounts -> ⋮ -> Audio codecs)
-                AnimatedVisibility(
-                    visible = uiState.showAudioCodecsScreen,
-                    enter = AppMotion.screenEnter(reducedMotion),
-                    exit = AppMotion.screenExit(reducedMotion)
-                ) {
-                    AudioCodecsScreen(
-                        codecs = audioCodecs,
-                        onBack = viewModel::closeAudioCodecsScreen,
-                        onToggleCodec = viewModel::toggleAudioCodec,
-                        onMoveCodec = viewModel::moveAudioCodec,
-                        onResetToDefaults = viewModel::resetAudioCodecsToDefaults
-                    )
-                }
+                        AnimatedVisibility(
+                            visible = uiState.showFloatingOverlayScreen,
+                            enter = AppMotion.screenEnter(reducedMotion),
+                            exit = AppMotion.screenExit(reducedMotion)
+                        ) { renderFloatingOverlay() }
 
-                // Offline Missed Call Checker Screen (Calling Accounts -> ⋮ -> Missed calls)
-                AnimatedVisibility(
-                    visible = uiState.showMissedCallsSettingsScreen,
-                    enter = AppMotion.screenEnter(reducedMotion),
-                    exit = AppMotion.screenExit(reducedMotion)
-                ) {
-                    OfflineMissedCallsSettingsScreen(
-                        enabled = uiState.offlineMissedCheckEnabled,
-                        selectedMinutes = uiState.offlineMissedCheckMinutes,
-                        accountStatuses = uiState.offlineMissedAccountStatuses,
-                        onBack = viewModel::closeMissedCallsSettingsScreen,
-                        onToggleEnabled = viewModel::setOfflineMissedCheckEnabled,
-                        onSelectMinutes = viewModel::setOfflineMissedCheckMinutes,
-                        onResumeAccount = viewModel::resumeOfflineMissedCheckForAccount,
-                        onNotify = viewModel::notifyMessage
-                    )
-                }
+                        AnimatedVisibility(
+                            visible = uiState.showFloatingOverlayStyleScreen,
+                            enter = AppMotion.screenEnter(reducedMotion),
+                            exit = AppMotion.screenExit(reducedMotion)
+                        ) { renderFloatingOverlayStyle() }
 
-                // Call Log Importer Screen (Calling Accounts -> ⋮ -> Call logs)
-                AnimatedVisibility(
-                    visible = uiState.showCallLogImporterScreen,
-                    enter = AppMotion.screenEnter(reducedMotion),
-                    exit = AppMotion.screenExit(reducedMotion)
-                ) {
-                    CallLogImporterScreen(
-                        accounts = configuredAccounts,
-                        billingStates = billingStates,
-                        importingAccountIds = uiState.importingCdrAccountIds,
-                        authPromptAccountId = uiState.callLogImporterAuthAccountId,
-                        onBack = viewModel::closeCallLogImporterScreen,
-                        onImportAccountLogs = { accountId ->
-                            viewModel.importAccountCallLogsFromImporter(accountId)
-                        },
-                        onRequestPasswordPrompt = viewModel::openCallLogImporterPasswordPrompt,
-                        onSubmitBillingPassword = { accountId, password ->
-                            viewModel.submitCallLogImporterPassword(
-                                accountId = accountId,
-                                password = password
-                            )
-                        },
-                        onDismissAuthPrompt = viewModel::dismissCallLogImporterAuthPrompt,
-                        onNotify = viewModel::notifyMessage
-                    )
-                }
+                        AnimatedVisibility(
+                            visible = uiState.showCallingAccountsScreen,
+                            enter = AppMotion.screenEnter(reducedMotion),
+                            exit = AppMotion.screenExit(reducedMotion)
+                        ) { renderCallingAccounts() }
 
-                // Call Recording Screen (Auto-Record + In-App Audio Player)
-                AnimatedVisibility(
-                    visible = uiState.showCallRecordingScreen,
-                    enter = AppMotion.screenEnter(reducedMotion),
-                    exit = AppMotion.screenExit(reducedMotion)
-                ) {
-                    CallRecordingScreen(
-                        autoRecordEnabled = uiState.autoRecordCalls,
-                        hasPrivilegedSimRecording = uiState.hasPrivilegedSimRecording,
-                        recordings = recordings,
-                        playbackState = playbackState,
-                        onBack = viewModel::closeCallRecordingScreen,
-                        onToggleAutoRecord = viewModel::setAutoRecordCalls,
-                        onTogglePlay = viewModel::togglePlayRecording,
-                        onSeek = viewModel::seekRecording,
-                        onDismissReceiverTip = viewModel::dismissReceiverModeTip,
-                        onDeleteRecording = viewModel::deleteRecording
-                    )
+                        AnimatedVisibility(
+                            visible = uiState.showUsageStatisticsScreen,
+                            enter = AppMotion.screenEnter(reducedMotion),
+                            exit = AppMotion.screenExit(reducedMotion)
+                        ) { renderUsageStatistics() }
+
+                        AnimatedVisibility(
+                            visible = uiState.showAudioCodecsScreen,
+                            enter = AppMotion.screenEnter(reducedMotion),
+                            exit = AppMotion.screenExit(reducedMotion)
+                        ) { renderAudioCodecs() }
+
+                        AnimatedVisibility(
+                            visible = uiState.showMissedCallsSettingsScreen,
+                            enter = AppMotion.screenEnter(reducedMotion),
+                            exit = AppMotion.screenExit(reducedMotion)
+                        ) { renderMissedCalls() }
+
+                        AnimatedVisibility(
+                            visible = uiState.showCallLogImporterScreen,
+                            enter = AppMotion.screenEnter(reducedMotion),
+                            exit = AppMotion.screenExit(reducedMotion)
+                        ) { renderCallLogImporter() }
+
+                        AnimatedVisibility(
+                            visible = uiState.showCallRecordingScreen,
+                            enter = AppMotion.screenEnter(reducedMotion),
+                            exit = AppMotion.screenExit(reducedMotion)
+                        ) { renderCallRecording() }
+                    }
                 }
             }
         }

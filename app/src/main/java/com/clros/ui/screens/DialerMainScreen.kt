@@ -6,10 +6,14 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandHorizontally
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
+import androidx.compose.animation.shrinkHorizontally
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
@@ -21,13 +25,17 @@ import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import android.content.res.Configuration
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -36,12 +44,15 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
@@ -103,6 +114,7 @@ import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -175,11 +187,14 @@ import com.clros.ui.theme.AppColorPalette
 import com.clros.ui.theme.AppMotion
 import com.clros.ui.theme.AppRadius
 import com.clros.ui.theme.AppSpacing
+import com.clros.ui.theme.LandscapeTwoPaneMinWidth
 import com.clros.ui.theme.LocalAppColors
 import com.clros.ui.theme.LocalAppDisplayMetrics
 import com.clros.ui.theme.LocalAppTextStyles
 import com.clros.ui.theme.PhosphorIcons
+import com.clros.ui.theme.PhysicalBottomEdge
 import com.clros.ui.theme.pressScale
+import com.clros.ui.theme.rememberPhysicalBottomEdge
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -489,6 +504,27 @@ fun DialerMainScreen(
         CallerAvatarResolver.computeRecentBurstStats(callLogs)
     }
 
+    val configuration = LocalConfiguration.current
+    val isLandscape = configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
+    val physicalBottomEdge = rememberPhysicalBottomEdge()
+    val useVerticalBottomNavRail = isBottomNavMode && isLandscape &&
+        (physicalBottomEdge == PhysicalBottomEdge.LEFT || physicalBottomEdge == PhysicalBottomEdge.RIGHT)
+    val showBottomNavBar = isBottomNavMode && !uiState.isEditMode && !uiState.isDialpadOpen
+    val showVerticalNavRail = useVerticalBottomNavRail && showBottomNavBar
+    val railClearance = 78.dp
+    val contentStartPadding = when {
+        showVerticalNavRail && physicalBottomEdge == PhysicalBottomEdge.LEFT -> railClearance
+        isLandscape -> AppSpacing.s100
+        else -> 0.dp
+    }
+    val contentEndPadding = when {
+        showVerticalNavRail && physicalBottomEdge == PhysicalBottomEdge.RIGHT -> railClearance
+        isLandscape -> AppSpacing.s100
+        else -> 0.dp
+    }
+    val showInlineLandscapeTabs = isLandscape && !isBottomNavMode
+    val isCompactLandscapeWidth = isLandscape && configuration.screenWidthDp < 700
+
     Box(
         modifier = modifier
             .fillMaxSize()
@@ -501,22 +537,44 @@ fun DialerMainScreen(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .statusBarsPadding(),
+                .statusBarsPadding()
+                .then(
+                    if (isLandscape) {
+                        Modifier.windowInsetsPadding(
+                            WindowInsets.displayCutout
+                                .union(WindowInsets.navigationBars)
+                                .only(WindowInsetsSides.Horizontal)
+                        )
+                    } else {
+                        Modifier
+                    }
+                ),
             contentAlignment = Alignment.TopCenter
         ) {
-            Box(
+            BoxWithConstraints(
                 modifier = Modifier
                     .fillMaxSize()
-                    .widthIn(max = 600.dp)
+                    .then(if (isLandscape) Modifier else Modifier.widthIn(max = 600.dp))
             ) {
+            val useSidePaneDialpad = isLandscape && maxWidth >= LandscapeTwoPaneMinWidth
+            val isSidePaneDialpadOpen = useSidePaneDialpad && uiState.isDialpadOpen
+            val sidePaneWidth = maxWidth * 0.45f
+            val showHeaderInlineTabs = showInlineLandscapeTabs && !isSidePaneDialpadOpen
+
+            LaunchedEffect(isSidePaneDialpadOpen) {
+                if (isSidePaneDialpadOpen && pagerState.currentPage != 0) {
+                    pagerState.scrollToPage(0)
+                }
+            }
+
             val density = LocalDensity.current
             var dialpadSheetHeightPx by remember { mutableIntStateOf(0) }
-            LaunchedEffect(uiState.isDialpadOpen) {
-                if (!uiState.isDialpadOpen) {
+            LaunchedEffect(uiState.isDialpadOpen, useSidePaneDialpad) {
+                if (!uiState.isDialpadOpen || useSidePaneDialpad) {
                     dialpadSheetHeightPx = 0
                 }
             }
-            val measuredDialpadClearanceDp = if (!uiState.isDialpadOpen) {
+            val measuredDialpadClearanceDp = if (!uiState.isDialpadOpen || useSidePaneDialpad) {
                 0f
             } else if (dialpadSheetHeightPx > 0) {
                 with(density) { dialpadSheetHeightPx.toDp().value }
@@ -524,8 +582,53 @@ fun DialerMainScreen(
                 DialerHeightConfig.resolveRecentsBottomPaddingDp(uiState.dialpadHeightScale)
             }
 
+            val renderDialpadSheet: @Composable (Boolean) -> Unit = { isSidePane ->
+                DialpadSheet(
+                    callingMode = uiState.callingMode,
+                    dialedNumber = uiState.dialedNumber,
+                    matchedContactLabel = matchedDialContact,
+                    activeSims = activeSims,
+                    accounts = if (uiState.effectiveSipEnabled) accounts else emptyList(),
+                    showSipSwipeHint = uiState.effectiveSipEnabled && uiState.showSipSwipeHint,
+                    onDismissSipSwipeHint = onDismissSipSwipeHint,
+                    onDigitPress = onDialDigit,
+                    onBackspace = onDialBackspace,
+                    onClearAll = onDialClear,
+                    onCallWithSim = onCallSimFromDialpad,
+                    onCallWithAccount = onCallFromDialpad,
+                    onOpenUnifiedAccountPicker = onOpenUnifiedAccountPicker,
+                    onAddSipAccountClick = onAddSipAccountFromDialpad,
+                    onCollapseClick = onCloseDialpad,
+                    onSaveNumberClick = onOpenAddContact,
+                    onUpdateDialedNumber = onUpdateDialedNumber,
+                    clipboardSuggestedNumber = uiState.clipboardSuggestedNumber,
+                    onPasteClipboardNumber = onPasteClipboardNumber,
+                    onDismissClipboardNumber = onDismissClipboardNumber,
+                    dialpadHeightScale = uiState.dialpadHeightScale,
+                    dualSimCallButtonStyle = uiState.dualSimCallButtonStyle,
+                    sipFeatureEnabled = uiState.effectiveSipEnabled,
+                    isLandscapeSidePane = isSidePane,
+                    modifier = if (isSidePane) {
+                        Modifier.testTag("dialpad_sheet")
+                    } else {
+                        Modifier
+                            .onSizeChanged { size ->
+                                dialpadSheetHeightPx = size.height
+                            }
+                            .testTag("dialpad_sheet")
+                    }
+                )
+            }
+
+            Row(modifier = Modifier.fillMaxSize()) {
             Column(
-                modifier = Modifier.fillMaxSize()
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxHeight()
+                    .padding(
+                        start = contentStartPadding,
+                        end = if (isSidePaneDialpadOpen) AppSpacing.s75 else contentEndPadding
+                    )
             ) {
                 Column(
                     modifier = Modifier
@@ -538,7 +641,10 @@ fun DialerMainScreen(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = AppSpacing.s200, vertical = AppSpacing.s75),
+                        .padding(
+                            horizontal = if (isCompactLandscapeWidth) AppSpacing.s100 else AppSpacing.s200,
+                            vertical = if (isLandscape) AppSpacing.s25 else AppSpacing.s75
+                        ),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
@@ -558,13 +664,67 @@ fun DialerMainScreen(
                                 color = if (uiState.isEditMode) c.mint else c.inkPrimary
                             )
                         }
-                    } else {
+                    } else if (!showHeaderInlineTabs) {
                         Text(
                             text = stringResource(R.string.app_name),
                             style = t.heading6,
                             color = c.inkPrimary,
                             modifier = Modifier.padding(start = AppSpacing.s50)
                         )
+                    } else {
+                        Spacer(modifier = Modifier.width(if (isCompactLandscapeWidth) 48.dp else 64.dp))
+                    }
+
+                    if (showHeaderInlineTabs) {
+                        Row(
+                            modifier = Modifier
+                                .weight(1f)
+                                .padding(horizontal = if (isCompactLandscapeWidth) AppSpacing.s50 else AppSpacing.s100)
+                                .testTag("tabs_row"),
+                            horizontalArrangement = Arrangement.spacedBy(
+                                if (isCompactLandscapeWidth) AppSpacing.s100 else AppSpacing.s300,
+                                Alignment.CenterHorizontally
+                            ),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            ColorOsTabButton(
+                                title = stringResource(R.string.tab_phone),
+                                selected = pagerState.currentPage == 0,
+                                onClick = {
+                                    val alreadyOnPhoneTab = pagerState.currentPage == 0 && uiState.activeTab == DialerTab.PHONE
+                                    onSelectTab(DialerTab.PHONE)
+                                    pagerScope.launch {
+                                        if (pagerState.currentPage != 0) {
+                                            pagerState.animateScrollToPage(0)
+                                        } else if (alreadyOnPhoneTab &&
+                                            (recentsListState.firstVisibleItemIndex > 0 || recentsListState.firstVisibleItemScrollOffset > 0)
+                                        ) {
+                                            userScrolledRecentsAway = false
+                                            isProgrammaticRecentsTopScroll = true
+                                            try {
+                                                recentsListState.animateScrollToItem(0)
+                                            } finally {
+                                                isProgrammaticRecentsTopScroll = false
+                                            }
+                                        }
+                                    }
+                                },
+                                testTag = "tab_phone",
+                                compactInline = true,
+                                tightHorizontalPadding = isCompactLandscapeWidth
+                            )
+                            ColorOsTabButton(
+                                title = stringResource(R.string.tab_contacts),
+                                selected = pagerState.currentPage == 1,
+                                onClick = {
+                                    onSelectTab(DialerTab.CONTACTS)
+                                    pagerScope.launch { pagerState.animateScrollToPage(1) }
+                                },
+                                testTag = "tab_contacts",
+                                compactInline = true,
+                                tightHorizontalPadding = isCompactLandscapeWidth
+                            )
+                        }
                     }
 
                     Row(
@@ -1057,9 +1217,9 @@ fun DialerMainScreen(
                     }
                 }
 
-                // Top Navigation Tabs: Recents | Contacts (hidden in Bottom navigation mode)
+                // Top Navigation Tabs: Recents | Contacts (hidden in Bottom navigation mode & inline landscape mode)
                 val metrics = LocalAppDisplayMetrics.current
-                if (!isBottomNavMode) {
+                if (!isBottomNavMode && !showInlineLandscapeTabs) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -1261,7 +1421,7 @@ fun DialerMainScreen(
                         .clipToBounds()
                         .testTag("main_sections_pager"),
                     verticalAlignment = Alignment.Top,
-                    userScrollEnabled = !uiState.isEditMode
+                    userScrollEnabled = !uiState.isEditMode && !isSidePaneDialpadOpen
                 ) { page ->
                     when (page) {
                         0 -> {
@@ -1292,7 +1452,8 @@ fun DialerMainScreen(
                                         onFillNumber = onFillDialpadNumber,
                                         onAddNewContact = onOpenAddContact,
                                         onScrollToCollapseDialpad = onCloseDialpad,
-                                        onOpenDialpad = onOpenDialpad
+                                        onOpenDialpad = onOpenDialpad,
+                                        collapseOnScroll = !useSidePaneDialpad
                                     )
                                 } else {
                                     val pendingCdrCount = remember(billingStates, uiState.callingMode, uiState.effectiveSipEnabled) {
@@ -1323,6 +1484,8 @@ fun DialerMainScreen(
                                         dialpadHeightScale = uiState.dialpadHeightScale,
                                         isCompactInfo = uiState.recentCallsInfoStyle == RecentCallsInfoStyle.COMPACT,
                                         isBottomNavMode = uiState.navigationBarStyle == NavigationBarStyle.BOTTOM,
+                                        isVerticalRailMode = showVerticalNavRail,
+                                        isSidePaneDialpadOpen = isSidePaneDialpadOpen,
                                         pendingCdrImportCount = pendingCdrCount,
                                         isImportingCdrLogs = uiState.isBannerCdrImporting,
                                         recentlyImportedCdrUuids = uiState.recentlyImportedCdrUuids,
@@ -1355,6 +1518,7 @@ fun DialerMainScreen(
                                 searchQuery = uiState.contactSearchQuery,
                                 hasContactsPermission = uiState.hasContactsPermission,
                                 isBottomNavMode = isBottomNavMode,
+                                isVerticalRailMode = showVerticalNavRail,
                                 onSearchChange = onSearchQueryChange,
                                 onRequestSyncContacts = onRequestSyncContacts,
                                 onContactClick = onOpenContactDetails,
@@ -1398,6 +1562,37 @@ fun DialerMainScreen(
                 }
             }
 
+            // Docked right-hand Dialpad panel in wide landscape (45% right, 55% left Recents/T9)
+            AnimatedVisibility(
+                visible = isSidePaneDialpadOpen,
+                enter = slideInHorizontally(
+                    animationSpec = tween(durationMillis = if (reducedMotion) 0 else 220),
+                    initialOffsetX = { it }
+                ) + expandHorizontally(
+                    animationSpec = tween(durationMillis = if (reducedMotion) 0 else 220),
+                    expandFrom = Alignment.End
+                ) + fadeIn(animationSpec = AppMotion.stateSpec()),
+                exit = slideOutHorizontally(
+                    animationSpec = tween(durationMillis = if (reducedMotion) 0 else 180),
+                    targetOffsetX = { it }
+                ) + shrinkHorizontally(
+                    animationSpec = tween(durationMillis = if (reducedMotion) 0 else 180),
+                    shrinkTowards = Alignment.End
+                ) + fadeOut(animationSpec = AppMotion.stateSpec()),
+                modifier = Modifier
+                    .fillMaxHeight()
+                    .padding(end = if (isLandscape) AppSpacing.s50 else 0.dp, top = AppSpacing.s25, bottom = AppSpacing.s25)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .width(sidePaneWidth)
+                        .fillMaxHeight()
+                ) {
+                    renderDialpadSheet(true)
+                }
+            }
+            }
+
             // Bottom-Right Mint Floating Dialpad Button on Recents Tab (Standard mode only)
             val showDialpadFab = !isBottomNavMode && pagerState.currentPage == 0 && !uiState.isEditMode && !uiState.isDialpadOpen
             AnimatedVisibility(
@@ -1407,7 +1602,10 @@ fun DialerMainScreen(
                 modifier = Modifier
                     .align(Alignment.BottomEnd)
                     .navigationBarsPadding()
-                    .padding(end = AppSpacing.s300, bottom = AppSpacing.s300)
+                    .padding(
+                        end = if (isLandscape) contentEndPadding + AppSpacing.s100 else AppSpacing.s300,
+                        bottom = if (isLandscape) AppSpacing.s200 else AppSpacing.s300
+                    )
             ) {
                 FloatingActionButton(
                     onClick = onOpenDialpad,
@@ -1440,8 +1638,17 @@ fun DialerMainScreen(
                     .align(Alignment.BottomEnd)
                     .navigationBarsPadding()
                     .padding(
-                        end = AppSpacing.s300,
-                        bottom = if (isBottomNavMode) AppSpacing.s200 + 70.dp else AppSpacing.s300
+                        end = when {
+                            showVerticalNavRail && physicalBottomEdge == PhysicalBottomEdge.RIGHT ->
+                                railClearance + AppSpacing.s100
+                            isLandscape -> contentEndPadding + AppSpacing.s100
+                            else -> AppSpacing.s300
+                        },
+                        bottom = when {
+                            isBottomNavMode && !useVerticalBottomNavRail -> AppSpacing.s200 + 70.dp
+                            isLandscape -> AppSpacing.s200
+                            else -> AppSpacing.s300
+                        }
                     )
             ) {
                 Surface(
@@ -1466,10 +1673,46 @@ fun DialerMainScreen(
                 }
             }
 
-            // Floating Bottom Navigation Bar (Bottom mode): Dialpad circle left + icon-only pill right
-            val showBottomNavBar = isBottomNavMode && !uiState.isEditMode && !uiState.isDialpadOpen
+            // Floating Bottom Navigation Bar (Bottom mode): horizontal in portrait, vertical rail on physical bottom edge in landscape
+            val openDialpadAction: () -> Unit = {
+                onSelectTab(DialerTab.PHONE)
+                pagerScope.launch {
+                    if (pagerState.currentPage != 0) {
+                        pagerState.animateScrollToPage(0)
+                    }
+                }
+                onOpenDialpad()
+            }
+            val selectRecentsAction: () -> Unit = {
+                val alreadyOnPhoneTab = pagerState.currentPage == 0 && uiState.activeTab == DialerTab.PHONE
+                onSelectTab(DialerTab.PHONE)
+                pagerScope.launch {
+                    if (pagerState.currentPage != 0) {
+                        pagerState.animateScrollToPage(0)
+                    } else if (alreadyOnPhoneTab &&
+                        (recentsListState.firstVisibleItemIndex > 0 || recentsListState.firstVisibleItemScrollOffset > 0)
+                    ) {
+                        userScrolledRecentsAway = false
+                        isProgrammaticRecentsTopScroll = true
+                        try {
+                            recentsListState.animateScrollToItem(0)
+                        } finally {
+                            isProgrammaticRecentsTopScroll = false
+                        }
+                    }
+                }
+            }
+            val selectContactsAction: () -> Unit = {
+                onSelectTab(DialerTab.CONTACTS)
+                pagerScope.launch { pagerState.animateScrollToPage(1) }
+            }
+            val selectBalanceAction: () -> Unit = {
+                onSelectTab(DialerTab.BALANCE)
+                pagerScope.launch { pagerState.animateScrollToPage(2) }
+            }
+
             AnimatedVisibility(
-                visible = showBottomNavBar,
+                visible = showBottomNavBar && !useVerticalBottomNavRail,
                 enter = AppMotion.fabEnter(reducedMotion),
                 exit = AppMotion.fabExit(reducedMotion),
                 modifier = Modifier
@@ -1480,84 +1723,48 @@ fun DialerMainScreen(
             ) {
                 BottomNavigationPillBar(
                     selectedPage = pagerState.currentPage,
-                    onOpenDialpad = {
-                        onSelectTab(DialerTab.PHONE)
-                        pagerScope.launch {
-                            if (pagerState.currentPage != 0) {
-                                pagerState.animateScrollToPage(0)
-                            }
-                        }
-                        onOpenDialpad()
-                    },
-                    onSelectRecents = {
-                        val alreadyOnPhoneTab = pagerState.currentPage == 0 && uiState.activeTab == DialerTab.PHONE
-                        onSelectTab(DialerTab.PHONE)
-                        pagerScope.launch {
-                            if (pagerState.currentPage != 0) {
-                                pagerState.animateScrollToPage(0)
-                            } else if (alreadyOnPhoneTab &&
-                                (recentsListState.firstVisibleItemIndex > 0 || recentsListState.firstVisibleItemScrollOffset > 0)
-                            ) {
-                                userScrolledRecentsAway = false
-                                isProgrammaticRecentsTopScroll = true
-                                try {
-                                    recentsListState.animateScrollToItem(0)
-                                } finally {
-                                    isProgrammaticRecentsTopScroll = false
-                                }
-                            }
-                        }
-                    },
-                    onSelectContacts = {
-                        onSelectTab(DialerTab.CONTACTS)
-                        pagerScope.launch { pagerState.animateScrollToPage(1) }
-                    },
-                    onSelectBalance = {
-                        onSelectTab(DialerTab.BALANCE)
-                        pagerScope.launch { pagerState.animateScrollToPage(2) }
-                    }
+                    onOpenDialpad = openDialpadAction,
+                    onSelectRecents = selectRecentsAction,
+                    onSelectContacts = selectContactsAction,
+                    onSelectBalance = selectBalanceAction
                 )
             }
 
-            // Smooth vertical slide + fade Dialpad Sheet (avoids dynamic graphicsLayer clip freeze)
             AnimatedVisibility(
-                visible = uiState.isDialpadOpen,
+                visible = showVerticalNavRail,
+                enter = AppMotion.fabEnter(reducedMotion),
+                exit = AppMotion.fabExit(reducedMotion),
+                modifier = Modifier
+                    .align(
+                        if (physicalBottomEdge == PhysicalBottomEdge.LEFT) {
+                            Alignment.CenterStart
+                        } else {
+                            Alignment.CenterEnd
+                        }
+                    )
+                    .navigationBarsPadding()
+                    .padding(horizontal = AppSpacing.s75, vertical = AppSpacing.s100)
+                    .testTag("bottom_nav_vertical_rail")
+            ) {
+                VerticalNavigationPillRail(
+                    selectedPage = pagerState.currentPage,
+                    onOpenDialpad = openDialpadAction,
+                    onSelectRecents = selectRecentsAction,
+                    onSelectContacts = selectContactsAction,
+                    onSelectBalance = selectBalanceAction
+                )
+            }
+
+            // Smooth vertical slide + fade Dialpad Sheet (portrait / narrow screens only)
+            AnimatedVisibility(
+                visible = uiState.isDialpadOpen && !useSidePaneDialpad,
                 enter = AppMotion.sheetEnter(reducedMotion),
                 exit = AppMotion.sheetExit(reducedMotion),
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .fillMaxWidth()
             ) {
-                DialpadSheet(
-                    callingMode = uiState.callingMode,
-                    dialedNumber = uiState.dialedNumber,
-                    matchedContactLabel = matchedDialContact,
-                    activeSims = activeSims,
-                    accounts = if (uiState.effectiveSipEnabled) accounts else emptyList(),
-                    showSipSwipeHint = uiState.effectiveSipEnabled && uiState.showSipSwipeHint,
-                    onDismissSipSwipeHint = onDismissSipSwipeHint,
-                    onDigitPress = onDialDigit,
-                    onBackspace = onDialBackspace,
-                    onClearAll = onDialClear,
-                    onCallWithSim = onCallSimFromDialpad,
-                    onCallWithAccount = onCallFromDialpad,
-                    onOpenUnifiedAccountPicker = onOpenUnifiedAccountPicker,
-                    onAddSipAccountClick = onAddSipAccountFromDialpad,
-                    onCollapseClick = onCloseDialpad,
-                    onSaveNumberClick = onOpenAddContact,
-                    onUpdateDialedNumber = onUpdateDialedNumber,
-                    clipboardSuggestedNumber = uiState.clipboardSuggestedNumber,
-                    onPasteClipboardNumber = onPasteClipboardNumber,
-                    onDismissClipboardNumber = onDismissClipboardNumber,
-                    dialpadHeightScale = uiState.dialpadHeightScale,
-                    dualSimCallButtonStyle = uiState.dualSimCallButtonStyle,
-                    sipFeatureEnabled = uiState.effectiveSipEnabled,
-                    modifier = Modifier
-                        .onSizeChanged { size ->
-                            dialpadSheetHeightPx = size.height
-                        }
-                        .testTag("dialpad_sheet")
-                )
+                renderDialpadSheet(false)
             }
         }
         }
@@ -1985,6 +2192,135 @@ private fun BottomNavigationPillBar(
 }
 
 @Composable
+private fun VerticalNavigationPillRail(
+    selectedPage: Int,
+    onOpenDialpad: () -> Unit,
+    onSelectRecents: () -> Unit,
+    onSelectContacts: () -> Unit,
+    onSelectBalance: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val c = LocalAppColors.current
+    Column(
+        modifier = modifier
+            .fillMaxHeight()
+            .width(58.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterVertically),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        // Upright vertical icon-only pill: Balance (top) | Contacts (middle) | Recents (bottom)
+        Surface(
+            modifier = Modifier
+                .width(58.dp)
+                .weight(1f, fill = false)
+                .heightIn(min = 172.dp, max = 228.dp)
+                .testTag("bottom_nav_pill"),
+            shape = CircleShape,
+            color = c.surface,
+            border = BorderStroke(1.dp, c.outline),
+            shadowElevation = 4.dp
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 5.dp, vertical = 5.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterVertically),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                VerticalNavRailIconButton(
+                    icon = PhosphorIcons.Wallet,
+                    contentDescription = stringResource(R.string.nav_balance_action),
+                    selected = selectedPage == 2,
+                    onClick = onSelectBalance,
+                    testTag = "bottom_nav_balance_button",
+                    modifier = Modifier.weight(1f)
+                )
+                VerticalNavRailIconButton(
+                    icon = PhosphorIcons.AddressBook,
+                    contentDescription = stringResource(R.string.tab_contacts),
+                    selected = selectedPage == 1,
+                    onClick = onSelectContacts,
+                    testTag = "bottom_nav_contacts_button",
+                    modifier = Modifier.weight(1f)
+                )
+                VerticalNavRailIconButton(
+                    icon = PhosphorIcons.ClockCounterClockwise,
+                    contentDescription = stringResource(R.string.tab_phone),
+                    selected = selectedPage == 0,
+                    onClick = onSelectRecents,
+                    testTag = "bottom_nav_recents_button",
+                    modifier = Modifier.weight(1f)
+                )
+            }
+        }
+
+        // Separate circular Dialpad button at the bottom of the physical-edge rail
+        FloatingActionButton(
+            onClick = onOpenDialpad,
+            shape = CircleShape,
+            containerColor = c.mint,
+            contentColor = c.onAccent,
+            elevation = FloatingActionButtonDefaults.elevation(
+                defaultElevation = 4.dp,
+                pressedElevation = 1.dp
+            ),
+            modifier = Modifier
+                .size(58.dp)
+                .pressScale()
+                .testTag("bottom_nav_dialpad_button")
+        ) {
+            Icon(
+                imageVector = PhosphorIcons.Keypad,
+                contentDescription = "Open dialpad",
+                modifier = Modifier.size(25.dp)
+            )
+        }
+    }
+}
+
+@Composable
+private fun VerticalNavRailIconButton(
+    icon: ImageVector,
+    contentDescription: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+    testTag: String,
+    modifier: Modifier = Modifier
+) {
+    val c = LocalAppColors.current
+    val bgColor by animateColorAsState(
+        targetValue = if (selected) c.mintSoft else Color.Transparent,
+        animationSpec = AppMotion.stateSpec(),
+        label = "vertical_nav_rail_bg"
+    )
+    val iconColor by animateColorAsState(
+        targetValue = if (selected) c.mintOnSoft else c.inkSecondary,
+        animationSpec = AppMotion.stateSpec(),
+        label = "vertical_nav_rail_icon"
+    )
+    Box(
+        modifier = modifier
+            .widthIn(min = 48.dp)
+            .heightIn(min = 48.dp)
+            .fillMaxWidth()
+            .clip(CircleShape)
+            .background(bgColor)
+            .pressScale()
+            .clickable(onClick = onClick)
+            .semantics { this.selected = selected }
+            .testTag(testTag),
+        contentAlignment = Alignment.Center
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = contentDescription,
+            tint = iconColor,
+            modifier = Modifier.size(22.dp)
+        )
+    }
+}
+
+@Composable
 private fun BottomNavPillIconButton(
     icon: ImageVector,
     contentDescription: String,
@@ -2031,7 +2367,9 @@ private fun ColorOsTabButton(
     selected: Boolean,
     onClick: () -> Unit,
     testTag: String,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    compactInline: Boolean = false,
+    tightHorizontalPadding: Boolean = false
 ) {
     val c = LocalAppColors.current
     val t = LocalAppTextStyles.current
@@ -2046,14 +2384,21 @@ private fun ColorOsTabButton(
         animationSpec = AppMotion.stateSpec(),
         label = "tab_indicator_color"
     )
+    val hPad = when {
+        compactInline && tightHorizontalPadding -> AppSpacing.s75
+        compactInline -> AppSpacing.s100
+        else -> metrics.horizontalGutter
+    }
+    val vPad = if (compactInline) AppSpacing.s50 else AppSpacing.s75
 
     Column(
         modifier = modifier
+            .then(if (compactInline) Modifier.width(IntrinsicSize.Max) else Modifier)
             .heightIn(min = AppSpacing.s600)
             .pressScale()
             .clip(RoundedCornerShape(AppRadius.lg))
             .clickable(onClick = onClick)
-            .padding(horizontal = metrics.horizontalGutter, vertical = AppSpacing.s75)
+            .padding(horizontal = hPad, vertical = vPad)
             .testTag(testTag),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center
@@ -2063,12 +2408,21 @@ private fun ColorOsTabButton(
             style = if (selected) t.heading6 else t.title2,
             color = textColor,
             maxLines = 1,
+            softWrap = false,
             overflow = TextOverflow.Ellipsis
         )
-        Spacer(modifier = Modifier.height(AppSpacing.s50))
+        Spacer(modifier = Modifier.height(if (compactInline) 2.dp else AppSpacing.s50))
         Box(
             modifier = Modifier
-                .width(AppSpacing.s400)
+                .then(
+                    if (compactInline) {
+                        Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 2.dp)
+                    } else {
+                        Modifier.width(AppSpacing.s400)
+                    }
+                )
                 .height(3.dp)
                 .clip(CircleShape)
                 .background(indicatorColor)
@@ -2121,6 +2475,8 @@ private fun PhoneRecentsTabContent(
     dialpadHeightScale: Float,
     isCompactInfo: Boolean = false,
     isBottomNavMode: Boolean = false,
+    isVerticalRailMode: Boolean = false,
+    isSidePaneDialpadOpen: Boolean = false,
     pendingCdrImportCount: Int = 0,
     isImportingCdrLogs: Boolean = false,
     recentlyImportedCdrUuids: Set<String> = emptySet(),
@@ -2145,10 +2501,10 @@ private fun PhoneRecentsTabContent(
     val metrics = LocalAppDisplayMetrics.current
     val timeFormatter = remember { SimpleDateFormat("h:mm a", Locale.getDefault()) }
     val dateHeaderFormatter = remember { SimpleDateFormat("MMM dd, yyyy", Locale.getDefault()) }
-    val collapseDialpadOnScroll = remember(isDialpadOpen, onCloseDialpad) {
+    val collapseDialpadOnScroll = remember(isDialpadOpen, isSidePaneDialpadOpen, onCloseDialpad) {
         object : NestedScrollConnection {
             override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
-                if (isDialpadOpen && source == NestedScrollSource.UserInput && kotlin.math.abs(available.y) > 0.5f) {
+                if (isDialpadOpen && !isSidePaneDialpadOpen && source == NestedScrollSource.UserInput && kotlin.math.abs(available.y) > 0.5f) {
                     onCloseDialpad()
                 }
                 return Offset.Zero
@@ -2478,8 +2834,10 @@ private fun PhoneRecentsTabContent(
                     .testTag("recents_call_log_list"),
                 contentPadding = PaddingValues(
                     top = AppSpacing.s25,
-                    bottom = if (isDialpadOpen) {
+                    bottom = if (isDialpadOpen && !isSidePaneDialpadOpen) {
                         DialerHeightConfig.resolveRecentsBottomPaddingDp(dialpadHeightScale).dp
+                    } else if (isSidePaneDialpadOpen || isVerticalRailMode) {
+                        32.dp
                     } else if (isBottomNavMode) {
                         120.dp
                     } else {
@@ -3354,6 +3712,7 @@ private fun ContactsTabContent(
     searchQuery: String,
     hasContactsPermission: Boolean,
     isBottomNavMode: Boolean = false,
+    isVerticalRailMode: Boolean = false,
     onSearchChange: (String) -> Unit,
     onRequestSyncContacts: () -> Unit,
     onContactClick: (String) -> Unit,
@@ -3551,7 +3910,11 @@ private fun ContactsTabContent(
                         .padding(end = if (showJumpRail) 20.dp else 0.dp),
                     contentPadding = PaddingValues(
                         top = 2.dp,
-                        bottom = if (isBottomNavMode) 172.dp else 104.dp
+                        bottom = when {
+                            isVerticalRailMode -> 88.dp
+                            isBottomNavMode -> 172.dp
+                            else -> 104.dp
+                        }
                     )
                 ) {
                     grouped.forEach { (letter, sectionContacts) ->

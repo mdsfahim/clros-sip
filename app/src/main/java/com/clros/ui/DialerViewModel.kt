@@ -1771,32 +1771,41 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
+    private fun DialerUiState.clearSettingsSubScreens(): DialerUiState = copy(
+        showThemeCustomizationHub = false,
+        showThemeSettingsScreen = false,
+        showDialerCustomizeScreen = false,
+        showNavigationSettingsScreen = false,
+        showRecentCallsInfoScreen = false,
+        showCallPulseSettingsScreen = false,
+        showSoundNotificationScreen = false,
+        showFloatingOverlayScreen = false,
+        showFloatingOverlayStyleScreen = false,
+        showCallingAccountsScreen = false,
+        showAudioCodecsScreen = false,
+        showMissedCallsSettingsScreen = false,
+        showUsageStatisticsScreen = false,
+        showCallLogImporterScreen = false,
+        showCallRecordingScreen = false,
+        showBalanceOverviewScreen = false,
+        showBalanceSettingsScreen = false,
+        showCallerIdSpamScreen = false,
+        showScheduledCallsScreen = false,
+        showAppInfoScreen = false,
+        showBackupRestoreScreen = false
+    )
+
+    fun clearActiveSettingsSubScreen() {
+        _uiState.update { it.clearSettingsSubScreens() }
+    }
+
     fun openSettingsScreen() {
         refreshCallScreeningRoleState()
         callerIdRepository.refreshSessionState()
         refreshPreviousBackups()
         _uiState.update {
-            it.copy(
+            it.clearSettingsSubScreens().copy(
                 showSettingsScreen = true,
-                showThemeCustomizationHub = false,
-                showThemeSettingsScreen = false,
-                showDialerCustomizeScreen = false,
-                showNavigationSettingsScreen = false,
-                showRecentCallsInfoScreen = false,
-                showCallPulseSettingsScreen = false,
-                showSoundNotificationScreen = false,
-                showFloatingOverlayScreen = false,
-                showFloatingOverlayStyleScreen = false,
-                showCallingAccountsScreen = false,
-                showAudioCodecsScreen = false,
-                showMissedCallsSettingsScreen = false,
-                showCallRecordingScreen = false,
-                showBalanceOverviewScreen = false,
-                showBalanceSettingsScreen = false,
-                showCallerIdSpamScreen = false,
-                showScheduledCallsScreen = false,
-                showAppInfoScreen = false,
-                showBackupRestoreScreen = false,
                 isDialpadOpen = false
             )
         }
@@ -1804,28 +1813,8 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
 
     fun closeSettingsScreen() {
         _uiState.update {
-            it.copy(
-                showSettingsScreen = false,
-                showThemeCustomizationHub = false,
-                showThemeSettingsScreen = false,
-                showDialerCustomizeScreen = false,
-                showNavigationSettingsScreen = false,
-                showRecentCallsInfoScreen = false,
-                showSoundNotificationScreen = false,
-                showFloatingOverlayScreen = false,
-                showFloatingOverlayStyleScreen = false,
-                showCallingAccountsScreen = false,
-                showAudioCodecsScreen = false,
-                showMissedCallsSettingsScreen = false,
-                showUsageStatisticsScreen = false,
-                showCallLogImporterScreen = false,
-                showCallRecordingScreen = false,
-                showBalanceOverviewScreen = false,
-                showBalanceSettingsScreen = false,
-                showCallerIdSpamScreen = false,
-                showScheduledCallsScreen = false,
-                showAppInfoScreen = false,
-                showBackupRestoreScreen = false
+            it.clearSettingsSubScreens().copy(
+                showSettingsScreen = false
             )
         }
         clearMissedCallBadgesIfViewingRecents()
@@ -1834,22 +1823,9 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
     fun openBackupRestoreScreen() {
         refreshPreviousBackups()
         _uiState.update {
-            it.copy(
+            it.clearSettingsSubScreens().copy(
                 showSettingsScreen = true,
                 showBackupRestoreScreen = true,
-                showThemeSettingsScreen = false,
-                showFloatingOverlayScreen = false,
-                showFloatingOverlayStyleScreen = false,
-                showCallingAccountsScreen = false,
-                showAudioCodecsScreen = false,
-                showMissedCallsSettingsScreen = false,
-                showCallLogImporterScreen = false,
-                showCallRecordingScreen = false,
-                showBalanceOverviewScreen = false,
-                showBalanceSettingsScreen = false,
-                showCallerIdSpamScreen = false,
-                showScheduledCallsScreen = false,
-                showAppInfoScreen = false,
                 isDialpadOpen = false
             )
         }
@@ -1864,22 +1840,9 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
 
     fun openBalanceOverviewScreen(openSettingsShell: Boolean = false) {
         _uiState.update {
-            it.copy(
+            it.clearSettingsSubScreens().copy(
                 showSettingsScreen = openSettingsShell || it.showSettingsScreen,
                 showBalanceOverviewScreen = true,
-                showBalanceSettingsScreen = false,
-                showCallerIdSpamScreen = false,
-                showThemeSettingsScreen = false,
-                showFloatingOverlayScreen = false,
-                showFloatingOverlayStyleScreen = false,
-                showCallingAccountsScreen = false,
-                showAudioCodecsScreen = false,
-                showMissedCallsSettingsScreen = false,
-                showCallLogImporterScreen = false,
-                showCallRecordingScreen = false,
-                showScheduledCallsScreen = false,
-                showAppInfoScreen = false,
-                showBackupRestoreScreen = false,
                 callDetailNumber = if (!openSettingsShell) null else it.callDetailNumber,
                 contactDetailId = if (!openSettingsShell) null else it.contactDetailId,
                 isDialpadOpen = false
@@ -1931,22 +1894,9 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
         refreshCallScreeningRoleState()
         callerIdRepository.refreshSessionState()
         _uiState.update {
-            it.copy(
+            it.clearSettingsSubScreens().copy(
                 showSettingsScreen = true,
                 showCallerIdSpamScreen = true,
-                showBalanceOverviewScreen = false,
-                showBalanceSettingsScreen = false,
-                showThemeSettingsScreen = false,
-                showFloatingOverlayScreen = false,
-                showFloatingOverlayStyleScreen = false,
-                showCallingAccountsScreen = false,
-                showAudioCodecsScreen = false,
-                showMissedCallsSettingsScreen = false,
-                showCallLogImporterScreen = false,
-                showCallRecordingScreen = false,
-                showScheduledCallsScreen = false,
-                showAppInfoScreen = false,
-                showBackupRestoreScreen = false,
                 isDialpadOpen = false
             )
         }
@@ -1959,22 +1909,9 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
 
     fun openScheduledCallsScreen(openSettingsShell: Boolean = true) {
         _uiState.update {
-            it.copy(
+            it.clearSettingsSubScreens().copy(
                 showSettingsScreen = openSettingsShell || it.showSettingsScreen,
                 showScheduledCallsScreen = true,
-                showBalanceOverviewScreen = false,
-                showBalanceSettingsScreen = false,
-                showCallerIdSpamScreen = false,
-                showThemeSettingsScreen = false,
-                showFloatingOverlayScreen = false,
-                showFloatingOverlayStyleScreen = false,
-                showCallingAccountsScreen = false,
-                showAudioCodecsScreen = false,
-                showMissedCallsSettingsScreen = false,
-                showCallLogImporterScreen = false,
-                showCallRecordingScreen = false,
-                showAppInfoScreen = false,
-                showBackupRestoreScreen = false,
                 callDetailNumber = if (!openSettingsShell) null else it.callDetailNumber,
                 contactDetailId = if (!openSettingsShell) null else it.contactDetailId,
                 isDialpadOpen = false
@@ -1989,22 +1926,9 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
 
     fun openAppInfoScreen() {
         _uiState.update {
-            it.copy(
+            it.clearSettingsSubScreens().copy(
                 showSettingsScreen = true,
                 showAppInfoScreen = true,
-                showThemeSettingsScreen = false,
-                showFloatingOverlayScreen = false,
-                showFloatingOverlayStyleScreen = false,
-                showCallingAccountsScreen = false,
-                showAudioCodecsScreen = false,
-                showMissedCallsSettingsScreen = false,
-                showCallLogImporterScreen = false,
-                showCallRecordingScreen = false,
-                showBalanceOverviewScreen = false,
-                showBalanceSettingsScreen = false,
-                showCallerIdSpamScreen = false,
-                showScheduledCallsScreen = false,
-                showBackupRestoreScreen = false,
                 isDialpadOpen = false
             )
         }
@@ -2017,26 +1941,9 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
 
     fun openThemeCustomizationHub() {
         _uiState.update {
-            it.copy(
+            it.clearSettingsSubScreens().copy(
                 showSettingsScreen = true,
                 showThemeCustomizationHub = true,
-                showThemeSettingsScreen = false,
-                showDialerCustomizeScreen = false,
-                showNavigationSettingsScreen = false,
-                showRecentCallsInfoScreen = false,
-                showCallPulseSettingsScreen = false,
-                showSoundNotificationScreen = false,
-                showFloatingOverlayScreen = false,
-                showFloatingOverlayStyleScreen = false,
-                showCallingAccountsScreen = false,
-                showAudioCodecsScreen = false,
-                showMissedCallsSettingsScreen = false,
-                showCallRecordingScreen = false,
-                showBalanceOverviewScreen = false,
-                showBalanceSettingsScreen = false,
-                showCallerIdSpamScreen = false,
-                showAppInfoScreen = false,
-                showBackupRestoreScreen = false,
                 isDialpadOpen = false
             )
         }
@@ -2175,26 +2082,9 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
 
     fun openSoundNotificationScreen() {
         _uiState.update {
-            it.copy(
+            it.clearSettingsSubScreens().copy(
                 showSettingsScreen = true,
                 showSoundNotificationScreen = true,
-                showThemeCustomizationHub = false,
-                showThemeSettingsScreen = false,
-                showDialerCustomizeScreen = false,
-                showNavigationSettingsScreen = false,
-                showRecentCallsInfoScreen = false,
-                showCallPulseSettingsScreen = false,
-                showFloatingOverlayScreen = false,
-                showFloatingOverlayStyleScreen = false,
-                showCallingAccountsScreen = false,
-                showAudioCodecsScreen = false,
-                showMissedCallsSettingsScreen = false,
-                showCallRecordingScreen = false,
-                showBalanceOverviewScreen = false,
-                showBalanceSettingsScreen = false,
-                showCallerIdSpamScreen = false,
-                showAppInfoScreen = false,
-                showBackupRestoreScreen = false,
                 isDialpadOpen = false
             )
         }
@@ -2228,21 +2118,9 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
     fun openFloatingOverlayScreen() {
         syncOverlayPermission(clearPendingIfDenied = false)
         _uiState.update {
-            it.copy(
+            it.clearSettingsSubScreens().copy(
                 showSettingsScreen = true,
-                showSoundNotificationScreen = false,
                 showFloatingOverlayScreen = true,
-                showFloatingOverlayStyleScreen = false,
-                showThemeSettingsScreen = false,
-                showCallingAccountsScreen = false,
-                showAudioCodecsScreen = false,
-                showMissedCallsSettingsScreen = false,
-                showCallRecordingScreen = false,
-                showBalanceOverviewScreen = false,
-                showBalanceSettingsScreen = false,
-                showCallerIdSpamScreen = false,
-                showAppInfoScreen = false,
-                showBackupRestoreScreen = false,
                 isDialpadOpen = false
             )
         }
@@ -2382,22 +2260,9 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
 
     fun openCallingAccountsScreen(fromSettings: Boolean = false) {
         _uiState.update {
-            it.copy(
+            it.clearSettingsSubScreens().copy(
                 showSettingsScreen = fromSettings || it.showSettingsScreen,
                 showCallingAccountsScreen = true,
-                showAudioCodecsScreen = false,
-                showMissedCallsSettingsScreen = false,
-                showUsageStatisticsScreen = false,
-                showCallLogImporterScreen = false,
-                showThemeSettingsScreen = false,
-                showFloatingOverlayScreen = false,
-                showFloatingOverlayStyleScreen = false,
-                showCallRecordingScreen = false,
-                showBalanceOverviewScreen = false,
-                showBalanceSettingsScreen = false,
-                showCallerIdSpamScreen = false,
-                showAppInfoScreen = false,
-                showBackupRestoreScreen = false,
                 isDialpadOpen = false
             )
         }
@@ -2419,28 +2284,9 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
 
     fun openUsageStatisticsScreen() {
         _uiState.update {
-            it.copy(
+            it.clearSettingsSubScreens().copy(
                 showSettingsScreen = true,
                 showUsageStatisticsScreen = true,
-                showCallingAccountsScreen = false,
-                showAudioCodecsScreen = false,
-                showMissedCallsSettingsScreen = false,
-                showCallLogImporterScreen = false,
-                showThemeCustomizationHub = false,
-                showThemeSettingsScreen = false,
-                showDialerCustomizeScreen = false,
-                showNavigationSettingsScreen = false,
-                showRecentCallsInfoScreen = false,
-                showSoundNotificationScreen = false,
-                showFloatingOverlayScreen = false,
-                showFloatingOverlayStyleScreen = false,
-                showCallRecordingScreen = false,
-                showBalanceOverviewScreen = false,
-                showBalanceSettingsScreen = false,
-                showCallerIdSpamScreen = false,
-                showScheduledCallsScreen = false,
-                showAppInfoScreen = false,
-                showBackupRestoreScreen = false,
                 isDialpadOpen = false
             )
         }
@@ -2621,18 +2467,10 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
     fun openCallRecordingScreen() {
         refreshSimRecordingCapability()
         _uiState.update {
-            it.copy(
+            it.clearSettingsSubScreens().copy(
                 showSettingsScreen = true,
                 showCallRecordingScreen = true,
-                showThemeSettingsScreen = false,
-                showFloatingOverlayScreen = false,
-                showFloatingOverlayStyleScreen = false,
-                showCallingAccountsScreen = false,
-                showBalanceOverviewScreen = false,
-                showBalanceSettingsScreen = false,
-                showCallerIdSpamScreen = false,
-                showAppInfoScreen = false,
-                showBackupRestoreScreen = false
+                isDialpadOpen = false
             )
         }
     }

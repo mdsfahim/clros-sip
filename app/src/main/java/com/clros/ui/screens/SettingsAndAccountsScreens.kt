@@ -148,6 +148,21 @@ import com.clros.ui.theme.PhosphorIcons
 import com.clros.ui.theme.pressScale
 import com.clros.util.DeviceCapabilities
 
+enum class SettingsRootSection {
+    THEME_CUSTOMIZATION,
+    FLOATING_OVERLAY,
+    CALLING_ACCOUNTS,
+    BALANCE,
+    SOUND_NOTIFICATION,
+    CALL_RECORDING,
+    SCHEDULED_CALLS,
+    CALLER_ID_SPAM,
+    USAGE_STATISTICS,
+    BACKUP_RESTORE,
+    DIAGNOSTIC_LOGS,
+    APP_INFO
+}
+
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun SettingsScreen(
@@ -196,6 +211,8 @@ fun SettingsScreen(
     onOpenAppInfo: () -> Unit = {},
     onToggleScreenPrivacyLock: (Boolean) -> Unit = {},
     onNotify: (String) -> Unit = {},
+    selectedSection: SettingsRootSection? = null,
+    isSplitPane: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     BackHandler(onBack = onBack)
@@ -230,14 +247,21 @@ fun SettingsScreen(
         modifier = modifier
             .fillMaxSize()
             .background(c.background)
-            .statusBarsPadding()
-            .navigationBarsPadding(),
+            .then(
+                if (isSplitPane) {
+                    Modifier
+                } else {
+                    Modifier
+                        .statusBarsPadding()
+                        .navigationBarsPadding()
+                }
+            ),
         contentAlignment = Alignment.TopCenter
     ) {
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .widthIn(max = 600.dp)
+                .then(if (isSplitPane) Modifier else Modifier.widthIn(max = 600.dp))
         ) {
             // Top bar
             Row(
@@ -357,6 +381,7 @@ fun SettingsScreen(
                         onClick = onOpenThemeCustomizationHub,
                         testTag = "settings_customization_row",
                         grouped = true,
+                        selected = isSplitPane && selectedSection == SettingsRootSection.THEME_CUSTOMIZATION,
                         trailing = {
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Box(
@@ -400,6 +425,7 @@ fun SettingsScreen(
                         onClick = onOpenFloatingOverlay,
                         testTag = "settings_overlay_row",
                         grouped = true,
+                        selected = isSplitPane && selectedSection == SettingsRootSection.FLOATING_OVERLAY,
                         trailing = {
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Surface(
@@ -499,6 +525,7 @@ fun SettingsScreen(
                         onClick = onOpenCallingAccounts,
                         testTag = "settings_calling_accounts_row",
                         grouped = true,
+                        selected = isSplitPane && selectedSection == SettingsRootSection.CALLING_ACCOUNTS,
                         trailing = {
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Surface(
@@ -532,6 +559,7 @@ fun SettingsScreen(
                         onClick = onOpenBalanceOverview,
                         testTag = "settings_balance_row",
                         grouped = true,
+                        selected = isSplitPane && selectedSection == SettingsRootSection.BALANCE,
                         trailing = {
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Surface(
@@ -575,6 +603,7 @@ fun SettingsScreen(
                         onClick = onOpenSoundNotification,
                         testTag = "settings_sound_notification_row",
                         grouped = true,
+                        selected = isSplitPane && selectedSection == SettingsRootSection.SOUND_NOTIFICATION,
                         trailing = {
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Surface(
@@ -618,6 +647,7 @@ fun SettingsScreen(
                         onClick = onOpenCallRecording,
                         testTag = "settings_call_recording_row",
                         grouped = true,
+                        selected = isSplitPane && selectedSection == SettingsRootSection.CALL_RECORDING,
                         trailing = {
                             Icon(
                                 imageVector = PhosphorIcons.CaretRight,
@@ -637,6 +667,7 @@ fun SettingsScreen(
                         onClick = onOpenScheduledCalls,
                         testTag = "settings_scheduled_calls_row",
                         grouped = true,
+                        selected = isSplitPane && selectedSection == SettingsRootSection.SCHEDULED_CALLS,
                         trailing = {
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 if (upcomingScheduledCallsCount > 0) {
@@ -671,6 +702,7 @@ fun SettingsScreen(
                             onClick = onOpenCallerIdSpam,
                             testTag = "settings_caller_id_row",
                             grouped = true,
+                            selected = isSplitPane && selectedSection == SettingsRootSection.CALLER_ID_SPAM,
                             trailing = {
                                 Row(verticalAlignment = Alignment.CenterVertically) {
                                     Surface(
@@ -903,6 +935,7 @@ fun SettingsScreen(
                         onClick = onOpenUsageStatistics,
                         testTag = "settings_usage_statistics_row",
                         grouped = true,
+                        selected = isSplitPane && selectedSection == SettingsRootSection.USAGE_STATISTICS,
                         trailing = {
                             Icon(
                                 imageVector = PhosphorIcons.CaretRight,
@@ -930,6 +963,7 @@ fun SettingsScreen(
                         onClick = onOpenBackupRestore,
                         testTag = "settings_backup_restore_row",
                         grouped = true,
+                        selected = isSplitPane && selectedSection == SettingsRootSection.BACKUP_RESTORE,
                         trailing = {
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 if (backupCount > 0) {
@@ -972,6 +1006,7 @@ fun SettingsScreen(
                         onClick = onOpenDiagnosticLogs,
                         testTag = "settings_diagnostic_logs_row",
                         grouped = true,
+                        selected = isSplitPane && selectedSection == SettingsRootSection.DIAGNOSTIC_LOGS,
                         trailing = {
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Surface(
@@ -1021,8 +1056,15 @@ fun SettingsScreen(
                         .pressScale()
                         .testTag("settings_app_info_button"),
                     shape = RoundedCornerShape(cardRadius),
-                    color = c.surface,
-                    border = BorderStroke(1.dp, c.outline)
+                    color = if (isSplitPane && selectedSection == SettingsRootSection.APP_INFO) {
+                        c.mintSoft.copy(alpha = 0.72f)
+                    } else {
+                        c.surface
+                    },
+                    border = BorderStroke(
+                        1.dp,
+                        if (isSplitPane && selectedSection == SettingsRootSection.APP_INFO) c.mint else c.outline
+                    )
                 ) {
                     Row(
                         modifier = Modifier
@@ -1253,6 +1295,7 @@ internal fun SettingsRowCard(
     testTag: String,
     enabled: Boolean = true,
     grouped: Boolean = false,
+    selected: Boolean = false,
     trailing: @Composable () -> Unit
 ) {
     val c = LocalAppColors.current
@@ -1280,6 +1323,7 @@ internal fun SettingsRowCard(
             .testTag(testTag),
         shape = RoundedCornerShape(cardRadius),
         color = when {
+            selected && enabled -> c.mintSoft.copy(alpha = 0.72f)
             grouped && enabled -> Color.Transparent
             grouped -> c.surfaceMuted.copy(alpha = 0.45f)
             enabled -> c.surface

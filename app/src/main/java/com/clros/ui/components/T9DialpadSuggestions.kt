@@ -83,16 +83,17 @@ fun T9DialpadSuggestionsContent(
     onFillNumber: (String) -> Unit,
     onAddNewContact: (String) -> Unit,
     onScrollToCollapseDialpad: () -> Unit = {},
+    collapseOnScroll: Boolean = true,
     modifier: Modifier = Modifier
 ) {
     val c = LocalAppColors.current
     val t = LocalAppTextStyles.current
     val metrics = LocalAppDisplayMetrics.current
     val normalizedQuery = remember(dialedNumber) { DialerRepository.normalizeDigits(dialedNumber) }
-    val collapseOnScrollConnection = remember(onScrollToCollapseDialpad) {
+    val collapseOnScrollConnection = remember(onScrollToCollapseDialpad, collapseOnScroll) {
         object : NestedScrollConnection {
             override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
-                if (source == NestedScrollSource.UserInput && kotlin.math.abs(available.y) > 0.5f) {
+                if (collapseOnScroll && source == NestedScrollSource.UserInput && kotlin.math.abs(available.y) > 0.5f) {
                     onScrollToCollapseDialpad()
                 }
                 return Offset.Zero
@@ -268,7 +269,7 @@ fun T9DialpadSuggestionsContent(
                 .testTag("t9_suggestions_list"),
             contentPadding = PaddingValues(
                 top = AppSpacing.s50,
-                bottom = if (isDialpadOpen) AppSpacing.s75 else 112.dp
+                bottom = if (isDialpadOpen && !collapseOnScroll) AppSpacing.s200 else if (isDialpadOpen) AppSpacing.s75 else 112.dp
             )
         ) {
             items(matches, key = { "t9_${it.contact.id}_${it.matchedPhoneNumber}" }) { match ->

@@ -3,6 +3,15 @@
 All notable changes to **CLros Phone** are documented in this file.
 The GitHub Release workflow automatically pulls the matching version section below for minimal release notes.
 
+## [1.2.16.1beta]
+
+### Highlights
+- **Landscape Main Screen & Navigation Rail:** Added a compact single-row landscape header in Top tabs mode (showing Recent calls and Contacts inline between Edit, SIM, and Settings), improved screen-edge and notch/cutout spacing across call logs and contacts, and moved the Bottom navigation pill upright along the physical bottom edge of the device (Balance, Contacts, Recents, and the dialpad button below).
+- **Split-Pane Landscape Dialpad:** Updated wide landscape mode to open the dialpad as a docked right-side panel while showing recent calls when empty and live T9 suggestions on the left, hiding the vertical navigation rail while open and keeping portrait unchanged.
+- **Big-Screen Split-Pane Settings:** Redesigned Settings in landscape to keep the main menu pinned on the left, open Theme & customization by default on the right, and display each selected section and nested page inside the right pane.
+- **Two-Column Landscape Active Call Screen:** Rearranged the active call screen in landscape so caller details stay on the left while call controls and the DTMF keypad swap cleanly on the right above Speaker, End Call, and Keypad.
+- **Theme & Customization Cleanup:** Removed the duplicate Call pulse animation entry in Theme & customization.
+
 ## [1.2.16]
 
 ### Highlights

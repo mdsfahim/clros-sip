@@ -32,18 +32,25 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.displayCutout
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -114,6 +121,7 @@ import com.clros.ui.components.SecondaryCallBanner
 import com.clros.ui.theme.AppMotion
 import com.clros.ui.theme.AppRadius
 import com.clros.ui.theme.AppSpacing
+import com.clros.ui.theme.LandscapeTwoPaneMinWidth
 import com.clros.ui.theme.LocalAppColors
 import com.clros.ui.theme.LocalAppTextStyles
 import com.clros.ui.theme.PhosphorIcons
@@ -317,16 +325,7 @@ fun ActiveCallScreen(
             .background(c.background),
         contentAlignment = Alignment.TopCenter
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .statusBarsPadding()
-                .navigationBarsPadding()
-                .widthIn(max = 500.dp)
-                .padding(horizontal = AppSpacing.s200, vertical = AppSpacing.s75),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.SpaceBetween
-        ) {
+        val topBarContent: @Composable () -> Unit = {
             // Top bar: Minimize (left) | Live Muted / Held chips (center) | REC badge (right)
             Column(
                 modifier = Modifier.fillMaxWidth(),
@@ -454,10 +453,15 @@ fun ActiveCallScreen(
                     }
                 }
             }
+        }
 
-            // Caller Info Section (Compact Avatar, Name, Calling via SIM/SIP + Tech badge, Network Status Pill [+ Timer when keypad open], Status + Timer)
+        val callerInfoContent: @Composable (Boolean) -> Unit = { isTwoPane ->
+            // In two-pane landscape the keypad occupies the right column, so caller info stays full-height and keeps its timer stack.
+            val collapseForKeypad = !isTwoPane && state.isKeypadVisible
             val avatarSize by animateDpAsState(
                 targetValue = when {
+                    isTwoPane && state.conference.hasSecondaryCall -> 52.dp
+                    isTwoPane -> 64.dp
                     state.isKeypadVisible -> 50.dp
                     state.conference.hasSecondaryCall -> 58.dp
                     else -> 78.dp
@@ -465,13 +469,8 @@ fun ActiveCallScreen(
                 animationSpec = tween(durationMillis = if (reducedMotion) 0 else 200),
                 label = "active_call_avatar_size"
             )
-            val avatarIconSize by animateDpAsState(
-                targetValue = if (state.isKeypadVisible) 26.dp else 40.dp,
-                animationSpec = tween(durationMillis = if (reducedMotion) 0 else 200),
-                label = "active_call_avatar_icon_size"
-            )
             val afterAvatarSpace by animateDpAsState(
-                targetValue = if (state.isKeypadVisible) AppSpacing.s75 else AppSpacing.s100,
+                targetValue = if (collapseForKeypad || isTwoPane) AppSpacing.s75 else AppSpacing.s100,
                 animationSpec = tween(durationMillis = if (reducedMotion) 0 else 180),
                 label = "active_call_after_avatar_space"
             )
@@ -569,13 +568,13 @@ fun ActiveCallScreen(
                 Text(
                     text = state.title,
                     style = when {
-                        hasContactName && state.isKeypadVisible -> t.heading6
+                        hasContactName && (collapseForKeypad || isTwoPane) -> t.heading6
                         hasContactName -> t.heading4
-                        state.isKeypadVisible -> t.title1
+                        collapseForKeypad || isTwoPane -> t.title1
                         else -> t.monoHeading
                     },
                     color = if (isSpamCaller) c.destructive else c.inkPrimary,
-                    maxLines = 1,
+                    maxLines = if (isTwoPane) 2 else 1,
                     overflow = TextOverflow.Ellipsis,
                     textAlign = TextAlign.Center,
                     modifier = Modifier.testTag("active_call_title")
@@ -607,7 +606,7 @@ fun ActiveCallScreen(
                                             state.secondaryCallerIdName
                                         )
                                     )
-                                    if (!state.isKeypadVisible && state.callerIdAddress.isNotBlank()) {
+                                    if (!collapseForKeypad && state.callerIdAddress.isNotBlank()) {
                                         append(" • ")
                                         append(state.callerIdAddress)
                                     }
@@ -720,7 +719,7 @@ fun ActiveCallScreen(
                 ) {
                     Row(
                         modifier = Modifier.padding(
-                            horizontal = if (state.isKeypadVisible) 12.dp else AppSpacing.s200,
+                            horizontal = if (collapseForKeypad) 12.dp else AppSpacing.s200,
                             vertical = AppSpacing.s50
                         ),
                         verticalAlignment = Alignment.CenterVertically,
@@ -744,7 +743,7 @@ fun ActiveCallScreen(
                             overflow = TextOverflow.Ellipsis
                         )
                         AnimatedVisibility(
-                            visible = state.isKeypadVisible,
+                            visible = collapseForKeypad,
                             enter = fadeIn(AppMotion.stateSpec()),
                             exit = fadeOut(AppMotion.stateSpec())
                         ) {
@@ -790,14 +789,14 @@ fun ActiveCallScreen(
 
                 // Call Status & Live Timer Stack below pill (returns when dialpad closes)
                 AnimatedVisibility(
-                    visible = !state.isKeypadVisible,
+                    visible = !collapseForKeypad,
                     enter = fadeIn(AppMotion.stateSpec()) + expandVertically(AppMotion.stateSpec()),
                     exit = fadeOut(AppMotion.stateSpec()) + shrinkVertically(AppMotion.stateSpec())
                 ) {
                     Column(
                         horizontalAlignment = Alignment.CenterHorizontally
                     ) {
-                        Spacer(modifier = Modifier.height(AppSpacing.s100))
+                        Spacer(modifier = Modifier.height(if (isTwoPane) AppSpacing.s75 else AppSpacing.s100))
 
                         val statusLabel = when (state.phase) {
                             CallPhase.OUTGOING_CALLING -> state.statusDetail.ifBlank { "Calling…" }
@@ -838,7 +837,7 @@ fun ActiveCallScreen(
                 }
 
                 AnimatedVisibility(
-                    visible = state.conference.isConferenceActive && state.conference.canManageParticipants && !state.isKeypadVisible,
+                    visible = state.conference.isConferenceActive && state.conference.canManageParticipants && !collapseForKeypad,
                     enter = fadeIn(AppMotion.stateSpec()) + expandVertically(AppMotion.stateSpec()),
                     exit = fadeOut(AppMotion.stateSpec()) + shrinkVertically(AppMotion.stateSpec())
                 ) {
@@ -883,13 +882,13 @@ fun ActiveCallScreen(
                     )
                 }
             }
+        }
 
+        val controlsOrKeypadContent: @Composable (Modifier, Boolean) -> Unit = { areaModifier, compact ->
             // Middle Controls Area: Weighted so bottom bar is NEVER pushed off screen
             AnimatedContent(
                 targetState = state.isKeypadVisible,
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxWidth(),
+                modifier = areaModifier,
                 contentAlignment = Alignment.Center,
                 label = "active_call_controls_or_keypad"
             ) { showKeypad ->
@@ -902,7 +901,8 @@ fun ActiveCallScreen(
                     ) {
                         InCallDtmfPad(
                             dtmfEntered = state.dtmfEntered,
-                            onDigitPress = onSendDtmf
+                            onDigitPress = onSendDtmf,
+                            compact = compact
                         )
                     }
                 } else {
@@ -915,8 +915,8 @@ fun ActiveCallScreen(
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .widthIn(max = 310.dp),
-                            verticalArrangement = Arrangement.spacedBy(AppSpacing.s200)
+                                .widthIn(max = if (compact) 340.dp else 310.dp),
+                            verticalArrangement = Arrangement.spacedBy(if (compact) AppSpacing.s100 else AppSpacing.s200)
                         ) {
                         // Row 1: Record | Hold | Merge (when ready) / Add call
                         Row(
@@ -1049,10 +1049,16 @@ fun ActiveCallScreen(
                     }
                 }
             }
+        }
 
+        val bottomActionBarContent: @Composable (Boolean) -> Unit = { isTwoPane ->
             // Bottom Action Bar: Centered tight cluster (Speaker | End Call | Keypad) — shrinks smoothly when dialpad opens
             val secondaryButtonSize by animateDpAsState(
-                targetValue = if (state.isKeypadVisible) 44.dp else 52.dp,
+                targetValue = when {
+                    isTwoPane -> 48.dp
+                    state.isKeypadVisible -> 44.dp
+                    else -> 52.dp
+                },
                 animationSpec = tween(durationMillis = if (reducedMotion) 0 else 180),
                 label = "bottom_sec_btn_size"
             )
@@ -1062,7 +1068,12 @@ fun ActiveCallScreen(
                 label = "bottom_sec_icon_size"
             )
             val endButtonSize by animateDpAsState(
-                targetValue = if (state.isKeypadVisible) 52.dp else 64.dp,
+                targetValue = when {
+                    isTwoPane && state.isKeypadVisible -> 52.dp
+                    isTwoPane -> 58.dp
+                    state.isKeypadVisible -> 52.dp
+                    else -> 64.dp
+                },
                 animationSpec = tween(durationMillis = if (reducedMotion) 0 else 180),
                 label = "bottom_end_btn_size"
             )
@@ -1072,7 +1083,7 @@ fun ActiveCallScreen(
                 label = "bottom_end_icon_size"
             )
             val bottomSpacing by animateDpAsState(
-                targetValue = if (state.isKeypadVisible) 24.dp else 28.dp,
+                targetValue = if (state.isKeypadVisible || isTwoPane) 24.dp else 28.dp,
                 animationSpec = tween(durationMillis = if (reducedMotion) 0 else 180),
                 label = "bottom_row_spacing"
             )
@@ -1080,7 +1091,7 @@ fun ActiveCallScreen(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(vertical = if (state.isKeypadVisible) AppSpacing.s75 else AppSpacing.s100),
+                    .padding(vertical = if (state.isKeypadVisible || isTwoPane) AppSpacing.s50 else AppSpacing.s100),
                 horizontalArrangement = Arrangement.spacedBy(bottomSpacing, Alignment.CenterHorizontally),
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -1130,6 +1141,87 @@ fun ActiveCallScreen(
                     },
                     testTag = "call_keypad_button"
                 )
+            }
+        }
+
+        BoxWithConstraints(
+            modifier = Modifier.fillMaxSize(),
+            contentAlignment = Alignment.TopCenter
+        ) {
+            val isLandscapeTwoPane = maxWidth >= LandscapeTwoPaneMinWidth && maxWidth > maxHeight
+            if (isLandscapeTwoPane) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .statusBarsPadding()
+                        .navigationBarsPadding()
+                        .windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal))
+                        .padding(horizontal = AppSpacing.s200, vertical = AppSpacing.s50),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    topBarContent()
+                    Row(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxWidth()
+                            .padding(top = AppSpacing.s50),
+                        horizontalArrangement = Arrangement.spacedBy(AppSpacing.s200),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .weight(0.45f)
+                                .fillMaxHeight(),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .verticalScroll(rememberScrollState())
+                                    .padding(horizontal = AppSpacing.s75, vertical = AppSpacing.s50),
+                                horizontalAlignment = Alignment.CenterHorizontally
+                            ) {
+                                callerInfoContent(true)
+                            }
+                        }
+                        Column(
+                            modifier = Modifier
+                                .weight(0.55f)
+                                .fillMaxHeight(),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            controlsOrKeypadContent(
+                                Modifier
+                                    .weight(1f)
+                                    .fillMaxWidth(),
+                                true
+                            )
+                            bottomActionBarContent(true)
+                        }
+                    }
+                }
+            } else {
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .statusBarsPadding()
+                        .navigationBarsPadding()
+                        .widthIn(max = 500.dp)
+                        .padding(horizontal = AppSpacing.s200, vertical = AppSpacing.s75),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.SpaceBetween
+                ) {
+                    topBarContent()
+                    callerInfoContent(false)
+                    controlsOrKeypadContent(
+                        Modifier
+                            .weight(1f)
+                            .fillMaxWidth(),
+                        false
+                    )
+                    bottomActionBarContent(false)
+                }
             }
         }
 
@@ -1505,7 +1597,8 @@ private fun ActiveStatePill(
 @Composable
 private fun InCallDtmfPad(
     dtmfEntered: String,
-    onDigitPress: (Char) -> Unit
+    onDigitPress: (Char) -> Unit,
+    compact: Boolean = false
 ) {
     val c = LocalAppColors.current
     val t = LocalAppTextStyles.current
@@ -1514,9 +1607,9 @@ private fun InCallDtmfPad(
         modifier = Modifier
             .fillMaxWidth()
             .widthIn(max = 280.dp)
-            .padding(vertical = AppSpacing.s50),
+            .padding(vertical = if (compact) AppSpacing.s25 else AppSpacing.s50),
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(AppSpacing.s75)
+        verticalArrangement = Arrangement.spacedBy(if (compact) AppSpacing.s50 else AppSpacing.s75)
     ) {
         Text(
             text = dtmfEntered.ifEmpty { "Enter DTMF tones" },
@@ -1534,7 +1627,7 @@ private fun InCallDtmfPad(
                 row.forEach { digit ->
                     Surface(
                         modifier = Modifier
-                            .size(52.dp)
+                            .size(if (compact) 48.dp else 52.dp)
                             .pressScale()
                             .clip(CircleShape)
                             .semantics { contentDescription = "DTMF key $digit" }

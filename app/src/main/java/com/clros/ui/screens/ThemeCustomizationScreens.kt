@@ -255,20 +255,6 @@ fun ThemeCustomizationHubScreen(
                     }
                 )
 
-                // 5. Call pulse animation
-                SettingsRowCard(
-                    icon = PhosphorIcons.Waveform,
-                    iconBg = c.mintSoft,
-                    iconTint = c.mintOnSoft,
-                    title = stringResource(R.string.settings_customization_call_pulse_title),
-                    subtitle = stringResource(R.string.settings_customization_call_pulse_desc),
-                    onClick = onOpenCallPulseSettings,
-                    testTag = "customization_call_pulse_row",
-                    trailing = {
-                        CustomizationBadgeTrailing(label = callPulseMotionStyle.label)
-                    }
-                )
-
                 Spacer(modifier = Modifier.height(AppSpacing.s200))
             }
         }
