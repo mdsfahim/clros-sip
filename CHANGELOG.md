@@ -3,6 +3,12 @@
 All notable changes to **CLros Phone** are documented in this file.
 The GitHub Release workflow automatically pulls the matching version section below for minimal release notes.
 
+## [1.2.16.3beta]
+
+### Highlights
+- **Dialpad Cleanup:** Removed the top suggested contact name and number below the typed number while keeping the carrier badge visible.
+- **Improved Landscape Dialpad:** Kept the typed-number area permanently open in landscape mode (blank with no `+` icon when empty; showing the typed number, `+` button, and carrier badge when typing; displaying copied clipboard suggestions in the same space without shifting keys) and replaced keypad scrolling with an evenly sized, compact 4×3 grid that fits cleanly on short screens.
+
 ## [1.2.16.2beta]
 
 ### Highlights

@@ -501,10 +501,6 @@ fun DialerMainScreen(
     val effectiveT9Matches = t9SearchSnapshot?.contactMatches ?: t9Matches
     val effectiveT9Logs = t9SearchSnapshot?.matchingLogs ?: filteredCallLogs
 
-    val matchedDialContact = remember(effectiveT9Matches) {
-        effectiveT9Matches.firstOrNull()?.let { "${it.contact.name} (${it.matchedPhoneNumber})" }
-    }
-
     val missedCount = remember(callLogs) {
         callLogs.count { it.callDirection == CallDirection.MISSED }
     }
@@ -595,7 +591,6 @@ fun DialerMainScreen(
                 DialpadSheet(
                     callingMode = uiState.callingMode,
                     dialedNumber = uiState.dialedNumber,
-                    matchedContactLabel = matchedDialContact,
                     activeSims = activeSims,
                     accounts = if (uiState.effectiveSipEnabled) accounts else emptyList(),
                     showSipSwipeHint = uiState.effectiveSipEnabled && uiState.showSipSwipeHint,

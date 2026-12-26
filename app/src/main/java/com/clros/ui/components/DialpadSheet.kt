@@ -16,6 +16,7 @@ import androidx.compose.foundation.gestures.draggable
 import androidx.compose.foundation.gestures.rememberDraggableState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -29,10 +30,8 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.input.InputTransformation
 import androidx.compose.foundation.text.input.TextFieldLineLimits
@@ -71,6 +70,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.clros.R
 import com.clros.data.BangladeshNumberUtils
 import com.clros.data.DualSimCallButtonStyle
@@ -303,7 +303,6 @@ object SplitCallPillLayout {
 fun DialpadSheet(
     callingMode: AppCallingMode,
     dialedNumber: String,
-    matchedContactLabel: String?,
     activeSims: List<TelecomSimInfo>,
     accounts: List<SipAccountConfig>,
     showSipSwipeHint: Boolean,
@@ -345,20 +344,11 @@ fun DialpadSheet(
     val scaledPillHeight = DialerHeightConfig.resolvePillHeightDp(metrics.dialpadPillMinHeight.value, clampedScale).dp
     val scaledVerticalPad = (if (metrics.isShortViewport) 6f else 10f * clampedScale).coerceIn(4f, 18f).dp
     val hasClipboardPrefill = dialedNumber.isEmpty() && !clipboardSuggestedNumber.isNullOrBlank()
-    val hasPreview = dialedNumber.isNotEmpty() || hasClipboardPrefill
-    val effectiveKeyHeight = if (isLandscapeSidePane) {
-        if (hasPreview) 48.dp else 54.dp
-    } else {
-        scaledKeyHeight
-    }
-    val effectiveRowSpacing = if (isLandscapeSidePane) {
-        if (hasPreview) 3.dp else 5.dp
-    } else {
-        scaledRowSpacing
-    }
-    val effectivePillHeight = if (isLandscapeSidePane) 48.dp else scaledPillHeight
+    val effectiveRowSpacing = if (isLandscapeSidePane) 2.dp else scaledRowSpacing
+    val effectivePillHeight = if (isLandscapeSidePane) 46.dp else scaledPillHeight
     val effectiveVerticalPad = if (isLandscapeSidePane) 6.dp else scaledVerticalPad
     val effectiveHorizontalPad = if (isLandscapeSidePane) 12.dp else metrics.horizontalGutter
+    val landscapeHeaderHeight = 72.dp
 
     val focusManager = LocalFocusManager.current
     val keyboardController = LocalSoftwareKeyboardController.current
@@ -528,247 +518,450 @@ fun DialpadSheet(
                 }
             }
 
-            // Expandable Dialed Number Preview (or Launch Clipboard Prefill)
-            AnimatedVisibility(
-                visible = dialedNumber.isNotEmpty() || hasClipboardPrefill,
-                enter = expandVertically(animationSpec = AppMotion.stateSpec()) + fadeIn(animationSpec = AppMotion.stateSpec()),
-                exit = shrinkVertically(animationSpec = AppMotion.stateSpec()) + fadeOut(animationSpec = AppMotion.stateSpec())
-            ) {
-                if (hasClipboardPrefill) {
-                    val clipNum = clipboardSuggestedNumber.orEmpty()
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(AppRadius.xl))
-                            .pressScale()
-                            .clickable(onClick = onPasteClipboardNumber)
-                            .padding(
-                                horizontal = AppSpacing.s100,
-                                vertical = AppSpacing.s75
-                            )
-                            .testTag("dialpad_clipboard_prefill"),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(AppSpacing.s50)
-                    ) {
-                        val prefillStyle = if (clipNum.length > (if (isLandscapeSidePane) 10 else 13)) {
-                            t.monoTitle
-                        } else {
-                            t.monoHeading
-                        }
-                        Text(
-                            text = clipNum,
-                            style = prefillStyle,
-                            color = c.inkSecondary,
-                            textAlign = TextAlign.Center,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        Surface(
-                            shape = CircleShape,
-                            color = c.mintSoft,
-                            border = BorderStroke(1.dp, c.mint.copy(alpha = 0.35f))
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(
-                                    horizontal = AppSpacing.s100,
-                                    vertical = 3.dp
-                                ),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(5.dp)
-                            ) {
-                                Icon(
-                                    imageVector = PhosphorIcons.Copy,
-                                    contentDescription = null,
-                                    tint = c.mintOnSoft,
-                                    modifier = Modifier.size(12.dp)
-                                )
-                                Text(
-                                    text = stringResource(R.string.dialpad_clipboard_tap_to_paste),
-                                    style = t.caption3,
-                                    color = c.mintOnSoft,
-                                    maxLines = 1
-                                )
-                            }
-                        }
-                    }
-                } else {
-                Column(
+            val context = LocalContext.current
+            val reducedMotion = remember(context) { AppMotion.isReducedMotion(context) }
+            val carrierBadge = remember(dialedNumber) {
+                BangladeshNumberUtils.detectOperatorBadge(dialedNumber)
+            }
+
+            if (isLandscapeSidePane) {
+                // Permanently reserved empty typing area in landscape (no '+' icon when empty,
+                // clipboard prefill and typed number + '+' icon + carrier badge fit without shifting buttons).
+                val headerShape = RoundedCornerShape(AppRadius.xl)
+                Surface(
+                    shape = headerShape,
+                    color = c.surfaceMuted.copy(alpha = if (c.isDark) 0.36f else 0.48f),
+                    border = BorderStroke(1.dp, c.outline.copy(alpha = 0.38f)),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(
-                            top = if (isLandscapeSidePane) 0.dp else AppSpacing.s25,
-                            bottom = if (isLandscapeSidePane) 4.dp else AppSpacing.s75
-                        ),
-                    horizontalAlignment = Alignment.CenterHorizontally
+                        .height(landscapeHeaderHeight)
+                        .testTag("dialpad_landscape_header_slot")
                 ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically
+                    Box(
+                        modifier = Modifier.fillMaxSize(),
+                        contentAlignment = Alignment.Center
                     ) {
-                        IconButton(
-                            onClick = { onSaveNumberClick(dialedNumber) },
-                            modifier = Modifier
-                                .size(AppSpacing.s600)
-                                .pressScale()
-                                .testTag("dialpad_add_contact_button")
-                        ) {
-                            Icon(
-                                imageVector = PhosphorIcons.Plus,
-                                contentDescription = stringResource(R.string.add_contact),
-                                tint = c.mint,
-                                modifier = Modifier.size(22.dp)
-                            )
-                        }
-
-                        val displayStyle = if (dialedNumber.length > (if (isLandscapeSidePane) 10 else 13)) {
-                            t.monoTitle
-                        } else {
-                            t.monoHeading
-                        }
-                        DisposableEffect(Unit) {
-                            onDispose {
-                                focusManager.clearFocus(force = true)
-                            }
-                        }
-                        InterceptPlatformTextInput(
-                            interceptor = { _, _ -> awaitCancellation() }
-                        ) {
-                            BasicTextField(
-                                state = textFieldState,
-                                inputTransformation = dialpadInputTransformation,
-                                lineLimits = TextFieldLineLimits.SingleLine,
-                                textStyle = displayStyle.copy(
-                                    color = c.inkPrimary,
-                                    textAlign = TextAlign.Center
-                                ),
-                                cursorBrush = SolidColor(c.mint),
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .testTag("dialpad_number_display")
-                            )
-                        }
-
-                        Spacer(modifier = Modifier.size(AppSpacing.s600))
-                    }
-
-                    val context = LocalContext.current
-                    val reducedMotion = remember(context) { AppMotion.isReducedMotion(context) }
-                    val carrierBadge = remember(dialedNumber) {
-                        BangladeshNumberUtils.detectOperatorBadge(dialedNumber)
-                    }
-                    AnimatedVisibility(
-                        visible = !matchedContactLabel.isNullOrBlank() || carrierBadge != null,
-                        enter = AppMotion.gentleExpandEnter(reducedMotion),
-                        exit = AppMotion.gentleExpandExit(reducedMotion)
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = AppSpacing.s100),
-                            horizontalArrangement = Arrangement.spacedBy(
-                                AppSpacing.s75,
-                                Alignment.CenterHorizontally
-                            ),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            if (carrierBadge != null) {
-                                Surface(
-                                    shape = RoundedCornerShape(AppRadius.sm),
-                                    color = c.surfaceMuted,
-                                    border = BorderStroke(1.dp, c.outline),
-                                    modifier = Modifier.testTag("dialpad_carrier_badge")
+                        when {
+                            hasClipboardPrefill -> {
+                                val clipNum = clipboardSuggestedNumber.orEmpty()
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .clip(headerShape)
+                                        .pressScale()
+                                        .clickable(onClick = onPasteClipboardNumber)
+                                        .padding(horizontal = AppSpacing.s100, vertical = 4.dp)
+                                        .testTag("dialpad_clipboard_prefill"),
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(2.dp, Alignment.CenterVertically)
                                 ) {
+                                    val prefillStyle = if (clipNum.length > 10) t.monoTitle else t.monoHeading
                                     Text(
-                                        text = carrierBadge,
-                                        style = t.caption5,
+                                        text = clipNum,
+                                        style = prefillStyle,
                                         color = c.inkSecondary,
+                                        textAlign = TextAlign.Center,
                                         maxLines = 1,
-                                        softWrap = false,
-                                        modifier = Modifier.padding(
-                                            horizontal = AppSpacing.s75,
-                                            vertical = AppSpacing.s25
-                                        )
+                                        overflow = TextOverflow.Ellipsis
                                     )
+                                    Surface(
+                                        shape = CircleShape,
+                                        color = c.mintSoft,
+                                        border = BorderStroke(1.dp, c.mint.copy(alpha = 0.35f))
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(
+                                                horizontal = AppSpacing.s100,
+                                                vertical = 2.dp
+                                            ),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = PhosphorIcons.Copy,
+                                                contentDescription = null,
+                                                tint = c.mintOnSoft,
+                                                modifier = Modifier.size(11.dp)
+                                            )
+                                            Text(
+                                                text = stringResource(R.string.dialpad_clipboard_tap_to_paste),
+                                                style = t.caption5,
+                                                color = c.mintOnSoft,
+                                                maxLines = 1
+                                            )
+                                        }
+                                    }
                                 }
                             }
-                            if (!matchedContactLabel.isNullOrBlank()) {
-                                Text(
-                                    text = matchedContactLabel,
-                                    style = t.caption4,
-                                    color = c.mintOnSoft,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
+
+                            dialedNumber.isNotEmpty() -> {
+                                Box(modifier = Modifier.fillMaxSize()) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(AppSpacing.s600)
+                                            .align(Alignment.TopCenter)
+                                            .padding(top = 1.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        IconButton(
+                                            onClick = { onSaveNumberClick(dialedNumber) },
+                                            modifier = Modifier
+                                                .size(AppSpacing.s600)
+                                                .pressScale()
+                                                .testTag("dialpad_add_contact_button")
+                                        ) {
+                                            Icon(
+                                                imageVector = PhosphorIcons.Plus,
+                                                contentDescription = stringResource(R.string.add_contact),
+                                                tint = c.mint,
+                                                modifier = Modifier.size(20.dp)
+                                            )
+                                        }
+
+                                        val displayStyle = if (dialedNumber.length > 10) t.monoTitle else t.monoHeading
+                                        DisposableEffect(Unit) {
+                                            onDispose {
+                                                focusManager.clearFocus(force = true)
+                                            }
+                                        }
+                                        InterceptPlatformTextInput(
+                                            interceptor = { _, _ -> awaitCancellation() }
+                                        ) {
+                                            BasicTextField(
+                                                state = textFieldState,
+                                                inputTransformation = dialpadInputTransformation,
+                                                lineLimits = TextFieldLineLimits.SingleLine,
+                                                textStyle = displayStyle.copy(
+                                                    color = c.inkPrimary,
+                                                    textAlign = TextAlign.Center
+                                                ),
+                                                cursorBrush = SolidColor(c.mint),
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .testTag("dialpad_number_display")
+                                            )
+                                        }
+
+                                        Spacer(modifier = Modifier.size(AppSpacing.s600))
+                                    }
+
+                                    if (carrierBadge != null) {
+                                        Surface(
+                                            shape = RoundedCornerShape(AppRadius.sm),
+                                            color = c.surfaceMuted,
+                                            border = BorderStroke(1.dp, c.outline),
+                                            modifier = Modifier
+                                                .align(Alignment.BottomCenter)
+                                                .padding(bottom = 3.dp)
+                                                .testTag("dialpad_carrier_badge")
+                                        ) {
+                                            Text(
+                                                text = carrierBadge,
+                                                style = t.caption5,
+                                                color = c.inkSecondary,
+                                                maxLines = 1,
+                                                softWrap = false,
+                                                modifier = Modifier.padding(
+                                                    horizontal = AppSpacing.s75,
+                                                    vertical = 1.dp
+                                                )
+                                            )
+                                        }
+                                    }
+                                }
                             }
                         }
                     }
                 }
+                Spacer(modifier = Modifier.height(4.dp))
+            } else {
+                // Expandable Dialed Number Preview (or Launch Clipboard Prefill) in portrait
+                AnimatedVisibility(
+                    visible = dialedNumber.isNotEmpty() || hasClipboardPrefill,
+                    enter = expandVertically(animationSpec = AppMotion.stateSpec()) + fadeIn(animationSpec = AppMotion.stateSpec()),
+                    exit = shrinkVertically(animationSpec = AppMotion.stateSpec()) + fadeOut(animationSpec = AppMotion.stateSpec())
+                ) {
+                    if (hasClipboardPrefill) {
+                        val clipNum = clipboardSuggestedNumber.orEmpty()
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(AppRadius.xl))
+                                .pressScale()
+                                .clickable(onClick = onPasteClipboardNumber)
+                                .padding(
+                                    horizontal = AppSpacing.s100,
+                                    vertical = AppSpacing.s75
+                                )
+                                .testTag("dialpad_clipboard_prefill"),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(AppSpacing.s50)
+                        ) {
+                            val prefillStyle = if (clipNum.length > 13) t.monoTitle else t.monoHeading
+                            Text(
+                                text = clipNum,
+                                style = prefillStyle,
+                                color = c.inkSecondary,
+                                textAlign = TextAlign.Center,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Surface(
+                                shape = CircleShape,
+                                color = c.mintSoft,
+                                border = BorderStroke(1.dp, c.mint.copy(alpha = 0.35f))
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(
+                                        horizontal = AppSpacing.s100,
+                                        vertical = 3.dp
+                                    ),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = PhosphorIcons.Copy,
+                                        contentDescription = null,
+                                        tint = c.mintOnSoft,
+                                        modifier = Modifier.size(12.dp)
+                                    )
+                                    Text(
+                                        text = stringResource(R.string.dialpad_clipboard_tap_to_paste),
+                                        style = t.caption3,
+                                        color = c.mintOnSoft,
+                                        maxLines = 1
+                                    )
+                                }
+                            }
+                        }
+                    } else {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(
+                                    top = AppSpacing.s25,
+                                    bottom = AppSpacing.s75
+                                ),
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                IconButton(
+                                    onClick = { onSaveNumberClick(dialedNumber) },
+                                    modifier = Modifier
+                                        .size(AppSpacing.s600)
+                                        .pressScale()
+                                        .testTag("dialpad_add_contact_button")
+                                ) {
+                                    Icon(
+                                        imageVector = PhosphorIcons.Plus,
+                                        contentDescription = stringResource(R.string.add_contact),
+                                        tint = c.mint,
+                                        modifier = Modifier.size(22.dp)
+                                    )
+                                }
+
+                                val displayStyle = if (dialedNumber.length > 13) t.monoTitle else t.monoHeading
+                                DisposableEffect(Unit) {
+                                    onDispose {
+                                        focusManager.clearFocus(force = true)
+                                    }
+                                }
+                                InterceptPlatformTextInput(
+                                    interceptor = { _, _ -> awaitCancellation() }
+                                ) {
+                                    BasicTextField(
+                                        state = textFieldState,
+                                        inputTransformation = dialpadInputTransformation,
+                                        lineLimits = TextFieldLineLimits.SingleLine,
+                                        textStyle = displayStyle.copy(
+                                            color = c.inkPrimary,
+                                            textAlign = TextAlign.Center
+                                        ),
+                                        cursorBrush = SolidColor(c.mint),
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .testTag("dialpad_number_display")
+                                    )
+                                }
+
+                                Spacer(modifier = Modifier.size(AppSpacing.s600))
+                            }
+
+                            AnimatedVisibility(
+                                visible = carrierBadge != null,
+                                enter = AppMotion.gentleExpandEnter(reducedMotion),
+                                exit = AppMotion.gentleExpandExit(reducedMotion)
+                            ) {
+                                if (carrierBadge != null) {
+                                    Surface(
+                                        shape = RoundedCornerShape(AppRadius.sm),
+                                        color = c.surfaceMuted,
+                                        border = BorderStroke(1.dp, c.outline),
+                                        modifier = Modifier.testTag("dialpad_carrier_badge")
+                                    ) {
+                                        Text(
+                                            text = carrierBadge,
+                                            style = t.caption5,
+                                            color = c.inkSecondary,
+                                            maxLines = 1,
+                                            softWrap = false,
+                                            modifier = Modifier.padding(
+                                                horizontal = AppSpacing.s75,
+                                                vertical = AppSpacing.s25
+                                            )
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
             }
 
             // 3x4 T9 Keypad Grid
-            Column(
-                modifier = if (isLandscapeSidePane) {
-                    Modifier
+            if (isLandscapeSidePane) {
+                BoxWithConstraints(
+                    modifier = Modifier
                         .weight(1f)
                         .fillMaxWidth()
-                        .verticalScroll(rememberScrollState())
-                } else {
-                    Modifier.fillMaxWidth()
-                },
-                verticalArrangement = if (isLandscapeSidePane) {
-                    Arrangement.spacedBy(effectiveRowSpacing, Alignment.CenterVertically)
-                } else {
-                    Arrangement.spacedBy(effectiveRowSpacing)
-                }
-            ) {
-                DialpadRows.forEach { row ->
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceEvenly
+                ) {
+                    val estimatedRowHeight = (maxHeight - (effectiveRowSpacing * 3)) / 4f
+                    val digitStyle = when {
+                        estimatedRowHeight < 42.dp -> t.monoDialKey.copy(fontSize = 18.sp, lineHeight = 20.sp)
+                        estimatedRowHeight < 52.dp -> t.monoDialKey.copy(fontSize = 22.sp, lineHeight = 24.sp)
+                        estimatedRowHeight < 64.dp -> t.monoDialKey.copy(fontSize = 26.sp, lineHeight = 29.sp)
+                        else -> t.monoDialKey
+                    }
+                    val subLabelStyle = when {
+                        estimatedRowHeight < 42.dp -> t.caption5.copy(fontSize = 8.sp, lineHeight = 9.sp)
+                        estimatedRowHeight < 52.dp -> t.caption5.copy(fontSize = 9.sp, lineHeight = 10.sp)
+                        else -> t.caption5
+                    }
+                    val voicemailIconSize = when {
+                        estimatedRowHeight < 42.dp -> 11.dp
+                        estimatedRowHeight < 52.dp -> 13.dp
+                        else -> 15.dp
+                    }
+                    val showSubLabel = estimatedRowHeight >= 30.dp
+
+                    Column(
+                        modifier = Modifier.fillMaxSize(),
+                        verticalArrangement = Arrangement.spacedBy(effectiveRowSpacing)
                     ) {
-                        row.forEach { key ->
-                            Box(
+                        DialpadRows.forEach { row ->
+                            Row(
                                 modifier = Modifier
-                                    .weight(1f)
-                                    .heightIn(min = effectiveKeyHeight)
-                                    .padding(
-                                        horizontal = AppSpacing.s50,
-                                        vertical = if (isLandscapeSidePane) 1.dp else AppSpacing.s25
-                                    )
-                                    .pressScale()
-                                    .clip(RoundedCornerShape(AppRadius.xl))
-                                    .combinedClickable(
-                                        onClick = { handleDigitInput(key.primary) },
-                                        onLongClick = {
-                                            key.longPressChar?.let { handleDigitInput(it) }
-                                        }
-                                    )
-                                    .testTag("dial_key_${key.primary}"),
-                                contentAlignment = Alignment.Center
+                                    .fillMaxWidth()
+                                    .weight(1f),
+                                horizontalArrangement = Arrangement.SpaceEvenly
                             ) {
-                                Column(
-                                    horizontalAlignment = Alignment.CenterHorizontally,
-                                    verticalArrangement = Arrangement.Center
+                                row.forEach { key ->
+                                    Box(
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .fillMaxHeight()
+                                            .padding(horizontal = AppSpacing.s50)
+                                            .pressScale()
+                                            .clip(RoundedCornerShape(AppRadius.xl))
+                                            .combinedClickable(
+                                                onClick = { handleDigitInput(key.primary) },
+                                                onLongClick = {
+                                                    key.longPressChar?.let { handleDigitInput(it) }
+                                                }
+                                            )
+                                            .testTag("dial_key_${key.primary}"),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Column(
+                                            horizontalAlignment = Alignment.CenterHorizontally,
+                                            verticalArrangement = Arrangement.Center
+                                        ) {
+                                            Text(
+                                                text = key.primary.toString(),
+                                                style = digitStyle,
+                                                color = c.inkPrimary
+                                            )
+                                            if (showSubLabel) {
+                                                if (key.primary == '1') {
+                                                    Icon(
+                                                        imageVector = PhosphorIcons.Voicemail,
+                                                        contentDescription = "Voicemail",
+                                                        tint = c.inkTertiary,
+                                                        modifier = Modifier.size(voicemailIconSize)
+                                                    )
+                                                } else {
+                                                    Text(
+                                                        text = key.subLabel,
+                                                        style = subLabelStyle,
+                                                        color = c.inkTertiary,
+                                                        maxLines = 1
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            } else {
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(effectiveRowSpacing)
+                ) {
+                    DialpadRows.forEach { row ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceEvenly
+                        ) {
+                            row.forEach { key ->
+                                Box(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .heightIn(min = scaledKeyHeight)
+                                        .padding(
+                                            horizontal = AppSpacing.s50,
+                                            vertical = AppSpacing.s25
+                                        )
+                                        .pressScale()
+                                        .clip(RoundedCornerShape(AppRadius.xl))
+                                        .combinedClickable(
+                                            onClick = { handleDigitInput(key.primary) },
+                                            onLongClick = {
+                                                key.longPressChar?.let { handleDigitInput(it) }
+                                            }
+                                        )
+                                        .testTag("dial_key_${key.primary}"),
+                                    contentAlignment = Alignment.Center
                                 ) {
-                                    Text(
-                                        text = key.primary.toString(),
-                                        style = t.monoDialKey,
-                                        color = c.inkPrimary
-                                    )
-                                    if (key.primary == '1') {
-                                        Icon(
-                                            imageVector = PhosphorIcons.Voicemail,
-                                            contentDescription = "Voicemail",
-                                            tint = c.inkTertiary,
-                                            modifier = Modifier.size(16.dp)
-                                        )
-                                    } else {
+                                    Column(
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                        verticalArrangement = Arrangement.Center
+                                    ) {
                                         Text(
-                                            text = key.subLabel,
-                                            style = t.caption5,
-                                            color = c.inkTertiary
+                                            text = key.primary.toString(),
+                                            style = t.monoDialKey,
+                                            color = c.inkPrimary
                                         )
+                                        if (key.primary == '1') {
+                                            Icon(
+                                                imageVector = PhosphorIcons.Voicemail,
+                                                contentDescription = "Voicemail",
+                                                tint = c.inkTertiary,
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                        } else {
+                                            Text(
+                                                text = key.subLabel,
+                                                style = t.caption5,
+                                                color = c.inkTertiary
+                                            )
+                                        }
                                     }
                                 }
                             }
