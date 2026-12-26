@@ -135,9 +135,12 @@ class SipManager private constructor(context: Context) {
     @Volatile private var mizuSipSnifferAttached: Boolean = false
     private val mizuSubscribeLastProbeAtMs = LinkedHashMap<String, Long>()
 
-    // Active call recording, noise cancellation & ring duration tracking
-    private var autoRecordEnabled: Boolean = SecureSessionStore(appContext).isAutoRecordEnabled()
-    private var noiseCancellationEnabled: Boolean = SecureSessionStore(appContext).isNoiseCancellationEnabled()
+    // Active call recording, noise cancellation, mic boost & ring duration tracking
+    private val initialSessionStore = SecureSessionStore(appContext)
+    private var autoRecordEnabled: Boolean = initialSessionStore.isAutoRecordEnabled()
+    private var noiseCancellationEnabled: Boolean = initialSessionStore.isNoiseCancellationEnabled()
+    private var micBoostDb: Int = initialSessionStore.getMicBoostDb()
+    private var activeCallOfflineGraceRunnable: Runnable? = null
     private var preparedRecordingFile: File? = null
     private var recordingCapturedAudio: Boolean = false
     private var recordingFinalizedForCall: Boolean = false
@@ -834,7 +837,8 @@ class SipManager private constructor(context: Context) {
                         call = call,
                         speakerOn = current.isSpeakerOn,
                         micMuted = current.isMuted,
-                        noiseCancellationEnabled = noiseCancellationEnabled
+                        noiseCancellationEnabled = noiseCancellationEnabled,
+                        micBoostDb = micBoostDb
                     )
                     _callState.update {
                         it.copy(
@@ -986,7 +990,8 @@ class SipManager private constructor(context: Context) {
                         call = call,
                         speakerOn = current.isSpeakerOn,
                         micMuted = current.isMuted,
-                        noiseCancellationEnabled = noiseCancellationEnabled
+                        noiseCancellationEnabled = noiseCancellationEnabled,
+                        micBoostDb = micBoostDb
                     )
                     SipTelecomBridge.syncSpeakerRoute(current.isSpeakerOn)
                     scheduleAudioRouteReinforcement(call)
@@ -1385,10 +1390,12 @@ class SipManager private constructor(context: Context) {
             config.setBool("audio", "android_disable_audio_focus_requests", true)
             config.setBool("audio", "android_pause_calls_when_audio_focus_lost", false)
             config.setBool("rtp", "audio_adaptive_jitt_comp_enabled", true)
-            config.setInt("rtp", "audio_jitt_comp", 80)
+            config.setInt("rtp", "audio_jitt_comp", 100)
+            config.setInt("rtp", "nortp_timeout", 60)
+            config.setInt("rtp", "symmetric", 1)
             config.setBool("sip", "incoming_call_early_media", false)
-            config.setInt("sip", "keep_alive_period", 60000)
-            config.setBool("sip", "auto_net_state_mon", true)
+            config.setInt("sip", "keep_alive_period", 25000)
+            config.setBool("sip", "auto_net_state_mon", false)
             config.setString("sip", "media_encryption", "none")
             config.setBool("sip", "media_encryption_mandatory", false)
             config.setString("sound", "local_ring", "")
@@ -1427,7 +1434,7 @@ class SipManager private constructor(context: Context) {
             created.useInfoForDtmf = false
             created.isEchoCancellationEnabled = noiseCancellationEnabled
             created.isMicEnabled = false
-            created.micGainDb = 0f
+            created.micGainDb = micBoostDb.toFloat()
             created.playbackGainDb = 0f
             created.ring = null
             created.ringback = null
@@ -1436,6 +1443,7 @@ class SipManager private constructor(context: Context) {
             runCatching { created.enableChat() }
             created.isKeepAliveEnabled = true
             created.isIpv6Enabled = false
+            audioRouter.applyMicBoost(created, null, micBoostDb)
             audioRouter.applyNoiseCancellation(created, noiseCancellationEnabled)
 
             applySavedAudioCodecsToCore(created)
@@ -2081,7 +2089,9 @@ class SipManager private constructor(context: Context) {
                     core = linphoneCore,
                     call = null,
                     speakerOn = false,
-                    micMuted = false
+                    micMuted = false,
+                    noiseCancellationEnabled = noiseCancellationEnabled,
+                    micBoostDb = micBoostDb
                 )
 
                 terminateLingeringCalls(linphoneCore, preserveCall = null)
@@ -2396,7 +2406,8 @@ class SipManager private constructor(context: Context) {
                 call = activeCall,
                 speakerOn = current.isSpeakerOn,
                 micMuted = current.isMuted,
-                noiseCancellationEnabled = noiseCancellationEnabled
+                noiseCancellationEnabled = noiseCancellationEnabled,
+                micBoostDb = micBoostDb
             )
             syncMultiCallUiState(linphoneCore)
 
@@ -2615,7 +2626,9 @@ class SipManager private constructor(context: Context) {
                         core = core,
                         call = call,
                         speakerOn = state.isSpeakerOn,
-                        micMuted = state.isMuted
+                        micMuted = state.isMuted,
+                        noiseCancellationEnabled = noiseCancellationEnabled,
+                        micBoostDb = micBoostDb
                     )
                     val params = core?.createCallParams(call)
                     if (params != null) {
@@ -2792,6 +2805,14 @@ class SipManager private constructor(context: Context) {
             _callState.update { state ->
                 if (state.isActive) state.copy(isNoiseCancellationEnabled = enabled) else state
             }
+        }
+    }
+
+    fun setMicBoostDb(boostDb: Int) {
+        runOnMain {
+            val normalized = SecureSessionStore.normalizeMicBoostDb(boostDb)
+            micBoostDb = normalized
+            audioRouter.applyMicBoost(core, activeCall, normalized)
         }
     }
 
@@ -3144,7 +3165,8 @@ class SipManager private constructor(context: Context) {
                     call = activeCall ?: liveCalls.firstOrNull(),
                     speakerOn = current.isSpeakerOn,
                     micMuted = current.isMuted,
-                    noiseCancellationEnabled = noiseCancellationEnabled
+                    noiseCancellationEnabled = noiseCancellationEnabled,
+                    micBoostDb = micBoostDb
                 )
                 if (hasConference && conferenceHeldLocally) {
                     val conf = currentConference(linphoneCore)
@@ -3479,25 +3501,31 @@ class SipManager private constructor(context: Context) {
             }
 
             if (!available) {
-                val hasUnpausedNonOffline = _accountStates.value.any {
-                    !it.isPaused && it.state != SipConnectionState.OFFLINE
-                }
-                if (wasAvailable || hasUnpausedNonOffline) {
-                    configuredAccounts.forEach { acc ->
-                        if (!pausedAccountIds.contains(acc.id)) {
-                            markAccountOfflineTimestampIfUnset(acc.id)
+                val hasActiveSipCall = activeCall != null || liveTrackedCalls().isNotEmpty() || _callState.value.isActive
+                if (hasActiveSipCall) {
+                    // During an active SIP call, wait briefly before declaring the network unreachable
+                    // so brief Wi-Fi/cellular handovers or transient onLost callbacks don't kill live audio.
+                    if (activeCallOfflineGraceRunnable == null) {
+                        val graceRunnable = Runnable {
+                            activeCallOfflineGraceRunnable = null
+                            if (!isNetworkAvailable) {
+                                applyNetworkOfflineState()
+                            }
                         }
+                        activeCallOfflineGraceRunnable = graceRunnable
+                        mainHandler.postDelayed(graceRunnable, ACTIVE_CALL_OFFLINE_GRACE_MS)
                     }
-                    runCatching { core?.isNetworkReachable = false }
-                    _accountStates.update { list ->
-                        list.map { item ->
-                            if (item.isPaused) item
-                            else item.copy(state = SipConnectionState.OFFLINE, statusMessage = "No internet")
-                        }
+                } else {
+                    cancelActiveCallOfflineGrace()
+                    val hasUnpausedNonOffline = _accountStates.value.any {
+                        !it.isPaused && it.state != SipConnectionState.OFFLINE
                     }
-                    recomputeAggregateStatus()
+                    if (wasAvailable || hasUnpausedNonOffline) {
+                        applyNetworkOfflineState()
+                    }
                 }
             } else {
+                cancelActiveCallOfflineGrace()
                 val switchedOrRestored = !wasAvailable ||
                     (networkIdentity != null && prevIdentity != null && networkIdentity != prevIdentity)
                 if (switchedOrRestored && configuredAccounts.isNotEmpty() && !isManuallyOffline) {
@@ -3520,6 +3548,27 @@ class SipManager private constructor(context: Context) {
                 }
             }
         }
+    }
+
+    private fun cancelActiveCallOfflineGrace() {
+        activeCallOfflineGraceRunnable?.let { mainHandler.removeCallbacks(it) }
+        activeCallOfflineGraceRunnable = null
+    }
+
+    private fun applyNetworkOfflineState() {
+        configuredAccounts.forEach { acc ->
+            if (!pausedAccountIds.contains(acc.id)) {
+                markAccountOfflineTimestampIfUnset(acc.id)
+            }
+        }
+        runCatching { core?.isNetworkReachable = false }
+        _accountStates.update { list ->
+            list.map { item ->
+                if (item.isPaused) item
+                else item.copy(state = SipConnectionState.OFFLINE, statusMessage = "No internet")
+            }
+        }
+        recomputeAggregateStatus()
     }
 
     private fun callTrackingKeys(call: Call): List<String> {
@@ -4340,6 +4389,7 @@ class SipManager private constructor(context: Context) {
 
         private const val MAX_TERMINATED_CALL_KEYS = 64
         private const val MIZU_SUBSCRIBE_COOLDOWN_MS = 60_000L
+        private const val ACTIVE_CALL_OFFLINE_GRACE_MS = 4_000L
 
         /**
          * Plays local synthetic ringback ONLY when the SIP server has not provided early media

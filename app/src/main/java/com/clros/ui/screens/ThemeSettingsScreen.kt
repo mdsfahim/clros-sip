@@ -458,7 +458,7 @@ fun ThemeSettingsScreen(
                     }
                 }
 
-                // Surface style section: Default, Frosted Glass, Liquid Glass, Clay + Real theme effects toggle
+                // Surface style section: Default, Frosted Glass, Clay + Real theme effects toggle
                 Column(verticalArrangement = Arrangement.spacedBy(AppSpacing.s75)) {
                     Text(
                         text = stringResource(R.string.theme_section_surface_style),
@@ -477,11 +477,6 @@ fun ThemeSettingsScreen(
                             AppSurfaceTheme.FROSTED_GLASS,
                             stringResource(R.string.theme_surface_frosted_title),
                             stringResource(R.string.theme_surface_frosted_desc)
-                        ),
-                        Triple(
-                            AppSurfaceTheme.LIQUID_GLASS,
-                            stringResource(R.string.theme_surface_liquid_title),
-                            stringResource(R.string.theme_surface_liquid_desc)
                         ),
                         Triple(
                             AppSurfaceTheme.CLAY,

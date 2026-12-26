@@ -94,8 +94,10 @@ fun SoundNotificationScreen(
     callEventVibrationEnabled: Boolean,
     callEventVibrationStyle: CallEventVibrationStyle,
     noiseCancellationEnabled: Boolean = true,
+    micBoostDb: Int = 0,
     onBack: () -> Unit,
     onToggleNoiseCancellation: (Boolean) -> Unit = {},
+    onSelectMicBoostDb: (Int) -> Unit = {},
     onToggleIncomingVibration: (Boolean) -> Unit,
     onSelectIncomingVibrationStyle: (IncomingVibrationStyle) -> Unit,
     onToggleCallEventVibration: (Boolean) -> Unit,
@@ -328,6 +330,133 @@ fun SoundNotificationScreen(
                                 uncheckedBorderColor = c.outline
                             ),
                             modifier = Modifier.testTag("settings_noise_cancellation_switch")
+                        )
+                    }
+                }
+
+                // Microphone boost selector (SIP uplink gain: Off, +3, +6, +9, +12 dB)
+                val activeBoostDb = com.clros.data.SecureSessionStore.normalizeMicBoostDb(micBoostDb)
+                val boostActive = activeBoostDb > 0
+                Surface(
+                    shape = RoundedCornerShape(cardRadius),
+                    color = c.surface,
+                    border = BorderStroke(
+                        width = 1.dp,
+                        color = if (boostActive) c.mint.copy(alpha = 0.55f) else c.outline
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("settings_mic_boost_card")
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(
+                                horizontal = metrics.cardPaddingHorizontal,
+                                vertical = AppSpacing.s100
+                            ),
+                        verticalArrangement = Arrangement.spacedBy(AppSpacing.s75)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(40.dp)
+                                    .clip(RoundedCornerShape(nestedIconRadius))
+                                    .background(if (boostActive) c.mintSoft else c.surfaceMuted),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = PhosphorIcons.Microphone,
+                                    contentDescription = null,
+                                    tint = if (boostActive) c.mintOnSoft else c.inkSecondary,
+                                    modifier = Modifier.size(19.dp)
+                                )
+                            }
+                            Spacer(modifier = Modifier.width(AppSpacing.s100))
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(2.dp)
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.settings_mic_boost_title),
+                                    style = t.body1,
+                                    color = c.inkPrimary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = stringResource(R.string.settings_mic_boost_desc),
+                                    style = t.caption5,
+                                    color = c.inkSecondary
+                                )
+                            }
+                            Spacer(modifier = Modifier.width(AppSpacing.s75))
+                            Surface(
+                                shape = CircleShape,
+                                color = if (boostActive) c.mintSoft else c.surfaceMuted
+                            ) {
+                                Text(
+                                    text = if (activeBoostDb == 0) {
+                                        stringResource(R.string.settings_mic_boost_off)
+                                    } else {
+                                        "+$activeBoostDb dB"
+                                    },
+                                    style = t.caption3,
+                                    color = if (boostActive) c.mintOnSoft else c.inkSecondary,
+                                    modifier = Modifier.padding(horizontal = AppSpacing.s75, vertical = AppSpacing.s50)
+                                )
+                            }
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(AppSpacing.s50)
+                        ) {
+                            com.clros.data.SecureSessionStore.MIC_BOOST_STEPS_DB.forEach { stepDb ->
+                                val selected = activeBoostDb == stepDb
+                                val chipLabel = if (stepDb == 0) {
+                                    stringResource(R.string.settings_mic_boost_off)
+                                } else {
+                                    "+$stepDb"
+                                }
+                                Surface(
+                                    shape = RoundedCornerShape(AppRadius.lg),
+                                    color = if (selected) c.mint else c.surfaceMuted,
+                                    border = if (selected) null else BorderStroke(1.dp, c.outline),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .heightIn(min = 48.dp)
+                                        .clip(RoundedCornerShape(AppRadius.lg))
+                                        .clickable(role = Role.RadioButton) {
+                                            onSelectMicBoostDb(stepDb)
+                                        }
+                                        .semantics { this.selected = selected }
+                                        .testTag("settings_mic_boost_chip_$stepDb")
+                                ) {
+                                    Box(
+                                        contentAlignment = Alignment.Center,
+                                        modifier = Modifier.padding(horizontal = 4.dp, vertical = AppSpacing.s50)
+                                    ) {
+                                        Text(
+                                            text = chipLabel,
+                                            style = t.caption3.copy(
+                                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium
+                                            ),
+                                            color = if (selected) c.onAccent else c.inkPrimary,
+                                            maxLines = 1
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        Text(
+                            text = stringResource(R.string.settings_mic_boost_note),
+                            style = t.caption5,
+                            color = c.inkTertiary
                         )
                     }
                 }

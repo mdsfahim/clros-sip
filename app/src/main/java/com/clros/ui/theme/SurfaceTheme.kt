@@ -16,8 +16,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.lerp
-import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -27,13 +25,11 @@ import androidx.compose.ui.unit.dp
  *
  * - [DEFAULT]: Existing flat, opaque surfaces unchanged.
  * - [FROSTED_GLASS]: Soft airy frosted glass cards floating over blurred colorful blobs.
- * - [LIQUID_GLASS]: Glossy translucent deep-blue-to-violet dark glass with glowing inner rims.
  * - [CLAY]: Soft puffy matte 3D pastel surfaces with dual inner/outer shadows and thick rounding.
  */
 enum class AppSurfaceTheme(val label: String) {
     DEFAULT("Default"),
     FROSTED_GLASS("Frosted Glass"),
-    LIQUID_GLASS("Liquid Glass"),
     CLAY("Clay")
 }
 
@@ -77,13 +73,6 @@ fun resolveSurfaceThemeRadii(theme: AppSurfaceTheme): SurfaceThemeRadii = when (
         groupedCard = 26.dp,
         sheet = 28.dp
     )
-    AppSurfaceTheme.LIQUID_GLASS -> SurfaceThemeRadii(
-        card = 24.dp,
-        row = 20.dp,
-        chip = 16.dp,
-        groupedCard = 24.dp,
-        sheet = 28.dp
-    )
     AppSurfaceTheme.CLAY -> SurfaceThemeRadii(
         card = 28.dp,
         row = 22.dp,
@@ -115,10 +104,10 @@ data class SurfaceEffectPolicy(
     val isFallbackActive: Boolean
         get() = !realThemeEffectsEnabled &&
             fallbackReasons.isNotEmpty() &&
-            (theme == AppSurfaceTheme.FROSTED_GLASS || theme == AppSurfaceTheme.LIQUID_GLASS)
+            theme == AppSurfaceTheme.FROSTED_GLASS
 
     val isGlassTheme: Boolean
-        get() = theme == AppSurfaceTheme.FROSTED_GLASS || theme == AppSurfaceTheme.LIQUID_GLASS
+        get() = theme == AppSurfaceTheme.FROSTED_GLASS
 }
 
 val LocalAppSurfaceTheme = staticCompositionLocalOf { AppSurfaceTheme.DEFAULT }
@@ -151,7 +140,6 @@ fun resolveSurfaceEffectPolicy(
 
     val fallbackActive = !realThemeEffectsEnabled && reasons.isNotEmpty()
     val supportsRenderEffect = sdkInt >= Build.VERSION_CODES.S
-    val supportsAgslShader = sdkInt >= Build.VERSION_CODES.TIRAMISU
 
     return when (theme) {
         AppSurfaceTheme.DEFAULT -> SurfaceEffectPolicy(
@@ -211,46 +199,6 @@ fun resolveSurfaceEffectPolicy(
             )
         }
 
-        AppSurfaceTheme.LIQUID_GLASS -> {
-            val opacity = when {
-                realThemeEffectsEnabled -> 0.58f
-                fallbackActive -> 0.95f
-                else -> 0.70f
-            }
-            val cardOpacity = when {
-                realThemeEffectsEnabled -> 0.46f
-                fallbackActive -> 0.95f
-                else -> 0.58f
-            }
-            val blurDp = when {
-                realThemeEffectsEnabled && supportsRenderEffect -> 24f
-                fallbackActive -> 0f
-                supportsRenderEffect -> 12f
-                else -> 0f
-            }
-            val windowBlurPx = if (supportsRenderEffect && (realThemeEffectsEnabled || !fallbackActive)) {
-                if (realThemeEffectsEnabled) 58 else 28
-            } else {
-                0
-            }
-            SurfaceEffectPolicy(
-                theme = theme,
-                realThemeEffectsEnabled = realThemeEffectsEnabled,
-                fallbackReasons = reasons,
-                chromeOpacity = opacity,
-                cardOpacity = cardOpacity,
-                blurRadiusDp = blurDp,
-                useSpecularRim = true,
-                useClayDepth = false,
-                useLiveShader = realThemeEffectsEnabled && supportsAgslShader,
-                useAnimatedGradient = realThemeEffectsEnabled && !supportsAgslShader,
-                useAmbientMotion = realThemeEffectsEnabled,
-                dynamicShadowElevationDp = if (realThemeEffectsEnabled) 18f else 6f,
-                cardShadowElevationDp = if (realThemeEffectsEnabled) 10f else 3f,
-                windowBlurRadiusPx = windowBlurPx
-            )
-        }
-
         AppSurfaceTheme.CLAY -> SurfaceEffectPolicy(
             theme = theme,
             realThemeEffectsEnabled = realThemeEffectsEnabled,
@@ -271,75 +219,11 @@ fun resolveSurfaceEffectPolicy(
 }
 
 /**
- * Dynamic dark-glass color ramp derived from the active user accent color.
- * Defaults to deep forest teal -> emerald green under the app's Default emerald palette,
- * and smoothly re-tints when the user switches to System (Material You) or Custom shades.
- */
-@Immutable
-data class LiquidGlassTokens(
-    val accent: Color,
-    val emeraldGlow: Color,
-    val background: Color,
-    val bgTop: Color,
-    val bgMid: Color,
-    val bgBottom: Color,
-    val surface: Color,
-    val surfaceMuted: Color,
-    val surfaceRaised: Color,
-    val outline: Color,
-    val cardTopTint: Color,
-    val cardBottomTint: Color,
-    val chromeHighlightTint: Color,
-    val orbPrimary: Color,
-    val orbSecondary: Color,
-    val orbTertiary: Color,
-    val rimGlow: Color,
-    val shadowTint: Color,
-    val softContainer: Color,
-    val onSoft: Color
-)
-
-fun resolveLiquidGlassTokens(baseAccent: Color): LiquidGlassTokens {
-    val emeraldAnchor = Color(0xFF10B981)
-    val tealAnchor = Color(0xFF0D9488)
-    val mintAnchor = Color(0xFF34D399)
-    val vibrantAccent = if (baseAccent.luminance() < 0.22f) {
-        lerp(baseAccent, Color.White, 0.28f)
-    } else {
-        baseAccent
-    }
-    val rimGlow = lerp(vibrantAccent, emeraldAnchor, 0.36f)
-    return LiquidGlassTokens(
-        accent = vibrantAccent,
-        emeraldGlow = emeraldAnchor,
-        background = lerp(Color(0xFF051A18), vibrantAccent, 0.10f),
-        bgTop = lerp(Color(0xFF041917), vibrantAccent, 0.08f),
-        bgMid = lerp(Color(0xFF092F27), vibrantAccent, 0.16f),
-        bgBottom = lerp(Color(0xFF0D4033), vibrantAccent, 0.22f),
-        surface = lerp(Color(0xFF0A2421), vibrantAccent, 0.15f),
-        surfaceMuted = lerp(Color(0xFF10302C), vibrantAccent, 0.20f),
-        surfaceRaised = lerp(Color(0xFF153E38), vibrantAccent, 0.24f),
-        outline = lerp(rimGlow, Color.White, 0.36f).copy(alpha = 0.34f),
-        cardTopTint = lerp(Color(0xFF164A3E), vibrantAccent, 0.28f),
-        cardBottomTint = lerp(Color(0xFF051816), vibrantAccent, 0.12f),
-        chromeHighlightTint = lerp(Color(0xFF1B5749), vibrantAccent, 0.30f),
-        orbPrimary = lerp(emeraldAnchor, vibrantAccent, 0.52f),
-        orbSecondary = lerp(tealAnchor, vibrantAccent, 0.44f),
-        orbTertiary = lerp(mintAnchor, vibrantAccent, 0.48f),
-        rimGlow = rimGlow,
-        shadowTint = lerp(Color(0xFF031412), vibrantAccent, 0.18f),
-        softContainer = lerp(Color(0xFF0D2E28), vibrantAccent, 0.30f),
-        onSoft = lerp(vibrantAccent, Color.White, 0.55f)
-    )
-}
-
-/**
  * Applies each preset's reference surface palette overlay while keeping the user's chosen
  * accent colors (`mint`, `mintPressed`, `mintSoft`, `mintOnSoft`, `onAccent`).
  *
  * - [AppSurfaceTheme.DEFAULT]: returns [basePalette] untouched.
  * - [AppSurfaceTheme.FROSTED_GLASS]: misty airy white canvas in Light mode (smoky slate in Dark).
- * - [AppSurfaceTheme.LIQUID_GLASS]: deep forest teal -> emerald green by default, adapting to System/Custom palettes.
  * - [AppSurfaceTheme.CLAY]: soft cool matte lavender-grey canvas in Light (plum-charcoal in Dark).
  */
 fun resolveSurfacePaletteOverlay(
@@ -379,39 +263,6 @@ fun resolveSurfacePaletteOverlay(
                     bannerText = Color(0xFFF4F6FB)
                 )
             }
-        }
-
-        AppSurfaceTheme.LIQUID_GLASS -> {
-            val lg = resolveLiquidGlassTokens(basePalette.mint)
-            val pressedAccent = lerp(lg.accent, Color.Black, 0.14f)
-            val darkOnAccent = if (lg.accent.luminance() > 0.52f) {
-                Color(0xFF051C19)
-            } else {
-                Color(0xFFF4FFFB)
-            }
-
-            basePalette.copy(
-                isDark = true,
-                background = lg.background,
-                surface = lg.surface,
-                surfaceMuted = lg.surfaceMuted,
-                surfaceRaised = lg.surfaceRaised,
-                outline = lg.outline,
-                inkPrimary = Color(0xFFF1FBF8),
-                inkSecondary = lerp(Color(0xFFC2DDD6), lg.accent, 0.12f),
-                inkTertiary = lerp(Color(0xFF7EA39B), lg.accent, 0.10f),
-                onAccent = darkOnAccent,
-                mint = lg.accent,
-                mintPressed = pressedAccent,
-                mintSoft = lg.softContainer,
-                mintOnSoft = lg.onSoft,
-                scrubberTrack = lg.surfaceMuted,
-                scrubberFill = lg.accent,
-                scrubberThumbFill = Color(0xFFF1FBF8),
-                scrubberThumbBorder = lg.rimGlow,
-                bannerBg = lg.surfaceMuted,
-                bannerText = Color(0xFFF1FBF8)
-            )
         }
 
         AppSurfaceTheme.CLAY -> {

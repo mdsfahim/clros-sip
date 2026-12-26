@@ -15,6 +15,7 @@ import android.media.AudioManager
 import android.media.MediaPlayer
 import android.media.Ringtone
 import android.media.RingtoneManager
+import android.net.wifi.WifiManager
 import android.os.Build
 import android.os.IBinder
 import android.os.PowerManager
@@ -64,6 +65,7 @@ class SipForegroundService : Service() {
     private lateinit var audioManager: AudioManager
     private lateinit var overlayController: CallOverlayController
     private var callWakeLock: PowerManager.WakeLock? = null
+    private var callWifiLock: WifiManager.WifiLock? = null
 
     private var isIncomingRingingActive: Boolean = false
     private var activeRingSessionToken: Long = 0L
@@ -1210,6 +1212,28 @@ class SipForegroundService : Service() {
                 }
             lock.acquire(timeoutMs)
         }
+        runCatching {
+            val wifiManager = applicationContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager
+            if (wifiManager != null) {
+                val wifiLock = callWifiLock ?: run {
+                    val mode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                        WifiManager.WIFI_MODE_FULL_LOW_LATENCY
+                    } else {
+                        @Suppress("DEPRECATION")
+                        WifiManager.WIFI_MODE_FULL_HIGH_PERF
+                    }
+                    wifiManager.createWifiLock(mode, "CLrosSip:ActiveCallWifiLock").apply {
+                        setReferenceCounted(false)
+                        callWifiLock = this
+                    }
+                }
+                if (!wifiLock.isHeld) {
+                    wifiLock.acquire()
+                }
+            }
+        }.onFailure {
+            Log.w(TAG, "Unable to acquire low-latency Wi-Fi lock for call", it)
+        }
     }
 
     private fun releaseWakeLock() {
@@ -1218,6 +1242,12 @@ class SipForegroundService : Service() {
                 if (lock.isHeld) lock.release()
             }
             callWakeLock = null
+        }
+        runCatching {
+            callWifiLock?.let { wifiLock ->
+                if (wifiLock.isHeld) wifiLock.release()
+            }
+            callWifiLock = null
         }
     }
 

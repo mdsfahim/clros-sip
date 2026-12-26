@@ -44,43 +44,51 @@ class CLrosSipApplication : Application() {
         super.onCreate()
         AppCryptoVault.init(applicationContext)
         val sessionStore = SecureSessionStore(applicationContext)
-        com.clros.diagnostics.DiagnosticErrorLogger.init(
-            context = applicationContext,
-            enabled = sessionStore.isDiagnosticLoggingEnabled()
-        )
         com.clros.diagnostics.DiagnosticErrorLogger.installCrashHandler()
-        (getSystemService(NotificationManager::class.java))?.let { nm ->
-            CallNotificationBuilder.ensureChannels(applicationContext, nm)
-        }
-        com.clros.update.AppUpdateNotifier.ensureChannel(applicationContext)
-        com.clros.update.AppUpdateManager.init(applicationContext)
-        com.clros.update.AppUpdateCheckJobService.schedulePeriodicChecks(applicationContext)
+        // Frame-critical visual & privacy preferences remain synchronous to prevent launch flicker
         ScreenPrivacyController.setEnabled(sessionStore.isScreenPrivacyLockEnabled())
         ThemePreferenceController.setThemeMode(sessionStore.getAppThemeMode())
         ThemePreferenceController.setColorSource(sessionStore.getAppColorSource())
         ThemePreferenceController.setCustomColorShade(sessionStore.getCustomColorShade())
         ThemePreferenceController.setSurfaceTheme(sessionStore.getSurfaceTheme())
         ThemePreferenceController.setRealThemeEffectsEnabled(sessionStore.isRealThemeEffectsEnabled())
+
         val repository = DialerRepository(applicationContext)
+        val sipManager = SipManager.getInstance(applicationContext)
+
+        // Defer non-frame-critical startup work off the main thread for faster cold app open
         appScope.launch {
+            com.clros.diagnostics.DiagnosticErrorLogger.init(
+                context = applicationContext,
+                enabled = sessionStore.isDiagnosticLoggingEnabled()
+            )
+            (getSystemService(NotificationManager::class.java))?.let { nm ->
+                CallNotificationBuilder.ensureChannels(applicationContext, nm)
+            }
+            com.clros.update.AppUpdateNotifier.ensureChannel(applicationContext)
+            com.clros.update.AppUpdateManager.init(applicationContext)
+            com.clros.update.AppUpdateCheckJobService.schedulePeriodicChecks(applicationContext)
+
+            val autoRecord = sessionStore.isAutoRecordEnabled()
+            val noiseCancel = sessionStore.isNoiseCancellationEnabled()
+            val micBoostDb = sessionStore.getMicBoostDb()
+            sipManager.setAutoRecordEnabled(autoRecord)
+            sipManager.setNoiseCancellationEnabled(noiseCancel)
+            sipManager.setMicBoostDb(micBoostDb)
+
+            SimCallBridge.init(applicationContext)
+            SimCallBridge.setAutoRecordEnabled(autoRecord)
+            SimCallBridge.setNoiseCancellationEnabled(noiseCancel)
+
+            val overlayEnabled = sessionStore.isFloatingOverlayEnabled() &&
+                OverlayPermissionChecker.hasVerifiedOverlayPermission(applicationContext, forceLiveProbe = false)
+            CallOverlayController.setRuntimeOptIn(overlayEnabled)
+            CallOverlayController.setRuntimeStyle(sessionStore.getFloatingOverlayStyle())
+            CallOverlayController.setRuntimeThemeMode(sessionStore.getFloatingOverlayThemeMode())
+
             repository.encryptLegacyPlaintextRowsIfNeeded()
             com.clros.telecom.ScheduledCallReminderManager.rescheduleAllUpcomingBlocking(applicationContext)
         }
-        val sipManager = SipManager.getInstance(applicationContext)
-
-        val autoRecord = sessionStore.isAutoRecordEnabled()
-        val noiseCancel = sessionStore.isNoiseCancellationEnabled()
-        sipManager.setAutoRecordEnabled(autoRecord)
-        sipManager.setNoiseCancellationEnabled(noiseCancel)
-        SimCallBridge.init(applicationContext)
-        SimCallBridge.setAutoRecordEnabled(autoRecord)
-        SimCallBridge.setNoiseCancellationEnabled(noiseCancel)
-
-        val overlayEnabled = sessionStore.isFloatingOverlayEnabled() &&
-            OverlayPermissionChecker.hasVerifiedOverlayPermission(applicationContext, forceLiveProbe = false)
-        CallOverlayController.setRuntimeOptIn(overlayEnabled)
-        CallOverlayController.setRuntimeStyle(sessionStore.getFloatingOverlayStyle())
-        CallOverlayController.setRuntimeThemeMode(sessionStore.getFloatingOverlayThemeMode())
 
         // Persist completed SIP calls even if MainActivity / DialerViewModel was never opened
         appScope.launch {
@@ -351,22 +359,24 @@ class CLrosSipApplication : Application() {
             }
         }
 
-        val callingMode = sessionStore.getCallingMode()
-        val sipEffectivelyEnabled = callingMode != com.clros.sip.AppCallingMode.DEFAULT_DIALER_PLUS_SIP ||
-            sessionStore.isSipFeatureEnabled()
-        sipManager.setSipFeatureEnabled(sipEffectivelyEnabled, savedAccounts = sessionStore.getSavedSession()?.accounts.orEmpty())
+        appScope.launch {
+            val callingMode = sessionStore.getCallingMode()
+            val saved = sessionStore.getSavedSession()
+            val sipEffectivelyEnabled = callingMode != com.clros.sip.AppCallingMode.DEFAULT_DIALER_PLUS_SIP ||
+                sessionStore.isSipFeatureEnabled()
+            sipManager.setSipFeatureEnabled(sipEffectivelyEnabled, savedAccounts = saved?.accounts.orEmpty())
 
-        val saved = sessionStore.getSavedSession()
-        if (sipEffectivelyEnabled &&
-            saved != null &&
-            saved.accounts.isNotEmpty() &&
-            sipManager.accountStatus.value.configuredCount == 0
-        ) {
-            sipManager.syncAccounts(
-                accounts = saved.accounts,
-                goOnline = true,
-                pausedIds = sessionStore.getPausedSipAccountIds()
-            )
+            if (sipEffectivelyEnabled &&
+                saved != null &&
+                saved.accounts.isNotEmpty() &&
+                sipManager.accountStatus.value.configuredCount == 0
+            ) {
+                sipManager.syncAccounts(
+                    accounts = saved.accounts,
+                    goOnline = true,
+                    pausedIds = sessionStore.getPausedSipAccountIds()
+                )
+            }
         }
 
         ProcessLifecycleOwner.get().lifecycle.addObserver(

@@ -35,7 +35,6 @@ import com.clros.ui.theme.AppSurfaceTheme
 import com.clros.ui.theme.DarkAppColors
 import com.clros.ui.theme.ThemePreferenceController
 import com.clros.ui.theme.readReducedTransparency
-import com.clros.ui.theme.resolveLiquidGlassTokens
 import com.clros.ui.theme.resolveSurfaceEffectPolicy
 import com.clros.ui.theme.resolveSurfaceThemeRadii
 import kotlin.math.abs
@@ -275,11 +274,7 @@ class CallOverlayController(
         val currentRealEffects = ThemePreferenceController.realThemeEffectsEnabled.value
         val currentColorSource = ThemePreferenceController.colorSource.value
         val currentCustomShade = ThemePreferenceController.customColorShade.value
-        val effectiveDark = if (currentSurfaceTheme == AppSurfaceTheme.LIQUID_GLASS) {
-            true
-        } else {
-            style.resolveEffectiveDarkMode(themeMode, systemIsDark)
-        }
+        val effectiveDark = style.resolveEffectiveDarkMode(themeMode, systemIsDark)
 
         if (activeBinding == null ||
             attachedRootView == null ||
@@ -496,34 +491,6 @@ class CallOverlayController(
                         GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, intArrayOf(cTop, cBot)).apply {
                             cornerRadius = cornerPx
                             setStroke(dp(1).coerceAtLeast(1), if (isDark) 0x38FFFFFF else 0xDCFFFFFF.toInt())
-                        }
-                    }
-                    AppSurfaceTheme.LIQUID_GLASS -> {
-                        val activeAccent = when (ThemePreferenceController.colorSource.value) {
-                            AppColorSource.CUSTOM -> ThemePreferenceController.customColorShade.value.darkPrimary
-                            AppColorSource.SYSTEM -> {
-                                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                                    androidx.compose.ui.graphics.Color(
-                                        overlayContext.getColor(android.R.color.system_accent1_300)
-                                    )
-                                } else {
-                                    DarkAppColors.mint
-                                }
-                            }
-                            AppColorSource.DEFAULT -> DarkAppColors.mint
-                        }
-                        val lg = resolveLiquidGlassTokens(activeAccent)
-                        fun withAlpha(color: androidx.compose.ui.graphics.Color, alpha: Int): Int {
-                            val rgb = color.toArgb() and 0x00FFFFFF
-                            return (alpha.coerceIn(0, 255) shl 24) or rgb
-                        }
-                        val cTop = withAlpha(lg.bgTop, alphaByte)
-                        val cMid = withAlpha(lg.bgMid, alphaByte)
-                        val cBot = withAlpha(lg.bgBottom, alphaByte)
-                        val rim = withAlpha(lg.rimGlow, 150)
-                        GradientDrawable(GradientDrawable.Orientation.TL_BR, intArrayOf(cTop, cMid, cBot)).apply {
-                            cornerRadius = cornerPx
-                            setStroke(dp(1).coerceAtLeast(1), rim)
                         }
                     }
                     AppSurfaceTheme.CLAY -> {

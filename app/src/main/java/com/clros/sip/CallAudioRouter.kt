@@ -27,6 +27,13 @@ class CallAudioRouter(context: Context) {
     private var isSessionActive: Boolean = false
     private var preparedIncomingCall: Call? = null
     private var lastAppliedNoiseCancellation: Boolean? = null
+    private var lastAppliedMicBoostDb: Int = 0
+    private var activeCore: Core? = null
+    private var activeCall: Call? = null
+    private var lastSpeakerOn: Boolean = false
+    private var lastMicMuted: Boolean = false
+    private var lastNoiseCancellationEnabled: Boolean = true
+    private var audioFocusLostTemporarily: Boolean = false
 
     /**
      * Ensures Linphone's mic/call streams remain dormant during incoming SIP ringing without
@@ -66,9 +73,16 @@ class CallAudioRouter(context: Context) {
         call: Call?,
         speakerOn: Boolean,
         micMuted: Boolean,
-        noiseCancellationEnabled: Boolean = true
+        noiseCancellationEnabled: Boolean = true,
+        micBoostDb: Int = lastAppliedMicBoostDb
     ) {
         preparedIncomingCall = null
+        activeCore = core
+        activeCall = call
+        lastSpeakerOn = speakerOn
+        lastMicMuted = micMuted
+        lastNoiseCancellationEnabled = noiseCancellationEnabled
+        lastAppliedMicBoostDb = micBoostDb.coerceIn(0, 12)
         requestVoiceAudioFocus()
         isSessionActive = true
 
@@ -83,32 +97,59 @@ class CallAudioRouter(context: Context) {
         }
 
         applyNoiseCancellation(core, noiseCancellationEnabled)
+        applyMicBoost(core, call, lastAppliedMicBoostDb)
         routeSystemAudio(speakerOn)
         routeLinphoneAudio(core, call, speakerOn, micMuted)
     }
 
     /**
      * Applies live voice noise cancellation and acoustic echo cancellation to Linphone [Core]
-     * and Android's voice-communication audio pipeline.
+     * and Android's voice-communication audio pipeline. When [micBoostDb] > 0, relaxes
+     * aggressive noise gating and dual-mic suppression hints that can crush quiet speech
+     * (e.g. on Realme 8 / MediaTek handsets).
      */
     fun applyNoiseCancellation(core: Core?, enabled: Boolean) {
-        if (lastAppliedNoiseCancellation == enabled && isSessionActive) {
+        val boostActive = lastAppliedMicBoostDb > 0
+        if (lastAppliedNoiseCancellation == enabled && isSessionActive && !boostActive) {
             return
         }
         lastAppliedNoiseCancellation = enabled
+        lastNoiseCancellationEnabled = enabled
+        val effectiveNoiseGate = enabled && !boostActive
         runCatching {
             core?.let { linphoneCore ->
                 linphoneCore.isEchoCancellationEnabled = enabled
                 linphoneCore.config.setInt("sound", "ec_enabled", if (enabled) 1 else 0)
                 linphoneCore.config.setInt("sound", "ns_enabled", if (enabled) 1 else 0)
-                linphoneCore.config.setInt("sound", "noise_gate", if (enabled) 1 else 0)
+                linphoneCore.config.setInt("sound", "noise_gate", if (effectiveNoiseGate) 1 else 0)
                 linphoneCore.config.setInt("sound", "agctype", if (enabled) 1 else 0)
                 linphoneCore.config.setInt("sound", "echolimiter", if (enabled) 1 else 0)
             }
         }.onFailure {
             Log.w(TAG, "Unable to update Linphone noise cancellation ($enabled)", it)
         }
-        applySystemNoiseSuppressionHint(audioManager, enabled)
+        applySystemNoiseSuppressionHint(audioManager, enabled && !boostActive)
+    }
+
+    /**
+     * Applies adjustable uplink microphone gain (0 to +12 dB) live on Linphone [Core] and [Call],
+     * and re-evaluates noise-gate relaxation so quiet voices are not clipped or suppressed.
+     */
+    fun applyMicBoost(core: Core?, call: Call?, boostDb: Int) {
+        val clamped = boostDb.coerceIn(0, 12)
+        val changed = lastAppliedMicBoostDb != clamped
+        lastAppliedMicBoostDb = clamped
+        val gainFloat = clamped.toFloat()
+        runCatching {
+            core?.micGainDb = gainFloat
+            call?.microphoneVolumeGain = gainFloat
+        }.onFailure {
+            Log.w(TAG, "Unable to apply mic boost ($clamped dB)", it)
+        }
+        if (changed && isSessionActive) {
+            lastAppliedNoiseCancellation = null
+            applyNoiseCancellation(core, lastNoiseCancellationEnabled)
+        }
     }
 
     /**
@@ -119,12 +160,25 @@ class CallAudioRouter(context: Context) {
         core: Core?,
         call: Call?,
         speakerOn: Boolean,
-        micMuted: Boolean
+        micMuted: Boolean,
+        micBoostDb: Int = lastAppliedMicBoostDb
     ) {
         if (!isSessionActive) {
-            activateCallAudio(core, call, speakerOn, micMuted)
+            activateCallAudio(
+                core = core,
+                call = call,
+                speakerOn = speakerOn,
+                micMuted = micMuted,
+                noiseCancellationEnabled = lastNoiseCancellationEnabled,
+                micBoostDb = micBoostDb
+            )
             return
         }
+        activeCore = core
+        activeCall = call
+        lastSpeakerOn = speakerOn
+        lastMicMuted = micMuted
+        lastAppliedMicBoostDb = micBoostDb.coerceIn(0, 12)
 
         runCatching {
             if (audioManager.mode != AudioManager.MODE_IN_COMMUNICATION) {
@@ -133,6 +187,7 @@ class CallAudioRouter(context: Context) {
             audioManager.isMicrophoneMute = micMuted
         }
 
+        applyMicBoost(core, call, lastAppliedMicBoostDb)
         routeSystemAudio(speakerOn)
         routeLinphoneAudio(core, call, speakerOn, micMuted)
     }
@@ -141,6 +196,7 @@ class CallAudioRouter(context: Context) {
      * Synchronizes microphone mute state across Android [AudioManager], Linphone [Core], and [Call].
      */
     fun applyMute(core: Core?, call: Call?, muted: Boolean) {
+        lastMicMuted = muted
         runCatching {
             audioManager.isMicrophoneMute = muted
             call?.microphoneMuted = muted
@@ -156,6 +212,9 @@ class CallAudioRouter(context: Context) {
         isSessionActive = false
         preparedIncomingCall = null
         lastAppliedNoiseCancellation = null
+        audioFocusLostTemporarily = false
+        activeCore = null
+        activeCall = null
         runCatching {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                 audioManager.clearCommunicationDevice()
@@ -184,13 +243,46 @@ class CallAudioRouter(context: Context) {
             val request = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT)
                 .setAudioAttributes(attributes)
                 .setAcceptsDelayedFocusGain(false)
-                .setOnAudioFocusChangeListener { /* Managed explicitly per call lifecycle */ }
+                .setOnAudioFocusChangeListener { focusChange ->
+                    if (!isSessionActive) return@setOnAudioFocusChangeListener
+                    when (focusChange) {
+                        AudioManager.AUDIOFOCUS_LOSS_TRANSIENT,
+                        AudioManager.AUDIOFOCUS_LOSS -> {
+                            audioFocusLostTemporarily = true
+                        }
+                        AudioManager.AUDIOFOCUS_GAIN -> {
+                            if (audioFocusLostTemporarily ||
+                                audioManager.mode != AudioManager.MODE_IN_COMMUNICATION
+                            ) {
+                                audioFocusLostTemporarily = false
+                                recoverActiveCallAudio()
+                            }
+                        }
+                        // Ignore AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK so notifications never cut call audio
+                    }
+                }
                 .build()
             audioManager.requestAudioFocus(request)
             focusRequest = request
         }.onFailure {
             Log.w(TAG, "Unable to request voice audio focus", it)
         }
+    }
+
+    private fun recoverActiveCallAudio() {
+        if (!isSessionActive) return
+        runCatching {
+            if (audioManager.mode != AudioManager.MODE_IN_COMMUNICATION) {
+                audioManager.mode = AudioManager.MODE_IN_COMMUNICATION
+            }
+            audioManager.isMicrophoneMute = lastMicMuted
+            ensureAudibleVoiceCallVolume()
+        }.onFailure {
+            Log.w(TAG, "Failed to recover call audio mode after focus change", it)
+        }
+        applyMicBoost(activeCore, activeCall, lastAppliedMicBoostDb)
+        routeSystemAudio(lastSpeakerOn)
+        routeLinphoneAudio(activeCore, activeCall, lastSpeakerOn, lastMicMuted)
     }
 
     private fun ensureAudibleVoiceCallVolume() {

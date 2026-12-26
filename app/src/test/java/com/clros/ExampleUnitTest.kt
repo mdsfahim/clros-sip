@@ -183,6 +183,21 @@ class ExampleUnitTest {
     }
 
     @Test
+    fun micBoostAndFastLaunch_validateAllowedStepsAndDuration() {
+        assertEquals(listOf(0, 3, 6, 9, 12), com.clros.data.SecureSessionStore.MIC_BOOST_STEPS_DB)
+        assertEquals(0, com.clros.data.SecureSessionStore.normalizeMicBoostDb(-5))
+        assertEquals(0, com.clros.data.SecureSessionStore.normalizeMicBoostDb(0))
+        assertEquals(3, com.clros.data.SecureSessionStore.normalizeMicBoostDb(2))
+        assertEquals(3, com.clros.data.SecureSessionStore.normalizeMicBoostDb(3))
+        assertEquals(6, com.clros.data.SecureSessionStore.normalizeMicBoostDb(5))
+        assertEquals(9, com.clros.data.SecureSessionStore.normalizeMicBoostDb(10))
+        assertEquals(12, com.clros.data.SecureSessionStore.normalizeMicBoostDb(20))
+        assertTrue(LaunchLogoTimeline.TOTAL_DURATION_MS <= 1_000L)
+        assertTrue(LaunchLogoTimeline.ACTIVE_PLAYBACK_MS < LaunchLogoTimeline.TOTAL_DURATION_MS)
+        assertTrue(LaunchLogoTimeline.REDUCED_MOTION_HOLD_MS <= 400L)
+    }
+
+    @Test
     fun themePreferenceController_defaultsToAppDefaultColorsAndSystemAppearance() {
         assertEquals(AppColorSource.DEFAULT, ThemePreferenceController.colorSource.value)
         assertEquals(AppThemeMode.SYSTEM, ThemePreferenceController.themeMode.value)

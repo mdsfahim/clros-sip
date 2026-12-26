@@ -73,12 +73,10 @@
     <string name="theme_surface_default_desc">Clean flat opaque surfaces with no translucency</string>
     <string name="theme_surface_frosted_title">Frosted Glass</string>
     <string name="theme_surface_frosted_desc">Airy frosted white cards over soft colorful blurred blobs</string>
-    <string name="theme_surface_liquid_title">Liquid Glass</string>
-    <string name="theme_surface_liquid_desc">Deep forest teal to emerald glass that adapts to your color palette</string>
     <string name="theme_surface_clay_title">Clay</string>
     <string name="theme_surface_clay_desc">Soft puffy matte 3D cards and buttons with thick rounded corners</string>
     <string name="theme_real_effects_title">Real theme effects</string>
-    <string name="theme_real_effects_desc">Enable live blur, refraction shaders, and soft dynamic shadows</string>
+    <string name="theme_real_effects_desc">Enable live blur, gentle motion, and soft dynamic shadows</string>
     <string name="theme_real_effects_dialog_title">Enable real theme effects?</string>
     <string name="theme_real_effects_dialog_body">Warning: Real theme effects use continuous rendering and can drain battery faster and cause high CPU/GPU usage or frame drops.</string>
     <string name="theme_real_effects_enable_action">Enable</string>
@@ -433,6 +431,10 @@
     <string name="action_noise_cancel">Noise cancel</string>
     <string name="settings_noise_cancellation_title">Noise cancellation</string>
     <string name="settings_noise_cancellation_desc">Reduce background noise on SIM &amp; SIP calls (SIP uses VoIP DSP; SIM uses device voice processing)</string>
+    <string name="settings_mic_boost_title">Microphone boost</string>
+    <string name="settings_mic_boost_desc">Raise outgoing SIP call volume if callers hear you quietly</string>
+    <string name="settings_mic_boost_off">Off</string>
+    <string name="settings_mic_boost_note">Applies live to SIP calls. When enabled, aggressive noise gating is relaxed to keep quiet speech clear (e.g., on Realme 8).</string>
     <string name="calling_accounts_menu_audio_codecs">Audio codecs</string>
     <string name="audio_codecs_title">Audio codecs</string>
     <string name="audio_codecs_subtitle">Drag up or down to set priority. Top enabled codecs are preferred first when connecting SIP calls.</string>

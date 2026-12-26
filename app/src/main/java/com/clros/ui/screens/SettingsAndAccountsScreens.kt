@@ -1359,7 +1359,7 @@ internal fun SettingsRowCard(
             .testTag(testTag),
         shape = cardShape,
         color = when {
-            selected && enabled && grouped -> c.mintSoft.copy(alpha = if (surfacePolicy.theme == AppSurfaceTheme.LIQUID_GLASS) 0.58f else 0.72f)
+            selected && enabled && grouped -> c.mintSoft.copy(alpha = 0.72f)
             selected && enabled && isDefault -> c.mintSoft.copy(alpha = 0.72f)
             !grouped && !isDefault -> Color.Transparent
             grouped && enabled -> Color.Transparent

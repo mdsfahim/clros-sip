@@ -1,8 +1,6 @@
 package com.clros.ui.theme
 
-import android.graphics.RuntimeShader
 import android.os.Build
-import androidx.annotation.RequiresApi
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -31,7 +29,6 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.ShaderBrush
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.lerp
@@ -53,10 +50,6 @@ fun resolveChromeContainerColor(
         AppSurfaceTheme.DEFAULT -> baseColor
         AppSurfaceTheme.FROSTED_GLASS -> {
             val tinted = if (isDark) lerp(baseColor, Color.White, 0.06f) else lerp(baseColor, Color.White, 0.42f)
-            tinted.copy(alpha = policy.chromeOpacity)
-        }
-        AppSurfaceTheme.LIQUID_GLASS -> {
-            val tinted = lerp(baseColor, Color(0xFF1B5749), 0.24f)
             tinted.copy(alpha = policy.chromeOpacity)
         }
         AppSurfaceTheme.CLAY -> {
@@ -83,19 +76,6 @@ fun resolveChromeBorder(
             }
             BorderStroke(width, rimColor)
         }
-        AppSurfaceTheme.LIQUID_GLASS -> {
-            val lg = resolveLiquidGlassTokens(colors.mint)
-            val brush = Brush.linearGradient(
-                colors = listOf(
-                    Color.White.copy(alpha = 0.56f),
-                    lg.rimGlow.copy(alpha = 0.44f),
-                    lg.emeraldGlow.copy(alpha = 0.28f),
-                    lg.accent.copy(alpha = 0.42f),
-                    Color.White.copy(alpha = 0.34f)
-                )
-            )
-            BorderStroke(width = if (policy.realThemeEffectsEnabled) 1.25.dp else 1.dp, brush = brush)
-        }
         AppSurfaceTheme.CLAY -> {
             val brush = Brush.linearGradient(
                 colors = if (colors.isDark) {
@@ -119,7 +99,6 @@ fun resolveChromeBorder(
  * Draws the full-screen atmospheric ambient backdrop for the active [AppSurfaceTheme]:
  * - [AppSurfaceTheme.DEFAULT]: flat solid background unchanged.
  * - [AppSurfaceTheme.FROSTED_GLASS]: airy light canvas with soft colorful blurred blobs (smoky slate in Dark).
- * - [AppSurfaceTheme.LIQUID_GLASS]: deep forest teal -> emerald green gradient adapting to the active palette.
  * - [AppSurfaceTheme.CLAY]: soft cool matte lavender-grey (or plum-charcoal) canvas with subtle tonal depth.
  *
  * Purely static when "Real theme effects" is Off; gently drifting luminous orbs when On.
@@ -225,47 +204,6 @@ fun Modifier.surfaceAmbientBackground(
                 }
             }
 
-            AppSurfaceTheme.LIQUID_GLASS -> {
-                val lg = resolveLiquidGlassTokens(colors.mint)
-                drawRect(
-                    brush = Brush.linearGradient(
-                        colors = listOf(
-                            lg.bgTop,
-                            lg.bgMid,
-                            lg.bgBottom,
-                            lg.bgTop
-                        ),
-                        start = Offset(0f, 0f),
-                        end = Offset(w, h)
-                    )
-                )
-                drawAmbientBlob(
-                    center = Offset(w * 0.16f + dx, h * 0.16f + dy),
-                    radius = w * 0.68f,
-                    color = lg.orbSecondary.copy(alpha = 0.36f)
-                )
-                drawAmbientBlob(
-                    center = Offset(w * 0.86f - dx, h * 0.22f - dy),
-                    radius = w * 0.66f,
-                    color = lg.orbPrimary.copy(alpha = 0.40f)
-                )
-                drawAmbientBlob(
-                    center = Offset(w * 0.50f + dy, h * 0.48f - dx),
-                    radius = w * 0.72f,
-                    color = lg.orbTertiary.copy(alpha = 0.24f)
-                )
-                drawAmbientBlob(
-                    center = Offset(w * 0.18f - dx, h * 0.84f + dy),
-                    radius = w * 0.66f,
-                    color = lg.accent.copy(alpha = 0.32f)
-                )
-                drawAmbientBlob(
-                    center = Offset(w * 0.82f + dx, h * 0.86f - dy),
-                    radius = w * 0.58f,
-                    color = lg.emeraldGlow.copy(alpha = 0.28f)
-                )
-            }
-
             AppSurfaceTheme.CLAY -> {
                 if (colors.isDark) {
                     drawRect(
@@ -356,9 +294,6 @@ fun Modifier.surfaceCardContainer(
 ): Modifier {
     if (policy.theme == AppSurfaceTheme.DEFAULT) return this
 
-    val liquidTokens = remember(colors.mint, policy.theme) {
-        if (policy.theme == AppSurfaceTheme.LIQUID_GLASS) resolveLiquidGlassTokens(colors.mint) else null
-    }
     val shadowDp = policy.cardShadowElevationDp.dp
     val shadowModifier = if (shadowDp > 0.dp && (policy.useClayDepth || policy.realThemeEffectsEnabled)) {
         Modifier.shadow(
@@ -367,12 +302,10 @@ fun Modifier.surfaceCardContainer(
             clip = false,
             ambientColor = when (policy.theme) {
                 AppSurfaceTheme.CLAY -> if (colors.isDark) Color.Black.copy(alpha = 0.50f) else Color(0xFF9EA6C8).copy(alpha = 0.34f)
-                AppSurfaceTheme.LIQUID_GLASS -> (liquidTokens?.shadowTint ?: Color(0xFF041916)).copy(alpha = 0.55f)
                 else -> if (colors.isDark) Color.Black.copy(alpha = 0.40f) else Color(0xFF8C97B5).copy(alpha = 0.22f)
             },
             spotColor = when (policy.theme) {
                 AppSurfaceTheme.CLAY -> if (colors.isDark) Color.Black.copy(alpha = 0.62f) else Color(0xFF8F98BF).copy(alpha = 0.40f)
-                AppSurfaceTheme.LIQUID_GLASS -> if (selected) selectedAccent.copy(alpha = 0.42f) else (liquidTokens?.emeraldGlow ?: Color(0xFF10B981)).copy(alpha = 0.38f)
                 else -> if (colors.isDark) Color.Black.copy(alpha = 0.45f) else Color(0xFF7B87A6).copy(alpha = 0.24f)
             }
         )
@@ -380,7 +313,7 @@ fun Modifier.surfaceCardContainer(
         Modifier
     }
 
-    val fillBrush = remember(baseColor, colors.isDark, policy, selected, selectedAccent, liquidTokens) {
+    val fillBrush = remember(baseColor, colors.isDark, policy, selected, selectedAccent) {
         when (policy.theme) {
             AppSurfaceTheme.FROSTED_GLASS -> {
                 val baseTop = if (selected) lerp(baseColor, selectedAccent, 0.14f) else baseColor
@@ -388,14 +321,6 @@ fun Modifier.surfaceCardContainer(
                     .copy(alpha = (policy.cardOpacity + 0.06f).coerceAtMost(0.98f))
                 val bottom = baseTop.copy(alpha = policy.cardOpacity)
                 Brush.verticalGradient(listOf(top, bottom))
-            }
-            AppSurfaceTheme.LIQUID_GLASS -> {
-                val lg = liquidTokens ?: resolveLiquidGlassTokens(colors.mint)
-                val base = if (selected) lerp(baseColor, selectedAccent, 0.22f) else baseColor
-                val top = lerp(base, lg.cardTopTint, 0.36f).copy(alpha = (policy.cardOpacity + 0.08f).coerceAtMost(0.96f))
-                val mid = base.copy(alpha = policy.cardOpacity)
-                val bottom = lerp(base, lg.cardBottomTint, 0.40f).copy(alpha = (policy.cardOpacity + 0.04f).coerceAtMost(0.96f))
-                Brush.linearGradient(listOf(top, mid, bottom))
             }
             AppSurfaceTheme.CLAY -> {
                 val base = if (selected) lerp(baseColor, selectedAccent, 0.18f) else baseColor
@@ -408,19 +333,6 @@ fun Modifier.surfaceCardContainer(
     }
 
     val innerHighlightModifier = when (policy.theme) {
-        AppSurfaceTheme.LIQUID_GLASS -> Modifier.drawWithContent {
-            drawContent()
-            drawRect(
-                brush = Brush.verticalGradient(
-                    colors = listOf(
-                        Color.White.copy(alpha = if (policy.realThemeEffectsEnabled) 0.18f else 0.11f),
-                        Color.Transparent
-                    ),
-                    startY = 0f,
-                    endY = size.height * 0.38f
-                )
-            )
-        }
         AppSurfaceTheme.CLAY -> Modifier.drawWithContent {
             drawContent()
             val strokePx = (if (policy.realThemeEffectsEnabled) 2.dp else 1.5.dp).toPx()
@@ -490,9 +402,6 @@ fun Modifier.surfaceChromeBackground(
 ): Modifier {
     if (policy.theme == AppSurfaceTheme.DEFAULT) return this
 
-    val liquidTokens = remember(colors.mint, policy.theme) {
-        if (policy.theme == AppSurfaceTheme.LIQUID_GLASS) resolveLiquidGlassTokens(colors.mint) else null
-    }
     val effectiveShadow = elevationOverride ?: policy.dynamicShadowElevationDp.dp
     val shadowModifier = if (effectiveShadow > 0.dp) {
         Modifier.shadow(
@@ -501,12 +410,10 @@ fun Modifier.surfaceChromeBackground(
             clip = false,
             ambientColor = when (policy.theme) {
                 AppSurfaceTheme.CLAY -> if (colors.isDark) Color.Black.copy(alpha = 0.52f) else Color(0xFF98A0C4).copy(alpha = 0.36f)
-                AppSurfaceTheme.LIQUID_GLASS -> (liquidTokens?.shadowTint ?: Color(0xFF041916)).copy(alpha = 0.62f)
                 else -> if (colors.isDark) Color.Black.copy(alpha = 0.45f) else Color(0xFF7D87A6).copy(alpha = 0.22f)
             },
             spotColor = when (policy.theme) {
                 AppSurfaceTheme.CLAY -> if (colors.isDark) Color.Black.copy(alpha = 0.62f) else Color(0xFF8892BA).copy(alpha = 0.42f)
-                AppSurfaceTheme.LIQUID_GLASS -> (liquidTokens?.emeraldGlow ?: Color(0xFF10B981)).copy(alpha = 0.46f)
                 else -> if (colors.isDark) Color.Black.copy(alpha = 0.50f) else Color(0xFF7580A2).copy(alpha = 0.26f)
             }
         )
@@ -514,22 +421,7 @@ fun Modifier.surfaceChromeBackground(
         Modifier
     }
 
-    val livePhase = if (policy.useLiveShader || policy.useAnimatedGradient) {
-        val transition = rememberInfiniteTransition(label = "liquid_glass_phase")
-        transition.animateFloat(
-            initialValue = 0f,
-            targetValue = 1f,
-            animationSpec = infiniteRepeatable(
-                animation = tween(durationMillis = 4800, easing = LinearEasing),
-                repeatMode = RepeatMode.Reverse
-            ),
-            label = "liquid_glass_shimmer"
-        ).value
-    } else {
-        0.35f
-    }
-
-    val bgBrush: Brush = remember(baseColor, colors.isDark, colors.mint, policy, livePhase, liquidTokens) {
+    val bgBrush: Brush = remember(baseColor, colors.isDark, policy) {
         when (policy.theme) {
             AppSurfaceTheme.FROSTED_GLASS -> {
                 val top = resolveChromeContainerColor(
@@ -539,27 +431,6 @@ fun Modifier.surfaceChromeBackground(
                 )
                 val bottom = resolveChromeContainerColor(baseColor, policy, colors.isDark)
                 Brush.verticalGradient(listOf(top, bottom))
-            }
-            AppSurfaceTheme.LIQUID_GLASS -> {
-                val lg = liquidTokens ?: resolveLiquidGlassTokens(colors.mint)
-                if (policy.useLiveShader && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                    buildLiquidGlassAgslBrush(
-                        baseColor = baseColor,
-                        accentColor = lg.rimGlow,
-                        isDark = true,
-                        alpha = policy.chromeOpacity,
-                        phase = livePhase
-                    )
-                } else {
-                    val shift = if (policy.useAnimatedGradient) (livePhase - 0.5f) * 0.22f else 0f
-                    val c1 = lerp(baseColor, lg.chromeHighlightTint, 0.34f + shift.coerceAtLeast(0f))
-                        .copy(alpha = (policy.chromeOpacity + 0.08f).coerceAtMost(0.96f))
-                    val c2 = lerp(baseColor, lg.bgMid, 0.38f)
-                        .copy(alpha = policy.chromeOpacity)
-                    val c3 = lerp(baseColor, lg.cardBottomTint, 0.48f)
-                        .copy(alpha = (policy.chromeOpacity + 0.05f).coerceAtMost(0.96f))
-                    Brush.linearGradient(listOf(c1, c2, c3))
-                }
             }
             AppSurfaceTheme.CLAY -> {
                 val top = if (colors.isDark) lerp(baseColor, Color.White, 0.12f) else lerp(baseColor, Color.White, 0.70f)
@@ -633,10 +504,9 @@ fun Modifier.surfaceChromeBackground(
 }
 
 /**
- * Active navigation pill styling aligned to the 3 reference pictures:
+ * Active navigation pill styling aligned to the surface theme presets:
  * - [AppSurfaceTheme.DEFAULT]: flat `mintSoft` fill.
- * - [AppSurfaceTheme.FROSTED_GLASS]: solid vivid user accent circle/pill (matches bold orange pill).
- * - [AppSurfaceTheme.LIQUID_GLASS]: glowing user-accent + emerald gradient pill with crisp reflective rim.
+ * - [AppSurfaceTheme.FROSTED_GLASS]: solid vivid user accent circle/pill.
  * - [AppSurfaceTheme.CLAY]: puffy raised 3D molded accent button with soft inner bevel and drop shadow.
  */
 @Composable
@@ -664,38 +534,6 @@ fun Modifier.activeNavPillBackground(
             )
             .clip(shape)
             .background(colors.mint, shape)
-        AppSurfaceTheme.LIQUID_GLASS -> {
-            val endHue = lerp(colors.mint, Color(0xFF10B981), 0.48f)
-            this
-                .shadow(
-                    elevation = if (policy.realThemeEffectsEnabled) 10.dp else 4.dp,
-                    shape = shape,
-                    ambientColor = endHue.copy(alpha = 0.55f),
-                    spotColor = colors.mint.copy(alpha = 0.55f)
-                )
-                .clip(shape)
-                .background(
-                    brush = Brush.linearGradient(
-                        listOf(
-                            lerp(colors.mint, Color.White, 0.14f),
-                            colors.mint,
-                            endHue
-                        )
-                    ),
-                    shape = shape
-                )
-                .border(
-                    width = 1.dp,
-                    brush = Brush.linearGradient(
-                        listOf(
-                            Color.White.copy(alpha = 0.72f),
-                            Color(0xFF6EE7B7).copy(alpha = 0.38f),
-                            Color.White.copy(alpha = 0.18f)
-                        )
-                    ),
-                    shape = shape
-                )
-        }
         AppSurfaceTheme.CLAY -> this.clayInteractiveSurface(
             shape = shape,
             baseColor = colors.mint,
@@ -715,7 +553,6 @@ fun resolveActiveNavIconTint(
     return when (theme) {
         AppSurfaceTheme.DEFAULT -> colors.mintOnSoft
         AppSurfaceTheme.FROSTED_GLASS,
-        AppSurfaceTheme.LIQUID_GLASS,
         AppSurfaceTheme.CLAY -> colors.onAccent
     }
 }
@@ -765,39 +602,6 @@ fun Modifier.clayInteractiveSurface(
                 shape = shape
             )
     }
-    if (policy.theme == AppSurfaceTheme.LIQUID_GLASS) {
-        val endTone = lerp(baseColor, Color(0xFF10B981), 0.36f)
-        return this
-            .shadow(
-                elevation = elevationDp ?: if (policy.realThemeEffectsEnabled) 12.dp else 6.dp,
-                shape = shape,
-                ambientColor = endTone.copy(alpha = 0.48f),
-                spotColor = baseColor.copy(alpha = 0.52f)
-            )
-            .clip(shape)
-            .background(
-                brush = Brush.linearGradient(
-                    colors = listOf(
-                        lerp(baseColor, Color.White, 0.20f).copy(alpha = 0.94f),
-                        baseColor.copy(alpha = 0.90f),
-                        endTone.copy(alpha = 0.94f)
-                    )
-                ),
-                shape = shape
-            )
-            .border(
-                width = 1.1.dp,
-                brush = Brush.linearGradient(
-                    listOf(
-                        Color.White.copy(alpha = 0.72f),
-                        Color(0xFF6EE7B7).copy(alpha = 0.42f),
-                        Color.White.copy(alpha = 0.22f)
-                    )
-                ),
-                shape = shape
-            )
-    }
-
     val shadowDepth = elevationDp ?: if (policy.realThemeEffectsEnabled) 11.dp else 6.dp
     val highlightTop = lerp(baseColor, Color.White, if (isDark) 0.22f else 0.42f)
     val shadowBottom = lerp(baseColor, Color.Black, if (isDark) 0.26f else 0.18f)
@@ -831,7 +635,7 @@ fun Modifier.clayInteractiveSurface(
 
 /**
  * Miniature swatch preview used inside ThemeSettingsScreen option cards so users can immediately
- * recognize Frosted Glass blobs, palette-adaptive forest-teal/emerald Liquid Glass, and puffy pastel Clay.
+ * recognize Frosted Glass blobs and puffy pastel Clay.
  */
 @Composable
 fun SurfacePresetSwatchPreview(
@@ -876,36 +680,6 @@ fun SurfacePresetSwatchPreview(
                         center = Offset(w * 0.34f, h * 0.50f)
                     )
                 }
-                AppSurfaceTheme.LIQUID_GLASS -> {
-                    val lg = resolveLiquidGlassTokens(accentColor)
-                    drawRect(
-                        Brush.linearGradient(
-                            listOf(lg.bgTop, lg.bgMid, lg.bgBottom)
-                        )
-                    )
-                    drawAmbientBlob(Offset(w * 0.18f, h * 0.24f), w * 0.60f, lg.orbSecondary.copy(alpha = 0.72f))
-                    drawAmbientBlob(Offset(w * 0.86f, h * 0.78f), w * 0.62f, lg.orbPrimary.copy(alpha = 0.70f))
-                    drawRoundRect(
-                        brush = Brush.linearGradient(
-                            listOf(Color(0x66FFFFFF), lg.emeraldGlow.copy(alpha = 0.20f))
-                        ),
-                        topLeft = Offset(w * 0.14f, h * 0.22f),
-                        size = Size(w * 0.72f, h * 0.56f),
-                        cornerRadius = CornerRadius(7.dp.toPx(), 7.dp.toPx())
-                    )
-                    drawRoundRect(
-                        color = lg.rimGlow.copy(alpha = 0.85f),
-                        topLeft = Offset(w * 0.14f, h * 0.22f),
-                        size = Size(w * 0.72f, h * 0.56f),
-                        cornerRadius = CornerRadius(7.dp.toPx(), 7.dp.toPx()),
-                        style = Stroke(width = 1.dp.toPx())
-                    )
-                    drawCircle(
-                        color = lg.accent,
-                        radius = w * 0.13f,
-                        center = Offset(w * 0.66f, h * 0.50f)
-                    )
-                }
                 AppSurfaceTheme.CLAY -> {
                     drawRect(if (isDark) Color(0xFF232538) else Color(0xFFEAEBF5))
                     val cardColor = if (isDark) Color(0xFF323550) else Color(0xFFF6F7FD)
@@ -943,66 +717,5 @@ fun Modifier.optionalSurfaceBlurLayer(policy: SurfaceEffectPolicy): Modifier {
         this.blur(policy.blurRadiusDp.dp)
     } else {
         this
-    }
-}
-
-private const val LIQUID_GLASS_AGSL_SHADER = """
-uniform float2 iResolution;
-uniform float iTime;
-uniform half4 iBaseColor;
-uniform half4 iAccentColor;
-uniform float iAlpha;
-
-half4 main(float2 fragCoord) {
-    float2 uv = fragCoord / max(iResolution, float2(1.0));
-    float wave = sin((uv.x * 3.14159 * 1.4) + (uv.y * 2.2) + iTime * 6.28318) * 0.5 + 0.5;
-    float rim = smoothstep(0.0, 0.42, 1.0 - uv.y) * 0.22;
-    float glint = pow(clamp(1.0 - distance(uv, float2(0.18 + 0.34 * sin(iTime * 6.28318), 0.14)), 0.0, 1.0), 3.0) * 0.28;
-    half3 mixed = mix(iBaseColor.rgb, iAccentColor.rgb, half(wave * 0.16));
-    mixed += half3(rim + glint);
-    return half4(clamp(mixed, half3(0.0), half3(1.0)), half(iAlpha));
-}
-"""
-
-@RequiresApi(Build.VERSION_CODES.TIRAMISU)
-private fun buildLiquidGlassAgslBrush(
-    baseColor: Color,
-    accentColor: Color,
-    isDark: Boolean,
-    alpha: Float,
-    phase: Float
-): Brush {
-    return runCatching {
-        val shader = RuntimeShader(LIQUID_GLASS_AGSL_SHADER)
-        shader.setFloatUniform("iResolution", 640f, 180f)
-        shader.setFloatUniform("iTime", phase)
-        shader.setColorUniform(
-            "iBaseColor",
-            android.graphics.Color.argb(
-                255,
-                (baseColor.red * 255f).toInt().coerceIn(0, 255),
-                (baseColor.green * 255f).toInt().coerceIn(0, 255),
-                (baseColor.blue * 255f).toInt().coerceIn(0, 255)
-            )
-        )
-        shader.setColorUniform(
-            "iAccentColor",
-            android.graphics.Color.argb(
-                255,
-                (accentColor.red * 255f).toInt().coerceIn(0, 255),
-                (accentColor.green * 255f).toInt().coerceIn(0, 255),
-                (accentColor.blue * 255f).toInt().coerceIn(0, 255)
-            )
-        )
-        shader.setFloatUniform("iAlpha", alpha.coerceIn(0.45f, 0.96f))
-        ShaderBrush(shader)
-    }.getOrElse {
-        Brush.linearGradient(
-            listOf(
-                lerp(baseColor, Color.White, if (isDark) 0.18f else 0.42f).copy(alpha = alpha),
-                lerp(baseColor, accentColor, 0.12f).copy(alpha = alpha),
-                baseColor.copy(alpha = alpha)
-            )
-        )
     }
 }

@@ -71,77 +71,6 @@ class SurfaceThemePolicyTest {
     }
 
     @Test
-    fun liquidGlassDropsBlurAndRaisesOpacityUnderReducedTransparency() {
-        val policy = resolveSurfaceEffectPolicy(
-            theme = AppSurfaceTheme.LIQUID_GLASS,
-            realThemeEffectsEnabled = false,
-            isPowerSaveMode = false,
-            isReducedTransparency = true,
-            sdkInt = 34
-        )
-        assertTrue(policy.isFallbackActive)
-        assertTrue(SurfaceFallbackReason.REDUCED_TRANSPARENCY in policy.fallbackReasons)
-        assertEquals(0f, policy.blurRadiusDp, 0.0001f)
-        assertEquals(0, policy.windowBlurRadiusPx)
-        assertTrue(policy.chromeOpacity >= 0.95f)
-        assertTrue(policy.cardOpacity >= 0.95f)
-        assertTrue(policy.useSpecularRim)
-        assertFalse(policy.useLiveShader)
-        assertFalse(policy.useAnimatedGradient)
-    }
-
-    @Test
-    fun liquidGlassDropsBlurAndRaisesOpacityPreAndroid12() {
-        val policy = resolveSurfaceEffectPolicy(
-            theme = AppSurfaceTheme.LIQUID_GLASS,
-            realThemeEffectsEnabled = false,
-            isPowerSaveMode = false,
-            isReducedTransparency = false,
-            sdkInt = 30
-        )
-        assertTrue(policy.isFallbackActive)
-        assertTrue(SurfaceFallbackReason.PRE_ANDROID_12 in policy.fallbackReasons)
-        assertEquals(0f, policy.blurRadiusDp, 0.0001f)
-        assertEquals(0, policy.windowBlurRadiusPx)
-        assertTrue(policy.chromeOpacity >= 0.95f)
-        assertTrue(policy.cardOpacity >= 0.95f)
-        assertTrue(policy.useSpecularRim)
-    }
-
-    @Test
-    fun liquidGlassRealEffectsEnablesAgslAndAmbientMotionOnAndroid13Plus() {
-        val policy = resolveSurfaceEffectPolicy(
-            theme = AppSurfaceTheme.LIQUID_GLASS,
-            realThemeEffectsEnabled = true,
-            isPowerSaveMode = true,
-            isReducedTransparency = true,
-            sdkInt = 33
-        )
-        assertFalse(policy.isFallbackActive)
-        assertTrue(policy.useLiveShader)
-        assertFalse(policy.useAnimatedGradient)
-        assertTrue(policy.useAmbientMotion)
-        assertTrue(policy.windowBlurRadiusPx > 0)
-        assertTrue(policy.blurRadiusDp > 0f)
-    }
-
-    @Test
-    fun liquidGlassRealEffectsUsesAnimatedGradientFallbackPreAndroid13() {
-        val policy = resolveSurfaceEffectPolicy(
-            theme = AppSurfaceTheme.LIQUID_GLASS,
-            realThemeEffectsEnabled = true,
-            isPowerSaveMode = false,
-            isReducedTransparency = false,
-            sdkInt = 30
-        )
-        assertFalse(policy.useLiveShader)
-        assertTrue(policy.useAnimatedGradient)
-        assertTrue(policy.useAmbientMotion)
-        assertEquals(0f, policy.blurRadiusDp, 0.0001f)
-        assertEquals(0, policy.windowBlurRadiusPx)
-    }
-
-    @Test
     fun clayUsesDepthWithoutBlurAndThickestCornerRadii() {
         val staticClay = resolveSurfaceEffectPolicy(
             theme = AppSurfaceTheme.CLAY,
@@ -174,7 +103,7 @@ class SurfaceThemePolicyTest {
     }
 
     @Test
-    fun paletteOverlayPreservesUserAccentAndAdaptsLiquidGlassFromForestTeal() {
+    fun paletteOverlayPreservesUserAccent() {
         val frostedLight = resolveSurfacePaletteOverlay(LightAppColors, AppSurfaceTheme.FROSTED_GLASS)
         assertFalse(frostedLight.isDark)
         assertEquals(LightAppColors.mint, frostedLight.mint)
@@ -183,18 +112,12 @@ class SurfaceThemePolicyTest {
         assertTrue(frostedDark.isDark)
         assertEquals(DarkAppColors.mint, frostedDark.mint)
 
-        val liquidDefault = resolveSurfacePaletteOverlay(LightAppColors, AppSurfaceTheme.LIQUID_GLASS)
-        assertTrue(liquidDefault.isDark)
-        assertTrue(liquidDefault.background.green > liquidDefault.background.red)
-
-        val oceanBase = com.clros.ui.theme.buildCustomAppColors(com.clros.ui.theme.AppCustomColorShade.OCEAN, darkTheme = false)
-        val liquidOcean = resolveSurfacePaletteOverlay(oceanBase, AppSurfaceTheme.LIQUID_GLASS)
-        assertTrue(liquidOcean.isDark)
-        assertTrue(liquidOcean.background != liquidDefault.background)
-        assertTrue(liquidOcean.background.blue > liquidDefault.background.blue)
-
         val clayLight = resolveSurfacePaletteOverlay(LightAppColors, AppSurfaceTheme.CLAY)
         assertFalse(clayLight.isDark)
         assertEquals(LightAppColors.mint, clayLight.mint)
+
+        val clayDark = resolveSurfacePaletteOverlay(DarkAppColors, AppSurfaceTheme.CLAY)
+        assertTrue(clayDark.isDark)
+        assertEquals(DarkAppColors.mint, clayDark.mint)
     }
 }

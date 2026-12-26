@@ -601,6 +601,13 @@ class SecureSessionStore(context: Context) {
         prefs.edit().putBoolean(KEY_NOISE_CANCELLATION_ENABLED, enabled).apply()
     }
 
+    fun getMicBoostDb(): Int =
+        normalizeMicBoostDb(prefs.getInt(KEY_MIC_BOOST_DB, 0))
+
+    fun setMicBoostDb(boostDb: Int) {
+        prefs.edit().putInt(KEY_MIC_BOOST_DB, normalizeMicBoostDb(boostDb)).apply()
+    }
+
     fun getAudioCodecPreferences(): List<SipAudioCodecItem>? {
         val raw = prefs.getString(KEY_AUDIO_CODECS_JSON, null) ?: return null
         return runCatching {
@@ -1625,6 +1632,13 @@ class SecureSessionStore(context: Context) {
         private const val KEY_BACKUP_CUSTOM_FOLDER_LABEL = "pref_backup_custom_folder_label_v1"
         private const val KEY_BACKUP_DEFAULT_BASE_NAME = "pref_backup_default_base_name_v1"
         private const val KEY_KNOWN_SIM_OPERATOR_MAP = "pref_known_sim_operator_map_v1"
+        private const val KEY_MIC_BOOST_DB = "pref_mic_boost_db_v1"
+
+        val MIC_BOOST_STEPS_DB: List<Int> = listOf(0, 3, 6, 9, 12)
+
+        fun normalizeMicBoostDb(rawDb: Int): Int {
+            return MIC_BOOST_STEPS_DB.minByOrNull { kotlin.math.abs(it - rawDb) } ?: 0
+        }
 
         private const val LEGACY_KEY_USERNAME = "sip_username"
         private const val LEGACY_KEY_PASSWORD = "sip_password"

@@ -49,13 +49,13 @@ import kotlin.math.sin
 
 /**
  * Pure-Kotlin timeline math for the CLros Phone animated logo splash screen.
- * Scales the original 10.2-second motion choreography cleanly into a crisp 2.2-second launch
- * experience (2.08s active choreography + 0.12s settle) with zero initial dead frame.
+ * Scales the original 10.2-second motion choreography cleanly into a fast 0.85-second launch
+ * experience (0.76s active choreography + 0.09s settle) with zero initial dead frame.
  */
 object LaunchLogoTimeline {
-    const val TOTAL_DURATION_MS: Long = 2_200L
-    const val ACTIVE_PLAYBACK_MS: Long = 2_080L
-    const val REDUCED_MOTION_HOLD_MS: Long = 900L
+    const val TOTAL_DURATION_MS: Long = 850L
+    const val ACTIVE_PLAYBACK_MS: Long = 760L
+    const val REDUCED_MOTION_HOLD_MS: Long = 300L
 
     const val START_T: Float = 0.22f
     const val END_T: Float = 10.2f

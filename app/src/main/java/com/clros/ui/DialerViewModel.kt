@@ -299,6 +299,7 @@ data class DialerUiState(
     val hasContactsPermission: Boolean = false,
     val autoRecordCalls: Boolean = false,
     val noiseCancellationEnabled: Boolean = true,
+    val micBoostDb: Int = 0,
     val hasPrivilegedSimRecording: Boolean = false,
     val themeMode: AppThemeMode = AppThemeMode.SYSTEM,
     val colorSource: AppColorSource = AppColorSource.DEFAULT,
@@ -532,6 +533,7 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
             floatingOverlayThemeMode = initialOverlayThemeMode,
             autoRecordCalls = sessionStore.isAutoRecordEnabled(),
             noiseCancellationEnabled = sessionStore.isNoiseCancellationEnabled(),
+            micBoostDb = sessionStore.getMicBoostDb(),
             hasPrivilegedSimRecording = OemRecordingHelper.hasPrivilegedVoiceCallGrant(application),
             themeMode = sessionStore.getAppThemeMode(),
             colorSource = sessionStore.getAppColorSource(),
@@ -2231,6 +2233,17 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
         _uiState.update { it.copy(noiseCancellationEnabled = enabled) }
         viewModelScope.launch {
             _messages.emit(if (enabled) "Noise cancellation enabled" else "Noise cancellation turned off")
+        }
+    }
+
+    fun setMicBoostDb(boostDb: Int) {
+        val normalized = SecureSessionStore.normalizeMicBoostDb(boostDb)
+        sessionStore.setMicBoostDb(normalized)
+        sipManager.setMicBoostDb(normalized)
+        _uiState.update { it.copy(micBoostDb = normalized) }
+        viewModelScope.launch {
+            val label = if (normalized == 0) "Mic boost turned off" else "Mic boost set to +$normalized dB"
+            _messages.emit(label)
         }
     }
 

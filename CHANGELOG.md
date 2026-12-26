@@ -3,28 +3,15 @@
 All notable changes to **CLros Phone** are documented in this file.
 The GitHub Release workflow automatically pulls the matching version section below for minimal release notes.
 
-## [1.2.16.3beta]
+## [1.2.17]
 
 ### Highlights
-- **Dialpad Cleanup:** Removed the top suggested contact name and number below the typed number while keeping the carrier badge visible.
-- **Improved Landscape Dialpad:** Kept the typed-number area permanently open in landscape mode (blank with no `+` icon when empty; showing the typed number, `+` button, and carrier badge when typing; displaying copied clipboard suggestions in the same space without shifting keys) and replaced keypad scrolling with an evenly sized, compact 4×3 grid that fits cleanly on short screens.
-
-## [1.2.16.2beta]
-
-### Highlights
-- **Surface Theme Presets (Frosted Glass, Liquid Glass & Clay):** Added selectable surface themes under **Theme and customization → Themes** (**Default**, **Frosted Glass**, **Liquid Glass**, and **Clay**) with matching ambient backdrops, refined card styling, rounder corners, active navigation pills, and themed floating call overlays while keeping your chosen accent color.
-- **Green Palette-Adaptive Liquid Glass:** Updated **Liquid Glass** to a deep forest teal to emerald green gradient by default that adapts dynamically to **Default**, **System**, and **Custom** color palettes.
-- **Opt-In Real Theme Effects:** Added a **Real theme effects** toggle (Off by default) with a battery and GPU confirmation dialog before enabling, automatic Battery Saver and reduced-transparency fallbacks, and local-only device storage.
+- **Microphone Boost (Sound Settings):** Added an adjustable **Microphone boost** control (**Off / +3 / +6 / +9 / +12 dB**) in **Settings → Sound and notifications** that applies live to active SIP calls and relaxes aggressive noise gating when enabled so callers hear quiet voices clearly (including on Realme 8 devices).
+- **SIP Call Stability & Audio Drop Fixes:** Held a low-latency Wi-Fi lock alongside the wake lock during active SIP calls, tightened NAT keep-alive (`25 s`), enabled symmetric RTP with a `60 s` RTP timeout and `100 ms` adaptive jitter buffer, disabled competing engine network state monitoring, added a `4 s` active-call offline grace window against brief handovers, and added automatic audio focus recovery so mid-call sound no longer cuts out.
+- **Faster App Open:** Deferred non-essential startup tasks (notification channels, update scheduler, diagnostic logger init, and background SIP sync) off the main thread while keeping theme and privacy settings immediate, and shortened the launch splash animation to `0.85 s` (tap to skip still supported).
+- **Surface Theme Presets (Frosted Glass & Clay):** Added selectable surface themes under **Theme and customization → Themes** (**Default**, **Frosted Glass**, and **Clay**) with matching ambient backdrops, refined card styling, rounder corners, active navigation pills, themed floating call overlays, and an opt-in **Real theme effects** toggle (Off by default) with Battery Saver and reduced-transparency fallbacks. Removed **Liquid Glass** completely.
 - **Removed Call Pulse Animation:** Completely removed the **Call pulse animation** feature, including its customization screen, settings option, active call and call bar status dots, and floating overlay pulse dot. Unrelated cues such as incoming call animations remain unchanged.
-
-## [1.2.16.1beta]
-
-### Highlights
-- **Landscape Main Screen & Navigation Rail:** Added a compact single-row landscape header in Top tabs mode (showing Recent calls and Contacts inline between Edit, SIM, and Settings), improved screen-edge and notch/cutout spacing across call logs and contacts, and moved the Bottom navigation pill upright along the physical bottom edge of the device (Balance, Contacts, Recents, and the dialpad button below).
-- **Split-Pane Landscape Dialpad:** Updated wide landscape mode to open the dialpad as a docked right-side panel while showing recent calls when empty and live T9 suggestions on the left, hiding the vertical navigation rail while open and keeping portrait unchanged.
-- **Big-Screen Split-Pane Settings:** Redesigned Settings in landscape to keep the main menu pinned on the left, open Theme & customization by default on the right, and display each selected section and nested page inside the right pane.
-- **Two-Column Landscape Active Call Screen:** Rearranged the active call screen in landscape so caller details stay on the left while call controls and the DTMF keypad swap cleanly on the right above Speaker, End Call, and Keypad.
-- **Theme & Customization Cleanup:** Removed the duplicate Call pulse animation entry in Theme & customization.
+- **Landscape Layouts & Dialpad Improvements:** Added the single-row landscape main header, vertical navigation rail along the bottom edge, split-pane landscape dialpad (with permanently open empty typing area, no top contact suggestion, carrier badge preserved, and non-scrolling evenly scaled 4×3 keypad), big-screen split-pane Settings, and two-column landscape active call screen.
 
 ## [1.2.16]
 
