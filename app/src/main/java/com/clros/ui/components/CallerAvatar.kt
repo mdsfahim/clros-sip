@@ -56,8 +56,10 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.unit.dp
 import androidx.core.content.res.ResourcesCompat
 import com.clros.R
+import com.clros.ui.theme.LocalSurfaceEffectPolicy
 import com.clros.data.BangladeshNumberUtils
 import com.clros.data.local.CallDirection
 import com.clros.data.local.CallLogEntity
@@ -757,6 +759,24 @@ fun CallerWaveAvatar(
                     initialScript = initialScript,
                     letterTypeface = letterTypeface,
                     bgColor = bgColor
+                )
+            }
+        }
+        val surfacePolicy = LocalSurfaceEffectPolicy.current
+        if (surfacePolicy.useClayDepth) {
+            // Static zero-shadow inner bevel highlight so avatars stay lightweight in LazyColumn rows.
+            Canvas(modifier = Modifier.fillMaxSize()) {
+                val strokePx = 1.5.dp.toPx()
+                drawCircle(
+                    brush = Brush.linearGradient(
+                        colors = listOf(
+                            Color.White.copy(alpha = if (c.isDark) 0.28f else 0.58f),
+                            Color.Transparent,
+                            Color.Black.copy(alpha = if (c.isDark) 0.30f else 0.14f)
+                        )
+                    ),
+                    radius = (this.size.minDimension / 2f) - (strokePx / 2f),
+                    style = Stroke(width = strokePx)
                 )
             }
         }

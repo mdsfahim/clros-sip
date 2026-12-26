@@ -1,10 +1,5 @@
 package com.clros.ui.components
 
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -31,8 +26,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -40,19 +33,17 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.foundation.layout.offset
 import com.clros.R
 import com.clros.sip.CallOverlayController
 import com.clros.sip.CallPhase
 import com.clros.sip.CallUiState
-import com.clros.ui.screens.CallPulseIndicator
-import com.clros.ui.theme.AppMotion
 import com.clros.ui.theme.AppSpacing
-import com.clros.ui.theme.CallPulseMotionStyle
+import com.clros.ui.theme.AppSurfaceTheme
 import com.clros.ui.theme.LocalAppColors
 import com.clros.ui.theme.LocalAppTextStyles
+import com.clros.ui.theme.LocalSurfaceEffectPolicy
 import com.clros.ui.theme.PhosphorIcons
-import com.clros.ui.theme.ResolvedCallPulseEffect
+import com.clros.ui.theme.surfaceChromeBackground
 import com.clros.ui.theme.pressScale
 
 /**
@@ -67,15 +58,12 @@ fun InAppActiveCallBar(
     onReturnToCall: () -> Unit,
     onAnswer: () -> Unit,
     onHangup: () -> Unit,
-    modifier: Modifier = Modifier,
-    pulseStyle: CallPulseMotionStyle = CallPulseMotionStyle.ADAPTIVE
+    modifier: Modifier = Modifier
 ) {
     if (!callState.isActive) return
 
-    val context = LocalContext.current
     val c = LocalAppColors.current
     val t = LocalAppTextStyles.current
-    val reducedMotion = androidx.compose.runtime.remember(context) { AppMotion.isReducedMotion(context) }
 
     val isIncoming = callState.phase == CallPhase.INCOMING_RINGING
     val isOnHold = callState.phase == CallPhase.ON_HOLD
@@ -83,23 +71,6 @@ fun InAppActiveCallBar(
         isOnHold -> Color(0xFFB45309)
         isIncoming -> Color(0xFF047857)
         else -> Color(0xFF0E8A5F)
-    }
-    val pulseDotColor = if (isOnHold) Color(0xFFFDE68A) else Color(0xFFA7F3D0)
-    val resolvedEffect = pulseStyle.resolveEffect(callState.phase, reducedMotion)
-    val badgeScale = if (resolvedEffect == ResolvedCallPulseEffect.RIPPLE || resolvedEffect == ResolvedCallPulseEffect.BEACON) {
-        val transition = rememberInfiniteTransition(label = "in_app_call_badge_${resolvedEffect.name}")
-        val animated by transition.animateFloat(
-            initialValue = 1f,
-            targetValue = if (resolvedEffect == ResolvedCallPulseEffect.RIPPLE) 1.05f else 1.035f,
-            animationSpec = infiniteRepeatable(
-                animation = tween(durationMillis = resolvedEffect.cycleDurationMs / 2),
-                repeatMode = RepeatMode.Reverse
-            ),
-            label = "in_app_call_badge_scale"
-        )
-        animated
-    } else {
-        1f
     }
 
     val slotBadge = CallOverlayController.formatSlotBadge(callState)
@@ -116,6 +87,9 @@ fun InAppActiveCallBar(
     }
     val returnContentDesc = "${callState.title}, $subtitleText"
 
+    val surfacePolicy = LocalSurfaceEffectPolicy.current
+    val isDefaultSurface = surfacePolicy.theme == AppSurfaceTheme.DEFAULT
+    val barShape = RoundedCornerShape(18.dp)
     Box(
         modifier = modifier
             .fillMaxWidth()
@@ -124,13 +98,19 @@ fun InAppActiveCallBar(
             .padding(horizontal = AppSpacing.s200, vertical = AppSpacing.s75)
     ) {
         Surface(
-            shape = RoundedCornerShape(18.dp),
-            color = barColor,
-            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.16f)),
-            shadowElevation = 3.dp,
+            shape = barShape,
+            color = if (isDefaultSurface) barColor else Color.Transparent,
+            border = if (isDefaultSurface) BorderStroke(1.dp, Color.White.copy(alpha = 0.16f)) else null,
+            shadowElevation = if (isDefaultSurface) 3.dp else 0.dp,
             modifier = Modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(18.dp))
+                .surfaceChromeBackground(
+                    shape = barShape,
+                    baseColor = barColor,
+                    colors = c,
+                    policy = surfacePolicy
+                )
+                .clip(barShape)
                 .semantics { contentDescription = returnContentDesc }
                 .clickable(role = Role.Button, onClick = onReturnToCall)
                 .testTag("in_app_return_to_call_bar")
@@ -142,37 +122,17 @@ fun InAppActiveCallBar(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Box(
-                    modifier = Modifier.size(36.dp),
+                    modifier = Modifier
+                        .size(36.dp)
+                        .clip(CircleShape)
+                        .background(Color.White.copy(alpha = 0.18f)),
                     contentAlignment = Alignment.Center
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .size(36.dp)
-                            .graphicsLayer {
-                                scaleX = badgeScale
-                                scaleY = badgeScale
-                            }
-                            .clip(CircleShape)
-                            .background(Color.White.copy(alpha = 0.18f)),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = PhosphorIcons.Phone,
-                            contentDescription = null,
-                            tint = Color.White,
-                            modifier = Modifier.size(18.dp)
-                        )
-                    }
-                    CallPulseIndicator(
-                        phase = callState.phase,
-                        pulseStyle = pulseStyle,
-                        color = pulseDotColor,
-                        dotSize = 7.dp,
-                        reducedMotion = reducedMotion,
-                        modifier = Modifier
-                            .align(Alignment.TopEnd)
-                            .offset(x = 4.dp, y = (-4).dp)
-                            .testTag("in_app_call_bar_pulse_indicator")
+                    Icon(
+                        imageVector = PhosphorIcons.Phone,
+                        contentDescription = null,
+                        tint = Color.White,
+                        modifier = Modifier.size(18.dp)
                     )
                 }
 

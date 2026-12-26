@@ -81,10 +81,14 @@ import com.clros.ui.components.CallerWaveAvatar
 import com.clros.ui.theme.AppMotion
 import com.clros.ui.theme.AppRadius
 import com.clros.ui.theme.AppSpacing
+import com.clros.ui.theme.AppSurfaceTheme
 import com.clros.ui.theme.LocalAppColors
 import com.clros.ui.theme.LocalAppTextStyles
+import com.clros.ui.theme.LocalSurfaceEffectPolicy
 import com.clros.ui.theme.PhosphorIcons
 import com.clros.ui.theme.pressScale
+import com.clros.ui.theme.surfaceAmbientBackground
+import com.clros.ui.theme.surfaceChromeBackground
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -177,7 +181,7 @@ fun IncomingCallScreen(
     Box(
         modifier = modifier
             .fillMaxSize()
-            .background(c.background)
+            .surfaceAmbientBackground()
             .statusBarsPadding()
             .navigationBarsPadding(),
         contentAlignment = Alignment.TopCenter
@@ -378,11 +382,20 @@ fun IncomingCallScreen(
                 Spacer(modifier = Modifier.height(AppSpacing.s200))
 
                 // Miniature notched SIM/SIP pill: "via <SIM/SIP Name>"
+                val surfacePolicy = LocalSurfaceEffectPolicy.current
+                val isDefaultSurface = surfacePolicy.theme == AppSurfaceTheme.DEFAULT
                 Surface(
                     shape = CircleShape,
-                    color = c.surfaceMuted,
-                    border = BorderStroke(1.dp, c.outline),
-                    modifier = Modifier.testTag("incoming_call_line_pill")
+                    color = if (isDefaultSurface) c.surfaceMuted else Color.Transparent,
+                    border = if (isDefaultSurface) BorderStroke(1.dp, c.outline) else null,
+                    modifier = Modifier
+                        .surfaceChromeBackground(
+                            shape = CircleShape,
+                            baseColor = c.surfaceMuted,
+                            colors = c,
+                            policy = surfacePolicy
+                        )
+                        .testTag("incoming_call_line_pill")
                 ) {
                     Row(
                         modifier = Modifier.padding(horizontal = AppSpacing.s200, vertical = AppSpacing.s75),
@@ -411,9 +424,23 @@ fun IncomingCallScreen(
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
                 val isMutedState = state.isRingerMuted
+                val mutePolicy = LocalSurfaceEffectPolicy.current
+                val muteDefault = mutePolicy.theme == AppSurfaceTheme.DEFAULT
                 Surface(
                     modifier = Modifier
                         .heightIn(min = 48.dp)
+                        .then(
+                            if (isMutedState || muteDefault) {
+                                Modifier
+                            } else {
+                                Modifier.surfaceChromeBackground(
+                                    shape = CircleShape,
+                                    baseColor = c.surfaceMuted,
+                                    colors = c,
+                                    policy = mutePolicy
+                                )
+                            }
+                        )
                         .clip(CircleShape)
                         .pressScale()
                         .clickable {
@@ -422,11 +449,16 @@ fun IncomingCallScreen(
                         }
                         .testTag("incoming_call_mute_button"),
                     shape = CircleShape,
-                    color = if (isMutedState) c.warningSoft else c.surfaceMuted,
-                    border = BorderStroke(
-                        width = if (isMutedState) 1.5.dp else 1.dp,
-                        color = if (isMutedState) c.warning else c.outline
-                    )
+                    color = when {
+                        isMutedState -> c.warningSoft
+                        muteDefault -> c.surfaceMuted
+                        else -> Color.Transparent
+                    },
+                    border = when {
+                        isMutedState -> BorderStroke(1.5.dp, c.warning)
+                        muteDefault -> BorderStroke(1.dp, c.outline)
+                        else -> null
+                    }
                 ) {
                     Row(
                         modifier = Modifier.padding(

@@ -56,6 +56,7 @@ import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.InterceptPlatformTextInput
 import androidx.compose.ui.platform.LocalContext
@@ -79,11 +80,15 @@ import com.clros.telecom.TelecomSimInfo
 import com.clros.ui.theme.AppMotion
 import com.clros.ui.theme.AppRadius
 import com.clros.ui.theme.AppSpacing
+import com.clros.ui.theme.AppSurfaceTheme
 import com.clros.ui.theme.LocalAppColors
 import com.clros.ui.theme.LocalAppDisplayMetrics
 import com.clros.ui.theme.LocalAppTextStyles
+import com.clros.ui.theme.LocalSurfaceEffectPolicy
 import com.clros.ui.theme.PhosphorIcons
+import com.clros.ui.theme.clayInteractiveSurface
 import com.clros.ui.theme.pressScale
+import com.clros.ui.theme.surfaceChromeBackground
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -475,15 +480,24 @@ fun DialpadSheet(
         onClearAll()
     }
 
+    val surfacePolicy = LocalSurfaceEffectPolicy.current
+    val isDefaultSurface = surfacePolicy.theme == AppSurfaceTheme.DEFAULT
+    val sheetShape = if (isLandscapeSidePane) {
+        RoundedCornerShape(topStart = AppRadius.xxl, bottomStart = AppRadius.xxl)
+    } else {
+        RoundedCornerShape(topStart = AppRadius.xxl, topEnd = AppRadius.xxl)
+    }
     Surface(
-        modifier = if (isLandscapeSidePane) modifier.fillMaxSize() else modifier.fillMaxWidth(),
-        shape = if (isLandscapeSidePane) {
-            RoundedCornerShape(topStart = AppRadius.xxl, bottomStart = AppRadius.xxl)
-        } else {
-            RoundedCornerShape(topStart = AppRadius.xxl, topEnd = AppRadius.xxl)
-        },
-        color = c.surface,
-        border = BorderStroke(1.dp, c.outline)
+        modifier = (if (isLandscapeSidePane) modifier.fillMaxSize() else modifier.fillMaxWidth())
+            .surfaceChromeBackground(
+                shape = sheetShape,
+                baseColor = c.surface,
+                colors = c,
+                policy = surfacePolicy
+            ),
+        shape = sheetShape,
+        color = if (isDefaultSurface) c.surface else Color.Transparent,
+        border = if (isDefaultSurface) BorderStroke(1.dp, c.outline) else null
     ) {
         Column(
             modifier = Modifier
@@ -836,8 +850,20 @@ fun DialpadSheet(
                                 .weight(1f)
                                 .height(effectivePillHeight)
                                 .pressScale()
-                                .clip(RoundedCornerShape(AppRadius.xl))
-                                .background(c.mint)
+                                .then(
+                                    if (isDefaultSurface || surfacePolicy.theme == AppSurfaceTheme.FROSTED_GLASS) {
+                                        Modifier
+                                            .clip(RoundedCornerShape(AppRadius.xl))
+                                            .background(c.mint)
+                                    } else {
+                                        Modifier.clayInteractiveSurface(
+                                            shape = RoundedCornerShape(AppRadius.xl),
+                                            baseColor = c.mint,
+                                            isDark = c.isDark,
+                                            policy = surfacePolicy
+                                        )
+                                    }
+                                )
                                 .testTag("dialpad_sim_only_call_pill")
                         ) {
                             SimCallPillPage(

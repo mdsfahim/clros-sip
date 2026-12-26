@@ -187,14 +187,23 @@ import com.clros.ui.theme.AppColorPalette
 import com.clros.ui.theme.AppMotion
 import com.clros.ui.theme.AppRadius
 import com.clros.ui.theme.AppSpacing
+import com.clros.ui.theme.AppSurfaceTheme
 import com.clros.ui.theme.LandscapeTwoPaneMinWidth
 import com.clros.ui.theme.LocalAppColors
 import com.clros.ui.theme.LocalAppDisplayMetrics
 import com.clros.ui.theme.LocalAppTextStyles
+import com.clros.ui.theme.LocalSurfaceEffectPolicy
+import com.clros.ui.theme.LocalSurfaceThemeRadii
 import com.clros.ui.theme.PhosphorIcons
 import com.clros.ui.theme.PhysicalBottomEdge
+import com.clros.ui.theme.activeNavPillBackground
+import com.clros.ui.theme.clayInteractiveSurface
 import com.clros.ui.theme.pressScale
 import com.clros.ui.theme.rememberPhysicalBottomEdge
+import com.clros.ui.theme.resolveActiveNavIconTint
+import com.clros.ui.theme.surfaceAmbientBackground
+import com.clros.ui.theme.surfaceCardContainer
+import com.clros.ui.theme.surfaceChromeBackground
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -528,7 +537,7 @@ fun DialerMainScreen(
     Box(
         modifier = modifier
             .fillMaxSize()
-            .background(c.background)
+            .surfaceAmbientBackground()
             .onGloballyPositioned { coords ->
                 rootOriginInRoot = coords.positionInRoot()
                 rootSizePx = coords.size
@@ -630,10 +639,11 @@ fun DialerMainScreen(
                         end = if (isSidePaneDialpadOpen) AppSpacing.s75 else contentEndPadding
                     )
             ) {
+                val headerSurfacePolicy = LocalSurfaceEffectPolicy.current
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .background(c.background)
+                        .then(if (headerSurfacePolicy.theme == AppSurfaceTheme.DEFAULT) Modifier.background(c.background) else Modifier)
                         .zIndex(1f)
                         .testTag("dialer_top_chrome")
                 ) {
@@ -1607,17 +1617,25 @@ fun DialerMainScreen(
                         bottom = if (isLandscape) AppSpacing.s200 else AppSpacing.s300
                     )
             ) {
+                val fabPolicy = LocalSurfaceEffectPolicy.current
+                val isFabDefault = fabPolicy.theme == AppSurfaceTheme.DEFAULT
                 FloatingActionButton(
                     onClick = onOpenDialpad,
                     shape = CircleShape,
-                    containerColor = c.mint,
+                    containerColor = if (isFabDefault || fabPolicy.theme == AppSurfaceTheme.FROSTED_GLASS) c.mint else Color.Transparent,
                     contentColor = c.onAccent,
                     elevation = FloatingActionButtonDefaults.elevation(
-                        defaultElevation = 2.dp,
-                        pressedElevation = 1.dp
+                        defaultElevation = if (isFabDefault) 2.dp else 0.dp,
+                        pressedElevation = if (isFabDefault) 1.dp else 0.dp
                     ),
                     modifier = Modifier
                         .size(AppSpacing.s700)
+                        .clayInteractiveSurface(
+                            shape = CircleShape,
+                            baseColor = c.mint,
+                            isDark = c.isDark,
+                            policy = fabPolicy
+                        )
                         .pressScale()
                         .testTag("open_dialpad_fab")
                 ) {
@@ -2115,6 +2133,8 @@ private fun BottomNavigationPillBar(
     modifier: Modifier = Modifier
 ) {
     val c = LocalAppColors.current
+    val surfacePolicy = LocalSurfaceEffectPolicy.current
+    val isDefaultSurface = surfacePolicy.theme == AppSurfaceTheme.DEFAULT
     Row(
         modifier = modifier
             .fillMaxWidth()
@@ -2126,14 +2146,20 @@ private fun BottomNavigationPillBar(
         FloatingActionButton(
             onClick = onOpenDialpad,
             shape = CircleShape,
-            containerColor = c.mint,
+            containerColor = if (isDefaultSurface || surfacePolicy.theme == AppSurfaceTheme.FROSTED_GLASS) c.mint else Color.Transparent,
             contentColor = c.onAccent,
             elevation = FloatingActionButtonDefaults.elevation(
-                defaultElevation = 4.dp,
-                pressedElevation = 1.dp
+                defaultElevation = if (isDefaultSurface) 4.dp else 0.dp,
+                pressedElevation = if (isDefaultSurface) 1.dp else 0.dp
             ),
             modifier = Modifier
                 .size(58.dp)
+                .clayInteractiveSurface(
+                    shape = CircleShape,
+                    baseColor = c.mint,
+                    isDark = c.isDark,
+                    policy = surfacePolicy
+                )
                 .pressScale()
                 .testTag("bottom_nav_dialpad_button")
         ) {
@@ -2149,11 +2175,17 @@ private fun BottomNavigationPillBar(
             modifier = Modifier
                 .weight(1f)
                 .height(58.dp)
+                .surfaceChromeBackground(
+                    shape = CircleShape,
+                    baseColor = c.surface,
+                    colors = c,
+                    policy = surfacePolicy
+                )
                 .testTag("bottom_nav_pill"),
             shape = CircleShape,
-            color = c.surface,
-            border = BorderStroke(1.dp, c.outline),
-            shadowElevation = 4.dp
+            color = if (isDefaultSurface) c.surface else Color.Transparent,
+            border = if (isDefaultSurface) BorderStroke(1.dp, c.outline) else null,
+            shadowElevation = if (isDefaultSurface) 4.dp else 0.dp
         ) {
             Row(
                 modifier = Modifier
@@ -2201,6 +2233,8 @@ private fun VerticalNavigationPillRail(
     modifier: Modifier = Modifier
 ) {
     val c = LocalAppColors.current
+    val surfacePolicy = LocalSurfaceEffectPolicy.current
+    val isDefaultSurface = surfacePolicy.theme == AppSurfaceTheme.DEFAULT
     Column(
         modifier = modifier
             .fillMaxHeight()
@@ -2214,11 +2248,17 @@ private fun VerticalNavigationPillRail(
                 .width(58.dp)
                 .weight(1f, fill = false)
                 .heightIn(min = 172.dp, max = 228.dp)
+                .surfaceChromeBackground(
+                    shape = CircleShape,
+                    baseColor = c.surface,
+                    colors = c,
+                    policy = surfacePolicy
+                )
                 .testTag("bottom_nav_pill"),
             shape = CircleShape,
-            color = c.surface,
-            border = BorderStroke(1.dp, c.outline),
-            shadowElevation = 4.dp
+            color = if (isDefaultSurface) c.surface else Color.Transparent,
+            border = if (isDefaultSurface) BorderStroke(1.dp, c.outline) else null,
+            shadowElevation = if (isDefaultSurface) 4.dp else 0.dp
         ) {
             Column(
                 modifier = Modifier
@@ -2258,14 +2298,20 @@ private fun VerticalNavigationPillRail(
         FloatingActionButton(
             onClick = onOpenDialpad,
             shape = CircleShape,
-            containerColor = c.mint,
+            containerColor = if (isDefaultSurface || surfacePolicy.theme == AppSurfaceTheme.FROSTED_GLASS) c.mint else Color.Transparent,
             contentColor = c.onAccent,
             elevation = FloatingActionButtonDefaults.elevation(
-                defaultElevation = 4.dp,
-                pressedElevation = 1.dp
+                defaultElevation = if (isDefaultSurface) 4.dp else 0.dp,
+                pressedElevation = if (isDefaultSurface) 1.dp else 0.dp
             ),
             modifier = Modifier
                 .size(58.dp)
+                .clayInteractiveSurface(
+                    shape = CircleShape,
+                    baseColor = c.mint,
+                    isDark = c.isDark,
+                    policy = surfacePolicy
+                )
                 .pressScale()
                 .testTag("bottom_nav_dialpad_button")
         ) {
@@ -2288,13 +2334,15 @@ private fun VerticalNavRailIconButton(
     modifier: Modifier = Modifier
 ) {
     val c = LocalAppColors.current
+    val surfacePolicy = LocalSurfaceEffectPolicy.current
+    val isDefaultSurface = surfacePolicy.theme == AppSurfaceTheme.DEFAULT
     val bgColor by animateColorAsState(
-        targetValue = if (selected) c.mintSoft else Color.Transparent,
+        targetValue = if (selected && isDefaultSurface) c.mintSoft else Color.Transparent,
         animationSpec = AppMotion.stateSpec(),
         label = "vertical_nav_rail_bg"
     )
     val iconColor by animateColorAsState(
-        targetValue = if (selected) c.mintOnSoft else c.inkSecondary,
+        targetValue = resolveActiveNavIconTint(selected, c, surfacePolicy.theme),
         animationSpec = AppMotion.stateSpec(),
         label = "vertical_nav_rail_icon"
     )
@@ -2303,8 +2351,18 @@ private fun VerticalNavRailIconButton(
             .widthIn(min = 48.dp)
             .heightIn(min = 48.dp)
             .fillMaxWidth()
-            .clip(CircleShape)
-            .background(bgColor)
+            .then(
+                if (isDefaultSurface) {
+                    Modifier.clip(CircleShape).background(bgColor)
+                } else {
+                    Modifier.activeNavPillBackground(
+                        selected = selected,
+                        shape = CircleShape,
+                        colors = c,
+                        policy = surfacePolicy
+                    ).clip(CircleShape)
+                }
+            )
             .pressScale()
             .clickable(onClick = onClick)
             .semantics { this.selected = selected }
@@ -2330,13 +2388,15 @@ private fun BottomNavPillIconButton(
     modifier: Modifier = Modifier
 ) {
     val c = LocalAppColors.current
+    val surfacePolicy = LocalSurfaceEffectPolicy.current
+    val isDefaultSurface = surfacePolicy.theme == AppSurfaceTheme.DEFAULT
     val bgColor by animateColorAsState(
-        targetValue = if (selected) c.mintSoft else Color.Transparent,
+        targetValue = if (selected && isDefaultSurface) c.mintSoft else Color.Transparent,
         animationSpec = AppMotion.stateSpec(),
         label = "bottom_nav_pill_bg"
     )
     val iconColor by animateColorAsState(
-        targetValue = if (selected) c.mintOnSoft else c.inkSecondary,
+        targetValue = resolveActiveNavIconTint(selected, c, surfacePolicy.theme),
         animationSpec = AppMotion.stateSpec(),
         label = "bottom_nav_pill_icon"
     )
@@ -2344,8 +2404,18 @@ private fun BottomNavPillIconButton(
         modifier = modifier
             .heightIn(min = 48.dp)
             .fillMaxHeight()
-            .clip(CircleShape)
-            .background(bgColor)
+            .then(
+                if (isDefaultSurface) {
+                    Modifier.clip(CircleShape).background(bgColor)
+                } else {
+                    Modifier.activeNavPillBackground(
+                        selected = selected,
+                        shape = CircleShape,
+                        colors = c,
+                        policy = surfacePolicy
+                    ).clip(CircleShape)
+                }
+            )
             .pressScale()
             .clickable(onClick = onClick)
             .semantics { this.selected = selected }
@@ -2374,13 +2444,19 @@ private fun ColorOsTabButton(
     val c = LocalAppColors.current
     val t = LocalAppTextStyles.current
     val metrics = LocalAppDisplayMetrics.current
+    val surfacePolicy = LocalSurfaceEffectPolicy.current
+    val isDefaultSurface = surfacePolicy.theme == AppSurfaceTheme.DEFAULT
     val textColor by animateColorAsState(
-        targetValue = if (selected) c.mint else c.inkSecondary,
+        targetValue = if (selected) {
+            if (isDefaultSurface) c.mint else c.onAccent
+        } else {
+            c.inkSecondary
+        },
         animationSpec = AppMotion.stateSpec(),
         label = "tab_text_color"
     )
     val indicatorColor by animateColorAsState(
-        targetValue = if (selected) c.mint else Color.Transparent,
+        targetValue = if (selected && isDefaultSurface) c.mint else Color.Transparent,
         animationSpec = AppMotion.stateSpec(),
         label = "tab_indicator_color"
     )
@@ -2396,7 +2472,21 @@ private fun ColorOsTabButton(
             .then(if (compactInline) Modifier.width(IntrinsicSize.Max) else Modifier)
             .heightIn(min = AppSpacing.s600)
             .pressScale()
-            .clip(RoundedCornerShape(AppRadius.lg))
+            .then(
+                if (isDefaultSurface) {
+                    Modifier.clip(RoundedCornerShape(AppRadius.lg))
+                } else {
+                    Modifier
+                        .padding(vertical = 4.dp)
+                        .activeNavPillBackground(
+                            selected = selected,
+                            shape = CircleShape,
+                            colors = c,
+                            policy = surfacePolicy
+                        )
+                        .clip(CircleShape)
+                }
+            )
             .clickable(onClick = onClick)
             .padding(horizontal = hPad, vertical = vPad)
             .testTag(testTag),
@@ -2411,22 +2501,24 @@ private fun ColorOsTabButton(
             softWrap = false,
             overflow = TextOverflow.Ellipsis
         )
-        Spacer(modifier = Modifier.height(if (compactInline) 2.dp else AppSpacing.s50))
-        Box(
-            modifier = Modifier
-                .then(
-                    if (compactInline) {
-                        Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 2.dp)
-                    } else {
-                        Modifier.width(AppSpacing.s400)
-                    }
-                )
-                .height(3.dp)
-                .clip(CircleShape)
-                .background(indicatorColor)
-        )
+        if (isDefaultSurface) {
+            Spacer(modifier = Modifier.height(if (compactInline) 2.dp else AppSpacing.s50))
+            Box(
+                modifier = Modifier
+                    .then(
+                        if (compactInline) {
+                            Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 2.dp)
+                        } else {
+                            Modifier.width(AppSpacing.s400)
+                        }
+                    )
+                    .height(3.dp)
+                    .clip(CircleShape)
+                    .background(indicatorColor)
+            )
+        }
     }
 }
 
@@ -2911,9 +3003,29 @@ private fun PhoneRecentsTabContent(
                         }
                         var rowBoundsInRoot by remember(group.groupKey) { mutableStateOf(Rect.Zero) }
 
+                        val rowSurfacePolicy = LocalSurfaceEffectPolicy.current
+                        val rowRadii = LocalSurfaceThemeRadii.current
+                        val isDefaultRowSurface = rowSurfacePolicy.theme == AppSurfaceTheme.DEFAULT
+                        val rowShape = RoundedCornerShape(rowRadii.row)
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()
+                                .then(
+                                    if (!isDefaultRowSurface) {
+                                        Modifier
+                                            .padding(horizontal = AppSpacing.s100, vertical = 3.dp)
+                                            .surfaceCardContainer(
+                                                shape = rowShape,
+                                                baseColor = c.surface,
+                                                colors = c,
+                                                policy = rowSurfacePolicy,
+                                                selected = isSelected,
+                                                cornerRadiusDp = rowRadii.row
+                                            )
+                                    } else {
+                                        Modifier
+                                    }
+                                )
                                 .onGloballyPositioned { coords ->
                                     rowBoundsInRoot = coords.boundsInRoot()
                                 }
@@ -3513,22 +3625,32 @@ private fun RecentSpotlightHoldOverlay(
                     .testTag("recent_spotlight_scrim")
             )
 
+            val spotlightPolicy = LocalSurfaceEffectPolicy.current
+            val spotlightRadii = LocalSurfaceThemeRadii.current
+            val isDefaultSpotlight = spotlightPolicy.theme == AppSurfaceTheme.DEFAULT
+            val spotlightRowShape = RoundedCornerShape(if (isDefaultSpotlight) AppRadius.xl else spotlightRadii.row)
             // 2. Bright spotlight copy of the EXACT held row at its exact screen coordinates
             Surface(
                 modifier = Modifier
                     .offset { IntOffset(rowLeftPx.roundToInt(), rowTopPx.roundToInt()) }
                     .width(rowWidthDp)
                     .heightIn(min = rowHeightDp)
+                    .surfaceChromeBackground(
+                        shape = spotlightRowShape,
+                        baseColor = c.surface,
+                        colors = c,
+                        policy = spotlightPolicy
+                    )
                     .clickable(
                         interactionSource = remember { MutableInteractionSource() },
                         indication = null,
                         onClick = onDismiss
                     )
                     .testTag("recent_spotlight_row_${log.id}"),
-                shape = RoundedCornerShape(AppRadius.xl),
-                color = c.surface,
-                shadowElevation = 10.dp,
-                border = BorderStroke(1.dp, c.outline)
+                shape = spotlightRowShape,
+                color = if (isDefaultSpotlight) c.surface else Color.Transparent,
+                shadowElevation = if (isDefaultSpotlight) 10.dp else 0.dp,
+                border = if (isDefaultSpotlight) BorderStroke(1.dp, c.outline) else null
             ) {
                 RecentCallLogRowContent(
                     group = state.group,
@@ -3572,15 +3694,22 @@ private fun RecentSpotlightHoldOverlay(
                     .offset { IntOffset(menuLeftPx.roundToInt(), menuTopPx.roundToInt()) }
                     .onSizeChanged { measuredMenuSize = it }
             ) {
+                val menuShape = RoundedCornerShape(if (isDefaultSpotlight) AppRadius.xl else spotlightRadii.card)
                 Surface(
                     modifier = Modifier
                         .widthIn(min = 168.dp, max = 212.dp)
                         .heightIn(max = maxMenuHeightDp)
+                        .surfaceChromeBackground(
+                            shape = menuShape,
+                            baseColor = c.surface,
+                            colors = c,
+                            policy = spotlightPolicy
+                        )
                         .testTag("call_log_context_menu_${log.id}"),
-                    shape = RoundedCornerShape(AppRadius.xl),
-                    color = c.surface,
-                    shadowElevation = 14.dp,
-                    border = BorderStroke(1.dp, c.outline)
+                    shape = menuShape,
+                    color = if (isDefaultSpotlight) c.surface else Color.Transparent,
+                    shadowElevation = if (isDefaultSpotlight) 14.dp else 0.dp,
+                    border = if (isDefaultSpotlight) BorderStroke(1.dp, c.outline) else null
                 ) {
                     Column(
                         modifier = Modifier
@@ -3965,13 +4094,38 @@ private fun ContactsTabContent(
                             }
                             var cardMenuExpanded by remember(letter, contact.id) { mutableStateOf(false) }
 
+                            val contactSurfacePolicy = LocalSurfaceEffectPolicy.current
+                            val contactRadii = LocalSurfaceThemeRadii.current
+                            val isDefaultContactSurface = contactSurfacePolicy.theme == AppSurfaceTheme.DEFAULT
+                            val contactCardShape = RoundedCornerShape(contactRadii.row)
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
+                                    .then(
+                                        if (!isDefaultContactSurface) {
+                                            Modifier
+                                                .padding(
+                                                    start = AppSpacing.s100,
+                                                    end = if (showJumpRail) 4.dp else AppSpacing.s100,
+                                                    top = 3.dp,
+                                                    bottom = 3.dp
+                                                )
+                                                .surfaceCardContainer(
+                                                    shape = contactCardShape,
+                                                    baseColor = c.surface,
+                                                    colors = c,
+                                                    policy = contactSurfacePolicy,
+                                                    cornerRadiusDp = contactRadii.row
+                                                )
+                                        } else {
+                                            Modifier
+                                        }
+                                    )
                                     .clickable { onContactClick(contact.id) }
                                     .padding(
-                                        start = metrics.horizontalGutter,
+                                        start = if (isDefaultContactSurface) metrics.horizontalGutter else AppSpacing.s100,
                                         end = when {
+                                            !isDefaultContactSurface -> AppSpacing.s50
                                             showJumpRail -> 2.dp
                                             !contact.isDeviceContact -> (metrics.horizontalGutter - 12.dp).coerceAtLeast(2.dp)
                                             else -> (metrics.horizontalGutter - 7.dp).coerceAtLeast(4.dp)

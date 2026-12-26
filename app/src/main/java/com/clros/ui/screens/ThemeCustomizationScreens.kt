@@ -56,12 +56,12 @@ import com.clros.ui.theme.AppCustomColorShade
 import com.clros.ui.theme.AppRadius
 import com.clros.ui.theme.AppSpacing
 import com.clros.ui.theme.AppThemeMode
-import com.clros.ui.theme.CallPulseMotionStyle
 import com.clros.ui.theme.LocalAppColors
 import com.clros.ui.theme.LocalAppDisplayMetrics
 import com.clros.ui.theme.LocalAppTextStyles
 import com.clros.ui.theme.PhosphorIcons
 import com.clros.ui.theme.pressScale
+import com.clros.ui.theme.surfaceAmbientBackground
 
 /**
  * Shared hub top bar for Theme & customization and its sub-pages.
@@ -116,13 +116,11 @@ fun ThemeCustomizationHubScreen(
     dialpadHeightScale: Float,
     navigationBarStyle: NavigationBarStyle,
     recentCallsInfoStyle: RecentCallsInfoStyle,
-    callPulseMotionStyle: CallPulseMotionStyle = CallPulseMotionStyle.ADAPTIVE,
     onBack: () -> Unit,
     onOpenThemes: () -> Unit,
     onOpenDialerCustomize: () -> Unit,
     onOpenNavigationSettings: () -> Unit,
     onOpenRecentCallsInfoSettings: () -> Unit,
-    onOpenCallPulseSettings: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     BackHandler(onBack = onBack)
@@ -148,7 +146,7 @@ fun ThemeCustomizationHubScreen(
     Box(
         modifier = modifier
             .fillMaxSize()
-            .background(c.background)
+            .surfaceAmbientBackground()
             .statusBarsPadding()
             .navigationBarsPadding(),
         contentAlignment = Alignment.TopCenter
@@ -241,20 +239,6 @@ fun ThemeCustomizationHubScreen(
                     }
                 )
 
-                // 5. Call pulse animation
-                SettingsRowCard(
-                    icon = PhosphorIcons.Waveform,
-                    iconBg = c.mintSoft,
-                    iconTint = c.mintOnSoft,
-                    title = stringResource(R.string.settings_customization_call_pulse_title),
-                    subtitle = stringResource(R.string.settings_customization_call_pulse_desc),
-                    onClick = onOpenCallPulseSettings,
-                    testTag = "customization_call_pulse_row",
-                    trailing = {
-                        CustomizationBadgeTrailing(label = callPulseMotionStyle.label)
-                    }
-                )
-
                 Spacer(modifier = Modifier.height(AppSpacing.s200))
             }
         }
@@ -304,7 +288,7 @@ fun NavigationSettingsScreen(
     Box(
         modifier = modifier
             .fillMaxSize()
-            .background(c.background)
+            .surfaceAmbientBackground()
             .statusBarsPadding()
             .navigationBarsPadding(),
         contentAlignment = Alignment.TopCenter
@@ -593,7 +577,7 @@ fun RecentCallsInfoSettingsScreen(
     Box(
         modifier = modifier
             .fillMaxSize()
-            .background(c.background)
+            .surfaceAmbientBackground()
             .statusBarsPadding()
             .navigationBarsPadding(),
         contentAlignment = Alignment.TopCenter

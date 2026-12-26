@@ -5845,47 +5845,6 @@ class ExampleUnitTest {
     }
 
     @Test
-    fun callPulseMotionStyle_resolvesSceneEffectsAndHonorsReducedMotion() {
-        val adaptive = com.clros.ui.theme.CallPulseMotionStyle.ADAPTIVE
-        assertEquals(
-            com.clros.ui.theme.ResolvedCallPulseEffect.RIPPLE,
-            adaptive.resolveEffect(CallPhase.INCOMING_RINGING, reducedMotion = false)
-        )
-        assertEquals(
-            com.clros.ui.theme.ResolvedCallPulseEffect.BEACON,
-            adaptive.resolveEffect(CallPhase.OUTGOING_CALLING, reducedMotion = false)
-        )
-        assertEquals(
-            com.clros.ui.theme.ResolvedCallPulseEffect.BREATH,
-            adaptive.resolveEffect(CallPhase.CONNECTED, reducedMotion = false)
-        )
-        assertEquals(
-            com.clros.ui.theme.ResolvedCallPulseEffect.HOLD_FADE,
-            adaptive.resolveEffect(CallPhase.ON_HOLD, reducedMotion = false)
-        )
-        assertEquals(
-            com.clros.ui.theme.ResolvedCallPulseEffect.NONE,
-            adaptive.resolveEffect(CallPhase.IDLE, reducedMotion = false)
-        )
-        assertEquals(
-            com.clros.ui.theme.ResolvedCallPulseEffect.NONE,
-            adaptive.resolveEffect(CallPhase.INCOMING_RINGING, reducedMotion = true)
-        )
-        assertEquals(
-            com.clros.ui.theme.ResolvedCallPulseEffect.NONE,
-            com.clros.ui.theme.CallPulseMotionStyle.OFF.resolveEffect(CallPhase.CONNECTED, reducedMotion = false)
-        )
-        assertEquals(
-            com.clros.ui.theme.CallPulseMotionStyle.RIPPLE,
-            com.clros.ui.theme.CallPulseMotionStyle.fromNameOrDefault("ripple")
-        )
-        assertEquals(
-            com.clros.ui.theme.CallPulseMotionStyle.ADAPTIVE,
-            com.clros.ui.theme.CallPulseMotionStyle.fromNameOrDefault("unknown_value")
-        )
-    }
-
-    @Test
     fun offlineMissedCallSettings_defaultsNormalizationAndCombinedGate() {
         assertTrue(SipBillingClient.DEFAULT_OFFLINE_MISSED_CHECK_ENABLED)
         assertEquals(10, SipBillingClient.DEFAULT_OFFLINE_MISSED_CHECK_MINUTES)

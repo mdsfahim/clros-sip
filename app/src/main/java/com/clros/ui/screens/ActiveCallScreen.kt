@@ -121,15 +121,20 @@ import com.clros.ui.components.SecondaryCallBanner
 import com.clros.ui.theme.AppMotion
 import com.clros.ui.theme.AppRadius
 import com.clros.ui.theme.AppSpacing
+import com.clros.ui.theme.AppSurfaceTheme
 import com.clros.ui.theme.LandscapeTwoPaneMinWidth
 import com.clros.ui.theme.LocalAppColors
 import com.clros.ui.theme.LocalAppTextStyles
+import com.clros.ui.theme.LocalSurfaceEffectPolicy
 import com.clros.ui.theme.PhosphorIcons
 import com.clros.ui.theme.SignalExcellentGreen
 import com.clros.ui.theme.SignalFairAmber
 import com.clros.ui.theme.SignalGoodMint
 import com.clros.ui.theme.SignalPoorRed
+import com.clros.ui.theme.clayInteractiveSurface
 import com.clros.ui.theme.pressScale
+import com.clros.ui.theme.surfaceAmbientBackground
+import com.clros.ui.theme.surfaceChromeBackground
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
@@ -266,7 +271,6 @@ fun ActiveCallScreen(
     val t = LocalAppTextStyles.current
     val haptics = LocalHapticFeedback.current
     val reducedMotion = remember(context) { AppMotion.isReducedMotion(context) }
-    val pulseStyle by CallOverlayController.runtimePulseStyle.collectAsState()
 
     var showNetworkQualitySheet by remember { mutableStateOf(false) }
     var showAddCallSheet by remember { mutableStateOf(false) }
@@ -322,7 +326,7 @@ fun ActiveCallScreen(
     Box(
         modifier = modifier
             .fillMaxSize()
-            .background(c.background),
+            .surfaceAmbientBackground(),
         contentAlignment = Alignment.TopCenter
     ) {
         val topBarContent: @Composable () -> Unit = {
@@ -336,16 +340,24 @@ fun ActiveCallScreen(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
+                    val minimizePolicy = LocalSurfaceEffectPolicy.current
+                    val isMinimizeDefault = minimizePolicy.theme == AppSurfaceTheme.DEFAULT
                     Surface(
                         onClick = {
                             haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                             onMinimize()
                         },
                         shape = CircleShape,
-                        color = c.surfaceMuted,
-                        border = BorderStroke(1.dp, c.outline),
+                        color = if (isMinimizeDefault) c.surfaceMuted else Color.Transparent,
+                        border = if (isMinimizeDefault) BorderStroke(1.dp, c.outline) else null,
                         modifier = Modifier
                             .minimumInteractiveComponentSize()
+                            .surfaceChromeBackground(
+                                shape = CircleShape,
+                                baseColor = c.surfaceMuted,
+                                colors = c,
+                                policy = minimizePolicy
+                            )
                             .pressScale()
                             .testTag("active_call_minimize_button")
                     ) {
@@ -767,13 +779,6 @@ fun ActiveCallScreen(
                                             .height(12.dp)
                                             .background(c.outline)
                                     )
-                                    CallPulseIndicator(
-                                        phase = state.phase,
-                                        pulseStyle = pulseStyle,
-                                        color = if (state.phase == CallPhase.ON_HOLD) c.warning else c.mint,
-                                        dotSize = 6.dp,
-                                        reducedMotion = reducedMotion
-                                    )
                                     Text(
                                         text = pillRightText,
                                         style = if (isOngoingTimerVisible) t.monoCaption else t.caption3,
@@ -804,25 +809,12 @@ fun ActiveCallScreen(
                             CallPhase.CONNECTED -> "Connected"
                             else -> state.statusDetail
                         }
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(AppSpacing.s25)
-                        ) {
-                            CallPulseIndicator(
-                                phase = state.phase,
-                                pulseStyle = pulseStyle,
-                                color = if (state.phase == CallPhase.ON_HOLD) c.warning else c.mint,
-                                dotSize = 7.dp,
-                                reducedMotion = reducedMotion,
-                                modifier = Modifier.testTag("active_call_phase_pulse")
-                            )
-                            Text(
-                                text = statusLabel,
-                                style = t.body5,
-                                color = if (state.phase == CallPhase.ON_HOLD) c.warning else c.inkSecondary,
-                                modifier = Modifier.testTag("active_call_phase_status")
-                            )
-                        }
+                        Text(
+                            text = statusLabel,
+                            style = t.body5,
+                            color = if (state.phase == CallPhase.ON_HOLD) c.warning else c.inkSecondary,
+                            modifier = Modifier.testTag("active_call_phase_status")
+                        )
 
                         if (isOngoingTimerVisible) {
                             Spacer(modifier = Modifier.height(AppSpacing.s25))
@@ -1108,11 +1100,24 @@ fun ActiveCallScreen(
                     testTag = "call_speaker_button"
                 )
 
+                val endCallPolicy = LocalSurfaceEffectPolicy.current
                 Box(
                     modifier = Modifier
                         .size(endButtonSize)
-                        .clip(CircleShape)
-                        .background(c.destructive)
+                        .then(
+                            if (endCallPolicy.theme == AppSurfaceTheme.DEFAULT || endCallPolicy.theme == AppSurfaceTheme.FROSTED_GLASS) {
+                                Modifier
+                                    .clip(CircleShape)
+                                    .background(c.destructive)
+                            } else {
+                                Modifier.clayInteractiveSurface(
+                                    shape = CircleShape,
+                                    baseColor = c.destructive,
+                                    isDark = c.isDark,
+                                    policy = endCallPolicy
+                                )
+                            }
+                        )
                         .pressScale()
                         .clickable {
                             haptics.performHapticFeedback(HapticFeedbackType.LongPress)

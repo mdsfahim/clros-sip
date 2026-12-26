@@ -131,7 +131,6 @@ import com.clros.ui.screens.SettingsScreen
 import com.clros.ui.screens.SipAccountDialDialog
 import com.clros.ui.screens.DialerCustomizeScreen
 import com.clros.ui.screens.NavigationSettingsScreen
-import com.clros.ui.screens.CallPulseSettingsScreen
 import com.clros.ui.screens.RecentCallsInfoSettingsScreen
 import com.clros.ui.screens.SettingsDetailDestination
 import com.clros.ui.screens.SplitPaneSettingsShell
@@ -1384,7 +1383,6 @@ private fun CLrosSipApp(
         !uiState.showDialerCustomizeScreen &&
         !uiState.showNavigationSettingsScreen &&
         !uiState.showRecentCallsInfoScreen &&
-        !uiState.showCallPulseSettingsScreen &&
         !uiState.showSoundNotificationScreen &&
         !uiState.showFloatingOverlayScreen &&
         !uiState.showFloatingOverlayStyleScreen &&
@@ -1489,7 +1487,6 @@ private fun CLrosSipApp(
             ) {
                 InAppActiveCallBar(
                     callState = callState,
-                    pulseStyle = uiState.callPulseMotionStyle,
                     onReturnToCall = { CallActivity.launch(context) },
                     onAnswer = viewModel::answerActiveCall,
                     onHangup = viewModel::hangupActiveCall
@@ -2045,13 +2042,11 @@ private fun CLrosSipApp(
                             dialpadHeightScale = uiState.dialpadHeightScale,
                             navigationBarStyle = uiState.navigationBarStyle,
                             recentCallsInfoStyle = uiState.recentCallsInfoStyle,
-                            callPulseMotionStyle = uiState.callPulseMotionStyle,
                             onBack = closeRootOrSettings(viewModel::closeThemeCustomizationHub),
                             onOpenThemes = viewModel::openThemeSettingsScreen,
                             onOpenDialerCustomize = viewModel::openDialerCustomizeScreen,
                             onOpenNavigationSettings = viewModel::openNavigationSettingsScreen,
-                            onOpenRecentCallsInfoSettings = viewModel::openRecentCallsInfoScreen,
-                            onOpenCallPulseSettings = viewModel::openCallPulseSettingsScreen
+                            onOpenRecentCallsInfoSettings = viewModel::openRecentCallsInfoScreen
                         )
                     }
                     val renderThemeSettings: @Composable () -> Unit = {
@@ -2059,10 +2054,14 @@ private fun CLrosSipApp(
                             themeMode = uiState.themeMode,
                             colorSource = uiState.colorSource,
                             customColorShade = uiState.customColorShade,
+                            surfaceTheme = uiState.surfaceTheme,
+                            realThemeEffectsEnabled = uiState.realThemeEffectsEnabled,
                             onBack = viewModel::closeThemeSettingsScreen,
                             onSelectThemeMode = viewModel::setThemeMode,
                             onSelectColorSource = viewModel::setColorSource,
-                            onSelectCustomShade = viewModel::setCustomColorShade
+                            onSelectCustomShade = viewModel::setCustomColorShade,
+                            onSelectSurfaceTheme = viewModel::setSurfaceTheme,
+                            onSetRealThemeEffectsEnabled = viewModel::setRealThemeEffectsEnabled
                         )
                     }
                     val renderDialerCustomize: @Composable () -> Unit = {
@@ -2091,13 +2090,6 @@ private fun CLrosSipApp(
                             recentCallsInfoStyle = uiState.recentCallsInfoStyle,
                             onBack = viewModel::closeRecentCallsInfoScreen,
                             onSelectRecentCallsInfoStyle = viewModel::setRecentCallsInfoStyle
-                        )
-                    }
-                    val renderCallPulse: @Composable () -> Unit = {
-                        CallPulseSettingsScreen(
-                            selectedStyle = uiState.callPulseMotionStyle,
-                            onBack = viewModel::closeCallPulseSettingsScreen,
-                            onSelectStyle = viewModel::setCallPulseMotionStyle
                         )
                     }
                     val renderSoundNotification: @Composable () -> Unit = {
@@ -2276,7 +2268,6 @@ private fun CLrosSipApp(
                                     SettingsDetailDestination.DIALER_CUSTOMIZE -> renderDialerCustomize()
                                     SettingsDetailDestination.NAVIGATION -> renderNavigationSettings()
                                     SettingsDetailDestination.RECENT_CALLS_INFO -> renderRecentCallsInfo()
-                                    SettingsDetailDestination.CALL_PULSE -> renderCallPulse()
                                     SettingsDetailDestination.FLOATING_OVERLAY -> renderFloatingOverlay()
                                     SettingsDetailDestination.FLOATING_OVERLAY_STYLE -> renderFloatingOverlayStyle()
                                     SettingsDetailDestination.CALLING_ACCOUNTS -> renderCallingAccounts()
@@ -2374,12 +2365,6 @@ private fun CLrosSipApp(
                             enter = AppMotion.screenEnter(reducedMotion),
                             exit = AppMotion.screenExit(reducedMotion)
                         ) { renderRecentCallsInfo() }
-
-                        AnimatedVisibility(
-                            visible = uiState.showCallPulseSettingsScreen,
-                            enter = AppMotion.screenEnter(reducedMotion),
-                            exit = AppMotion.screenExit(reducedMotion)
-                        ) { renderCallPulse() }
 
                         AnimatedVisibility(
                             visible = uiState.showSoundNotificationScreen,
@@ -2790,7 +2775,6 @@ private fun CLrosSipApp(
             !uiState.showDialerCustomizeScreen &&
             !uiState.showNavigationSettingsScreen &&
             !uiState.showRecentCallsInfoScreen &&
-            !uiState.showCallPulseSettingsScreen &&
             !uiState.showSoundNotificationScreen &&
             !uiState.showFloatingOverlayScreen &&
             !uiState.showFloatingOverlayStyleScreen &&

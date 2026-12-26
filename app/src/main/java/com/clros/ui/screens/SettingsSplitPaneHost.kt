@@ -26,8 +26,11 @@ import androidx.compose.ui.unit.dp
 import com.clros.callerid.CALLER_ID_FEATURE_ENABLED
 import com.clros.ui.DialerUiState
 import com.clros.ui.theme.AppMotion
+import com.clros.ui.theme.AppSurfaceTheme
 import com.clros.ui.theme.LocalAppColors
 import com.clros.ui.theme.LocalSettingsSplitPane
+import com.clros.ui.theme.LocalSurfaceEffectPolicy
+import com.clros.ui.theme.surfaceAmbientBackground
 
 enum class SettingsDetailDestination {
     NONE,
@@ -36,7 +39,6 @@ enum class SettingsDetailDestination {
     DIALER_CUSTOMIZE,
     NAVIGATION,
     RECENT_CALLS_INFO,
-    CALL_PULSE,
     FLOATING_OVERLAY,
     FLOATING_OVERLAY_STYLE,
     CALLING_ACCOUNTS,
@@ -60,8 +62,7 @@ enum class SettingsDetailDestination {
         THEMES,
         DIALER_CUSTOMIZE,
         NAVIGATION,
-        RECENT_CALLS_INFO,
-        CALL_PULSE -> SettingsRootSection.THEME_CUSTOMIZATION
+        RECENT_CALLS_INFO -> SettingsRootSection.THEME_CUSTOMIZATION
         FLOATING_OVERLAY,
         FLOATING_OVERLAY_STYLE -> SettingsRootSection.FLOATING_OVERLAY
         CALLING_ACCOUNTS,
@@ -89,7 +90,6 @@ fun resolveSettingsDetailDestination(
     uiState.showDialerCustomizeScreen -> SettingsDetailDestination.DIALER_CUSTOMIZE
     uiState.showNavigationSettingsScreen -> SettingsDetailDestination.NAVIGATION
     uiState.showRecentCallsInfoScreen -> SettingsDetailDestination.RECENT_CALLS_INFO
-    uiState.showCallPulseSettingsScreen -> SettingsDetailDestination.CALL_PULSE
     uiState.showThemeCustomizationHub -> SettingsDetailDestination.THEME_CUSTOMIZATION_HUB
     uiState.showFloatingOverlayStyleScreen -> SettingsDetailDestination.FLOATING_OVERLAY_STYLE
     uiState.showFloatingOverlayScreen -> SettingsDetailDestination.FLOATING_OVERLAY
@@ -119,10 +119,11 @@ fun SplitPaneSettingsShell(
     modifier: Modifier = Modifier
 ) {
     val c = LocalAppColors.current
+    val surfacePolicy = LocalSurfaceEffectPolicy.current
     Row(
         modifier = modifier
             .fillMaxSize()
-            .background(c.background)
+            .surfaceAmbientBackground(colors = c, policy = surfacePolicy)
             .statusBarsPadding()
             .navigationBarsPadding()
             .windowInsetsPadding(
@@ -152,7 +153,7 @@ fun SplitPaneSettingsShell(
                 modifier = Modifier
                     .weight(0.62f)
                     .fillMaxHeight()
-                    .background(c.background)
+                    .then(if (surfacePolicy.theme == AppSurfaceTheme.DEFAULT) Modifier.background(c.background) else Modifier)
                     .testTag("settings_split_right_pane")
             ) {
                 AnimatedContent(

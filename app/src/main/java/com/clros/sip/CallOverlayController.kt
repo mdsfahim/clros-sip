@@ -4,7 +4,9 @@ import android.animation.Animator
 import android.animation.AnimatorListenerAdapter
 import android.content.Context
 import android.content.res.Configuration
+import android.graphics.Color as AndroidColor
 import android.graphics.PixelFormat
+import android.graphics.drawable.GradientDrawable
 import android.hardware.display.DisplayManager
 import android.os.Build
 import android.os.Handler
@@ -26,7 +28,16 @@ import com.clros.data.SecureSessionStore
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import com.clros.ui.theme.CallPulseMotionStyle
+import androidx.compose.ui.graphics.toArgb
+import com.clros.ui.theme.AppColorSource
+import com.clros.ui.theme.AppCustomColorShade
+import com.clros.ui.theme.AppSurfaceTheme
+import com.clros.ui.theme.DarkAppColors
+import com.clros.ui.theme.ThemePreferenceController
+import com.clros.ui.theme.readReducedTransparency
+import com.clros.ui.theme.resolveLiquidGlassTokens
+import com.clros.ui.theme.resolveSurfaceEffectPolicy
+import com.clros.ui.theme.resolveSurfaceThemeRadii
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
@@ -215,6 +226,10 @@ class CallOverlayController(
     private var attachedWindowParams: WindowManager.LayoutParams? = null
     private var attachedStyle: FloatingOverlayStyle? = null
     private var attachedEffectiveDark: Boolean? = null
+    private var attachedSurfaceTheme: AppSurfaceTheme? = null
+    private var attachedRealEffects: Boolean? = null
+    private var attachedColorSource: AppColorSource? = null
+    private var attachedCustomShade: AppCustomColorShade? = null
     private var registeredDisplayListener: DisplayManager.DisplayListener? = null
     private var isAnimatingOut: Boolean = false
 
@@ -256,9 +271,25 @@ class CallOverlayController(
 
         val systemIsDark = (context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
             Configuration.UI_MODE_NIGHT_YES
-        val effectiveDark = style.resolveEffectiveDarkMode(themeMode, systemIsDark)
+        val currentSurfaceTheme = ThemePreferenceController.surfaceTheme.value
+        val currentRealEffects = ThemePreferenceController.realThemeEffectsEnabled.value
+        val currentColorSource = ThemePreferenceController.colorSource.value
+        val currentCustomShade = ThemePreferenceController.customColorShade.value
+        val effectiveDark = if (currentSurfaceTheme == AppSurfaceTheme.LIQUID_GLASS) {
+            true
+        } else {
+            style.resolveEffectiveDarkMode(themeMode, systemIsDark)
+        }
 
-        if (activeBinding == null || attachedRootView == null || attachedStyle != style || attachedEffectiveDark != effectiveDark) {
+        if (activeBinding == null ||
+            attachedRootView == null ||
+            attachedStyle != style ||
+            attachedEffectiveDark != effectiveDark ||
+            attachedSurfaceTheme != currentSurfaceTheme ||
+            attachedRealEffects != currentRealEffects ||
+            attachedColorSource != currentColorSource ||
+            attachedCustomShade != currentCustomShade
+        ) {
             dismiss()
             attachOverlayView(style, effectiveDark)
         } else {
@@ -282,6 +313,10 @@ class CallOverlayController(
         attachedWindowParams = null
         attachedStyle = null
         attachedEffectiveDark = null
+        attachedSurfaceTheme = null
+        attachedRealEffects = null
+        attachedColorSource = null
+        attachedCustomShade = null
         binding?.release()
         if (root != null) {
             runCatching { windowManager.removeViewImmediate(root) }
@@ -436,6 +471,77 @@ class CallOverlayController(
                 fitInsetsTypes = WindowInsets.Type.statusBars() or WindowInsets.Type.displayCutout()
                 isFitInsetsIgnoringVisibility = false
             }
+            val powerSave = runCatching {
+                overlayContext.getSystemService(android.os.PowerManager::class.java)?.isPowerSaveMode == true
+            }.getOrDefault(false)
+            val surfacePolicy = resolveSurfaceEffectPolicy(
+                theme = ThemePreferenceController.surfaceTheme.value,
+                realThemeEffectsEnabled = ThemePreferenceController.realThemeEffectsEnabled.value,
+                isPowerSaveMode = powerSave,
+                isReducedTransparency = readReducedTransparency(overlayContext),
+                sdkInt = Build.VERSION.SDK_INT
+            )
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && surfacePolicy.windowBlurRadiusPx > 0) {
+                flags = flags or WindowManager.LayoutParams.FLAG_BLUR_BEHIND
+                blurBehindRadius = surfacePolicy.windowBlurRadiusPx
+            }
+            if (surfacePolicy.theme != AppSurfaceTheme.DEFAULT) {
+                val radii = resolveSurfaceThemeRadii(surfacePolicy.theme)
+                val cornerPx = dp(radii.card.value.roundToInt()).toFloat()
+                val alphaByte = (surfacePolicy.chromeOpacity.coerceIn(0.60f, 1f) * 255f).roundToInt()
+                val drawable = when (surfacePolicy.theme) {
+                    AppSurfaceTheme.FROSTED_GLASS -> {
+                        val cTop = if (isDark) AndroidColor.argb(alphaByte, 34, 41, 61) else AndroidColor.argb(alphaByte, 252, 253, 255)
+                        val cBot = if (isDark) AndroidColor.argb(alphaByte, 24, 29, 44) else AndroidColor.argb(alphaByte, 236, 240, 248)
+                        GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, intArrayOf(cTop, cBot)).apply {
+                            cornerRadius = cornerPx
+                            setStroke(dp(1).coerceAtLeast(1), if (isDark) 0x38FFFFFF else 0xDCFFFFFF.toInt())
+                        }
+                    }
+                    AppSurfaceTheme.LIQUID_GLASS -> {
+                        val activeAccent = when (ThemePreferenceController.colorSource.value) {
+                            AppColorSource.CUSTOM -> ThemePreferenceController.customColorShade.value.darkPrimary
+                            AppColorSource.SYSTEM -> {
+                                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                                    androidx.compose.ui.graphics.Color(
+                                        overlayContext.getColor(android.R.color.system_accent1_300)
+                                    )
+                                } else {
+                                    DarkAppColors.mint
+                                }
+                            }
+                            AppColorSource.DEFAULT -> DarkAppColors.mint
+                        }
+                        val lg = resolveLiquidGlassTokens(activeAccent)
+                        fun withAlpha(color: androidx.compose.ui.graphics.Color, alpha: Int): Int {
+                            val rgb = color.toArgb() and 0x00FFFFFF
+                            return (alpha.coerceIn(0, 255) shl 24) or rgb
+                        }
+                        val cTop = withAlpha(lg.bgTop, alphaByte)
+                        val cMid = withAlpha(lg.bgMid, alphaByte)
+                        val cBot = withAlpha(lg.bgBottom, alphaByte)
+                        val rim = withAlpha(lg.rimGlow, 150)
+                        GradientDrawable(GradientDrawable.Orientation.TL_BR, intArrayOf(cTop, cMid, cBot)).apply {
+                            cornerRadius = cornerPx
+                            setStroke(dp(1).coerceAtLeast(1), rim)
+                        }
+                    }
+                    AppSurfaceTheme.CLAY -> {
+                        val cTop = if (isDark) AndroidColor.rgb(53, 56, 82) else AndroidColor.rgb(252, 252, 255)
+                        val cBot = if (isDark) AndroidColor.rgb(38, 40, 60) else AndroidColor.rgb(225, 228, 241)
+                        GradientDrawable(GradientDrawable.Orientation.TL_BR, intArrayOf(cTop, cBot)).apply {
+                            cornerRadius = cornerPx
+                            setStroke(dp(1).coerceAtLeast(1), if (isDark) 0x30FFFFFF else 0xD0FFFFFF.toInt())
+                        }
+                    }
+                    AppSurfaceTheme.DEFAULT -> null
+                }
+                if (drawable != null) {
+                    binding.swipeTargetCard.background = drawable
+                }
+                binding.swipeTargetCard.alpha = 1f
+                binding.swipeTargetCard.elevation = dp(surfacePolicy.dynamicShadowElevationDp.roundToInt().coerceAtLeast(2)).toFloat()
+            }
         }
 
         runCatching {
@@ -445,6 +551,10 @@ class CallOverlayController(
             attachedWindowParams = params
             attachedStyle = style
             attachedEffectiveDark = isDark
+            attachedSurfaceTheme = ThemePreferenceController.surfaceTheme.value
+            attachedRealEffects = ThemePreferenceController.realThemeEffectsEnabled.value
+            attachedColorSource = ThemePreferenceController.colorSource.value
+            attachedCustomShade = ThemePreferenceController.customColorShade.value
             registerDisplayOrientationListener()
         }.onFailure { err ->
             Log.e(TAG, "Unable to attach floating call overlay window", err)
@@ -577,9 +687,6 @@ class CallOverlayController(
         private val _runtimeThemeMode = MutableStateFlow(FloatingOverlayThemeMode.SYSTEM)
         val runtimeThemeMode: StateFlow<FloatingOverlayThemeMode> = _runtimeThemeMode.asStateFlow()
 
-        private val _runtimePulseStyle = MutableStateFlow(CallPulseMotionStyle.ADAPTIVE)
-        val runtimePulseStyle: StateFlow<CallPulseMotionStyle> = _runtimePulseStyle.asStateFlow()
-
         private val _popupDismissed = MutableStateFlow(false)
         val popupDismissed: StateFlow<Boolean> = _popupDismissed.asStateFlow()
 
@@ -609,10 +716,6 @@ class CallOverlayController(
 
         fun setRuntimeThemeMode(mode: FloatingOverlayThemeMode) {
             _runtimeThemeMode.value = mode
-        }
-
-        fun setRuntimePulseStyle(style: CallPulseMotionStyle) {
-            _runtimePulseStyle.value = style
         }
 
         fun markPopupDismissed() {

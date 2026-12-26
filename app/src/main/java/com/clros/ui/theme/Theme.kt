@@ -9,6 +9,8 @@ import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.platform.LocalContext
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -40,6 +42,12 @@ object ThemePreferenceController {
     private val _customColorShade = MutableStateFlow(AppCustomColorShade.OCEAN)
     val customColorShade: StateFlow<AppCustomColorShade> = _customColorShade.asStateFlow()
 
+    private val _surfaceTheme = MutableStateFlow(AppSurfaceTheme.DEFAULT)
+    val surfaceTheme: StateFlow<AppSurfaceTheme> = _surfaceTheme.asStateFlow()
+
+    private val _realThemeEffectsEnabled = MutableStateFlow(false)
+    val realThemeEffectsEnabled: StateFlow<Boolean> = _realThemeEffectsEnabled.asStateFlow()
+
     fun setThemeMode(mode: AppThemeMode) {
         _themeMode.value = mode
     }
@@ -50,6 +58,14 @@ object ThemePreferenceController {
 
     fun setCustomColorShade(shade: AppCustomColorShade) {
         _customColorShade.value = shade
+    }
+
+    fun setSurfaceTheme(theme: AppSurfaceTheme) {
+        _surfaceTheme.value = theme
+    }
+
+    fun setRealThemeEffectsEnabled(enabled: Boolean) {
+        _realThemeEffectsEnabled.value = enabled
     }
 }
 
@@ -118,11 +134,21 @@ fun CLrosSipTheme(
     darkTheme: Boolean = isSystemInDarkTheme(),
     colorSource: AppColorSource = AppColorSource.DEFAULT,
     customColorShade: AppCustomColorShade = AppCustomColorShade.OCEAN,
+    surfaceTheme: AppSurfaceTheme? = null,
+    realThemeEffectsEnabled: Boolean? = null,
     content: @Composable () -> Unit
 ) {
+    val activeSurfaceTheme by ThemePreferenceController.surfaceTheme.collectAsState()
+    val activeRealEffects by ThemePreferenceController.realThemeEffectsEnabled.collectAsState()
+    val resolvedSurfaceTheme = surfaceTheme ?: activeSurfaceTheme
+    val resolvedRealEffects = realThemeEffectsEnabled ?: activeRealEffects
+    val surfaceEffectPolicy = rememberSurfaceEffectPolicy(
+        theme = resolvedSurfaceTheme,
+        realThemeEffectsEnabled = resolvedRealEffects
+    )
     val useSystemDynamic = colorSource == AppColorSource.SYSTEM && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
     val context = LocalContext.current
-    val (colorScheme, palette) = when {
+    val (rawScheme, rawPalette) = when {
         useSystemDynamic -> {
             val dynamicScheme = if (darkTheme) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
             dynamicScheme to buildDynamicAppColors(dynamicScheme, darkTheme)
@@ -138,11 +164,24 @@ fun CLrosSipTheme(
             scheme to defaultPalette
         }
     }
+    val palette = resolveSurfacePaletteOverlay(rawPalette, resolvedSurfaceTheme)
+    val colorScheme = if (resolvedSurfaceTheme == AppSurfaceTheme.DEFAULT) {
+        rawScheme
+    } else if (palette.isDark) {
+        buildDarkMaterialScheme(palette)
+    } else {
+        buildLightMaterialScheme(palette)
+    }
+    val surfaceRadii = resolveSurfaceThemeRadii(resolvedSurfaceTheme)
     val displayMetrics = rememberAppDisplayMetrics()
 
     CompositionLocalProvider(
         LocalAppColors provides palette,
         LocalAppColorSource provides colorSource,
+        LocalAppSurfaceTheme provides resolvedSurfaceTheme,
+        LocalRealThemeEffects provides resolvedRealEffects,
+        LocalSurfaceEffectPolicy provides surfaceEffectPolicy,
+        LocalSurfaceThemeRadii provides surfaceRadii,
         LocalAppTextStyles provides DefaultAppTextStyles,
         LocalAppDisplayMetrics provides displayMetrics
     ) {

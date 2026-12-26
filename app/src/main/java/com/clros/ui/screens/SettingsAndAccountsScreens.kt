@@ -140,12 +140,18 @@ import com.clros.ui.theme.AppCustomColorShade
 import com.clros.ui.theme.AppMotion
 import com.clros.ui.theme.AppRadius
 import com.clros.ui.theme.AppSpacing
+import com.clros.ui.theme.AppSurfaceTheme
 import com.clros.ui.theme.AppThemeMode
 import com.clros.ui.theme.LocalAppColors
 import com.clros.ui.theme.LocalAppDisplayMetrics
 import com.clros.ui.theme.LocalAppTextStyles
+import com.clros.ui.theme.LocalSurfaceEffectPolicy
+import com.clros.ui.theme.LocalSurfaceThemeRadii
 import com.clros.ui.theme.PhosphorIcons
+import com.clros.ui.theme.clayInteractiveSurface
 import com.clros.ui.theme.pressScale
+import com.clros.ui.theme.surfaceAmbientBackground
+import com.clros.ui.theme.surfaceCardContainer
 import com.clros.util.DeviceCapabilities
 
 enum class SettingsRootSection {
@@ -246,7 +252,7 @@ fun SettingsScreen(
     Box(
         modifier = modifier
             .fillMaxSize()
-            .background(c.background)
+            .then(if (isSplitPane) Modifier else Modifier.surfaceAmbientBackground())
             .then(
                 if (isSplitPane) {
                     Modifier
@@ -1262,11 +1268,23 @@ private fun SettingsGroupedCard(
     content: @Composable androidx.compose.foundation.layout.ColumnScope.() -> Unit
 ) {
     val c = LocalAppColors.current
+    val surfacePolicy = LocalSurfaceEffectPolicy.current
+    val radii = LocalSurfaceThemeRadii.current
+    val isDefault = surfacePolicy.theme == AppSurfaceTheme.DEFAULT
+    val cardShape = RoundedCornerShape(radii.groupedCard)
     Surface(
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(AppRadius.xxl),
-        color = c.surface,
-        border = BorderStroke(1.dp, c.outline)
+        modifier = Modifier
+            .fillMaxWidth()
+            .surfaceCardContainer(
+                shape = cardShape,
+                baseColor = c.surface,
+                colors = c,
+                policy = surfacePolicy,
+                cornerRadiusDp = radii.groupedCard
+            ),
+        shape = cardShape,
+        color = if (isDefault) c.surface else Color.Transparent,
+        border = if (isDefault) BorderStroke(1.dp, c.outline) else null
     ) {
         Column(
             modifier = Modifier.fillMaxWidth(),
@@ -1301,15 +1319,33 @@ internal fun SettingsRowCard(
     val c = LocalAppColors.current
     val t = LocalAppTextStyles.current
     val metrics = LocalAppDisplayMetrics.current
-    val cardRadius = if (grouped) 0.dp else AppRadius.xxl
-    val nestedIconRadius = AppRadius.nested(AppRadius.xxl, metrics.cardPaddingHorizontal)
+    val surfacePolicy = LocalSurfaceEffectPolicy.current
+    val radii = LocalSurfaceThemeRadii.current
+    val isDefault = surfacePolicy.theme == AppSurfaceTheme.DEFAULT
+    val cardRadius = if (grouped) 0.dp else radii.card
+    val cardShape = RoundedCornerShape(cardRadius)
+    val nestedIconRadius = AppRadius.nested(radii.card, metrics.cardPaddingHorizontal)
     val minHeight = if (grouped) 66.dp else 72.dp
 
     Surface(
         modifier = Modifier
             .fillMaxWidth()
             .heightIn(min = minHeight)
-            .clip(RoundedCornerShape(cardRadius))
+            .then(
+                if (!grouped && !isDefault) {
+                    Modifier.surfaceCardContainer(
+                        shape = cardShape,
+                        baseColor = if (enabled) c.surface else c.surfaceMuted.copy(alpha = 0.65f),
+                        colors = c,
+                        policy = surfacePolicy,
+                        selected = selected && enabled,
+                        cornerRadiusDp = cardRadius
+                    )
+                } else {
+                    Modifier
+                }
+            )
+            .clip(cardShape)
             .then(
                 if (enabled) {
                     Modifier
@@ -1321,15 +1357,17 @@ internal fun SettingsRowCard(
             )
             .semantics { if (!enabled) disabled() }
             .testTag(testTag),
-        shape = RoundedCornerShape(cardRadius),
+        shape = cardShape,
         color = when {
-            selected && enabled -> c.mintSoft.copy(alpha = 0.72f)
+            selected && enabled && grouped -> c.mintSoft.copy(alpha = if (surfacePolicy.theme == AppSurfaceTheme.LIQUID_GLASS) 0.58f else 0.72f)
+            selected && enabled && isDefault -> c.mintSoft.copy(alpha = 0.72f)
+            !grouped && !isDefault -> Color.Transparent
             grouped && enabled -> Color.Transparent
             grouped -> c.surfaceMuted.copy(alpha = 0.45f)
             enabled -> c.surface
             else -> c.surfaceMuted.copy(alpha = 0.65f)
         },
-        border = if (grouped) {
+        border = if (grouped || !isDefault) {
             null
         } else {
             BorderStroke(1.dp, if (enabled) c.outline else c.outline.copy(alpha = 0.6f))
@@ -1342,11 +1380,25 @@ internal fun SettingsRowCard(
                 .padding(horizontal = AppSpacing.s100, vertical = AppSpacing.s100),
             verticalAlignment = Alignment.CenterVertically
         ) {
+            val iconShape = RoundedCornerShape(nestedIconRadius.coerceAtLeast(AppRadius.md))
             Box(
                 modifier = Modifier
                     .size(38.dp)
-                    .clip(RoundedCornerShape(nestedIconRadius.coerceAtLeast(AppRadius.md)))
-                    .background(if (enabled) iconBg else c.surfaceMuted.copy(alpha = 0.7f)),
+                    .then(
+                        if (enabled && surfacePolicy.useClayDepth) {
+                            Modifier.clayInteractiveSurface(
+                                shape = iconShape,
+                                baseColor = iconBg,
+                                isDark = c.isDark,
+                                policy = surfacePolicy,
+                                elevationDp = 2.dp
+                            )
+                        } else {
+                            Modifier
+                                .clip(iconShape)
+                                .background(if (enabled) iconBg else c.surfaceMuted.copy(alpha = 0.7f))
+                        }
+                    ),
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
@@ -1466,7 +1518,7 @@ fun CallingAccountsScreen(
     Box(
         modifier = modifier
             .fillMaxSize()
-            .background(c.background)
+            .surfaceAmbientBackground()
     ) {
         Box(
             modifier = Modifier

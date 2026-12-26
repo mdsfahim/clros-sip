@@ -30,14 +30,23 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
@@ -54,12 +63,21 @@ import com.clros.ui.theme.AppColorSource
 import com.clros.ui.theme.AppCustomColorShade
 import com.clros.ui.theme.AppRadius
 import com.clros.ui.theme.AppSpacing
+import com.clros.ui.theme.AppSurfaceTheme
 import com.clros.ui.theme.AppThemeMode
 import com.clros.ui.theme.LocalAppColors
 import com.clros.ui.theme.LocalAppDisplayMetrics
 import com.clros.ui.theme.LocalAppTextStyles
+import com.clros.ui.theme.LocalSettingsSplitPane
+import com.clros.ui.theme.LocalSurfaceEffectPolicy
+import com.clros.ui.theme.LocalSurfaceThemeRadii
 import com.clros.ui.theme.PhosphorIcons
+import com.clros.ui.theme.SurfacePresetSwatchPreview
+import com.clros.ui.theme.clayInteractiveSurface
 import com.clros.ui.theme.pressScale
+import com.clros.ui.theme.surfaceAmbientBackground
+import com.clros.ui.theme.surfaceCardContainer
+import com.clros.ui.theme.surfaceChromeBackground
 import com.clros.util.DeviceCapabilities
 
 @Composable
@@ -67,17 +85,25 @@ fun ThemeSettingsScreen(
     themeMode: AppThemeMode,
     colorSource: AppColorSource,
     customColorShade: AppCustomColorShade,
+    surfaceTheme: AppSurfaceTheme = AppSurfaceTheme.DEFAULT,
+    realThemeEffectsEnabled: Boolean = false,
     onBack: () -> Unit,
     onSelectThemeMode: (AppThemeMode) -> Unit,
     onSelectColorSource: (AppColorSource) -> Unit,
     onSelectCustomShade: (AppCustomColorShade) -> Unit,
+    onSelectSurfaceTheme: (AppSurfaceTheme) -> Unit = {},
+    onSetRealThemeEffectsEnabled: (Boolean) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     BackHandler(onBack = onBack)
     val c = LocalAppColors.current
     val t = LocalAppTextStyles.current
     val metrics = LocalAppDisplayMetrics.current
-    val cardRadius = AppRadius.xxl
+    val surfacePolicy = LocalSurfaceEffectPolicy.current
+    val radii = LocalSurfaceThemeRadii.current
+    val isDefaultSurface = surfacePolicy.theme == AppSurfaceTheme.DEFAULT
+    val isSplitPane = LocalSettingsSplitPane.current
+    val cardRadius = radii.card
     val supportsSystemDynamic = DeviceCapabilities.supportsSystemDynamicColor()
     val supportsSystemDarkTheme = DeviceCapabilities.supportsSystemDarkTheme()
     val effectiveThemeMode = if (!supportsSystemDarkTheme && themeMode == AppThemeMode.SYSTEM) {
@@ -85,13 +111,21 @@ fun ThemeSettingsScreen(
     } else {
         themeMode
     }
+    var showRealEffectsWarningDialog by remember { mutableStateOf(false) }
 
     Box(
         modifier = modifier
             .fillMaxSize()
-            .background(c.background)
-            .statusBarsPadding()
-            .navigationBarsPadding(),
+            .then(if (isSplitPane) Modifier else Modifier.surfaceAmbientBackground())
+            .then(
+                if (isSplitPane) {
+                    Modifier
+                } else {
+                    Modifier
+                        .statusBarsPadding()
+                        .navigationBarsPadding()
+                }
+            ),
         contentAlignment = Alignment.TopCenter
     ) {
         Column(
@@ -139,7 +173,8 @@ fun ThemeSettingsScreen(
                 ThemeLivePreviewCard(
                     themeMode = effectiveThemeMode,
                     colorSource = colorSource,
-                    customColorShade = customColorShade
+                    customColorShade = customColorShade,
+                    surfaceTheme = surfaceTheme
                 )
 
                 // Brightness section (System / Light / Dark)
@@ -150,13 +185,21 @@ fun ThemeSettingsScreen(
                         color = c.inkSecondary,
                         modifier = Modifier.padding(horizontal = AppSpacing.s50)
                     )
+                    val brightnessShape = RoundedCornerShape(cardRadius)
                     Surface(
                         modifier = Modifier
                             .fillMaxWidth()
+                            .surfaceCardContainer(
+                                shape = brightnessShape,
+                                baseColor = c.surface,
+                                colors = c,
+                                policy = surfacePolicy,
+                                cornerRadiusDp = cardRadius
+                            )
                             .testTag("theme_brightness_card"),
-                        shape = RoundedCornerShape(cardRadius),
-                        color = c.surface,
-                        border = BorderStroke(1.dp, c.outline)
+                        shape = brightnessShape,
+                        color = if (isDefaultSurface) c.surface else Color.Transparent,
+                        border = if (isDefaultSurface) BorderStroke(1.dp, c.outline) else null
                     ) {
                         val brightnessOptions = listOf(
                             Triple(AppThemeMode.SYSTEM, stringResource(R.string.settings_theme_system), PhosphorIcons.CircleHalf),
@@ -289,16 +332,29 @@ fun ThemeSettingsScreen(
                     )
 
                     // 3. Custom — 8 curated color shades
+                    val customShape = RoundedCornerShape(cardRadius)
                     Surface(
                         modifier = Modifier
                             .fillMaxWidth()
+                            .surfaceCardContainer(
+                                shape = customShape,
+                                baseColor = c.surface,
+                                colors = c,
+                                policy = surfacePolicy,
+                                selected = colorSource == AppColorSource.CUSTOM,
+                                cornerRadiusDp = cardRadius
+                            )
                             .testTag("theme_color_source_custom_container"),
-                        shape = RoundedCornerShape(cardRadius),
-                        color = c.surface,
-                        border = BorderStroke(
-                            width = if (colorSource == AppColorSource.CUSTOM) 1.5.dp else 1.dp,
-                            color = if (colorSource == AppColorSource.CUSTOM) c.mint else c.outline
-                        )
+                        shape = customShape,
+                        color = if (isDefaultSurface) c.surface else Color.Transparent,
+                        border = if (isDefaultSurface) {
+                            BorderStroke(
+                                width = if (colorSource == AppColorSource.CUSTOM) 1.5.dp else 1.dp,
+                                color = if (colorSource == AppColorSource.CUSTOM) c.mint else c.outline
+                            )
+                        } else {
+                            null
+                        }
                     ) {
                         Column(modifier = Modifier.fillMaxWidth()) {
                             val customSwatchColor = if (c.isDark) {
@@ -402,8 +458,288 @@ fun ThemeSettingsScreen(
                     }
                 }
 
+                // Surface style section: Default, Frosted Glass, Liquid Glass, Clay + Real theme effects toggle
+                Column(verticalArrangement = Arrangement.spacedBy(AppSpacing.s75)) {
+                    Text(
+                        text = stringResource(R.string.theme_section_surface_style),
+                        style = t.caption2,
+                        color = c.inkSecondary,
+                        modifier = Modifier.padding(horizontal = AppSpacing.s50)
+                    )
+
+                    val surfaceOptions = listOf(
+                        Triple(
+                            AppSurfaceTheme.DEFAULT,
+                            stringResource(R.string.theme_surface_default_title),
+                            stringResource(R.string.theme_surface_default_desc)
+                        ),
+                        Triple(
+                            AppSurfaceTheme.FROSTED_GLASS,
+                            stringResource(R.string.theme_surface_frosted_title),
+                            stringResource(R.string.theme_surface_frosted_desc)
+                        ),
+                        Triple(
+                            AppSurfaceTheme.LIQUID_GLASS,
+                            stringResource(R.string.theme_surface_liquid_title),
+                            stringResource(R.string.theme_surface_liquid_desc)
+                        ),
+                        Triple(
+                            AppSurfaceTheme.CLAY,
+                            stringResource(R.string.theme_surface_clay_title),
+                            stringResource(R.string.theme_surface_clay_desc)
+                        )
+                    )
+
+                    surfaceOptions.forEach { (preset, title, subtitle) ->
+                        SurfaceStyleOptionCard(
+                            preset = preset,
+                            title = title,
+                            subtitle = subtitle,
+                            selected = surfaceTheme == preset,
+                            onClick = { onSelectSurfaceTheme(preset) },
+                            testTag = "theme_surface_${preset.name.lowercase()}"
+                        )
+                    }
+
+                    // Opt-in Real theme effects toggle (Off by default, confirmation dialog before enabling)
+                    val realEffectsShape = RoundedCornerShape(cardRadius)
+                    Surface(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .surfaceCardContainer(
+                                shape = realEffectsShape,
+                                baseColor = c.surface,
+                                colors = c,
+                                policy = surfacePolicy,
+                                selected = realThemeEffectsEnabled,
+                                selectedAccent = c.warning,
+                                cornerRadiusDp = cardRadius
+                            )
+                            .testTag("theme_real_effects_card"),
+                        shape = realEffectsShape,
+                        color = if (isDefaultSurface) c.surface else Color.Transparent,
+                        border = if (isDefaultSurface) {
+                            BorderStroke(
+                                width = if (realThemeEffectsEnabled) 1.5.dp else 1.dp,
+                                color = if (realThemeEffectsEnabled) c.warning else c.outline
+                            )
+                        } else {
+                            null
+                        }
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = AppSpacing.s100, vertical = AppSpacing.s100),
+                            verticalArrangement = Arrangement.spacedBy(AppSpacing.s75)
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 52.dp)
+                                    .clickable(role = Role.Switch) {
+                                        if (realThemeEffectsEnabled) {
+                                            onSetRealThemeEffectsEnabled(false)
+                                        } else {
+                                            showRealEffectsWarningDialog = true
+                                        }
+                                    }
+                                    .testTag("theme_real_effects_row"),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = stringResource(R.string.theme_real_effects_title),
+                                        style = t.body2,
+                                        color = c.inkPrimary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Spacer(modifier = Modifier.height(2.dp))
+                                    Text(
+                                        text = stringResource(R.string.theme_real_effects_desc),
+                                        style = t.caption5,
+                                        color = c.inkSecondary,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                Spacer(modifier = Modifier.width(AppSpacing.s100))
+                                Switch(
+                                    checked = realThemeEffectsEnabled,
+                                    onCheckedChange = { shouldEnable ->
+                                        if (shouldEnable) {
+                                            showRealEffectsWarningDialog = true
+                                        } else {
+                                            onSetRealThemeEffectsEnabled(false)
+                                        }
+                                    },
+                                    colors = SwitchDefaults.colors(
+                                        checkedThumbColor = c.onAccent,
+                                        checkedTrackColor = c.warning,
+                                        uncheckedThumbColor = c.inkSecondary,
+                                        uncheckedTrackColor = c.surfaceMuted
+                                    ),
+                                    modifier = Modifier.testTag("theme_real_effects_switch")
+                                )
+                            }
+
+                            AnimatedVisibility(visible = surfacePolicy.isFallbackActive) {
+                                Surface(
+                                    shape = RoundedCornerShape(AppRadius.md),
+                                    color = c.surfaceMuted,
+                                    border = BorderStroke(1.dp, c.outline),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("theme_surface_fallback_notice")
+                                ) {
+                                    Text(
+                                        text = stringResource(R.string.theme_surface_fallback_note),
+                                        style = t.caption5,
+                                        color = c.inkSecondary,
+                                        modifier = Modifier.padding(
+                                            horizontal = AppSpacing.s100,
+                                            vertical = AppSpacing.s75
+                                        )
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
                 Spacer(modifier = Modifier.height(AppSpacing.s200))
             }
+        }
+    }
+
+    if (showRealEffectsWarningDialog) {
+        AlertDialog(
+            onDismissRequest = { showRealEffectsWarningDialog = false },
+            containerColor = c.surface,
+            titleContentColor = c.inkPrimary,
+            textContentColor = c.inkSecondary,
+            title = {
+                Text(
+                    text = stringResource(R.string.theme_real_effects_dialog_title),
+                    style = t.heading6
+                )
+            },
+            text = {
+                Text(
+                    text = stringResource(R.string.theme_real_effects_dialog_body),
+                    style = t.body5
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showRealEffectsWarningDialog = false
+                        onSetRealThemeEffectsEnabled(true)
+                    },
+                    modifier = Modifier.testTag("theme_real_effects_confirm_button")
+                ) {
+                    Text(
+                        text = stringResource(R.string.theme_real_effects_enable_action),
+                        style = t.buttonMd,
+                        color = c.warning
+                    )
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = { showRealEffectsWarningDialog = false },
+                    modifier = Modifier.testTag("theme_real_effects_cancel_button")
+                ) {
+                    Text(
+                        text = stringResource(R.string.action_cancel),
+                        style = t.buttonMd,
+                        color = c.inkSecondary
+                    )
+                }
+            }
+        )
+    }
+}
+
+@Composable
+private fun SurfaceStyleOptionCard(
+    preset: AppSurfaceTheme,
+    title: String,
+    subtitle: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+    testTag: String
+) {
+    val c = LocalAppColors.current
+    val t = LocalAppTextStyles.current
+    val surfacePolicy = LocalSurfaceEffectPolicy.current
+    val radii = LocalSurfaceThemeRadii.current
+    val isDefaultSurface = surfacePolicy.theme == AppSurfaceTheme.DEFAULT
+    val cardShape = RoundedCornerShape(radii.card)
+
+    Surface(
+        modifier = Modifier
+            .fillMaxWidth()
+            .surfaceCardContainer(
+                shape = cardShape,
+                baseColor = c.surface,
+                colors = c,
+                policy = surfacePolicy,
+                selected = selected,
+                cornerRadiusDp = radii.card
+            )
+            .clip(cardShape)
+            .pressScale()
+            .clickable(role = Role.RadioButton, onClick = onClick)
+            .semantics { this.selected = selected }
+            .testTag(testTag),
+        shape = cardShape,
+        color = if (isDefaultSurface) c.surface else Color.Transparent,
+        border = if (isDefaultSurface) {
+            BorderStroke(
+                width = if (selected) 1.5.dp else 1.dp,
+                color = if (selected) c.mint else c.outline
+            )
+        } else {
+            null
+        }
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 70.dp)
+                .padding(horizontal = AppSpacing.s100, vertical = AppSpacing.s100),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            SurfacePresetSwatchPreview(
+                preset = preset,
+                accentColor = c.mint,
+                isDark = c.isDark
+            )
+            Spacer(modifier = Modifier.width(AppSpacing.s100))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = title,
+                    style = t.body2,
+                    color = c.inkPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Spacer(modifier = Modifier.height(2.dp))
+                Text(
+                    text = subtitle,
+                    style = t.caption5,
+                    color = c.inkSecondary,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            Spacer(modifier = Modifier.width(AppSpacing.s100))
+            SelectionRadioDot(
+                swatchColor = c.mint,
+                selected = selected
+            )
         }
     }
 }
@@ -412,23 +748,34 @@ fun ThemeSettingsScreen(
 private fun ThemeLivePreviewCard(
     themeMode: AppThemeMode,
     colorSource: AppColorSource,
-    customColorShade: AppCustomColorShade
+    customColorShade: AppCustomColorShade,
+    surfaceTheme: AppSurfaceTheme = AppSurfaceTheme.DEFAULT
 ) {
     val c = LocalAppColors.current
     val t = LocalAppTextStyles.current
+    val surfacePolicy = LocalSurfaceEffectPolicy.current
+    val radii = LocalSurfaceThemeRadii.current
+    val previewShape = RoundedCornerShape(radii.card)
     val activeStyleSummary = when (colorSource) {
         AppColorSource.DEFAULT -> stringResource(R.string.theme_color_default_title)
         AppColorSource.SYSTEM -> stringResource(R.string.theme_color_system_title)
         AppColorSource.CUSTOM -> "${stringResource(R.string.theme_color_custom_title)} • ${customColorShade.label}"
     }
+    val surfaceSuffix = if (surfaceTheme == AppSurfaceTheme.DEFAULT) "" else " • ${surfaceTheme.label}"
 
     Surface(
         modifier = Modifier
             .fillMaxWidth()
+            .surfaceChromeBackground(
+                shape = previewShape,
+                baseColor = c.surface,
+                colors = c,
+                policy = surfacePolicy
+            )
             .testTag("theme_live_preview_card"),
-        shape = RoundedCornerShape(AppRadius.xxl),
-        color = c.surface,
-        border = BorderStroke(1.dp, c.outline)
+        shape = previewShape,
+        color = if (surfaceTheme == AppSurfaceTheme.DEFAULT) c.surface else Color.Transparent,
+        border = if (surfaceTheme == AppSurfaceTheme.DEFAULT) BorderStroke(1.dp, c.outline) else null
     ) {
         Row(
             modifier = Modifier
@@ -446,7 +793,7 @@ private fun ThemeLivePreviewCard(
                     color = c.mintSoft
                 ) {
                     Text(
-                        text = "$activeStyleSummary • ${themeMode.label}",
+                        text = "$activeStyleSummary • ${themeMode.label}$surfaceSuffix",
                         style = t.caption3,
                         color = c.mintOnSoft,
                         maxLines = 1,
@@ -463,19 +810,29 @@ private fun ThemeLivePreviewCard(
                 )
             }
             Spacer(modifier = Modifier.width(AppSpacing.s100))
-            Surface(
-                shape = CircleShape,
-                color = c.mint,
-                modifier = Modifier.size(44.dp)
+            Box(
+                modifier = Modifier
+                    .size(46.dp)
+                    .then(
+                        if (surfaceTheme == AppSurfaceTheme.DEFAULT) {
+                            Modifier.clip(CircleShape).background(c.mint)
+                        } else {
+                            Modifier.clayInteractiveSurface(
+                                shape = CircleShape,
+                                baseColor = c.mint,
+                                isDark = c.isDark,
+                                policy = surfacePolicy
+                            )
+                        }
+                    ),
+                contentAlignment = Alignment.Center
             ) {
-                Box(contentAlignment = Alignment.Center) {
-                    Icon(
-                        imageVector = PhosphorIcons.PhoneFilled,
-                        contentDescription = null,
-                        tint = c.onAccent,
-                        modifier = Modifier.size(20.dp)
-                    )
-                }
+                Icon(
+                    imageVector = PhosphorIcons.PhoneFilled,
+                    contentDescription = null,
+                    tint = c.onAccent,
+                    modifier = Modifier.size(20.dp)
+                )
             }
         }
     }
@@ -494,13 +851,24 @@ private fun ColorSourceOptionCard(
 ) {
     val c = LocalAppColors.current
     val t = LocalAppTextStyles.current
-    val cardRadius = AppRadius.xxl
+    val surfacePolicy = LocalSurfaceEffectPolicy.current
+    val radii = LocalSurfaceThemeRadii.current
+    val isDefaultSurface = surfacePolicy.theme == AppSurfaceTheme.DEFAULT
+    val cardShape = RoundedCornerShape(radii.card)
 
     Surface(
         modifier = Modifier
             .fillMaxWidth()
             .heightIn(min = 72.dp)
-            .clip(RoundedCornerShape(cardRadius))
+            .surfaceCardContainer(
+                shape = cardShape,
+                baseColor = if (enabled) c.surface else c.surfaceMuted.copy(alpha = 0.65f),
+                colors = c,
+                policy = surfacePolicy,
+                selected = selected && enabled,
+                cornerRadiusDp = radii.card
+            )
+            .clip(cardShape)
             .then(
                 if (enabled) {
                     Modifier
@@ -515,12 +883,16 @@ private fun ColorSourceOptionCard(
                 if (!enabled) disabled()
             }
             .testTag(testTag),
-        shape = RoundedCornerShape(cardRadius),
-        color = if (enabled) c.surface else c.surfaceMuted.copy(alpha = 0.65f),
-        border = BorderStroke(
-            width = if (selected && enabled) 1.5.dp else 1.dp,
-            color = if (selected && enabled) c.mint else c.outline.copy(alpha = if (enabled) 1f else 0.6f)
-        )
+        shape = cardShape,
+        color = if (!isDefaultSurface) Color.Transparent else if (enabled) c.surface else c.surfaceMuted.copy(alpha = 0.65f),
+        border = if (isDefaultSurface) {
+            BorderStroke(
+                width = if (selected && enabled) 1.5.dp else 1.dp,
+                color = if (selected && enabled) c.mint else c.outline.copy(alpha = if (enabled) 1f else 0.6f)
+            )
+        } else {
+            null
+        }
     ) {
         Row(
             modifier = Modifier

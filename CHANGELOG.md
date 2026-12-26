@@ -3,6 +3,14 @@
 All notable changes to **CLros Phone** are documented in this file.
 The GitHub Release workflow automatically pulls the matching version section below for minimal release notes.
 
+## [1.2.16.2beta]
+
+### Highlights
+- **Surface Theme Presets (Frosted Glass, Liquid Glass & Clay):** Added selectable surface themes under **Theme and customization → Themes** (**Default**, **Frosted Glass**, **Liquid Glass**, and **Clay**) with matching ambient backdrops, refined card styling, rounder corners, active navigation pills, and themed floating call overlays while keeping your chosen accent color.
+- **Green Palette-Adaptive Liquid Glass:** Updated **Liquid Glass** to a deep forest teal to emerald green gradient by default that adapts dynamically to **Default**, **System**, and **Custom** color palettes.
+- **Opt-In Real Theme Effects:** Added a **Real theme effects** toggle (Off by default) with a battery and GPU confirmation dialog before enabling, automatic Battery Saver and reduced-transparency fallbacks, and local-only device storage.
+- **Removed Call Pulse Animation:** Completely removed the **Call pulse animation** feature, including its customization screen, settings option, active call and call bar status dots, and floating overlay pulse dot. Unrelated cues such as incoming call animations remain unchanged.
+
 ## [1.2.16.1beta]
 
 ### Highlights

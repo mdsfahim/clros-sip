@@ -59,6 +59,8 @@ class CLrosSipApplication : Application() {
         ThemePreferenceController.setThemeMode(sessionStore.getAppThemeMode())
         ThemePreferenceController.setColorSource(sessionStore.getAppColorSource())
         ThemePreferenceController.setCustomColorShade(sessionStore.getCustomColorShade())
+        ThemePreferenceController.setSurfaceTheme(sessionStore.getSurfaceTheme())
+        ThemePreferenceController.setRealThemeEffectsEnabled(sessionStore.isRealThemeEffectsEnabled())
         val repository = DialerRepository(applicationContext)
         appScope.launch {
             repository.encryptLegacyPlaintextRowsIfNeeded()
@@ -79,7 +81,6 @@ class CLrosSipApplication : Application() {
         CallOverlayController.setRuntimeOptIn(overlayEnabled)
         CallOverlayController.setRuntimeStyle(sessionStore.getFloatingOverlayStyle())
         CallOverlayController.setRuntimeThemeMode(sessionStore.getFloatingOverlayThemeMode())
-        CallOverlayController.setRuntimePulseStyle(sessionStore.getCallPulseMotionStyle())
 
         // Persist completed SIP calls even if MainActivity / DialerViewModel was never opened
         appScope.launch {

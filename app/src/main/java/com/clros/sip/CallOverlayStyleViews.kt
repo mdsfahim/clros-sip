@@ -36,8 +36,6 @@ import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
 import com.clros.R
-import com.clros.ui.theme.CallPulseMotionStyle
-import com.clros.ui.theme.ResolvedCallPulseEffect
 
 /**
  * Immutable render key for floating overlay action controls so 1-second call duration ticks
@@ -99,11 +97,7 @@ internal object CallOverlayStyleViews {
             FloatingOverlayStyle.TERMINAL_CLI ->
                 buildTerminalCli(context, onAnswer, onDeclineOrHangup, onToggleSpeaker)
         }
-        return OverlayPulseBindingDecorator(
-            delegate = baseBinding,
-            context = context,
-            pulseStyleProvider = { CallOverlayController.runtimePulseStyle.value }
-        )
+        return baseBinding
     }
 
     // -------------------------------------------------------------------------
@@ -1519,8 +1513,7 @@ internal object CallOverlayStyleViews {
         }.getOrDefault(false)
 
     private fun shouldPulseAnswerButton(context: Context): Boolean =
-        CallOverlayController.runtimePulseStyle.value != CallPulseMotionStyle.OFF &&
-            !isSystemReducedMotion(context)
+        !isSystemReducedMotion(context)
 
     private fun startPulseIfNeeded(view: View, current: ObjectAnimator?): ObjectAnimator {
         if (current?.isRunning == true) return current
@@ -1541,165 +1534,6 @@ internal object CallOverlayStyleViews {
         view.scaleX = 1f
         view.scaleY = 1f
         return null
-    }
-
-    /**
-     * Wraps every overlay style binding with a tiny non-interactive pulsing status dot/halo
-     * keyed by `(ResolvedCallPulseEffect, color)` so 1-second timer ticks never restart animations
-     * or steal touch events from buttons or swipe-up dismissal.
-     */
-    private class OverlayPulseBindingDecorator(
-        private val delegate: CallOverlayViewBinding,
-        private val context: Context,
-        private val pulseStyleProvider: () -> CallPulseMotionStyle
-    ) : CallOverlayViewBinding {
-        override val outerView: View = delegate.outerView
-        override val swipeTargetCard: View = delegate.swipeTargetCard
-        override val tapExpandView: View = delegate.tapExpandView
-
-        private val pulseDot: OverlayPulseDotView? = (outerView as? FrameLayout)?.let { root ->
-            val dp = context.dpHelper()
-            OverlayPulseDotView(context, dp).apply {
-                isClickable = false
-                isFocusable = false
-                importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
-                elevation = dp(16).toFloat()
-                root.addView(
-                    this,
-                    FrameLayout.LayoutParams(dp(20), dp(20)).apply {
-                        gravity = Gravity.TOP or Gravity.END
-                        topMargin = dp(2)
-                        marginEnd = dp(4)
-                    }
-                )
-            }
-        }
-
-        override fun bind(call: CallUiState) {
-            delegate.bind(call)
-            val dot = pulseDot ?: return
-            val reduced = isSystemReducedMotion(context)
-            val effect = pulseStyleProvider().resolveEffect(call.phase, reduced)
-            val color = when {
-                call.phase == CallPhase.ON_HOLD -> Color.parseColor("#F59E0B")
-                call.isRecording -> Color.parseColor("#EF4444")
-                call.phase == CallPhase.INCOMING_RINGING -> Color.parseColor("#10B981")
-                else -> Color.parseColor("#22C55E")
-            }
-            dot.visibility = if (call.phase == CallPhase.IDLE) View.GONE else View.VISIBLE
-            dot.update(effect, color)
-        }
-
-        override fun release() {
-            pulseDot?.stop()
-            delegate.release()
-        }
-    }
-
-    /** Lightweight canvas-drawn status dot + halo matching Compose [CallPulseIndicator]. */
-    private class OverlayPulseDotView(
-        context: Context,
-        private val dp: (Int) -> Int
-    ) : View(context) {
-        private val corePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
-        private val haloPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
-        private val ringStrokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            style = Paint.Style.STROKE
-            color = Color.WHITE
-            strokeWidth = dp(1).toFloat().coerceAtLeast(1.5f)
-        }
-
-        private var activeEffect: ResolvedCallPulseEffect? = null
-        private var activeColor: Int = Color.parseColor("#22C55E")
-        private var progress: Float = 0f
-        private var animator: ValueAnimator? = null
-
-        fun update(effect: ResolvedCallPulseEffect, color: Int) {
-            val changed = activeEffect != effect || activeColor != color
-            if (!changed) return
-            activeEffect = effect
-            activeColor = color
-            corePaint.color = color
-            haloPaint.color = color
-            restartAnimator(effect)
-            invalidate()
-        }
-
-        private fun restartAnimator(effect: ResolvedCallPulseEffect) {
-            animator?.cancel()
-            animator = null
-            progress = 0f
-            if (effect == ResolvedCallPulseEffect.NONE || effect.cycleDurationMs <= 0) return
-            animator = ValueAnimator.ofFloat(0f, 1f).apply {
-                duration = effect.cycleDurationMs.toLong()
-                repeatCount = ValueAnimator.INFINITE
-                repeatMode = if (effect == ResolvedCallPulseEffect.RIPPLE) {
-                    ValueAnimator.RESTART
-                } else {
-                    ValueAnimator.REVERSE
-                }
-                interpolator = if (effect == ResolvedCallPulseEffect.RIPPLE) {
-                    LinearInterpolator()
-                } else {
-                    AccelerateDecelerateInterpolator()
-                }
-                addUpdateListener { anim ->
-                    progress = anim.animatedValue as Float
-                    invalidate()
-                }
-                start()
-            }
-        }
-
-        fun stop() {
-            animator?.cancel()
-            animator = null
-            activeEffect = null
-        }
-
-        override fun onDetachedFromWindow() {
-            stop()
-            super.onDetachedFromWindow()
-        }
-
-        override fun onDraw(canvas: Canvas) {
-            val cx = width / 2f
-            val cy = height / 2f
-            val baseRadius = dp(4).toFloat()
-            when (activeEffect ?: ResolvedCallPulseEffect.NONE) {
-                ResolvedCallPulseEffect.RIPPLE -> {
-                    haloPaint.alpha = (((1f - progress) * 0.58f) * 255).toInt().coerceIn(0, 255)
-                    canvas.drawCircle(cx, cy, baseRadius * (1.0f + progress * 1.25f), haloPaint)
-                    corePaint.alpha = 255
-                    canvas.drawCircle(cx, cy, baseRadius, corePaint)
-                    canvas.drawCircle(cx, cy, baseRadius, ringStrokePaint)
-                }
-                ResolvedCallPulseEffect.BEACON -> {
-                    haloPaint.alpha = (((0.18f + progress * 0.16f)) * 255).toInt().coerceIn(0, 255)
-                    canvas.drawCircle(cx, cy, baseRadius * (1.45f + progress * 0.35f), haloPaint)
-                    corePaint.alpha = (((0.48f + progress * 0.52f)) * 255).toInt().coerceIn(0, 255)
-                    canvas.drawCircle(cx, cy, baseRadius * (0.85f + progress * 0.25f), corePaint)
-                    canvas.drawCircle(cx, cy, baseRadius * (0.85f + progress * 0.25f), ringStrokePaint)
-                }
-                ResolvedCallPulseEffect.BREATH -> {
-                    haloPaint.alpha = (((0.14f + progress * 0.20f)) * 255).toInt().coerceIn(0, 255)
-                    canvas.drawCircle(cx, cy, baseRadius * (1.35f + progress * 0.55f), haloPaint)
-                    corePaint.alpha = (((0.72f + progress * 0.28f)) * 255).toInt().coerceIn(0, 255)
-                    canvas.drawCircle(cx, cy, baseRadius, corePaint)
-                    canvas.drawCircle(cx, cy, baseRadius, ringStrokePaint)
-                }
-                ResolvedCallPulseEffect.HOLD_FADE -> {
-                    corePaint.alpha = (((0.35f + progress * 0.65f)) * 255).toInt().coerceIn(0, 255)
-                    canvas.drawCircle(cx, cy, baseRadius, corePaint)
-                    canvas.drawCircle(cx, cy, baseRadius, ringStrokePaint)
-                }
-                ResolvedCallPulseEffect.NONE -> {
-                    corePaint.alpha = 255
-                    canvas.drawCircle(cx, cy, baseRadius, corePaint)
-                    canvas.drawCircle(cx, cy, baseRadius, ringStrokePaint)
-                }
-            }
-        }
     }
 
     /** Custom perforated ticket background with circular top/bottom cutouts and vertical dash line. */
