@@ -143,6 +143,8 @@ import com.clros.sip.SipBillingProvider
 import com.clros.sip.SipConnectionState
 import com.clros.sip.SipForegroundService
 import com.clros.sip.SipManager
+import com.clros.sip.EffectiveSipProfileState
+import com.clros.sip.SipNetworkQualityMode
 import com.clros.telecom.CallEventVibrationStyle
 import com.clros.telecom.IncomingVibrationStyle
 import com.clros.sip.SipServerSuggestion
@@ -300,6 +302,7 @@ data class DialerUiState(
     val autoRecordCalls: Boolean = false,
     val noiseCancellationEnabled: Boolean = true,
     val micBoostDb: Int = 0,
+    val networkQualityMode: SipNetworkQualityMode = SipNetworkQualityMode.AUTO,
     val hasPrivilegedSimRecording: Boolean = false,
     val themeMode: AppThemeMode = AppThemeMode.SYSTEM,
     val colorSource: AppColorSource = AppColorSource.DEFAULT,
@@ -347,6 +350,7 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
     val accountStates: StateFlow<List<SipAccountRuntimeState>> = sipManager.accountStates
     val accountStatus: StateFlow<SipAccountStatus> = sipManager.accountStatus
     val audioCodecs: StateFlow<List<SipAudioCodecItem>> = sipManager.audioCodecs
+    val effectiveNetworkProfile: StateFlow<EffectiveSipProfileState> = sipManager.effectiveNetworkProfile
     val playbackState: StateFlow<RecordingPlaybackState> = recordingPlayer.playbackState
 
     // Unified CallUiState combining native Telecom SIM calls and Linphone SIP UDP calls
@@ -534,6 +538,7 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
             autoRecordCalls = sessionStore.isAutoRecordEnabled(),
             noiseCancellationEnabled = sessionStore.isNoiseCancellationEnabled(),
             micBoostDb = sessionStore.getMicBoostDb(),
+            networkQualityMode = sessionStore.getSipNetworkQualityMode(),
             hasPrivilegedSimRecording = OemRecordingHelper.hasPrivilegedVoiceCallGrant(application),
             themeMode = sessionStore.getAppThemeMode(),
             colorSource = sessionStore.getAppColorSource(),
@@ -730,19 +735,6 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
         SimCallBridge.setAutoRecordEnabled(autoRecord)
         SimCallBridge.setNoiseCancellationEnabled(noiseCancel)
 
-        sipManager.setDisplayNameResolver { number ->
-            findContactByNumber(number)?.name
-        }
-
-        sipManager.setPhotoUriResolver { number ->
-            findContactByNumber(number)?.photoUri
-        }
-
-        SimCallBridge.setContactResolver { number ->
-            val match = findContactByNumber(number)
-            Pair(match?.name, match?.photoUri)
-        }
-
         // Forward SIP & SIM engine feedback messages to UI snackbars
         // (Completed SIP call logs and SIM/SIP recordings are persisted process-wide in CLrosSipApplication)
         viewModelScope.launch {
@@ -895,11 +887,11 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     private fun findContactByNumber(number: String): ContactItem? {
-        val targetDigits = DialerRepository.normalizeDigits(number)
+        val targetDigits = com.clros.data.ExactContactLookup.normalizeExactDigits(number)
         if (targetDigits.isEmpty()) return null
         return contacts.value.firstOrNull { item ->
             item.phoneNumbers.any { entry ->
-                DialerRepository.numbersMatch(entry.number, number)
+                com.clros.data.ExactContactLookup.exactDigitsMatch(entry.number, targetDigits)
             }
         }
     }
@@ -2424,6 +2416,20 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
         sipManager.resetAudioCodecsToDefaults()
         viewModelScope.launch {
             _messages.emit("Audio codecs reset to defaults")
+        }
+    }
+
+    fun setNetworkQualityMode(mode: SipNetworkQualityMode) {
+        sessionStore.setSipNetworkQualityMode(mode)
+        sipManager.setNetworkQualityMode(mode)
+        _uiState.update { it.copy(networkQualityMode = mode) }
+        viewModelScope.launch {
+            val message = when (mode) {
+                SipNetworkQualityMode.AUTO -> "Network optimization set to Auto"
+                SipNetworkQualityMode.STANDARD -> "Network optimization set to Standard"
+                SipNetworkQualityMode.LOW_NETWORK -> "Low-network / crowded Wi-Fi mode enabled"
+            }
+            _messages.emit(message)
         }
     }
 

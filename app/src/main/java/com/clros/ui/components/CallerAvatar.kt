@@ -481,15 +481,28 @@ private val srcAtopXfermode: PorterDuffXfermode by lazy {
  * the main thread.
  */
 object ContactPhotoCache {
-    private const val MAX_CACHE_KB = 6 * 1024 // 6 MB cap
+    private const val DEFAULT_MAX_CACHE_KB = 4 * 1024
 
-    private val cache = object : LruCache<String, Bitmap>(MAX_CACHE_KB) {
+    private val cache = object : LruCache<String, Bitmap>(DEFAULT_MAX_CACHE_KB) {
         override fun sizeOf(key: String, value: Bitmap): Int {
             return (value.byteCount / 1024).coerceAtLeast(1)
         }
     }
 
     private val missingUris: MutableSet<String> = Collections.newSetFromMap(ConcurrentHashMap())
+
+    fun applyBudgetKb(maxKb: Int) {
+        runCatching { cache.resize(maxKb.coerceIn(512, 12 * 1024)) }
+    }
+
+    fun trimMemory(clearAll: Boolean) {
+        if (clearAll) {
+            cache.evictAll()
+            missingUris.clear()
+        } else {
+            runCatching { cache.trimToSize((cache.size() / 2).coerceAtLeast(0)) }
+        }
+    }
 
     fun getCached(uri: String): Bitmap? = cache.get(uri)
 
@@ -536,7 +549,10 @@ object ContactPhotoCache {
 }
 
 @Composable
-fun rememberContactPhotoBitmap(photoUri: String?, maxEdgePx: Int = 160): Bitmap? {
+fun rememberContactPhotoBitmap(
+    photoUri: String?,
+    maxEdgePx: Int = com.clros.data.DevicePerformanceProfile.current.avatarMaxEdgePx
+): Bitmap? {
     val cleanUri = photoUri?.takeIf { it.isNotBlank() } ?: return null
     val context = LocalContext.current
     var bitmap by remember(cleanUri) { mutableStateOf(ContactPhotoCache.getCached(cleanUri)) }
@@ -549,16 +565,43 @@ fun rememberContactPhotoBitmap(photoUri: String?, maxEdgePx: Int = 160): Bitmap?
 }
 
 /**
+ * Coordinates memory sizing and background trimming across avatar bitmap caches.
+ */
+object AvatarCacheManager {
+    fun applyBudgets(photoCacheKb: Int, waveAvatarCacheKb: Int) {
+        ContactPhotoCache.applyBudgetKb(photoCacheKb)
+        WaveAvatarBitmapCache.applyBudgetKb(waveAvatarCacheKb)
+    }
+
+    fun trimMemory(clearAll: Boolean) {
+        ContactPhotoCache.trimMemory(clearAll)
+        WaveAvatarBitmapCache.trimMemory(clearAll)
+    }
+}
+
+/**
  * Process-wide bounded memory cache for rendered wave-motif avatar [ImageBitmap]s.
  * Eliminates per-frame Bezier [Path] allocations, shadow blur shaders, and offscreen `saveLayer`
  * FBO switches during LazyColumn scrolling on Android 11 ARM64 while keeping pixels identical.
  */
 private object WaveAvatarBitmapCache {
-    private const val MAX_CACHE_KB = 4 * 1024 // 4 MB cap (~70 avatars at 120×120px)
+    private const val DEFAULT_MAX_CACHE_KB = 3 * 1024
 
-    private val cache = object : LruCache<String, ImageBitmap>(MAX_CACHE_KB) {
+    private val cache = object : LruCache<String, ImageBitmap>(DEFAULT_MAX_CACHE_KB) {
         override fun sizeOf(key: String, value: ImageBitmap): Int {
             return ((value.width * value.height * 4) / 1024).coerceAtLeast(1)
+        }
+    }
+
+    fun applyBudgetKb(maxKb: Int) {
+        runCatching { cache.resize(maxKb.coerceIn(512, 8 * 1024)) }
+    }
+
+    fun trimMemory(clearAll: Boolean) {
+        if (clearAll) {
+            cache.evictAll()
+        } else {
+            runCatching { cache.trimToSize((cache.size() / 2).coerceAtLeast(0)) }
         }
     }
 

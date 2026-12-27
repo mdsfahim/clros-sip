@@ -192,9 +192,239 @@ class ExampleUnitTest {
         assertEquals(6, com.clros.data.SecureSessionStore.normalizeMicBoostDb(5))
         assertEquals(9, com.clros.data.SecureSessionStore.normalizeMicBoostDb(10))
         assertEquals(12, com.clros.data.SecureSessionStore.normalizeMicBoostDb(20))
-        assertTrue(LaunchLogoTimeline.TOTAL_DURATION_MS <= 1_000L)
-        assertTrue(LaunchLogoTimeline.ACTIVE_PLAYBACK_MS < LaunchLogoTimeline.TOTAL_DURATION_MS)
-        assertTrue(LaunchLogoTimeline.REDUCED_MOTION_HOLD_MS <= 400L)
+        assertEquals(2_200L, LaunchLogoTimeline.TOTAL_DURATION_MS)
+        assertEquals(2_080L, LaunchLogoTimeline.ACTIVE_PLAYBACK_MS)
+        assertEquals(900L, LaunchLogoTimeline.REDUCED_MOTION_HOLD_MS)
+    }
+
+    @Test
+    fun sipNetworkProfilePolicy_handlesAutoHysteresisManualOverridesAndCodecPriority() {
+        // 2G cellular triggers LOW_NETWORK immediately in AUTO mode
+        val (g2State, g2Healthy) = com.clros.sip.SipNetworkProfilePolicy.evaluateProfile(
+            mode = com.clros.sip.SipNetworkQualityMode.AUTO,
+            signals = com.clros.sip.SipNetworkSignals(is2gOrSlowCellular = true),
+            currentProfile = com.clros.sip.EffectiveSipNetworkProfile.STANDARD,
+            consecutiveHealthySamples = 0
+        )
+        assertEquals(com.clros.sip.EffectiveSipNetworkProfile.LOW_NETWORK, g2State.profile)
+        assertEquals(0, g2Healthy)
+
+        // Crowded Wi-Fi congestion (high loss / RTT / jitter) triggers LOW_NETWORK
+        val (crowdedState, _) = com.clros.sip.SipNetworkProfilePolicy.evaluateProfile(
+            mode = com.clros.sip.SipNetworkQualityMode.AUTO,
+            signals = com.clros.sip.SipNetworkSignals(
+                rttMs = 260,
+                packetLossPercent = 4.2f,
+                jitterMs = 75,
+                hasLiveStats = true
+            ),
+            currentProfile = com.clros.sip.EffectiveSipNetworkProfile.STANDARD,
+            consecutiveHealthySamples = 0
+        )
+        assertEquals(com.clros.sip.EffectiveSipNetworkProfile.LOW_NETWORK, crowdedState.profile)
+
+        // Recovery requires 4 consecutive healthy readings (hysteresis)
+        var profile = com.clros.sip.EffectiveSipNetworkProfile.LOW_NETWORK
+        var healthy = 0
+        repeat(3) {
+            val (next, count) = com.clros.sip.SipNetworkProfilePolicy.evaluateProfile(
+                mode = com.clros.sip.SipNetworkQualityMode.AUTO,
+                signals = com.clros.sip.SipNetworkSignals(rttMs = 45, jitterMs = 10, hasLiveStats = true),
+                currentProfile = profile,
+                consecutiveHealthySamples = healthy
+            )
+            profile = next.profile
+            healthy = count
+            assertEquals(com.clros.sip.EffectiveSipNetworkProfile.LOW_NETWORK, profile)
+        }
+        val (recovered, resetCount) = com.clros.sip.SipNetworkProfilePolicy.evaluateProfile(
+            mode = com.clros.sip.SipNetworkQualityMode.AUTO,
+            signals = com.clros.sip.SipNetworkSignals(rttMs = 45, jitterMs = 10, hasLiveStats = true),
+            currentProfile = profile,
+            consecutiveHealthySamples = healthy
+        )
+        assertEquals(com.clros.sip.EffectiveSipNetworkProfile.STANDARD, recovered.profile)
+        assertEquals(0, resetCount)
+
+        // Manual LOW_NETWORK overrides healthy link
+        val (manualLow, _) = com.clros.sip.SipNetworkProfilePolicy.evaluateProfile(
+            mode = com.clros.sip.SipNetworkQualityMode.LOW_NETWORK,
+            signals = com.clros.sip.SipNetworkSignals(),
+            currentProfile = com.clros.sip.EffectiveSipNetworkProfile.STANDARD,
+            consecutiveHealthySamples = 0
+        )
+        assertEquals(com.clros.sip.EffectiveSipNetworkProfile.LOW_NETWORK, manualLow.profile)
+
+        // Reordering prefers G.729 -> GSM -> Opus -> PCMU while keeping disabled codecs disabled
+        val userCodecs = listOf(
+            com.clros.sip.SipAudioCodecItem("PCMU", 8000, 1, enabled = true),
+            com.clros.sip.SipAudioCodecItem("opus", 48000, 2, enabled = true),
+            com.clros.sip.SipAudioCodecItem("GSM", 8000, 1, enabled = false),
+            com.clros.sip.SipAudioCodecItem("G729", 8000, 1, enabled = true)
+        )
+        val reordered = com.clros.sip.SipNetworkProfilePolicy.reorderCodecsForLowNetwork(userCodecs)
+        assertEquals(listOf("G729", "opus", "PCMU", "GSM"), reordered.map { it.mimeType })
+        assertFalse(reordered.last().enabled)
+
+        assertTrue(
+            com.clros.sip.SipNetworkProfilePolicy
+                .opusSendFmtp(com.clros.sip.EffectiveSipNetworkProfile.LOW_NETWORK)
+                .contains("usedtx=1")
+        )
+        assertEquals(0x18, com.clros.sip.SipNetworkProfilePolicy.DSCP_SIP_CS3)
+        assertEquals(0x2E, com.clros.sip.SipNetworkProfilePolicy.DSCP_AUDIO_EF)
+        assertEquals("64/32bit (u)", com.clros.update.InstalledApkVariant.UNIVERSAL.shortLabel)
+    }
+
+    @Test
+    fun exactContactLookup_matchesExactDigitsAndShowsCallerIdTogether() {
+        // Formatting punctuation and SIP URI wrappers are stripped, digits must match exactly
+        assertTrue(com.clros.data.ExactContactLookup.exactDigitsMatch("01712345678", "017-1234-5678"))
+        assertTrue(
+            com.clros.data.ExactContactLookup.exactDigitsMatch(
+                "sip:01712345678@sip.example.com;user=phone",
+                "017 1234 5678"
+            )
+        )
+        // Local vs country-code variants must NOT cross-match
+        assertFalse(com.clros.data.ExactContactLookup.exactDigitsMatch("01712345678", "+8801712345678"))
+        assertFalse(com.clros.data.ExactContactLookup.exactDigitsMatch("01712345678", "8801712345678"))
+        assertFalse(com.clros.data.ExactContactLookup.exactDigitsMatch("", ""))
+
+        // Raw numeric SIP / CNAP headers must be ignored so they never mask saved contacts
+        assertNull(com.clros.data.ExactContactLookup.sanitizeCallerHeaderName("01712345678", "01712345678"))
+        assertNull(com.clros.data.ExactContactLookup.sanitizeCallerHeaderName("+880 1712-345678", "01712345678"))
+        assertEquals(
+            "Support Desk",
+            com.clros.data.ExactContactLookup.sanitizeCallerHeaderName("Support Desk", "01712345678")
+        )
+
+        // Saved contact name + distinct Caller ID name coexist; duplicates and digits suppressed
+        val callWithBoth = com.clros.sip.CallUiState(
+            phase = com.clros.sip.CallPhase.INCOMING_RINGING,
+            remoteNumber = "01712345678",
+            displayName = "Rahim",
+            isCallerIdName = false,
+            callerIdName = "Rahim Uddin"
+        )
+        assertEquals("Rahim", callWithBoth.title)
+        assertEquals("Rahim Uddin", callWithBoth.secondaryCallerIdName)
+        assertEquals(
+            "ID · Rahim Uddin • Incoming Line 1 • UDP 5060",
+            com.clros.sip.CallNotificationBuilder.formatCallerSubtitle(
+                "Incoming Line 1 • UDP 5060",
+                callWithBoth.secondaryCallerIdName
+            )
+        )
+        assertEquals(
+            "01712345678 • ID · Rahim Uddin",
+            com.clros.sip.CallOverlayController.formatIncomingMetaLine(callWithBoth)
+        )
+
+        val duplicateNameCall = callWithBoth.copy(callerIdName = "rahim")
+        assertEquals("", duplicateNameCall.secondaryCallerIdName)
+
+        val numericIdCall = callWithBoth.copy(callerIdName = "01712345678")
+        assertEquals("", numericIdCall.secondaryCallerIdName)
+    }
+
+    @Test
+    fun devicePerformanceProfile_classifiesTiersCapsEffectsAndTrimsCaches() {
+        assertEquals(
+            com.clros.data.DevicePerformanceTier.LOW,
+            com.clros.data.DevicePerformanceProfile.classifyTier(
+                isLowRamDevice = true,
+                totalRamMb = 6144,
+                memoryClassMb = 256,
+                cpuCores = 8
+            )
+        )
+        assertEquals(
+            com.clros.data.DevicePerformanceTier.LOW,
+            com.clros.data.DevicePerformanceProfile.classifyTier(
+                isLowRamDevice = false,
+                totalRamMb = 3072,
+                memoryClassMb = 192,
+                cpuCores = 8
+            )
+        )
+        assertEquals(
+            com.clros.data.DevicePerformanceTier.LOW,
+            com.clros.data.DevicePerformanceProfile.classifyTier(
+                isLowRamDevice = false,
+                totalRamMb = 4096,
+                memoryClassMb = 192,
+                cpuCores = 4
+            )
+        )
+        assertEquals(
+            com.clros.data.DevicePerformanceTier.MID,
+            com.clros.data.DevicePerformanceProfile.classifyTier(
+                isLowRamDevice = false,
+                totalRamMb = 5600,
+                memoryClassMb = 256,
+                cpuCores = 8
+            )
+        )
+        assertEquals(
+            com.clros.data.DevicePerformanceTier.HIGH,
+            com.clros.data.DevicePerformanceProfile.classifyTier(
+                isLowRamDevice = false,
+                totalRamMb = 8192,
+                memoryClassMb = 512,
+                cpuCores = 8
+            )
+        )
+
+        val lowCfg = com.clros.data.DevicePerformanceProfile.configFor(com.clros.data.DevicePerformanceTier.LOW)
+        val highCfg = com.clros.data.DevicePerformanceProfile.configFor(com.clros.data.DevicePerformanceTier.HIGH)
+        assertTrue(lowCfg.photoCacheKb < highCfg.photoCacheKb)
+        assertTrue(lowCfg.decryptCacheEntries < highCfg.decryptCacheEntries)
+        assertTrue(lowCfg.backgroundInitDelayMs > highCfg.backgroundInitDelayMs)
+        assertTrue(lowCfg.motionDurationScale < highCfg.motionDurationScale)
+
+        val lowFrostedOff = com.clros.ui.theme.resolveSurfaceEffectPolicy(
+            theme = com.clros.ui.theme.AppSurfaceTheme.FROSTED_GLASS,
+            realThemeEffectsEnabled = false,
+            isPowerSaveMode = false,
+            isReducedTransparency = false,
+            sdkInt = 33,
+            performanceConfig = lowCfg
+        )
+        assertEquals(0f, lowFrostedOff.blurRadiusDp, 0.001f)
+        assertFalse(lowFrostedOff.useAmbientMotion)
+
+        val lowFrostedOn = com.clros.ui.theme.resolveSurfaceEffectPolicy(
+            theme = com.clros.ui.theme.AppSurfaceTheme.FROSTED_GLASS,
+            realThemeEffectsEnabled = true,
+            isPowerSaveMode = false,
+            isReducedTransparency = false,
+            sdkInt = 33,
+            performanceConfig = lowCfg
+        )
+        assertTrue(lowFrostedOn.realThemeEffectsEnabled)
+        assertEquals(8f, lowFrostedOn.blurRadiusDp, 0.001f)
+        assertFalse(lowFrostedOn.useAmbientMotion)
+
+        val highFrostedOn = com.clros.ui.theme.resolveSurfaceEffectPolicy(
+            theme = com.clros.ui.theme.AppSurfaceTheme.FROSTED_GLASS,
+            realThemeEffectsEnabled = true,
+            isPowerSaveMode = false,
+            isReducedTransparency = false,
+            sdkInt = 33,
+            performanceConfig = highCfg
+        )
+        assertEquals(18f, highFrostedOn.blurRadiusDp, 0.001f)
+        assertTrue(highFrostedOn.useAmbientMotion)
+
+        assertEquals(
+            com.clros.data.MemoryTrimAction.TRIM_HALF,
+            com.clros.data.DevicePerformanceProfile.resolveTrimAction(android.content.ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN)
+        )
+        assertEquals(
+            com.clros.data.MemoryTrimAction.CLEAR_ALL,
+            com.clros.data.DevicePerformanceProfile.resolveTrimAction(android.content.ComponentCallbacks2.TRIM_MEMORY_MODERATE)
+        )
     }
 
     @Test

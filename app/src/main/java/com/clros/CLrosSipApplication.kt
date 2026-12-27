@@ -42,7 +42,13 @@ class CLrosSipApplication : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        val perfConfig = com.clros.data.DevicePerformanceProfile.init(applicationContext)
         AppCryptoVault.init(applicationContext)
+        AppCryptoVault.configureCacheLimit(perfConfig.decryptCacheEntries)
+        com.clros.ui.components.AvatarCacheManager.applyBudgets(
+            photoCacheKb = perfConfig.photoCacheKb,
+            waveAvatarCacheKb = perfConfig.waveAvatarCacheKb
+        )
         val sessionStore = SecureSessionStore(applicationContext)
         com.clros.diagnostics.DiagnosticErrorLogger.installCrashHandler()
         // Frame-critical visual & privacy preferences remain synchronous to prevent launch flicker
@@ -55,9 +61,26 @@ class CLrosSipApplication : Application() {
 
         val repository = DialerRepository(applicationContext)
         val sipManager = SipManager.getInstance(applicationContext)
+        // Register process-wide exact-digits contact resolvers immediately so incoming SIP & SIM
+        // calls resolve saved contacts even when the app wakes in the background without UI.
+        sipManager.setDisplayNameResolver { number ->
+            com.clros.data.ExactContactLookup.findContactByExactDigits(applicationContext, number)?.displayName
+        }
+        sipManager.setPhotoUriResolver { number ->
+            com.clros.data.ExactContactLookup.findContactByExactDigits(applicationContext, number)?.photoUri
+        }
+        SimCallBridge.setContactResolver { number ->
+            val match = com.clros.data.ExactContactLookup.findContactByExactDigits(applicationContext, number)
+            Pair(match?.displayName, match?.photoUri)
+        }
 
         // Defer non-frame-critical startup work off the main thread for faster cold app open
         appScope.launch {
+            // Pre-unwrap DEK immediately on IO so first Room read never stalls the UI thread
+            AppCryptoVault.warmUp()
+            if (perfConfig.backgroundInitDelayMs > 0L) {
+                delay(perfConfig.backgroundInitDelayMs)
+            }
             com.clros.diagnostics.DiagnosticErrorLogger.init(
                 context = applicationContext,
                 enabled = sessionStore.isDiagnosticLoggingEnabled()
@@ -75,6 +98,7 @@ class CLrosSipApplication : Application() {
             sipManager.setAutoRecordEnabled(autoRecord)
             sipManager.setNoiseCancellationEnabled(noiseCancel)
             sipManager.setMicBoostDb(micBoostDb)
+            sipManager.setNetworkQualityMode(sessionStore.getSipNetworkQualityMode())
 
             SimCallBridge.init(applicationContext)
             SimCallBridge.setAutoRecordEnabled(autoRecord)
@@ -390,5 +414,26 @@ class CLrosSipApplication : Application() {
                 }
             }
         )
+    }
+
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        when (com.clros.data.DevicePerformanceProfile.resolveTrimAction(level)) {
+            com.clros.data.MemoryTrimAction.CLEAR_ALL -> {
+                com.clros.ui.components.AvatarCacheManager.trimMemory(clearAll = true)
+                AppCryptoVault.trimMemory(clearAll = true)
+            }
+            com.clros.data.MemoryTrimAction.TRIM_HALF -> {
+                com.clros.ui.components.AvatarCacheManager.trimMemory(clearAll = false)
+                AppCryptoVault.trimMemory(clearAll = false)
+            }
+            com.clros.data.MemoryTrimAction.NONE -> Unit
+        }
+    }
+
+    override fun onLowMemory() {
+        super.onLowMemory()
+        com.clros.ui.components.AvatarCacheManager.trimMemory(clearAll = true)
+        AppCryptoVault.trimMemory(clearAll = true)
     }
 }

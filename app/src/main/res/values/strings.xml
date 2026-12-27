@@ -442,6 +442,12 @@
     <string name="audio_codecs_warning_title">Codec compatibility warning</string>
     <string name="audio_codecs_warning_body">Call quality can drop, audio may become robotic or one-way, or calls may fail to connect (488 Not Acceptable Here) if your SIP provider does not support any enabled codec. Keep PCMU or PCMA enabled as a reliable fallback.</string>
     <string name="audio_codecs_min_one_error">Keep at least one audio codec enabled for SIP calling</string>
+    <string name="audio_network_mode_title">Low-network &amp; crowded Wi-Fi mode</string>
+    <string name="audio_network_mode_desc">Keeps SIP calls steady on 2G and shared Wi-Fi (20–30 users) with voice QoS, larger jitter buffering, and low-bandwidth codecs.</string>
+    <string name="audio_network_mode_auto">Auto</string>
+    <string name="audio_network_mode_standard">Standard</string>
+    <string name="audio_network_mode_low">Low-net</string>
+    <string name="audio_network_mode_note">When low-network is active, enabled codecs prefer G.729, GSM, and low-bitrate Opus (FEC/DTX) without changing your saved order or disabled codecs.</string>
     <string name="dialpad_clipboard_tap_to_paste">Tap to paste copied number</string>
     <string name="calling_accounts_menu_usage_stats">Usage statistics</string>
     <string name="usage_stats_title">Usage statistics</string>

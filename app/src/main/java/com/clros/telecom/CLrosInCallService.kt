@@ -331,7 +331,7 @@ class CLrosInCallService : InCallService() {
                 // quiet shade channel so Android does NOT drop a duplicate heads-up banner.
                 val suppressedBannerAfterSwipe = popupDismissed && incomingPopupShownForCall
                 val useBannerChannel = !sipCallActive && (lockedOrOff || (!overlayActive && !suppressedBannerAfterSwipe))
-                val key = "SIM_IN|${call.remoteNumber}|${call.title}|$useBannerChannel|$useFullScreen|$sipCallActive"
+                val key = "SIM_IN|${call.remoteNumber}|${call.title}|${call.secondaryCallerIdName}|$useBannerChannel|$useFullScreen|$sipCallActive"
                 if (key != lastNotificationKey) {
                     lastNotificationKey = key
                     val answerPending = createSimActionPendingIntent(
@@ -364,7 +364,7 @@ class CLrosInCallService : InCallService() {
             }
 
             CallPhase.OUTGOING_CALLING, CallPhase.CONNECTED, CallPhase.ON_HOLD -> {
-                val key = "SIM_ON|${call.phase}|${call.remoteNumber}|${call.title}|${call.isMuted}|${call.isRecording}"
+                val key = "SIM_ON|${call.phase}|${call.remoteNumber}|${call.title}|${call.secondaryCallerIdName}|${call.isMuted}|${call.isRecording}"
                 if (key != lastNotificationKey) {
                     lastNotificationKey = key
                     val hangupPending = createSimActionPendingIntent(
@@ -1461,14 +1461,36 @@ object SimCallBridge {
         return runCatching { call.details?.handle?.schemeSpecificPart?.trim().orEmpty() }.getOrDefault("")
     }
 
-    private fun resolveCallerInfo(call: Call): Triple<String, String, String?> {
+    private data class SimCallerIdentity(
+        val number: String,
+        val savedContactName: String,
+        val headerCallerName: String,
+        val photoUri: String?
+    )
+
+    private fun resolveCallerInfo(call: Call): SimCallerIdentity {
         val number = extractCallNumber(call)
+        val rawCarrierHeader = com.clros.data.ExactContactLookup.sanitizeCallerHeaderName(
+            rawHeaderName = runCatching { call.details?.callerDisplayName }.getOrNull(),
+            remoteNumber = number
+        ).orEmpty()
         val resolved = contactResolver?.invoke(number)
-        val displayName = runCatching { call.details?.callerDisplayName }.getOrNull()?.takeIf { it.isNotBlank() }
-            ?: resolved?.first
-            ?: ""
-        val photoUri = resolved?.second
-        return Triple(number, displayName, photoUri)
+        val directContact = if (resolved?.first.isNullOrBlank() && number.isNotBlank()) {
+            appContext?.let { ctx ->
+                com.clros.data.ExactContactLookup.findContactByExactDigits(ctx, number)
+            }
+        } else {
+            null
+        }
+        val savedName = resolved?.first?.trim()?.takeIf { it.isNotEmpty() }
+            ?: directContact?.displayName.orEmpty()
+        val photoUri = resolved?.second ?: directContact?.photoUri
+        return SimCallerIdentity(
+            number = number,
+            savedContactName = savedName,
+            headerCallerName = rawCarrierHeader,
+            photoUri = photoUri
+        )
     }
 
     private fun liveTrackedCalls(): List<Call> {
@@ -1693,13 +1715,22 @@ object SimCallBridge {
         )
 
         val primaryIsConference = isConferenceParentCall(call)
-        val (number, displayName, photoUri) = if (primaryIsConference) {
+        val callerIdentity = if (primaryIsConference) {
             val count = conferenceState.participants.count { it.isInConference }.coerceAtLeast(2)
             val subtitle = conferenceState.summaryNames.ifBlank { "$count callers" }
-            Triple(subtitle, "Conference call", null)
+            SimCallerIdentity(
+                number = subtitle,
+                savedContactName = "Conference call",
+                headerCallerName = "",
+                photoUri = null
+            )
         } else {
             resolveCallerInfo(call)
         }
+        val number = callerIdentity.number
+        val savedContactName = callerIdentity.savedContactName
+        val headerCallerName = callerIdentity.headerCallerName
+        val photoUri = callerIdentity.photoUri
 
         val isFreshCall = !current.isActive
         val privilegedSimRec = isPrivilegedSimRecordingAvailable()
@@ -1857,7 +1888,7 @@ object SimCallBridge {
         }
 
         val appCtx = appContext
-        val hasSavedSimContact = !primaryIsConference && displayName.isNotBlank()
+        val hasSavedSimContact = !primaryIsConference && savedContactName.isNotBlank()
         val cachedSimCallerId = if (!primaryIsConference && number.isNotBlank() && appCtx != null) {
             runCatching { com.clros.callerid.CallerIdRepository.getInstance(appCtx).findCachedSync(number) }.getOrNull()
         } else {
@@ -1868,8 +1899,13 @@ object SimCallBridge {
         } else {
             false
         }
-        val effectiveSimDisplayName = displayName.ifBlank { cachedSimCallerId?.callerName.orEmpty() }
-        val isFromCallerId = !hasSavedSimContact && cachedSimCallerId != null
+        val effectiveSimCallerIdName = cachedSimCallerId?.callerName.orEmpty().ifBlank { headerCallerName }
+        val effectiveSimDisplayName = if (hasSavedSimContact) {
+            savedContactName
+        } else {
+            effectiveSimCallerIdName
+        }
+        val isFromCallerId = !hasSavedSimContact && effectiveSimCallerIdName.isNotBlank()
         val effectiveSimSpam = if (hasSavedSimContact) {
             locallyMarkedSimSpam
         } else {
@@ -1884,7 +1920,7 @@ object SimCallBridge {
             displayName = effectiveSimDisplayName,
             photoUri = photoUri,
             isCallerIdName = isFromCallerId,
-            callerIdName = cachedSimCallerId?.callerName.orEmpty(),
+            callerIdName = effectiveSimCallerIdName,
             callerIdAddress = cachedSimCallerId?.address.orEmpty(),
             isSuspectedSpam = effectiveSimSpam,
             spamType = if (hasSavedSimContact) "" else cachedSimCallerId?.spamType.orEmpty(),

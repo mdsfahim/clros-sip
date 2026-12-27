@@ -21,6 +21,8 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -49,11 +51,16 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import com.clros.R
+import com.clros.sip.EffectiveSipNetworkProfile
+import com.clros.sip.EffectiveSipProfileState
 import com.clros.sip.SipAudioCodecItem
+import com.clros.sip.SipNetworkQualityMode
 import com.clros.ui.theme.AppMotion
 import com.clros.ui.theme.AppRadius
 import com.clros.ui.theme.AppSpacing
@@ -70,6 +77,9 @@ import com.clros.ui.theme.pressScale
 @Composable
 fun AudioCodecsScreen(
     codecs: List<SipAudioCodecItem>,
+    networkQualityMode: SipNetworkQualityMode = SipNetworkQualityMode.AUTO,
+    effectiveNetworkProfile: EffectiveSipProfileState = EffectiveSipProfileState(),
+    onSelectNetworkQualityMode: (SipNetworkQualityMode) -> Unit = {},
     onBack: () -> Unit,
     onToggleCodec: (codecId: String, enabled: Boolean) -> Unit,
     onMoveCodec: (fromIndex: Int, toIndex: Int) -> Unit,
@@ -171,6 +181,134 @@ fun AudioCodecsScreen(
                     .padding(horizontal = metrics.horizontalGutter, vertical = AppSpacing.s75),
                 verticalArrangement = Arrangement.spacedBy(AppSpacing.s100)
             ) {
+                // Network Optimization Mode Card (2G / Crowded Wi-Fi)
+                val isLowNetActive = effectiveNetworkProfile.profile == EffectiveSipNetworkProfile.LOW_NETWORK
+                Surface(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("audio_network_mode_card"),
+                    shape = RoundedCornerShape(AppRadius.xxl),
+                    color = c.surface,
+                    border = BorderStroke(
+                        width = 1.dp,
+                        color = if (isLowNetActive) c.mint.copy(alpha = 0.55f) else c.outline
+                    )
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(
+                                horizontal = metrics.cardPaddingHorizontal,
+                                vertical = metrics.cardPaddingVertical
+                            ),
+                        verticalArrangement = Arrangement.spacedBy(AppSpacing.s100)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(AppSpacing.s75)
+                        ) {
+                            Text(
+                                text = stringResource(R.string.audio_network_mode_title),
+                                style = t.body3,
+                                color = c.inkPrimary,
+                                modifier = Modifier.weight(1f)
+                            )
+                            Surface(
+                                shape = CircleShape,
+                                color = if (isLowNetActive) c.mintSoft else c.surfaceMuted
+                            ) {
+                                Text(
+                                    text = effectiveNetworkProfile.reason,
+                                    style = t.monoCaption,
+                                    color = if (isLowNetActive) c.mintOnSoft else c.inkSecondary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.padding(
+                                        horizontal = AppSpacing.s100,
+                                        vertical = AppSpacing.s50
+                                    )
+                                )
+                            }
+                        }
+                        Text(
+                            text = stringResource(R.string.audio_network_mode_desc),
+                            style = t.body6,
+                            color = c.inkSecondary
+                        )
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .selectableGroup(),
+                            horizontalArrangement = Arrangement.spacedBy(AppSpacing.s75)
+                        ) {
+                            val modeOptions = listOf(
+                                Triple(
+                                    SipNetworkQualityMode.AUTO,
+                                    stringResource(R.string.audio_network_mode_auto),
+                                    "audio_network_mode_auto"
+                                ),
+                                Triple(
+                                    SipNetworkQualityMode.STANDARD,
+                                    stringResource(R.string.audio_network_mode_standard),
+                                    "audio_network_mode_standard"
+                                ),
+                                Triple(
+                                    SipNetworkQualityMode.LOW_NETWORK,
+                                    stringResource(R.string.audio_network_mode_low),
+                                    "audio_network_mode_low"
+                                )
+                            )
+                            modeOptions.forEach { (mode, label, tag) ->
+                                val selected = networkQualityMode == mode
+                                Surface(
+                                    shape = RoundedCornerShape(AppRadius.lg),
+                                    color = if (selected) c.mintSoft else c.surfaceMuted,
+                                    border = BorderStroke(
+                                        width = if (selected) 1.5.dp else 1.dp,
+                                        color = if (selected) c.mint else c.outline
+                                    ),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .heightIn(min = 48.dp)
+                                        .clip(RoundedCornerShape(AppRadius.lg))
+                                        .selectable(
+                                            selected = selected,
+                                            role = Role.RadioButton,
+                                            onClick = {
+                                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                onSelectNetworkQualityMode(mode)
+                                            }
+                                        )
+                                        .pressScale()
+                                        .testTag(tag)
+                                ) {
+                                    Box(
+                                        contentAlignment = Alignment.Center,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = AppSpacing.s75, vertical = AppSpacing.s100)
+                                    ) {
+                                        Text(
+                                            text = label,
+                                            style = t.buttonSm,
+                                            color = if (selected) c.mintOnSoft else c.inkPrimary,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            textAlign = TextAlign.Center
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                        Text(
+                            text = stringResource(R.string.audio_network_mode_note),
+                            style = t.caption5,
+                            color = c.inkSecondary
+                        )
+                    }
+                }
+
                 // Concise Priority & Active Count Header
                 Row(
                     modifier = Modifier.fillMaxWidth(),

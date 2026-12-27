@@ -33,6 +33,7 @@ import com.clros.sip.SipAccountConfig
 import com.clros.sip.SipAudioCodecItem
 import com.clros.sip.SipBalanceConsent
 import com.clros.sip.SipBillingClient
+import com.clros.sip.SipNetworkQualityMode
 import com.clros.sip.SipServerSuggestion
 import com.clros.sip.SipTransportProtocol
 import com.clros.sip.resolveAccountDisplayName
@@ -606,6 +607,15 @@ class SecureSessionStore(context: Context) {
 
     fun setMicBoostDb(boostDb: Int) {
         prefs.edit().putInt(KEY_MIC_BOOST_DB, normalizeMicBoostDb(boostDb)).apply()
+    }
+
+    fun getSipNetworkQualityMode(): SipNetworkQualityMode =
+        SipNetworkQualityMode.fromNameOrDefault(
+            prefs.getString(KEY_SIP_NETWORK_QUALITY_MODE, SipNetworkQualityMode.AUTO.name)
+        )
+
+    fun setSipNetworkQualityMode(mode: SipNetworkQualityMode) {
+        prefs.edit().putString(KEY_SIP_NETWORK_QUALITY_MODE, mode.name).apply()
     }
 
     fun getAudioCodecPreferences(): List<SipAudioCodecItem>? {
@@ -1633,6 +1643,7 @@ class SecureSessionStore(context: Context) {
         private const val KEY_BACKUP_DEFAULT_BASE_NAME = "pref_backup_default_base_name_v1"
         private const val KEY_KNOWN_SIM_OPERATOR_MAP = "pref_known_sim_operator_map_v1"
         private const val KEY_MIC_BOOST_DB = "pref_mic_boost_db_v1"
+        private const val KEY_SIP_NETWORK_QUALITY_MODE = "pref_sip_network_quality_mode_v1"
 
         val MIC_BOOST_STEPS_DB: List<Int> = listOf(0, 3, 6, 9, 12)
 

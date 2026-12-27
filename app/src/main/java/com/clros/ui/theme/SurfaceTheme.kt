@@ -131,7 +131,8 @@ fun resolveSurfaceEffectPolicy(
     realThemeEffectsEnabled: Boolean,
     isPowerSaveMode: Boolean,
     isReducedTransparency: Boolean,
-    sdkInt: Int = Build.VERSION.SDK_INT
+    sdkInt: Int = Build.VERSION.SDK_INT,
+    performanceConfig: com.clros.data.DevicePerformanceConfig = com.clros.data.DevicePerformanceProfile.current
 ): SurfaceEffectPolicy {
     val reasons = linkedSetOf<SurfaceFallbackReason>()
     if (isPowerSaveMode) reasons.add(SurfaceFallbackReason.BATTERY_SAVER)
@@ -160,27 +161,33 @@ fun resolveSurfaceEffectPolicy(
         )
 
         AppSurfaceTheme.FROSTED_GLASS -> {
+            val isLowTier = performanceConfig.tier == com.clros.data.DevicePerformanceTier.LOW
             val opacity = when {
+                isLowTier && !realThemeEffectsEnabled -> 0.90f
                 realThemeEffectsEnabled -> 0.70f
                 fallbackActive -> 0.96f
                 else -> 0.78f
             }
             val cardOpacity = when {
+                isLowTier && !realThemeEffectsEnabled -> 0.88f
                 realThemeEffectsEnabled -> 0.66f
                 fallbackActive -> 0.96f
                 else -> 0.74f
             }
-            val blurDp = when {
+            val rawBlurDp = when {
+                isLowTier && !realThemeEffectsEnabled -> 0f
                 realThemeEffectsEnabled && supportsRenderEffect -> 18f
                 fallbackActive -> 0f
                 supportsRenderEffect -> 10f
                 else -> 0f
             }
-            val windowBlurPx = if (supportsRenderEffect && (realThemeEffectsEnabled || !fallbackActive)) {
+            val blurDp = rawBlurDp.coerceAtMost(performanceConfig.maxBlurRadiusDp)
+            val rawWindowBlurPx = if (supportsRenderEffect && (realThemeEffectsEnabled || (!fallbackActive && !isLowTier))) {
                 if (realThemeEffectsEnabled) 44 else 22
             } else {
                 0
             }
+            val windowBlurPx = rawWindowBlurPx.coerceAtMost(performanceConfig.maxWindowBlurPx)
             SurfaceEffectPolicy(
                 theme = theme,
                 realThemeEffectsEnabled = realThemeEffectsEnabled,
@@ -192,9 +199,11 @@ fun resolveSurfaceEffectPolicy(
                 useClayDepth = false,
                 useLiveShader = false,
                 useAnimatedGradient = false,
-                useAmbientMotion = realThemeEffectsEnabled,
-                dynamicShadowElevationDp = if (realThemeEffectsEnabled) 14f else 5f,
-                cardShadowElevationDp = if (realThemeEffectsEnabled) 8f else 2f,
+                useAmbientMotion = realThemeEffectsEnabled && performanceConfig.allowAmbientMotion,
+                dynamicShadowElevationDp = (if (realThemeEffectsEnabled) 14f else 5f)
+                    .coerceAtMost(performanceConfig.maxDynamicShadowElevationDp),
+                cardShadowElevationDp = (if (realThemeEffectsEnabled) 8f else 2f)
+                    .coerceAtMost(performanceConfig.maxCardShadowElevationDp),
                 windowBlurRadiusPx = windowBlurPx
             )
         }
@@ -210,9 +219,11 @@ fun resolveSurfaceEffectPolicy(
             useClayDepth = true,
             useLiveShader = false,
             useAnimatedGradient = false,
-            useAmbientMotion = realThemeEffectsEnabled,
-            dynamicShadowElevationDp = if (realThemeEffectsEnabled) 13f else 6f,
-            cardShadowElevationDp = if (realThemeEffectsEnabled) 9f else 4f,
+            useAmbientMotion = realThemeEffectsEnabled && performanceConfig.allowAmbientMotion,
+            dynamicShadowElevationDp = (if (realThemeEffectsEnabled) 13f else 6f)
+                .coerceAtMost(performanceConfig.maxDynamicShadowElevationDp),
+            cardShadowElevationDp = (if (realThemeEffectsEnabled) 9f else 4f)
+                .coerceAtMost(performanceConfig.maxCardShadowElevationDp),
             windowBlurRadiusPx = 0
         )
     }
@@ -350,13 +361,15 @@ fun rememberSurfaceEffectPolicy(
         }
     }
 
-    return remember(theme, realThemeEffectsEnabled, isPowerSaveMode, isReducedTransparency) {
+    val perfConfig = remember { com.clros.data.DevicePerformanceProfile.current }
+    return remember(theme, realThemeEffectsEnabled, isPowerSaveMode, isReducedTransparency, perfConfig) {
         resolveSurfaceEffectPolicy(
             theme = theme,
             realThemeEffectsEnabled = realThemeEffectsEnabled,
             isPowerSaveMode = isPowerSaveMode,
             isReducedTransparency = isReducedTransparency,
-            sdkInt = Build.VERSION.SDK_INT
+            sdkInt = Build.VERSION.SDK_INT,
+            performanceConfig = perfConfig
         )
     }
 }

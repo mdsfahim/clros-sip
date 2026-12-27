@@ -339,7 +339,7 @@ internal object CallOverlayStyleViews {
                     topLabelTv.setTextIfChanged("Incoming call")
                     nameTv.setTextIfChanged(call.title)
                     midNumberTv.setVisibilityIfChanged(View.GONE)
-                    val incomingMeta = mini ?: CallOverlayController.formatMetaSubtitle(call)
+                    val incomingMeta = CallOverlayController.formatIncomingMetaLine(call)
                     bottomLineTv.setTextIfChanged(incomingMeta)
                     bottomLineTv.setVisibilityIfChanged(if (incomingMeta.isNotBlank()) View.VISIBLE else View.GONE)
                 } else {
@@ -862,10 +862,12 @@ internal object CallOverlayStyleViews {
             override fun bind(call: CallUiState) {
                 val incoming = call.phase == CallPhase.INCOMING_RINGING
                 val mini = CallOverlayController.formatMiniNumber(call)
+                val idTag = call.secondaryCallerIdName.takeIf { it.isNotBlank() }?.let { "ID · $it" }
+                val numberLine = listOfNotNull(mini, idTag).joinToString(" • ")
                 avatarTv.setTextIfChanged(callerInitial(call.title))
                 titleTv.setTextIfChanged(call.title)
-                numberTv.setTextIfChanged(mini.orEmpty())
-                numberTv.setVisibilityIfChanged(if (mini != null) View.VISIBLE else View.GONE)
+                numberTv.setTextIfChanged(numberLine)
+                numberTv.setVisibilityIfChanged(if (numberLine.isNotEmpty()) View.VISIBLE else View.GONE)
                 subTv.setTextIfChanged(CallOverlayController.formatNeoBrutalistSubtitle(call))
 
                 val nextControlState = OverlayButtonRenderState(incoming, call.isSpeakerOn)

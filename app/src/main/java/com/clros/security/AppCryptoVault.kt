@@ -44,7 +44,10 @@ object AppCryptoVault {
     private const val DEK_LENGTH_BYTES = 32
     private const val IV_LENGTH_BYTES = 12
     private const val GCM_TAG_LENGTH_BITS = 128
-    private const val MAX_CACHE_ENTRIES = 4096
+    private const val DEFAULT_MAX_CACHE_ENTRIES = 2048
+
+    @Volatile
+    private var maxCacheEntries: Int = DEFAULT_MAX_CACHE_ENTRIES
 
     private val secureRandom = SecureRandom()
 
@@ -58,14 +61,49 @@ object AppCryptoVault {
     private var cachedEnvelopeDek: SecretKey? = null
 
     private val cacheLock = Any()
-    private val decryptCache = object : LinkedHashMap<String, String>(512, 0.75f, true) {
+    private val decryptCache = object : LinkedHashMap<String, String>(256, 0.75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, String>?): Boolean {
-            return size > MAX_CACHE_ENTRIES
+            return size > maxCacheEntries
         }
     }
 
     fun init(context: Context) {
         appContext = context.applicationContext
+    }
+
+    /**
+     * Pre-unwraps the envelope DEK on an IO thread so the first Room call-log read never stalls
+     * the UI thread on slow Android Keystore / TEE round-trips.
+     */
+    fun warmUp() {
+        runCatching { getOrCreateEnvelopeDek() }
+    }
+
+    fun configureCacheLimit(maxEntries: Int) {
+        val clamped = maxEntries.coerceIn(256, 8192)
+        maxCacheEntries = clamped
+        synchronized(cacheLock) {
+            val iterator = decryptCache.entries.iterator()
+            while (decryptCache.size > clamped && iterator.hasNext()) {
+                iterator.next()
+                iterator.remove()
+            }
+        }
+    }
+
+    fun trimMemory(clearAll: Boolean) {
+        synchronized(cacheLock) {
+            if (clearAll) {
+                decryptCache.clear()
+            } else {
+                val targetSize = (decryptCache.size / 2).coerceAtLeast(0)
+                val iterator = decryptCache.entries.iterator()
+                while (decryptCache.size > targetSize && iterator.hasNext()) {
+                    iterator.next()
+                    iterator.remove()
+                }
+            }
+        }
     }
 
     fun isEncrypted(value: String?): Boolean {

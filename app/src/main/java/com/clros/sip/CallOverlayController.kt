@@ -777,6 +777,22 @@ class CallOverlayController(
             return parts.joinToString(" • ")
         }
 
+        fun formatIncomingMetaLine(call: CallUiState): String {
+            val number = formatMiniNumber(call)
+            val idTag = call.secondaryCallerIdName
+                .takeIf { it.isNotBlank() }
+                ?.let { "ID · $it" }
+            val parts = listOfNotNull(
+                number?.takeIf { it.isNotBlank() },
+                idTag
+            )
+            return if (parts.isNotEmpty()) {
+                parts.joinToString(" • ")
+            } else {
+                formatMetaSubtitle(call)
+            }
+        }
+
         fun formatTerminalMetaLine(call: CallUiState): String {
             return formatTerminalMetaLine(
                 savedNumber = formatMiniNumber(call),

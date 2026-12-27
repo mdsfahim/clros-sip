@@ -384,7 +384,7 @@ class SipForegroundService : Service() {
                 val suppressedBannerAfterSwipe = popupDismissed && incomingPopupShownForCall
                 val useBannerChannel = !simCallActive && (lockedOrOff || (!overlayActive && !suppressedBannerAfterSwipe))
 
-                val callKey = "INCOMING|${call.remoteNumber}|${call.title}|${call.accountSlot}|$useBannerChannel|$useFullScreen|$simCallActive"
+                val callKey = "INCOMING|${call.remoteNumber}|${call.title}|${call.secondaryCallerIdName}|${call.accountSlot}|$useBannerChannel|$useFullScreen|$simCallActive"
                 if (callKey != lastCallKey) {
                     lastCallKey = callKey
                     acquireWakeLock(timeoutMs = 90_000L)
@@ -443,7 +443,7 @@ class SipForegroundService : Service() {
 
             CallPhase.OUTGOING_CALLING, CallPhase.CONNECTED, CallPhase.ON_HOLD -> {
                 stopIncomingRinging()
-                val callKey = "${call.phase}|${call.remoteNumber}|${call.title}|${call.isMuted}|${call.isRecording}"
+                val callKey = "${call.phase}|${call.remoteNumber}|${call.title}|${call.secondaryCallerIdName}|${call.isMuted}|${call.isRecording}"
                 if (callKey != lastCallKey) {
                     lastCallKey = callKey
                     acquireWakeLock(timeoutMs = 3_600_000L)

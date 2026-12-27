@@ -1,16 +1,21 @@
 package com.clros.sip
 
+import android.Manifest
 import android.app.KeyguardManager
 import android.content.Context
+import android.content.pm.PackageManager
 import android.media.AudioManager
 import android.media.ToneGenerator
 import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.PowerManager
 import android.telecom.DisconnectCause
+import android.telephony.TelephonyManager
+import androidx.core.content.ContextCompat
 import com.clros.BuildConfig
 import com.clros.CallActivity
 import com.clros.data.SecureSessionStore
@@ -140,6 +145,10 @@ class SipManager private constructor(context: Context) {
     private var autoRecordEnabled: Boolean = initialSessionStore.isAutoRecordEnabled()
     private var noiseCancellationEnabled: Boolean = initialSessionStore.isNoiseCancellationEnabled()
     private var micBoostDb: Int = initialSessionStore.getMicBoostDb()
+    private var networkQualityMode: SipNetworkQualityMode = initialSessionStore.getSipNetworkQualityMode()
+    private var consecutiveHealthyNetworkSamples: Int = 0
+    private val _effectiveNetworkProfile = MutableStateFlow(EffectiveSipProfileState())
+    val effectiveNetworkProfile: StateFlow<EffectiveSipProfileState> = _effectiveNetworkProfile.asStateFlow()
     private var activeCallOfflineGraceRunnable: Runnable? = null
     private var preparedRecordingFile: File? = null
     private var recordingCapturedAudio: Boolean = false
@@ -605,10 +614,20 @@ class SipManager private constructor(context: Context) {
                 remoteAddr?.username?.takeIf { it.isNotBlank() }
                     ?: remoteAddr?.asStringUriOnly()
             }.getOrNull().orEmpty()
-            val remoteDisplay = runCatching {
-                remoteAddr?.displayName?.takeIf { it.isNotBlank() }
-            }.getOrNull()
-                ?: resolvedNameLookup?.invoke(remoteNum)
+            val rawSipHeaderName = com.clros.data.ExactContactLookup.sanitizeCallerHeaderName(
+                rawHeaderName = runCatching { remoteAddr?.displayName }.getOrNull(),
+                remoteNumber = remoteNum
+            )
+            val liveSavedContact = if (remoteNum.isNotBlank()) {
+                val fromResolver = resolvedNameLookup?.invoke(remoteNum)?.trim()?.takeIf { it.isNotEmpty() }
+                fromResolver ?: com.clros.data.ExactContactLookup
+                    .findContactByExactDigits(appContext, remoteNum)
+                    ?.displayName
+            } else {
+                null
+            }
+            val remoteDisplay = liveSavedContact
+                ?: rawSipHeaderName
                 ?: callMetaById[sipCallParticipantId(call)]?.displayName?.takeIf { it.isNotBlank() }
                 ?: _callState.value.displayName.takeIf { _callState.value.remoteNumber == remoteNum }
                 ?: ""
@@ -636,7 +655,7 @@ class SipManager private constructor(context: Context) {
                     val callerIdRepo = com.clros.callerid.CallerIdRepository.getInstance(appContext)
                     val spamMode = callerIdRepo.getSpamHandlingMode()
                     val locallyMarkedSpam = sessionStore.isNumberMarkedSpam(remoteNum)
-                    val hasSavedContact = remoteDisplay.isNotBlank()
+                    val hasSavedContact = !liveSavedContact.isNullOrBlank()
                     val cachedCallerId = callerIdRepo.findCachedSync(remoteNum)
                     val initiallySpam = if (hasSavedContact) {
                         locallyMarkedSpam
@@ -649,8 +668,16 @@ class SipManager private constructor(context: Context) {
                         runCatching { call.decline(Reason.Declined) }
                         return
                     }
-                    val effectiveDisplay = remoteDisplay.ifBlank { cachedCallerId?.callerName.orEmpty() }
-                    val isFromCallerId = !hasSavedContact && cachedCallerId != null
+                    val secondaryOrCachedCallerId = cachedCallerId?.callerName.orEmpty()
+                        .ifBlank { rawSipHeaderName.orEmpty() }
+                    val effectiveDisplay = if (hasSavedContact) {
+                        liveSavedContact.orEmpty()
+                    } else {
+                        cachedCallerId?.callerName.orEmpty()
+                            .ifBlank { rawSipHeaderName.orEmpty() }
+                            .ifBlank { remoteDisplay }
+                    }
+                    val isFromCallerId = !hasSavedContact && (cachedCallerId != null || !rawSipHeaderName.isNullOrBlank())
                     val shouldSilenceSpam = !hasSavedContact && initiallySpam && spamMode == com.clros.callerid.SpamHandlingMode.SILENCE
 
                     val existing = _callState.value
@@ -660,6 +687,11 @@ class SipManager private constructor(context: Context) {
                     trackedCalls.add(call)
                     val (slot, accLabel) = resolveIncomingAccountInfo(call)
                     val photoUri = resolvedPhotoUriLookup?.invoke(remoteNum)
+                        ?: if (remoteNum.isNotBlank()) {
+                            com.clros.data.ExactContactLookup.findContactByExactDigits(appContext, remoteNum)?.photoUri
+                        } else {
+                            null
+                        }
                     ensureCallMeta(
                         call = call,
                         fallbackNumber = remoteNum,
@@ -716,7 +748,7 @@ class SipManager private constructor(context: Context) {
                             displayName = effectiveDisplay,
                             photoUri = photoUri,
                             isCallerIdName = isFromCallerId,
-                            callerIdName = cachedCallerId?.callerName.orEmpty(),
+                            callerIdName = secondaryOrCachedCallerId,
                             callerIdAddress = cachedCallerId?.address.orEmpty(),
                             isSuspectedSpam = initiallySpam,
                             spamType = if (hasSavedContact) "" else cachedCallerId?.spamType.orEmpty(),
@@ -737,7 +769,7 @@ class SipManager private constructor(context: Context) {
                             displayName = effectiveDisplay,
                             photoUri = photoUri,
                             isCallerIdName = isFromCallerId,
-                            callerIdName = cachedCallerId?.callerName.orEmpty(),
+                            callerIdName = secondaryOrCachedCallerId,
                             callerIdAddress = cachedCallerId?.address.orEmpty(),
                             isSuspectedSpam = initiallySpam,
                             spamType = if (hasSavedContact) "" else cachedCallerId?.spamType.orEmpty(),
@@ -812,10 +844,18 @@ class SipManager private constructor(context: Context) {
 
                 Call.State.OutgoingInit -> {
                     val callerIdRepo = com.clros.callerid.CallerIdRepository.getInstance(appContext)
-                    val hasSavedContact = remoteDisplay.isNotBlank()
+                    val hasSavedContact = !liveSavedContact.isNullOrBlank()
                     val cachedCallerId = callerIdRepo.findCachedSync(remoteNum)
-                    val effectiveDisplay = remoteDisplay.ifBlank { cachedCallerId?.callerName.orEmpty() }
-                    val isFromCallerId = !hasSavedContact && cachedCallerId != null
+                    val secondaryOrCachedCallerId = cachedCallerId?.callerName.orEmpty()
+                        .ifBlank { rawSipHeaderName.orEmpty() }
+                    val effectiveDisplay = if (hasSavedContact) {
+                        liveSavedContact.orEmpty()
+                    } else {
+                        cachedCallerId?.callerName.orEmpty()
+                            .ifBlank { rawSipHeaderName.orEmpty() }
+                            .ifBlank { remoteDisplay }
+                    }
+                    val isFromCallerId = !hasSavedContact && (cachedCallerId != null || !rawSipHeaderName.isNullOrBlank())
                     val locallyMarkedSpam = SecureSessionStore(appContext).isNumberMarkedSpam(remoteNum)
                     val effectiveOutgoingSpam = if (hasSavedContact) {
                         locallyMarkedSpam
@@ -848,7 +888,7 @@ class SipManager private constructor(context: Context) {
                             remoteNumber = remoteNum,
                             displayName = effectiveDisplay.ifBlank { it.displayName },
                             isCallerIdName = isFromCallerId || (it.displayName.isNotBlank() && it.isCallerIdName && !hasSavedContact),
-                            callerIdName = cachedCallerId?.callerName.orEmpty().ifBlank { it.callerIdName },
+                            callerIdName = secondaryOrCachedCallerId.ifBlank { it.callerIdName },
                             callerIdAddress = cachedCallerId?.address.orEmpty().ifBlank { it.callerIdAddress },
                             isSuspectedSpam = effectiveOutgoingSpam,
                             spamType = if (hasSavedContact) "" else cachedCallerId?.spamType.orEmpty(),
@@ -1289,6 +1329,7 @@ class SipManager private constructor(context: Context) {
             if (call != activeCall) return
             if (callStats.type != StreamType.Audio) return
             val computed = buildNetworkQualitySnapshot(call, callStats)
+            reevaluateNetworkQualityProfile(liveQuality = computed, forceCodecReapply = false)
             _callState.update { state ->
                 if (!state.isActive) {
                     state
@@ -1447,6 +1488,7 @@ class SipManager private constructor(context: Context) {
             audioRouter.applyNoiseCancellation(created, noiseCancellationEnabled)
 
             applySavedAudioCodecsToCore(created)
+            reevaluateNetworkQualityProfile(liveQuality = null, forceCodecReapply = true, targetCore = created)
 
             // Enable ephemeral local ports for UDP, TCP, and TLS so per-account transport works seamlessly
             val transports = created.transports
@@ -2816,6 +2858,131 @@ class SipManager private constructor(context: Context) {
         }
     }
 
+    fun setNetworkQualityMode(mode: SipNetworkQualityMode) {
+        runOnMain {
+            networkQualityMode = mode
+            consecutiveHealthyNetworkSamples = 0
+            reevaluateNetworkQualityProfile(liveQuality = null, forceCodecReapply = true)
+        }
+    }
+
+    private fun effectiveCodecOrder(userCodecs: List<SipAudioCodecItem>): List<SipAudioCodecItem> {
+        return if (_effectiveNetworkProfile.value.profile == EffectiveSipNetworkProfile.LOW_NETWORK) {
+            SipNetworkProfilePolicy.reorderCodecsForLowNetwork(userCodecs)
+        } else {
+            userCodecs
+        }
+    }
+
+    private fun collectNetworkSignals(liveQuality: CallNetworkQuality?): SipNetworkSignals {
+        val cm = connectivityManager
+        val activeNetwork = runCatching { cm?.activeNetwork }.getOrNull()
+        val caps = runCatching { activeNetwork?.let { cm?.getNetworkCapabilities(it) } }.getOrNull()
+        val downKbps = runCatching { caps?.linkDownstreamBandwidthKbps ?: 0 }.getOrDefault(0)
+        val upKbps = runCatching { caps?.linkUpstreamBandwidthKbps ?: 0 }.getOrDefault(0)
+        val wifiRssiDbm = if (caps?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true &&
+            android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q
+        ) {
+            val strength = runCatching { caps.signalStrength }.getOrDefault(Int.MIN_VALUE)
+            if (strength != Int.MIN_VALUE && strength < 0) strength else 0
+        } else {
+            0
+        }
+        val is2gOrSlow = if (caps?.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) == true) {
+            val tm = appContext.getSystemService(Context.TELEPHONY_SERVICE) as? TelephonyManager
+            val netType = runCatching {
+                @Suppress("DEPRECATION")
+                if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.N) {
+                    tm?.dataNetworkType ?: TelephonyManager.NETWORK_TYPE_UNKNOWN
+                } else {
+                    tm?.networkType ?: TelephonyManager.NETWORK_TYPE_UNKNOWN
+                }
+            }.getOrDefault(TelephonyManager.NETWORK_TYPE_UNKNOWN)
+            netType == TelephonyManager.NETWORK_TYPE_GPRS ||
+                netType == TelephonyManager.NETWORK_TYPE_EDGE ||
+                netType == TelephonyManager.NETWORK_TYPE_CDMA ||
+                netType == TelephonyManager.NETWORK_TYPE_1xRTT ||
+                netType == TelephonyManager.NETWORK_TYPE_IDEN
+        } else {
+            false
+        }
+        val hasLive = liveQuality != null &&
+            (liveQuality.rttMs > 0 || liveQuality.jitterMs > 0 || liveQuality.packetLossPercent > 0f)
+        return SipNetworkSignals(
+            is2gOrSlowCellular = is2gOrSlow,
+            linkDownstreamKbps = downKbps,
+            linkUpstreamKbps = upKbps,
+            wifiRssiDbm = wifiRssiDbm,
+            rttMs = liveQuality?.rttMs ?: 0,
+            packetLossPercent = liveQuality?.packetLossPercent ?: 0f,
+            jitterMs = liveQuality?.jitterMs ?: 0,
+            hasLiveStats = hasLive
+        )
+    }
+
+    private fun reevaluateNetworkQualityProfile(
+        liveQuality: CallNetworkQuality?,
+        forceCodecReapply: Boolean,
+        targetCore: Core? = core
+    ) {
+        val prevState = _effectiveNetworkProfile.value
+        val signals = collectNetworkSignals(liveQuality)
+        val (nextState, nextHealthyCount) = SipNetworkProfilePolicy.evaluateProfile(
+            mode = networkQualityMode,
+            signals = signals,
+            currentProfile = prevState.profile,
+            consecutiveHealthySamples = consecutiveHealthyNetworkSamples
+        )
+        consecutiveHealthyNetworkSamples = nextHealthyCount
+        _effectiveNetworkProfile.value = nextState
+
+        val profileChanged = nextState.profile != prevState.profile
+        val linphoneCore = targetCore ?: return
+        if (profileChanged || forceCodecReapply) {
+            applyNetworkProfileToCore(linphoneCore, nextState.profile)
+            val baseCodecs = _audioCodecs.value.ifEmpty {
+                SecureSessionStore(appContext).getAudioCodecPreferences() ?: defaultAudioCodecCatalog()
+            }
+            applyCodecItemsToCore(linphoneCore, effectiveCodecOrder(baseCodecs))
+        }
+    }
+
+    private fun applyNetworkProfileToCore(linphoneCore: Core, profile: EffectiveSipNetworkProfile) {
+        val isLowNet = profile == EffectiveSipNetworkProfile.LOW_NETWORK
+        runCatching {
+            linphoneCore.sipDscp = SipNetworkProfilePolicy.DSCP_SIP_CS3
+            linphoneCore.audioDscp = SipNetworkProfilePolicy.DSCP_AUDIO_EF
+            linphoneCore.isAdaptiveRateControlEnabled = true
+            linphoneCore.isAudioAdaptiveJittcompEnabled = true
+            val keepAliveMs = if (isLowNet) {
+                SipNetworkProfilePolicy.LOW_NET_KEEP_ALIVE_MS
+            } else {
+                SipNetworkProfilePolicy.NORMAL_KEEP_ALIVE_MS
+            }
+            val jitterMs = if (isLowNet) {
+                SipNetworkProfilePolicy.LOW_NET_JITTER_MS
+            } else {
+                SipNetworkProfilePolicy.NORMAL_JITTER_MS
+            }
+            val noRtpTimeoutSec = if (isLowNet) {
+                SipNetworkProfilePolicy.LOW_NET_NO_RTP_TIMEOUT_SEC
+            } else {
+                SipNetworkProfilePolicy.NORMAL_NO_RTP_TIMEOUT_SEC
+            }
+            linphoneCore.audioJittcomp = jitterMs
+            linphoneCore.nortpTimeout = noRtpTimeoutSec
+            linphoneCore.config.setInt("sip", "keep_alive_period", keepAliveMs)
+            linphoneCore.config.setInt("rtp", "audio_jitt_comp", jitterMs)
+            linphoneCore.config.setInt("rtp", "nortp_timeout", noRtpTimeoutSec)
+            linphoneCore.config.setInt("rtp", "symmetric", 1)
+            linphoneCore.uploadPtime = if (isLowNet) {
+                SipNetworkProfilePolicy.LOW_NET_UPLOAD_PTIME
+            } else {
+                SipNetworkProfilePolicy.NORMAL_UPLOAD_PTIME
+            }
+        }
+    }
+
     fun toggleNoiseCancellation() {
         runOnMain {
             val next = !noiseCancellationEnabled
@@ -2859,7 +3026,7 @@ class SipManager private constructor(context: Context) {
         _audioCodecs.value = updated
         runOnMain {
             core?.let { linphoneCore ->
-                applyCodecItemsToCore(linphoneCore, updated)
+                applyCodecItemsToCore(linphoneCore, effectiveCodecOrder(updated))
             }
         }
         return true
@@ -2954,7 +3121,7 @@ class SipManager private constructor(context: Context) {
             }
         }
 
-        applyCodecItemsToCore(linphoneCore, orderedItems)
+        applyCodecItemsToCore(linphoneCore, effectiveCodecOrder(orderedItems))
         _audioCodecs.value = orderedItems
     }
 
@@ -2965,11 +3132,15 @@ class SipManager private constructor(context: Context) {
             val byId = rawPayloads.associateBy { payloadKey(it) }
             val reordered = ArrayList<org.linphone.core.PayloadType>(rawPayloads.size)
             val placed = HashSet<String>()
+            val opusFmtp = SipNetworkProfilePolicy.opusSendFmtp(_effectiveNetworkProfile.value.profile)
 
             orderedItems.forEach { item ->
                 val payload = byId[item.id]
                 if (payload != null && !DtmfDialPolicy.isTelephoneEventMime(payload.mimeType) && placed.add(item.id)) {
                     payload.enable(item.enabled)
+                    if (payload.mimeType.equals("opus", ignoreCase = true)) {
+                        runCatching { payload.sendFmtp = opusFmtp }
+                    }
                     reordered.add(payload)
                 }
             }
@@ -2978,6 +3149,8 @@ class SipManager private constructor(context: Context) {
                 if (placed.add(key)) {
                     if (DtmfDialPolicy.isTelephoneEventMime(payload.mimeType)) {
                         payload.enable(true)
+                    } else if (payload.mimeType.equals("opus", ignoreCase = true)) {
+                        runCatching { payload.sendFmtp = opusFmtp }
                     }
                     reordered.add(payload)
                 }
@@ -3526,6 +3699,7 @@ class SipManager private constructor(context: Context) {
                 }
             } else {
                 cancelActiveCallOfflineGrace()
+                reevaluateNetworkQualityProfile(liveQuality = null, forceCodecReapply = false)
                 val switchedOrRestored = !wasAvailable ||
                     (networkIdentity != null && prevIdentity != null && networkIdentity != prevIdentity)
                 if (switchedOrRestored && configuredAccounts.isNotEmpty() && !isManuallyOffline) {

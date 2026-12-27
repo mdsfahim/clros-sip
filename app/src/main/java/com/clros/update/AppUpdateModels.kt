@@ -30,8 +30,8 @@ enum class InstalledApkVariant(
     ),
     UNIVERSAL(
         assetToken = "universal",
-        shortLabel = "Universal",
-        displayLabel = "Universal"
+        shortLabel = "64/32bit (u)",
+        displayLabel = "64/32bit (u) · Universal"
     );
 
     companion object {

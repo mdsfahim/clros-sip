@@ -3,6 +3,14 @@
 All notable changes to **CLros Phone** are documented in this file.
 The GitHub Release workflow automatically pulls the matching version section below for minimal release notes.
 
+## [1.2.17.1beta]
+
+### Highlights
+- **First-Launch Logo Animation:** Restored the full `2.2 s` animated CLros Phone logo splash exclusively on fresh launch before calling mode selection; subsequent app opens skip it completely for instant startup.
+- **Low-Network & Crowded Wi-Fi SIP Mode:** Added an **Auto / Standard / Low-net** selector in **Calling accounts → Audio codecs** to keep SIP calls steady on 2G cellular and congested shared Wi-Fi (20–30 users on one router). Enables WMM Voice QoS (`DSCP CS3/EF`), adaptive rate control, deeper jitter buffering (`220 ms`), faster NAT keep-alives (`15 s`), and automatic recovery hysteresis.
+- **Low-Bandwidth Codec Prioritization:** When low-network mode is active (automatically or manually), enabled codecs dynamically prefer **G.729**, **GSM**, and low-bitrate **Opus** (with in-band FEC, DTX, and `40 ms` packets) without overwriting your saved priority order or enabling disabled codecs.
+- **Universal Build Label:** Updated **App Info** and release cards to display **`Build: 64/32bit (u)`** on universal APKs (`u` = universal).
+
 ## [1.2.17]
 
 ### Highlights

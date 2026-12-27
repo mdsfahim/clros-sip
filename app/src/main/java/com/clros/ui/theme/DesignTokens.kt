@@ -94,17 +94,23 @@ object AppMotion {
     }
 
     fun <T> layoutSpec(): TweenSpec<T> = tween(
-        durationMillis = LayoutDurationMs,
+        durationMillis = (LayoutDurationMs * com.clros.data.DevicePerformanceProfile.current.motionDurationScale)
+            .toInt()
+            .coerceAtLeast(160),
         easing = EaseOutExpo
     )
 
     fun <T> stateSpec(): TweenSpec<T> = tween(
-        durationMillis = StateDurationMs,
+        durationMillis = (StateDurationMs * com.clros.data.DevicePerformanceProfile.current.motionDurationScale)
+            .toInt()
+            .coerceAtLeast(120),
         easing = GentleDecelerate
     )
 
     fun <T> dialpadMorphSpec(reducedMotion: Boolean = false): TweenSpec<T> = tween(
-        durationMillis = if (reducedMotion) 0 else DialpadMorphDurationMs,
+        durationMillis = if (reducedMotion) 0 else (
+            DialpadMorphDurationMs * com.clros.data.DevicePerformanceProfile.current.motionDurationScale
+            ).toInt().coerceAtLeast(140),
         easing = EaseOutExpo
     )
 

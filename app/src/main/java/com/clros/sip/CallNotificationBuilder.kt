@@ -84,7 +84,12 @@ object CallNotificationBuilder {
                 smallIconRes = R.drawable.ic_stat_sip_offline,
                 accentColor = SIP_OFFLINE_ACCENT_COLOR
             )
-        }
+            fun formatCallerSubtitle(baseSubtitle: String, secondaryCallerIdName: String): String {
+        val idName = secondaryCallerIdName.trim()
+        if (idName.isEmpty()) return baseSubtitle
+        return if (baseSubtitle.isBlank()) "ID · $idName" else "ID · $idName • $baseSubtitle"
+    }
+}
         val runtimeAccounts = account.accounts
         if (runtimeAccounts.isNotEmpty()) {
             val totalCount = runtimeAccounts.size
@@ -350,13 +355,14 @@ object CallNotificationBuilder {
             .setImportant(true)
             .build()
 
-        val subtitle = if (call.isSimCall) {
+        val baseSubtitle = if (call.isSimCall) {
             val simTag = call.accountLabel.ifBlank { "SIM" }
             "Incoming cellular call • $simTag"
         } else {
             val lineInfo = call.accountLabel.ifBlank { "UDP 5060" }
             "Incoming Line ${call.accountSlot} • $lineInfo"
         }
+        val subtitle = formatCallerSubtitle(baseSubtitle, call.secondaryCallerIdName)
 
         val builder = NotificationCompat.Builder(context, spec.channelId)
             .setSmallIcon(R.drawable.ic_stat_call_incoming)
@@ -409,7 +415,7 @@ object CallNotificationBuilder {
             "Line ${call.accountSlot}"
         }
         val recTag = if (call.isRecording) " • REC" else ""
-        val subtitle = when (call.phase) {
+        val baseSubtitle = when (call.phase) {
             CallPhase.OUTGOING_CALLING -> if (call.statusDetail.startsWith("Ringing", ignoreCase = true)) {
                 "Ringing via $lineLabel…"
             } else {
@@ -423,6 +429,7 @@ object CallNotificationBuilder {
             }
             else -> context.getString(R.string.provider_name)
         }
+        val subtitle = formatCallerSubtitle(baseSubtitle, call.secondaryCallerIdName)
 
         val builder = NotificationCompat.Builder(context, CHANNEL_ONGOING_CALL_ID)
             .setSmallIcon(R.drawable.ic_stat_call_active)
@@ -476,11 +483,12 @@ object CallNotificationBuilder {
             context = context,
             requestCode = openCallRequestCode
         )
-        val subtitle = if (call.isSimCall) {
+        val baseSubtitle = if (call.isSimCall) {
             "Incoming cellular call • ${call.accountLabel.ifBlank { "SIM" }}"
         } else {
             "Incoming Line ${call.accountSlot} • ${call.accountLabel.ifBlank { "UDP 5060" }}"
         }
+        val subtitle = formatCallerSubtitle(baseSubtitle, call.secondaryCallerIdName)
         val builder = NotificationCompat.Builder(context, spec.channelId)
             .setSmallIcon(R.drawable.ic_stat_call_incoming)
             .setColor(CALL_ACCENT_COLOR)
@@ -524,12 +532,13 @@ object CallNotificationBuilder {
         } else {
             "Line ${call.accountSlot}"
         }
-        val subtitle = when (call.phase) {
+        val baseSubtitle = when (call.phase) {
             CallPhase.OUTGOING_CALLING -> "Calling via $lineLabel • Tap to return"
             CallPhase.ON_HOLD -> "On Hold • $lineLabel • Tap to return"
             CallPhase.CONNECTED -> "Ongoing • $lineLabel • Tap to return"
             else -> context.getString(R.string.return_to_call_bar_tap_hint)
         }
+        val subtitle = formatCallerSubtitle(baseSubtitle, call.secondaryCallerIdName)
         val builder = NotificationCompat.Builder(context, CHANNEL_ONGOING_CALL_ID)
             .setSmallIcon(R.drawable.ic_stat_call_active)
             .setContentTitle(call.title)
@@ -553,5 +562,11 @@ object CallNotificationBuilder {
                 .setWhen(System.currentTimeMillis() - (call.durationSeconds * 1000L))
         }
         return builder.build()
+    }
+
+    fun formatCallerSubtitle(baseSubtitle: String, secondaryCallerIdName: String): String {
+        val idName = secondaryCallerIdName.trim()
+        if (idName.isEmpty()) return baseSubtitle
+        return if (baseSubtitle.isBlank()) "ID · $idName" else "ID · $idName • $baseSubtitle"
     }
 }

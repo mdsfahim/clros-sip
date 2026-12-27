@@ -370,11 +370,16 @@ data class CallUiState(
         get() = displayName.ifBlank { remoteNumber.ifBlank { "Unknown" } }
 
     /**
-     * Truecaller name shown underneath a saved contact's primary title on call screens and floating popups.
-     * Blank for unsaved callers because their Truecaller name is already displayed as [title].
+     * Distinct Caller ID name (online lookup, SIP display header, or carrier CNAP) shown alongside
+     * a saved contact's primary title across call screens, floating overlays, and notifications.
      */
     val secondaryCallerIdName: String
-        get() = if (!isCallerIdName && displayName.isNotBlank()) callerIdName.trim() else ""
+        get() = com.clros.data.ExactContactLookup.resolveSecondaryCallerIdName(
+            savedContactName = displayName,
+            isCallerIdPrimary = isCallerIdName,
+            candidateCallerIdName = callerIdName,
+            remoteNumber = remoteNumber
+        )
 
     fun formattedDuration(): String {
         val hours = durationSeconds / 3600

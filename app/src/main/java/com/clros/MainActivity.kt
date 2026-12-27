@@ -182,7 +182,10 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
 
-        val shouldPlaySplash = !hasPlayedLaunchSplash &&
+        val isFreshLaunchBeforeModeSelection =
+            com.clros.data.SecureSessionStore(applicationContext).getCallingMode() == AppCallingMode.UNSET
+        val shouldPlaySplash = isFreshLaunchBeforeModeSelection &&
+            !hasPlayedLaunchSplash &&
             savedInstanceState == null &&
             !isUrgentLaunchIntent(intent)
         if (shouldPlaySplash) {
@@ -508,6 +511,7 @@ private fun CLrosSipApp(
     val simPickerDetectedHeadline by viewModel.simPickerDetectedHeadline.collectAsStateWithLifecycle()
     val backupUiState by viewModel.backupUiState.collectAsStateWithLifecycle()
     val audioCodecs by viewModel.audioCodecs.collectAsStateWithLifecycle()
+    val effectiveNetworkProfile by viewModel.effectiveNetworkProfile.collectAsStateWithLifecycle()
     val weeklyUsageSummary by viewModel.weeklyUsageSummary.collectAsStateWithLifecycle()
     val activeSims by viewModel.activeSims.collectAsStateWithLifecycle()
     val callLogs by viewModel.callLogs.collectAsStateWithLifecycle()
@@ -2203,6 +2207,9 @@ private fun CLrosSipApp(
                     val renderAudioCodecs: @Composable () -> Unit = {
                         AudioCodecsScreen(
                             codecs = audioCodecs,
+                            networkQualityMode = uiState.networkQualityMode,
+                            effectiveNetworkProfile = effectiveNetworkProfile,
+                            onSelectNetworkQualityMode = viewModel::setNetworkQualityMode,
                             onBack = viewModel::closeAudioCodecsScreen,
                             onToggleCodec = viewModel::toggleAudioCodec,
                             onMoveCodec = viewModel::moveAudioCodec,

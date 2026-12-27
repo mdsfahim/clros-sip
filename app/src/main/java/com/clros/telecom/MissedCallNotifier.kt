@@ -850,30 +850,10 @@ object MissedCallNotifier {
     }
 
     private fun resolveCallerDisplayName(context: Context, phoneNumber: String): String? {
-        if (ContextCompat.checkSelfPermission(context, Manifest.permission.READ_CONTACTS) ==
-            PackageManager.PERMISSION_GRANTED
-        ) {
-            val lookupUri = Uri.withAppendedPath(
-                ContactsContract.PhoneLookup.CONTENT_FILTER_URI,
-                Uri.encode(phoneNumber)
-            )
-            val fromContacts = runCatching {
-                context.contentResolver.query(
-                    lookupUri,
-                    arrayOf(ContactsContract.PhoneLookup.DISPLAY_NAME),
-                    null,
-                    null,
-                    null
-                )?.use { cursor ->
-                    if (cursor.moveToFirst()) {
-                        cursor.getString(0)?.trim()?.takeIf { it.isNotBlank() }
-                    } else {
-                        null
-                    }
-                }
-            }.getOrNull()
-            if (!fromContacts.isNullOrBlank()) return fromContacts
-        }
+        com.clros.data.ExactContactLookup.findContactByExactDigits(context, phoneNumber)
+            ?.displayName
+            ?.takeIf { it.isNotBlank() }
+            ?.let { return it }
 
         if (ContextCompat.checkSelfPermission(context, Manifest.permission.READ_CALL_LOG) ==
             PackageManager.PERMISSION_GRANTED
@@ -888,15 +868,13 @@ object MissedCallNotifier {
                 )?.use { cursor ->
                     val nameIdx = cursor.getColumnIndex(CallLog.Calls.CACHED_NAME)
                     val numIdx = cursor.getColumnIndex(CallLog.Calls.NUMBER)
-                    val targetKey = BangladeshNumberUtils.canonicalKey(phoneNumber)
                     var inspected = 0
                     while (cursor.moveToNext() && inspected < 15) {
                         inspected++
                         val rowNum = if (numIdx >= 0) cursor.getString(numIdx).orEmpty() else ""
                         val rowName = if (nameIdx >= 0) cursor.getString(nameIdx)?.trim() else null
                         if (!rowName.isNullOrBlank() &&
-                            (rowNum == phoneNumber ||
-                                (targetKey.isNotEmpty() && BangladeshNumberUtils.canonicalKey(rowNum) == targetKey))
+                            com.clros.data.ExactContactLookup.exactDigitsMatch(rowNum, phoneNumber)
                         ) {
                             return@use rowName
                         }
