@@ -3,6 +3,18 @@
 All notable changes to **CLros Phone** are documented in this file.
 The GitHub Release workflow automatically pulls the matching version section below for minimal release notes.
 
+## [1.2.17.2]
+
+### Highlights
+- **No Notification Banner Over Full-Screen Incoming Calls:** Fixed incoming SIP and SIM call heads-up banner previews showing on top of the full-screen call screen (including after tapping the notification or expanding from the floating call overlay). The notification now immediately switches to the quiet shade channel with Answer/Decline controls and stays quiet in the shade for that call even if minimized.
+- **Natural Incoming Call Swipe Physics:** Rebuilt the full-screen **Answer**, **Decline**, and **Message** swipe-up controls with 1:1 direct finger tracking, upward flick velocity detection, rubber-band resistance, damped spring snap-back, smooth follow-through completion, live halo/chevron/ring progress cues, and two-stage haptic feedback.
+
+## [1.2.17.2]
+
+### Highlights
+- **No Notification Banner Over Full-Screen Incoming Calls:** Fixed incoming SIP and SIM call heads-up banner previews showing on top of the full-screen call screen (including after tapping the notification or expanding from the floating call overlay). The notification now immediately switches to the quiet shade channel with Answer/Decline controls and stays quiet in the shade for that call even if minimized.
+- **Natural Incoming Call Swipe Physics:** Rebuilt the full-screen **Answer**, **Decline**, and **Message** swipe-up controls with 1:1 direct finger tracking, upward flick velocity detection, rubber-band resistance, damped spring snap-back, smooth follow-through completion, live halo/chevron/ring progress cues, and two-stage haptic feedback.
+
 ## [1.2.17.1beta]
 
 ### Highlights

@@ -75,6 +75,8 @@ class SipForegroundService : Service() {
     private var hardwareSilenceReceiverRegistered: Boolean = false
     private var lastObservedRingVolume: Int = -1
     private var incomingPopupShownForCall: Boolean = false
+    private var fullScreenShownForCall: Boolean = false
+    private var lastCallPostedAsBanner: Boolean = false
 
     private var lastCallPhase: CallPhase = CallPhase.IDLE
     private var lastServiceKey: String? = null
@@ -324,6 +326,23 @@ class SipForegroundService : Service() {
                 }
             }
         }
+        serviceScope.launch {
+            CallScreenVisibility.hasOpenedForActiveCall.collect { opened ->
+                if (opened && sipManager.callState.value.phase == CallPhase.INCOMING_RINGING) {
+                    updateOverlayAndNotifications(
+                        account = sipManager.accountStatus.value,
+                        call = sipManager.callState.value,
+                        overlayOptIn = CallOverlayController.runtimeOptIn.value,
+                        popupDismissed = CallOverlayController.popupDismissed.value,
+                        overlayStyle = CallOverlayController.runtimeStyle.value,
+                        overlayThemeMode = CallOverlayController.runtimeThemeMode.value,
+                        telecomIncomingUiReady = SipTelecomBridge.incomingUiReadyToken.value != null,
+                        simCallActive = com.clros.telecom.SimCallBridge.callState.value.isActive,
+                        preferredFocusedLine = com.clros.telecom.CrossCallCoordinator.preferredFocusedLine.value
+                    )
+                }
+            }
+        }
     }
 
     private fun updateOverlayAndNotifications(
@@ -341,6 +360,12 @@ class SipForegroundService : Service() {
 
         if (call.phase != CallPhase.INCOMING_RINGING) {
             incomingPopupShownForCall = false
+            fullScreenShownForCall = false
+            if (!call.isActive && !simCallActive) {
+                CallScreenVisibility.resetForIdle()
+            }
+        } else if (CallScreenVisibility.hasOpenedForActiveCall.value || CallScreenVisibility.isFullScreenVisible.value) {
+            fullScreenShownForCall = true
         }
 
         // 1. Fixed top floating call popup ONLY when CallOverlayPresentationPolicy AND
@@ -378,18 +403,36 @@ class SipForegroundService : Service() {
 
         when (call.phase) {
             CallPhase.INCOMING_RINGING -> {
-                val useFullScreen = lockedOrOff && !call.isMinimized && !simCallActive
-                // Keep quiet shade channel if overlay is active OR if user swiped up the floating popup
-                // (prevents dropping a duplicate banner and prevents interrupting ringtone).
+                val useFullScreen = lockedOrOff && !call.isMinimized && !simCallActive && !fullScreenShownForCall
+                // Keep quiet shade channel if overlay is active, user swiped up the floating popup,
+                // OR full-screen CallActivity is visible / has already been opened for this call.
                 val suppressedBannerAfterSwipe = popupDismissed && incomingPopupShownForCall
-                val useBannerChannel = !simCallActive && (lockedOrOff || (!overlayActive && !suppressedBannerAfterSwipe))
+                val useBannerChannel = CallNotificationBuilder.shouldUseIncomingBannerChannel(
+                    otherLineActive = simCallActive,
+                    isDeviceLockedOrScreenOff = lockedOrOff,
+                    overlayActive = overlayActive,
+                    suppressedBannerAfterSwipe = suppressedBannerAfterSwipe,
+                    fullScreenSuppressedForCall = fullScreenShownForCall
+                )
 
                 val callKey = "INCOMING|${call.remoteNumber}|${call.title}|${call.secondaryCallerIdName}|${call.accountSlot}|$useBannerChannel|$useFullScreen|$simCallActive"
                 if (callKey != lastCallKey) {
+                    val downgradingFromBanner = lastCallPostedAsBanner && !useBannerChannel
                     lastCallKey = callKey
+                    lastCallPostedAsBanner = useBannerChannel
                     acquireWakeLock(timeoutMs = 90_000L)
                     val answerPending = createServiceActionPendingIntent(REQ_ACTION_ANSWER, ACTION_ANSWER)
                     val declinePending = createServiceActionPendingIntent(REQ_ACTION_DECLINE, ACTION_DECLINE)
+                    if (downgradingFromBanner) {
+                        // Anchor foreground service on the quiet status notification briefly and
+                        // cancel the old banner ID so Android 12–16 / OEM skins dismiss the
+                        // heads-up preview immediately instead of letting it linger over CallActivity.
+                        promoteToForeground(
+                            notificationId = SERVICE_NOTIFICATION_ID,
+                            notification = buildServiceNotification(account)
+                        )
+                        runCatching { notificationManager.cancel(CALL_NOTIFICATION_ID) }
+                    }
                     // Promote the silent CallStyle notification FIRST so NotificationManager
                     // finishes channel evaluation before ringtone playback begins.
                     promoteToForeground(
@@ -443,6 +486,7 @@ class SipForegroundService : Service() {
 
             CallPhase.OUTGOING_CALLING, CallPhase.CONNECTED, CallPhase.ON_HOLD -> {
                 stopIncomingRinging()
+                lastCallPostedAsBanner = false
                 val callKey = "${call.phase}|${call.remoteNumber}|${call.title}|${call.secondaryCallerIdName}|${call.isMuted}|${call.isRecording}"
                 if (callKey != lastCallKey) {
                     lastCallKey = callKey

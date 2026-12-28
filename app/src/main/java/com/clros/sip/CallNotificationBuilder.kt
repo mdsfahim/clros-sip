@@ -17,6 +17,80 @@ import androidx.core.app.Person
 import com.clros.CallActivity
 import com.clros.MainActivity
 import com.clros.R
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+
+/**
+ * Process-wide visibility tracker for the full-screen call screen ([CallActivity]).
+ *
+ * - [markOpening] is called right before launching [CallActivity] (e.g. from the floating overlay
+ *   or notification intent) so incoming notifications immediately downgrade to the quiet shade
+ *   channel with zero banner flash.
+ * - [hasOpenedForActiveCall] stays latched `true` until all active calls end, ensuring leaving
+ *   or minimizing the full-screen incoming call screen keeps its notification quiet in the shade.
+ */
+object CallScreenVisibility {
+    private val _isFullScreenVisible = MutableStateFlow(false)
+    val isFullScreenVisible: StateFlow<Boolean> = _isFullScreenVisible.asStateFlow()
+
+    private val _hasOpenedForActiveCall = MutableStateFlow(false)
+    val hasOpenedForActiveCall: StateFlow<Boolean> = _hasOpenedForActiveCall.asStateFlow()
+
+    fun markOpening() {
+        _hasOpenedForActiveCall.value = true
+    }
+
+    fun onCallScreenStarted() {
+        _isFullScreenVisible.value = true
+        _hasOpenedForActiveCall.value = true
+    }
+
+    fun onCallScreenStopped() {
+        _isFullScreenVisible.value = false
+    }
+
+    fun resetForIdle() {
+        _hasOpenedForActiveCall.value = false
+    }
+}
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+
+/**
+ * Process-wide visibility tracker for the full-screen call screen ([CallActivity]).
+ *
+ * - [markOpening] is called right before launching [CallActivity] (e.g. from the floating overlay
+ *   or notification intent) so incoming notifications immediately downgrade to the quiet shade
+ *   channel with zero banner flash.
+ * - [hasOpenedForActiveCall] stays latched `true` until all active calls end, ensuring leaving
+ *   or minimizing the full-screen incoming call screen keeps its notification quiet in the shade.
+ */
+object CallScreenVisibility {
+    private val _isFullScreenVisible = MutableStateFlow(false)
+    val isFullScreenVisible: StateFlow<Boolean> = _isFullScreenVisible.asStateFlow()
+
+    private val _hasOpenedForActiveCall = MutableStateFlow(false)
+    val hasOpenedForActiveCall: StateFlow<Boolean> = _hasOpenedForActiveCall.asStateFlow()
+
+    fun markOpening() {
+        _hasOpenedForActiveCall.value = true
+    }
+
+    fun onCallScreenStarted() {
+        _isFullScreenVisible.value = true
+        _hasOpenedForActiveCall.value = true
+    }
+
+    fun onCallScreenStopped() {
+        _isFullScreenVisible.value = false
+    }
+
+    fun resetForIdle() {
+        _hasOpenedForActiveCall.value = false
+    }
+}
 
 /**
  * Pure delivery spec describing how an incoming call notification should be posted so both SIM
@@ -84,12 +158,7 @@ object CallNotificationBuilder {
                 smallIconRes = R.drawable.ic_stat_sip_offline,
                 accentColor = SIP_OFFLINE_ACCENT_COLOR
             )
-            fun formatCallerSubtitle(baseSubtitle: String, secondaryCallerIdName: String): String {
-        val idName = secondaryCallerIdName.trim()
-        if (idName.isEmpty()) return baseSubtitle
-        return if (baseSubtitle.isBlank()) "ID · $idName" else "ID · $idName • $baseSubtitle"
-    }
-}
+        }
         val runtimeAccounts = account.accounts
         if (runtimeAccounts.isNotEmpty()) {
             val totalCount = runtimeAccounts.size
@@ -126,6 +195,48 @@ object CallNotificationBuilder {
                 accentColor = SIP_OFFLINE_ACCENT_COLOR
             )
         }
+    }
+
+    /**
+     * Pure decision helper for whether an incoming call notification should use the high-priority
+     * heads-up banner channel ([CHANNEL_INCOMING_BANNER_ID]) or the silent shade channel
+     * ([CHANNEL_INCOMING_SHADE_ID]).
+     *
+     * Whenever the full-screen call screen is open or has already been shown for the current call
+     * ([fullScreenSuppressedForCall] == `true`), the heads-up banner stays suppressed for the rest
+     * of that ringing call — even if the user minimizes back to another app with overlay OFF.
+     */
+    fun shouldUseIncomingBannerChannel(
+        otherLineActive: Boolean,
+        isDeviceLockedOrScreenOff: Boolean,
+        overlayActive: Boolean,
+        suppressedBannerAfterSwipe: Boolean,
+        fullScreenSuppressedForCall: Boolean
+    ): Boolean {
+        if (otherLineActive) return false
+        if (fullScreenSuppressedForCall) return false
+        return isDeviceLockedOrScreenOff || (!overlayActive && !suppressedBannerAfterSwipe)
+    }
+
+    /**
+     * Pure decision helper for whether an incoming call notification should use the high-priority
+     * heads-up banner channel ([CHANNEL_INCOMING_BANNER_ID]) or the silent shade channel
+     * ([CHANNEL_INCOMING_SHADE_ID]).
+     *
+     * Whenever the full-screen call screen is open or has already been shown for the current call
+     * ([fullScreenSuppressedForCall] == `true`), the heads-up banner stays suppressed for the rest
+     * of that ringing call — even if the user minimizes back to another app with overlay OFF.
+     */
+    fun shouldUseIncomingBannerChannel(
+        otherLineActive: Boolean,
+        isDeviceLockedOrScreenOff: Boolean,
+        overlayActive: Boolean,
+        suppressedBannerAfterSwipe: Boolean,
+        fullScreenSuppressedForCall: Boolean
+    ): Boolean {
+        if (otherLineActive) return false
+        if (fullScreenSuppressedForCall) return false
+        return isDeviceLockedOrScreenOff || (!overlayActive && !suppressedBannerAfterSwipe)
     }
 
     /**

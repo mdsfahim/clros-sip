@@ -428,6 +428,89 @@ class ExampleUnitTest {
     }
 
     @Test
+    fun incomingBannerSuppressionAndSwipePhysics_workForAllStates() {
+        // Unlocked incoming call with overlay OFF -> banner allowed before full-screen opens
+        assertTrue(
+            CallNotificationBuilder.shouldUseIncomingBannerChannel(
+                otherLineActive = false,
+                isDeviceLockedOrScreenOff = false,
+                overlayActive = false,
+                suppressedBannerAfterSwipe = false,
+                fullScreenSuppressedForCall = false
+            )
+        )
+        // Floating overlay active -> quiet shade
+        assertFalse(
+            CallNotificationBuilder.shouldUseIncomingBannerChannel(
+                otherLineActive = false,
+                isDeviceLockedOrScreenOff = false,
+                overlayActive = true,
+                suppressedBannerAfterSwipe = false,
+                fullScreenSuppressedForCall = false
+            )
+        )
+        // Full-screen open OR previously opened & minimized (even locked or overlay off) -> quiet shade
+        assertFalse(
+            CallNotificationBuilder.shouldUseIncomingBannerChannel(
+                otherLineActive = false,
+                isDeviceLockedOrScreenOff = false,
+                overlayActive = false,
+                suppressedBannerAfterSwipe = false,
+                fullScreenSuppressedForCall = true
+            )
+        )
+        assertFalse(
+            CallNotificationBuilder.shouldUseIncomingBannerChannel(
+                otherLineActive = false,
+                isDeviceLockedOrScreenOff = true,
+                overlayActive = false,
+                suppressedBannerAfterSwipe = false,
+                fullScreenSuppressedForCall = true
+            )
+        )
+        // Other line already active -> quiet shade
+        assertFalse(
+            CallNotificationBuilder.shouldUseIncomingBannerChannel(
+                otherLineActive = true,
+                isDeviceLockedOrScreenOff = false,
+                overlayActive = false,
+                suppressedBannerAfterSwipe = false,
+                fullScreenSuppressedForCall = false
+            )
+        )
+
+        // CallScreenVisibility latches quiet state after stop until resetForIdle
+        com.clros.sip.CallScreenVisibility.resetForIdle()
+        assertFalse(com.clros.sip.CallScreenVisibility.hasOpenedForActiveCall.value)
+        com.clros.sip.CallScreenVisibility.markOpening()
+        assertTrue(com.clros.sip.CallScreenVisibility.hasOpenedForActiveCall.value)
+        com.clros.sip.CallScreenVisibility.onCallScreenStarted()
+        assertTrue(com.clros.sip.CallScreenVisibility.isFullScreenVisible.value)
+        com.clros.sip.CallScreenVisibility.onCallScreenStopped()
+        assertFalse(com.clros.sip.CallScreenVisibility.isFullScreenVisible.value)
+        assertTrue(com.clros.sip.CallScreenVisibility.hasOpenedForActiveCall.value)
+        com.clros.sip.CallScreenVisibility.resetForIdle()
+        assertFalse(com.clros.sip.CallScreenVisibility.hasOpenedForActiveCall.value)
+
+        // Swipe physics: 1:1 tracking within travel, damped rubber-band beyond max & downward
+        val physics = com.clros.ui.screens.IncomingSwipePhysics
+        assertEquals(-40f, physics.rubberBandOffset(-40f, maxUpTravelPx = 100f), 0.001f)
+        val overDrag = physics.rubberBandOffset(-150f, maxUpTravelPx = 100f)
+        assertTrue(overDrag < -100f && overDrag > -150f)
+        val downBump = physics.rubberBandOffset(50f, maxUpTravelPx = 100f)
+        assertTrue(downBump > 0f && downBump < 16f)
+
+        // Distance threshold commits even at zero velocity
+        assertTrue(physics.shouldCommitSwipe(offsetPx = -52f, velocityYPxPerSec = 0f, triggerDistancePx = 52f, flickVelocityPxPerSec = 600f))
+        // Fast upward flick commits past 28% travel
+        assertTrue(physics.shouldCommitSwipe(offsetPx = -20f, velocityYPxPerSec = -700f, triggerDistancePx = 52f, flickVelocityPxPerSec = 600f))
+        // Tiny micro-flick below 28% travel does NOT commit
+        assertFalse(physics.shouldCommitSwipe(offsetPx = -8f, velocityYPxPerSec = -900f, triggerDistancePx = 52f, flickVelocityPxPerSec = 600f))
+        // Slow short release does NOT commit
+        assertFalse(physics.shouldCommitSwipe(offsetPx = -30f, velocityYPxPerSec = -100f, triggerDistancePx = 52f, flickVelocityPxPerSec = 600f))
+    }
+
+    @Test
     fun themePreferenceController_defaultsToAppDefaultColorsAndSystemAppearance() {
         assertEquals(AppColorSource.DEFAULT, ThemePreferenceController.colorSource.value)
         assertEquals(AppThemeMode.SYSTEM, ThemePreferenceController.themeMode.value)

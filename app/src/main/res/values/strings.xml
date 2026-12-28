@@ -132,8 +132,11 @@
     <string name="action_end_call">End call</string>
     <string name="action_answer">Answer</string>
     <string name="action_slide_up_to_answer">Slide up to\nanswer</string>
+    <string name="action_release_to_answer">Release to\nanswer</string>
     <string name="action_receive">Receive</string>
     <string name="action_decline">Decline</string>
+    <string name="action_release_to_decline">Release to\ndecline</string>
+    <string name="action_release_to_message">Release for\nmessage</string>
     <string name="action_mute_ringtone">Mute</string>
     <string name="action_muted_ringtone">Muted</string>
     <string name="status_sip_online">Online</string>

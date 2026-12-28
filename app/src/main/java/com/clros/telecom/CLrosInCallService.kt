@@ -24,6 +24,7 @@ import com.clros.sip.CallNotificationBuilder
 import com.clros.sip.CallOverlayController
 import com.clros.sip.CallOverlayPresentationPolicy
 import com.clros.sip.CallPhase
+import com.clros.sip.CallScreenVisibility
 import com.clros.sip.CallUiState
 import com.clros.sip.CompletedRecordingEvent
 import com.clros.sip.ConferenceActionCheck
@@ -70,6 +71,8 @@ class CLrosInCallService : InCallService() {
     private lateinit var overlayController: CallOverlayController
     private var lastNotificationKey: String? = null
     private var incomingPopupShownForCall: Boolean = false
+    private var fullScreenShownForCall: Boolean = false
+    private var lastPostedWasBanner: Boolean = false
     private var isInForeground: Boolean = false
     private var lastObservedSimPhase: CallPhase = CallPhase.IDLE
 
@@ -245,6 +248,22 @@ class CLrosInCallService : InCallService() {
                 )
             }
         }
+        serviceScope.launch {
+            CallScreenVisibility.hasOpenedForActiveCall.collect { opened ->
+                val simCall = SimCallBridge.callState.value
+                if (opened && simCall.isActive && simCall.isSimCall && simCall.phase == CallPhase.INCOMING_RINGING) {
+                    updateOverlayAndNotification(
+                        call = simCall,
+                        overlayOptIn = CallOverlayController.runtimeOptIn.value,
+                        popupDismissed = CallOverlayController.popupDismissed.value,
+                        overlayStyle = CallOverlayController.runtimeStyle.value,
+                        overlayThemeMode = CallOverlayController.runtimeThemeMode.value,
+                        sipCallActive = SipManager.getInstance(applicationContext).callState.value.isActive,
+                        preferredFocusedLine = CrossCallCoordinator.preferredFocusedLine.value
+                    )
+                }
+            }
+        }
     }
 
     private data class SimOverlayPresentation(
@@ -283,6 +302,11 @@ class CLrosInCallService : InCallService() {
 
         if (!call.isActive || !call.isSimCall) {
             incomingPopupShownForCall = false
+            fullScreenShownForCall = false
+            lastPostedWasBanner = false
+            if (!sipCallActive) {
+                CallScreenVisibility.resetForIdle()
+            }
             overlayController.dismiss()
             if (lastNotificationKey != null) {
                 lastNotificationKey = null
@@ -293,6 +317,10 @@ class CLrosInCallService : InCallService() {
 
         if (call.phase != CallPhase.INCOMING_RINGING) {
             incomingPopupShownForCall = false
+            fullScreenShownForCall = false
+            lastPostedWasBanner = false
+        } else if (CallScreenVisibility.hasOpenedForActiveCall.value || CallScreenVisibility.isFullScreenVisible.value) {
+            fullScreenShownForCall = true
         }
 
         val lockedOrOff = CallNotificationBuilder.isDeviceLockedOrScreenOff(this)
@@ -326,14 +354,26 @@ class CLrosInCallService : InCallService() {
 
         when (call.phase) {
             CallPhase.INCOMING_RINGING -> {
-                val useFullScreen = lockedOrOff && !call.isMinimized && !sipCallActive
-                // When the floating popup is showing (or was swiped up into the shade), stay on the
-                // quiet shade channel so Android does NOT drop a duplicate heads-up banner.
+                val useFullScreen = lockedOrOff && !call.isMinimized && !sipCallActive && !fullScreenShownForCall
+                // When the floating popup is showing, was swiped up into the shade, OR full-screen
+                // CallActivity is visible / has already opened for this call, stay on the quiet
+                // shade channel so Android does NOT drop a duplicate heads-up banner.
                 val suppressedBannerAfterSwipe = popupDismissed && incomingPopupShownForCall
-                val useBannerChannel = !sipCallActive && (lockedOrOff || (!overlayActive && !suppressedBannerAfterSwipe))
+                val useBannerChannel = CallNotificationBuilder.shouldUseIncomingBannerChannel(
+                    otherLineActive = sipCallActive,
+                    isDeviceLockedOrScreenOff = lockedOrOff,
+                    overlayActive = overlayActive,
+                    suppressedBannerAfterSwipe = suppressedBannerAfterSwipe,
+                    fullScreenSuppressedForCall = fullScreenShownForCall
+                )
                 val key = "SIM_IN|${call.remoteNumber}|${call.title}|${call.secondaryCallerIdName}|$useBannerChannel|$useFullScreen|$sipCallActive"
                 if (key != lastNotificationKey) {
+                    val downgradingFromBanner = lastPostedWasBanner && !useBannerChannel
                     lastNotificationKey = key
+                    lastPostedWasBanner = useBannerChannel
+                    if (downgradingFromBanner) {
+                        cancelSimCallNotification()
+                    }
                     val answerPending = createSimActionPendingIntent(
                         REQ_SIM_ANSWER,
                         SimCallActionReceiver.ACTION_SIM_ANSWER
@@ -801,6 +841,22 @@ object SimCallBridge {
                     isSpeakerOn = isSpeaker,
                     isExternalAudioRoute = isExternalAudioRoute
                 )
+            }
+        }
+        serviceScope.launch {
+            CallScreenVisibility.hasOpenedForActiveCall.collect { opened ->
+                val simCall = SimCallBridge.callState.value
+                if (opened && simCall.isActive && simCall.isSimCall && simCall.phase == CallPhase.INCOMING_RINGING) {
+                    updateOverlayAndNotification(
+                        call = simCall,
+                        overlayOptIn = CallOverlayController.runtimeOptIn.value,
+                        popupDismissed = CallOverlayController.popupDismissed.value,
+                        overlayStyle = CallOverlayController.runtimeStyle.value,
+                        overlayThemeMode = CallOverlayController.runtimeThemeMode.value,
+                        sipCallActive = SipManager.getInstance(applicationContext).callState.value.isActive,
+                        preferredFocusedLine = CrossCallCoordinator.preferredFocusedLine.value
+                    )
+                }
             }
         }
     }

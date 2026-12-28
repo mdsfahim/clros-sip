@@ -71,6 +71,7 @@ import com.clros.security.ScreenPrivacyController
 import com.clros.sip.CallOverlayController
 import com.clros.sip.CallOverlayPresentationPolicy
 import com.clros.sip.CallPhase
+import com.clros.sip.CallScreenVisibility
 import com.clros.sip.CallUiState
 import com.clros.sip.SipManager
 import com.clros.telecom.ActiveCallLineType
@@ -114,6 +115,7 @@ class CallActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        CallScreenVisibility.onCallScreenStarted()
         ensureLockScreenVisibility()
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
@@ -209,14 +211,21 @@ class CallActivity : ComponentActivity() {
         }
     }
 
+    override fun onStart() {
+        super.onStart()
+        CallScreenVisibility.onCallScreenStarted()
+    }
+
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
+        CallScreenVisibility.onCallScreenStarted()
         ensureLockScreenVisibility()
         expandActiveCallState()
     }
 
     override fun onStop() {
+        CallScreenVisibility.onCallScreenStopped()
         super.onStop()
         // Only auto-minimize when the user leaves CallActivity while the display is awake
         // (Home/Recents). When the screen turns off near the ear or via the power button,
@@ -243,6 +252,12 @@ class CallActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
+        CallScreenVisibility.onCallScreenStopped()
+        val hasSim = SimCallBridge.callState.value.isActive
+        val hasSip = SipManager.getInstance(applicationContext).callState.value.isActive
+        if (!hasSim && !hasSip) {
+            CallScreenVisibility.resetForIdle()
+        }
         proximityController?.detach()
         proximityController = null
         super.onDestroy()
@@ -282,6 +297,8 @@ class CallActivity : ComponentActivity() {
         }
 
         fun launch(context: Context) {
+            // Suppress any incoming call heads-up banner immediately BEFORE opening full-screen UI.
+            CallScreenVisibility.markOpening()
             val intent = createIntent(context)
             // On Android 14–16 (API 34+, targetSdk 36), launching an Activity from a background
             // Service (e.g., tapping the floating call overlay) requires BOTH creator and sender

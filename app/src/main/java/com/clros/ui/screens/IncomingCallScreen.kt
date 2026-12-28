@@ -4,7 +4,10 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
@@ -17,7 +20,8 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -44,14 +48,16 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
@@ -61,6 +67,9 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChange
+import androidx.compose.ui.input.pointer.util.VelocityTracker
+import androidx.compose.ui.input.pointer.util.addPointerInputChange
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -90,6 +99,7 @@ import com.clros.ui.theme.pressScale
 import com.clros.ui.theme.surfaceAmbientBackground
 import com.clros.ui.theme.surfaceChromeBackground
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 private val QuickReplyPresets = listOf(
@@ -488,47 +498,82 @@ fun IncomingCallScreen(
 
                 Spacer(modifier = Modifier.height(44.dp))
 
-                // Centered 3-column Swipe-Up Action Deck (Decline | Answer | Message) — swipe-up only
+                // Centered 3-column Swipe-Up Action Deck (Decline | Answer | Message) — natural physics
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(14.dp, Alignment.CenterHorizontally),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterHorizontally),
                     verticalAlignment = Alignment.Bottom
                 ) {
-                    // Left Column: Decline (swipe up only)
-                    SwipeUpSmallActionColumn(
+                    // Left Column: Decline
+                    VerticalSwipeActionColumn(
                         label = stringResource(R.string.action_decline),
+                        armedLabel = stringResource(R.string.action_release_to_decline),
                         icon = PhosphorIcons.PhoneDisconnect,
+                        iconContentDescription = stringResource(R.string.action_decline),
                         iconTint = c.destructive,
+                        buttonColor = c.surface,
+                        buttonBorderColor = c.outline,
+                        accentColor = c.destructive,
+                        circleSize = 52.dp,
+                        iconSize = 22.dp,
+                        columnWidth = 76.dp,
+                        maxTravel = 88.dp,
+                        triggerDistance = 46.dp,
+                        idleBouncePx = 0f,
                         chevronAlpha = chevronAlpha,
+                        isPrimary = false,
+                        resetAfterTrigger = false,
+                        reducedMotion = reducedMotion,
                         testTag = "incoming_call_decline_button",
-                        onTrigger = {
-                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                            onSwipeDecline()
-                        }
+                        onTrigger = onSwipeDecline
                     )
 
-                    // Center Column: Large 76dp Mint Answer button (swipe up only)
-                    SwipeUpAnswerColumn(
+                    // Center Column: Large 76dp Mint Answer button
+                    VerticalSwipeActionColumn(
                         label = stringResource(R.string.action_slide_up_to_answer),
+                        armedLabel = stringResource(R.string.action_release_to_answer),
+                        icon = PhosphorIcons.PhoneFilled,
+                        iconContentDescription = stringResource(R.string.action_answer),
+                        iconTint = c.onAccent,
+                        buttonColor = c.mint,
+                        buttonBorderColor = null,
+                        accentColor = c.mint,
+                        circleSize = 76.dp,
+                        iconSize = 32.dp,
+                        columnWidth = 104.dp,
+                        maxTravel = 104.dp,
+                        triggerDistance = 52.dp,
                         idleBouncePx = answerIdleBouncePx,
+                        chevronAlpha = chevronAlpha,
+                        isPrimary = true,
+                        resetAfterTrigger = false,
+                        reducedMotion = reducedMotion,
                         testTag = "incoming_call_answer_button",
-                        onTrigger = {
-                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                            onSwipeReceive()
-                        }
+                        onTrigger = onSwipeReceive
                     )
 
-                    // Right Column: Message quick-reply (swipe up only)
-                    SwipeUpSmallActionColumn(
+                    // Right Column: Message quick-reply (resets smoothly after opening sheet)
+                    VerticalSwipeActionColumn(
                         label = stringResource(R.string.action_message),
+                        armedLabel = stringResource(R.string.action_release_to_message),
                         icon = PhosphorIcons.ChatCircleText,
+                        iconContentDescription = stringResource(R.string.action_message),
                         iconTint = c.inkPrimary,
+                        buttonColor = c.surface,
+                        buttonBorderColor = c.outline,
+                        accentColor = c.mint,
+                        circleSize = 52.dp,
+                        iconSize = 22.dp,
+                        columnWidth = 76.dp,
+                        maxTravel = 88.dp,
+                        triggerDistance = 46.dp,
+                        idleBouncePx = 0f,
                         chevronAlpha = chevronAlpha,
+                        isPrimary = false,
+                        resetAfterTrigger = true,
+                        reducedMotion = reducedMotion,
                         testTag = "incoming_call_message_button",
-                        onTrigger = {
-                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            showQuickReplySheet = true
-                        }
+                        onTrigger = { showQuickReplySheet = true }
                     )
                 }
             }
@@ -647,213 +692,363 @@ fun IncomingCallScreen(
     }
 }
 
-@Composable
-private fun SwipeUpSmallActionColumn(
-    label: String,
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
-    iconTint: Color,
-    chevronAlpha: Float,
-    testTag: String,
-    onTrigger: () -> Unit
-) {
-    val c = LocalAppColors.current
-    val t = LocalAppTextStyles.current
-    val density = LocalDensity.current
-    val maxUpPx = with(density) { -84.dp.toPx() }
-    val triggerPx = with(density) { -52.dp.toPx() }
+/**
+ * Pure physics helpers governing incoming-call vertical swipe resistance, progress mapping,
+ * and combined distance + upward flick velocity commit evaluation.
+ */
+internal object IncomingSwipePhysics {
+    const val FLICK_MIN_PROGRESS = 0.28f
 
-    val haptics = LocalHapticFeedback.current
-    var rawDragY by remember { mutableFloatStateOf(0f) }
-    var isDragging by remember { mutableStateOf(false) }
-    var crossedThreshold by remember { mutableStateOf(false) }
-    val animatedY by animateFloatAsState(
-        targetValue = if (isDragging) rawDragY else 0f,
-        animationSpec = spring(dampingRatio = 0.72f, stiffness = 420f),
-        label = "small_action_drag_y"
-    )
-
-    Column(
-        modifier = Modifier.width(72.dp),
-        horizontalAlignment = Alignment.CenterHorizontally
-    ) {
-        // Double upward swipe chevrons
-        Column(
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy((-4).dp),
-            modifier = Modifier
-                .height(24.dp)
-                .padding(bottom = AppSpacing.s50)
-        ) {
-            Icon(
-                imageVector = PhosphorIcons.CaretUp,
-                contentDescription = null,
-                tint = c.inkTertiary.copy(alpha = chevronAlpha * 0.65f),
-                modifier = Modifier.size(14.dp)
-            )
-            Icon(
-                imageVector = PhosphorIcons.CaretUp,
-                contentDescription = null,
-                tint = c.inkTertiary.copy(alpha = chevronAlpha),
-                modifier = Modifier.size(14.dp)
-            )
+    /**
+     * Maps raw vertical drag distance to visual offset:
+     * - Upward drags track 1:1 up to `-maxUpTravelPx`, then apply soft rubber-band damping.
+     * - Slight downward bumps apply gentle resistance up to `maxDownOffsetPx`.
+     */
+    fun rubberBandOffset(
+        rawDragPx: Float,
+        maxUpTravelPx: Float,
+        maxDownOffsetPx: Float = maxUpTravelPx * 0.16f
+    ): Float {
+        if (maxUpTravelPx <= 0f) return 0f
+        return when {
+            rawDragPx < -maxUpTravelPx -> {
+                val over = (-rawDragPx) - maxUpTravelPx
+                val resisted = (over * 0.28f) / (1f + (over / maxUpTravelPx))
+                -maxUpTravelPx - resisted
+            }
+            rawDragPx <= 0f -> rawDragPx
+            else -> {
+                val resistedDown = (rawDragPx * 0.24f) / (1f + (rawDragPx / maxUpTravelPx))
+                resistedDown.coerceAtMost(maxDownOffsetPx)
+            }
         }
+    }
 
-        // 52dp bordered circle button triggered strictly by swipe-up gesture (never tap/click)
-        Box(
-            modifier = Modifier
-                .size(52.dp)
-                .graphicsLayer { translationY = animatedY }
-                .clip(CircleShape)
-                .background(c.surface)
-                .border(1.dp, c.outline, CircleShape)
-                .pointerInput(Unit) {
-                    detectVerticalDragGestures(
-                        onDragStart = {
-                            isDragging = true
-                            crossedThreshold = false
-                        },
-                        onDragCancel = {
-                            isDragging = false
-                            crossedThreshold = false
-                            rawDragY = 0f
-                        },
-                        onDragEnd = {
-                            val reached = rawDragY <= triggerPx
-                            isDragging = false
-                            crossedThreshold = false
-                            rawDragY = 0f
-                            if (reached) onTrigger()
-                        },
-                        onVerticalDrag = { change, dragAmount ->
-                            change.consume()
-                            val nextY = (rawDragY + dragAmount).coerceIn(maxUpPx, 0f)
-                            rawDragY = nextY
-                            val nowReached = nextY <= triggerPx
-                            if (nowReached && !crossedThreshold) {
-                                crossedThreshold = true
-                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            } else if (!nowReached) {
-                                crossedThreshold = false
-                            }
-                        }
-                    )
-                }
-                .testTag(testTag),
-            contentAlignment = Alignment.Center
-        ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = label,
-                tint = iconTint,
-                modifier = Modifier.size(22.dp)
-            )
-        }
+    fun dragProgress(offsetPx: Float, triggerDistancePx: Float): Float {
+        if (triggerDistancePx <= 0f) return 0f
+        return ((-offsetPx) / triggerDistancePx).coerceIn(0f, 1f)
+    }
 
-        Spacer(modifier = Modifier.height(AppSpacing.s100))
-
-        Box(
-            modifier = Modifier.height(36.dp),
-            contentAlignment = Alignment.TopCenter
-        ) {
-            Text(
-                text = label,
-                style = t.caption4,
-                color = c.inkPrimary,
-                textAlign = TextAlign.Center,
-                maxLines = 2
-            )
-        }
+    fun shouldCommitSwipe(
+        offsetPx: Float,
+        velocityYPxPerSec: Float,
+        triggerDistancePx: Float,
+        flickVelocityPxPerSec: Float
+    ): Boolean {
+        if (triggerDistancePx <= 0f) return false
+        if (offsetPx <= -triggerDistancePx) return true
+        val progress = dragProgress(offsetPx, triggerDistancePx)
+        return progress >= FLICK_MIN_PROGRESS && velocityYPxPerSec <= -flickVelocityPxPerSec
     }
 }
 
 @Composable
-private fun SwipeUpAnswerColumn(
+private fun VerticalSwipeActionColumn(
     label: String,
+    armedLabel: String,
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    iconContentDescription: String,
+    iconTint: Color,
+    buttonColor: Color,
+    buttonBorderColor: Color?,
+    accentColor: Color,
+    circleSize: androidx.compose.ui.unit.Dp,
+    iconSize: androidx.compose.ui.unit.Dp,
+    columnWidth: androidx.compose.ui.unit.Dp,
+    maxTravel: androidx.compose.ui.unit.Dp,
+    triggerDistance: androidx.compose.ui.unit.Dp,
     idleBouncePx: Float,
+    chevronAlpha: Float,
+    isPrimary: Boolean,
+    resetAfterTrigger: Boolean,
+    reducedMotion: Boolean,
     testTag: String,
     onTrigger: () -> Unit
 ) {
     val c = LocalAppColors.current
     val t = LocalAppTextStyles.current
     val density = LocalDensity.current
-    val maxUpPx = with(density) { -104.dp.toPx() }
-    val triggerPx = with(density) { -58.dp.toPx() }
-
     val haptics = LocalHapticFeedback.current
-    var rawDragY by remember { mutableFloatStateOf(0f) }
+    val scope = rememberCoroutineScope()
+    val currentOnTrigger by rememberUpdatedState(onTrigger)
+
+    val maxUpTravelPx = with(density) { maxTravel.toPx() }
+    val triggerDistancePx = with(density) { triggerDistance.toPx() }
+    val flickVelocityPxPerSec = with(density) { 620.dp.toPx() }
+    val touchAreaSize = circleSize + 20.dp
+
+    val offsetY = remember { Animatable(0f) }
     var isDragging by remember { mutableStateOf(false) }
-    var crossedThreshold by remember { mutableStateOf(false) }
-    val animatedY by animateFloatAsState(
-        targetValue = if (isDragging) rawDragY else 0f,
-        animationSpec = spring(dampingRatio = 0.72f, stiffness = 420f),
-        label = "answer_drag_y"
+    var isCommitted by remember { mutableStateOf(false) }
+    var isArmed by remember { mutableStateOf(false) }
+
+    val progress = IncomingSwipePhysics.dragProgress(offsetY.value, triggerDistancePx)
+    val buttonScale by animateFloatAsState(
+        targetValue = when {
+            isCommitted -> 1.10f
+            isArmed -> 1.10f
+            isDragging -> 1.05f
+            else -> 1.0f
+        },
+        animationSpec = spring(
+            dampingRatio = Spring.DampingRatioMediumBouncy,
+            stiffness = Spring.StiffnessMedium
+        ),
+        label = "incoming_swipe_scale"
+    )
+    val chevronColor by animateColorAsState(
+        targetValue = if (isDragging || isArmed) accentColor else c.inkTertiary,
+        animationSpec = tween(durationMillis = 120),
+        label = "incoming_swipe_chevron_tint"
+    )
+    val labelColor by animateColorAsState(
+        targetValue = if (isArmed) {
+            if (accentColor == c.mint) c.mintOnSoft else accentColor
+        } else {
+            c.inkPrimary
+        },
+        animationSpec = tween(durationMillis = 120),
+        label = "incoming_swipe_label_tint"
+    )
+    val idleBlend by animateFloatAsState(
+        targetValue = if (isDragging || isCommitted) 0f else 1f,
+        animationSpec = tween(durationMillis = 140),
+        label = "incoming_swipe_idle_blend"
     )
 
     Column(
-        modifier = Modifier.width(92.dp),
+        modifier = Modifier.width(columnWidth),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         Box(
-            modifier = Modifier
-                .size(76.dp)
-                .graphicsLayer {
-                    translationY = if (isDragging) animatedY else idleBouncePx
-                }
-                .clip(CircleShape)
-                .background(c.mint)
-                .pointerInput(Unit) {
-                    detectVerticalDragGestures(
-                        onDragStart = {
-                            isDragging = true
-                            crossedThreshold = false
-                        },
-                        onDragCancel = {
-                            isDragging = false
-                            crossedThreshold = false
-                            rawDragY = 0f
-                        },
-                        onDragEnd = {
-                            val reached = rawDragY <= triggerPx
-                            isDragging = false
-                            crossedThreshold = false
-                            rawDragY = 0f
-                            if (reached) onTrigger()
-                        },
-                        onVerticalDrag = { change, dragAmount ->
-                            change.consume()
-                            val nextY = (rawDragY + dragAmount).coerceIn(maxUpPx, 0f)
-                            rawDragY = nextY
-                            val nowReached = nextY <= triggerPx
-                            if (nowReached && !crossedThreshold) {
-                                crossedThreshold = true
-                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            } else if (!nowReached) {
-                                crossedThreshold = false
-                            }
-                        }
-                    )
-                }
-                .testTag(testTag),
+            modifier = Modifier.size(touchAreaSize),
             contentAlignment = Alignment.Center
         ) {
-            Icon(
-                imageVector = PhosphorIcons.PhoneFilled,
-                contentDescription = stringResource(R.string.action_answer),
-                tint = c.onAccent,
-                modifier = Modifier.size(32.dp)
-            )
+            // Expanding vertical halo track cue visible while dragging
+            if (progress > 0.02f || isDragging) {
+                val trackHeight = circleSize + 10.dp + (maxTravel * (0.35f + 0.65f * progress))
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .padding(bottom = 10.dp)
+                        .width(circleSize + 10.dp)
+                        .height(trackHeight)
+                        .clip(CircleShape)
+                        .background(
+                            Brush.verticalGradient(
+                                colors = listOf(
+                                    accentColor.copy(alpha = 0.06f + 0.24f * progress),
+                                    accentColor.copy(alpha = 0.02f + 0.08f * progress)
+                                )
+                            )
+                        )
+                        .border(
+                            width = if (isArmed) 1.5.dp else 1.dp,
+                            color = accentColor.copy(alpha = 0.14f + 0.56f * progress),
+                            shape = CircleShape
+                        )
+                )
+            }
+
+            // Animated upward chevrons above both small and primary Answer controls
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy((-5).dp),
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .graphicsLayer {
+                        translationY = with(density) { (if (isPrimary) -20.dp else -16.dp).toPx() } +
+                            (offsetY.value * 0.28f)
+                        alpha = (chevronAlpha + (1f - chevronAlpha) * progress).coerceIn(0f, 1f)
+                    }
+            ) {
+                Icon(
+                    imageVector = PhosphorIcons.CaretUp,
+                    contentDescription = null,
+                    tint = chevronColor.copy(alpha = if (isArmed) 1f else 0.7f),
+                    modifier = Modifier.size(if (isPrimary) 16.dp else 14.dp)
+                )
+                Icon(
+                    imageVector = PhosphorIcons.CaretUp,
+                    contentDescription = null,
+                    tint = chevronColor,
+                    modifier = Modifier.size(if (isPrimary) 16.dp else 14.dp)
+                )
+            }
+
+            // Generous grab hitbox wrapping the draggable circular button
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .graphicsLayer {
+                        translationY = offsetY.value + (idleBouncePx * idleBlend)
+                        scaleX = buttonScale
+                        scaleY = buttonScale
+                    }
+                    .pointerInput(isCommitted, maxUpTravelPx, triggerDistancePx) {
+                        if (isCommitted) return@pointerInput
+                        awaitEachGesture {
+                            val down = awaitFirstDown(requireUnconsumed = false)
+                            val pointerId = down.id
+                            val velocityTracker = VelocityTracker()
+                            velocityTracker.addPointerInputChange(down)
+                            var rawDragY = 0f
+                            var lastMappedY = 0f
+                            var crossedThreshold = false
+                            var dragCompleted = false
+
+                            isDragging = true
+                            isArmed = false
+                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            scope.launch { offsetY.stop() }
+
+                            try {
+                                while (true) {
+                                    val event = awaitPointerEvent()
+                                    val change = event.changes.firstOrNull { it.id == pointerId } ?: break
+                                    if (!change.pressed) {
+                                        velocityTracker.addPointerInputChange(change)
+                                        dragCompleted = true
+                                        break
+                                    }
+                                    val deltaY = change.positionChange().y
+                                    if (deltaY != 0f) {
+                                        change.consume()
+                                        rawDragY += deltaY
+                                        val mappedY = IncomingSwipePhysics.rubberBandOffset(
+                                            rawDragPx = rawDragY,
+                                            maxUpTravelPx = maxUpTravelPx
+                                        )
+                                        lastMappedY = mappedY
+                                        velocityTracker.addPointerInputChange(change)
+                                        scope.launch { offsetY.snapTo(mappedY) }
+
+                                        val nowArmed = mappedY <= -triggerDistancePx
+                                        if (nowArmed && !crossedThreshold) {
+                                            crossedThreshold = true
+                                            isArmed = true
+                                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                        } else if (!nowArmed && crossedThreshold) {
+                                            crossedThreshold = false
+                                            isArmed = false
+                                        }
+                                    }
+                                }
+                            } finally {
+                                val velocityY = velocityTracker.calculateVelocity().y
+                                val shouldCommit = dragCompleted && IncomingSwipePhysics.shouldCommitSwipe(
+                                    offsetPx = lastMappedY,
+                                    velocityYPxPerSec = velocityY,
+                                    triggerDistancePx = triggerDistancePx,
+                                    flickVelocityPxPerSec = flickVelocityPxPerSec
+                                )
+
+                                isDragging = false
+                                if (shouldCommit) {
+                                    isArmed = true
+                                    if (!crossedThreshold) {
+                                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    }
+                                    isCommitted = !resetAfterTrigger
+                                    scope.launch {
+                                        if (reducedMotion) {
+                                            offsetY.snapTo(-maxUpTravelPx)
+                                        } else {
+                                            offsetY.animateTo(
+                                                targetValue = -maxUpTravelPx * 1.08f,
+                                                animationSpec = spring(
+                                                    dampingRatio = 0.82f,
+                                                    stiffness = 620f
+                                                )
+                                            )
+                                        }
+                                        currentOnTrigger()
+                                        if (resetAfterTrigger) {
+                                            isArmed = false
+                                            offsetY.animateTo(
+                                                targetValue = 0f,
+                                                animationSpec = spring(
+                                                    dampingRatio = Spring.DampingRatioMediumBouncy,
+                                                    stiffness = Spring.StiffnessMediumLow
+                                                )
+                                            )
+                                        }
+                                    }
+                                } else {
+                                    isArmed = false
+                                    scope.launch {
+                                        if (reducedMotion) {
+                                            offsetY.snapTo(0f)
+                                        } else {
+                                            offsetY.animateTo(
+                                                targetValue = 0f,
+                                                animationSpec = spring(
+                                                    dampingRatio = Spring.DampingRatioMediumBouncy,
+                                                    stiffness = Spring.StiffnessMediumLow
+                                                )
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    .testTag(testTag),
+                contentAlignment = Alignment.Center
+            ) {
+                // Soft outer pulse ring while dragging or armed
+                if (progress > 0.05f) {
+                    Box(
+                        modifier = Modifier
+                            .size(circleSize + (14.dp * progress))
+                            .clip(CircleShape)
+                            .border(
+                                width = if (isArmed) 2.5.dp else 1.5.dp,
+                                color = accentColor.copy(alpha = 0.25f + 0.55f * progress),
+                                shape = CircleShape
+                            )
+                    )
+                }
+
+                // Crisp circular action handle
+                Box(
+                    modifier = Modifier
+                        .size(circleSize)
+                        .clip(CircleShape)
+                        .background(buttonColor)
+                        .then(
+                            if (buttonBorderColor != null) {
+                                Modifier.border(
+                                    width = if (isArmed) 1.5.dp else 1.dp,
+                                    color = if (isArmed) accentColor else buttonBorderColor,
+                                    shape = CircleShape
+                                )
+                            } else {
+                                Modifier
+                            }
+                        ),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = icon,
+                        contentDescription = iconContentDescription,
+                        tint = if (isArmed && buttonBorderColor != null) accentColor else iconTint,
+                        modifier = Modifier.size(iconSize)
+                    )
+                }
+            }
         }
 
-        Spacer(modifier = Modifier.height(AppSpacing.s100))
+        Spacer(modifier = Modifier.height(2.dp))
 
         Box(
             modifier = Modifier.height(36.dp),
             contentAlignment = Alignment.TopCenter
         ) {
             Text(
-                text = label,
-                style = t.caption2,
-                color = c.inkPrimary,
+                text = if (isArmed) armedLabel else label,
+                style = if (isPrimary || isArmed) t.caption2 else t.caption4,
+                color = labelColor,
                 textAlign = TextAlign.Center,
                 maxLines = 2
             )
