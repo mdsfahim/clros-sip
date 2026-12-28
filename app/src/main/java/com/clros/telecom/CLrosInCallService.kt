@@ -16,7 +16,10 @@ import android.util.Log
 import androidx.core.app.ServiceCompat
 import com.clros.CallActivity
 import com.clros.R
+import com.clros.data.BangladeshNumberUtils
+import com.clros.data.DialerRepository
 import com.clros.data.SecureSessionStore
+import com.clros.data.local.CallDirection
 import com.clros.sip.CallConferencePolicy
 import com.clros.sip.CallConferenceState
 import com.clros.sip.CallNetworkQuality
@@ -803,6 +806,7 @@ object SimCallBridge {
         dtmfPlayer.stop()
         val snapshot = _callState.value
         recordMissedSimRingIfNeeded(snapshot)
+        persistProvisionalSimCallIfNeeded(snapshot)
         finalizeSimRecordingIfNeeded(snapshot, emitToast = false)
         finalizeSimNoteIfNeeded(snapshot)
         emitSimCallEndedIfConnected(snapshot)
@@ -2074,6 +2078,53 @@ object SimCallBridge {
                 callStartOrEndMillis = incomingRingStartMillis,
                 ringSeconds = elapsedSec
             )
+        }
+    }
+
+    private fun persistProvisionalSimCallIfNeeded(snapshot: CallUiState) {
+        if (!snapshot.isActive) return
+        val number = snapshot.remoteNumber.trim()
+        if (number.isEmpty()) return
+        val ctx = appContext ?: return
+        val wasConnected = simCallWasConnected
+        val direction = when {
+            snapshot.isIncoming && wasConnected -> CallDirection.INCOMING
+            snapshot.isIncoming -> CallDirection.MISSED
+            else -> CallDirection.OUTGOING
+        }
+        val durationSec = if (wasConnected) snapshot.durationSeconds.coerceAtLeast(0) else 0
+        val ringStart = incomingRingStartMillis
+        val now = System.currentTimeMillis()
+        val ringSec = if (direction == CallDirection.MISSED && ringStart > 0L) {
+            ((now - ringStart) / 1000L).toInt().coerceAtLeast(1)
+        } else {
+            0
+        }
+        val timestampMillis = when {
+            direction == CallDirection.MISSED && ringStart > 0L -> ringStart
+            snapshot.callStartedAtMillis > 0L -> snapshot.callStartedAtMillis
+            else -> now
+        }
+        val statusLabel = BangladeshNumberUtils.formatCallStatusLabel(
+            direction = direction,
+            durationSeconds = durationSec,
+            ringDurationSeconds = ringSec,
+            wasConnected = wasConnected
+        )
+        val displayName = snapshot.displayName.takeIf { it.isNotBlank() }
+        val accountSlot = snapshot.accountSlot.coerceIn(1, 5)
+        scope.launch {
+            runCatching {
+                DialerRepository(ctx).recordProvisionalSimCall(
+                    number = number,
+                    displayName = displayName,
+                    direction = direction,
+                    durationSeconds = durationSec,
+                    statusLabel = statusLabel,
+                    timestampMillis = timestampMillis,
+                    accountSlot = accountSlot
+                )
+            }
         }
     }
 

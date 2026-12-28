@@ -14,9 +14,11 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         CallRecordingEntity::class,
         CallNoteEntity::class,
         ScheduledCallEntity::class,
-        CallerIdCacheEntity::class
+        CallerIdCacheEntity::class,
+        CachedDeviceContactEntity::class,
+        CachedDeviceCallLogEntity::class
     ],
-    version = 5,
+    version = 6,
     exportSchema = false
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -26,6 +28,8 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun callNoteDao(): CallNoteDao
     abstract fun scheduledCallDao(): ScheduledCallDao
     abstract fun callerIdCacheDao(): CallerIdCacheDao
+    abstract fun cachedDeviceContactDao(): CachedDeviceContactDao
+    abstract fun cachedDeviceCallLogDao(): CachedDeviceCallLogDao
 
     companion object {
         @Volatile
@@ -114,6 +118,43 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        private val MIGRATION_5_6 = object : Migration(5, 6) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `cached_device_contacts` (
+                        `contactId` TEXT NOT NULL,
+                        `lookupKey` TEXT,
+                        `name` TEXT NOT NULL,
+                        `phoneNumber` TEXT NOT NULL,
+                        `phoneNumbersJson` TEXT NOT NULL,
+                        `photoUri` TEXT,
+                        `isFavorite` INTEGER NOT NULL,
+                        `accountSourceLabel` TEXT NOT NULL,
+                        PRIMARY KEY(`contactId`)
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `cached_device_call_logs` (
+                        `id` INTEGER NOT NULL,
+                        `number` TEXT NOT NULL,
+                        `displayName` TEXT,
+                        `direction` TEXT NOT NULL,
+                        `durationSeconds` INTEGER NOT NULL,
+                        `statusLabel` TEXT NOT NULL,
+                        `timestampMillis` INTEGER NOT NULL,
+                        `accountSlot` INTEGER NOT NULL,
+                        `cdrUuid` TEXT,
+                        `isProvisional` INTEGER NOT NULL,
+                        PRIMARY KEY(`id`)
+                    )
+                    """.trimIndent()
+                )
+            }
+        }
+
         fun getInstance(context: Context): AppDatabase {
             return INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
@@ -121,7 +162,7 @@ abstract class AppDatabase : RoomDatabase() {
                     AppDatabase::class.java,
                     "clros_sip_dialer.db"
                 )
-                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6)
                     .build()
                     .also { INSTANCE = it }
             }

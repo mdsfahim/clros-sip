@@ -953,10 +953,9 @@ private fun CLrosSipApp(
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
                 scheduleOverlayPermissionSync(finalizePendingAfterWindow = true)
-                viewModel.refreshTelecomEnvironment()
+                viewModel.refreshOnAppResumed()
                 viewModel.refreshCallScreeningRoleState()
                 viewModel.refreshSimRecordingCapability()
-                viewModel.refreshDeviceContacts()
                 viewModel.refreshNoiseCancellationPreference()
                 viewModel.clearMissedCallBadgesIfViewingRecents()
             }
@@ -1345,23 +1344,10 @@ private fun CLrosSipApp(
         if (!uiState.isLoggedIn) {
             postLoginPermissionsDispatched = false
         } else if (uiState.callingMode == AppCallingMode.ONLY_SIP) {
-            requestTelecomAndVoipPermissions(includeTelecom = false, includeContacts = true)
+            requestTelecomAndVoipPermissions(includeTelecom = false, includeContacts = false)
             postLoginPermissionsDispatched = true
         } else {
             postLoginPermissionsDispatched = true
-        }
-    }
-
-    // Auto-request READ_CONTACTS once when user opens the Contacts tab
-    var hasAutoPromptedContacts by remember { mutableStateOf(false) }
-    LaunchedEffect(uiState.activeTab, uiState.isLoggedIn) {
-        if (uiState.isLoggedIn &&
-            uiState.activeTab == DialerTab.CONTACTS &&
-            !uiState.hasContactsPermission &&
-            !hasAutoPromptedContacts
-        ) {
-            hasAutoPromptedContacts = true
-            contactsPermissionLauncher.launch(Manifest.permission.READ_CONTACTS)
         }
     }
 

@@ -22,7 +22,6 @@ import com.clros.telecom.RecordingStorageHelper
 import com.clros.telecom.TelecomHelper
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
@@ -71,9 +70,18 @@ class DialerRepository(context: Context) {
     private val callRecordingDao = database.callRecordingDao()
     private val callNoteDao = database.callNoteDao()
     private val scheduledCallDao = database.scheduledCallDao()
+    private val cachedDeviceContactDao = database.cachedDeviceContactDao()
+    private val cachedDeviceCallLogDao = database.cachedDeviceCallLogDao()
 
-    private val deviceContactsFlow = MutableStateFlow<List<ContactItem>>(emptyList())
-    private val deviceCallLogsFlow = MutableStateFlow<List<CallLogEntity>>(emptyList())
+    private val deviceContactsFlow: Flow<List<ContactItem>> =
+        cachedDeviceContactDao.observeAll().map { rows ->
+            rows.map(DeviceCacheSyncHelper::fromCachedContactEntity)
+        }.flowOn(Dispatchers.Default)
+
+    private val deviceCallLogsFlow: Flow<List<CallLogEntity>> =
+        cachedDeviceCallLogDao.observeAll().map { rows ->
+            rows.map(DeviceCacheSyncHelper::fromCachedCallLogEntity)
+        }.flowOn(Dispatchers.Default)
 
     val callNotes: Flow<List<CallNoteEntity>> =
         callNoteDao.observeAllNotes().map { rows ->
@@ -151,42 +159,132 @@ class DialerRepository(context: Context) {
             }
     }.flowOn(Dispatchers.Default)
 
-    suspend fun refreshDeviceCallLogs(includeSystemSimLogs: Boolean) = withContext(Dispatchers.IO) {
-        if (!includeSystemSimLogs) {
-            // Before clearing device logs when switching Default + SIP -> Only SIP, preserve any
-            // CLros-tagged SIP logs that existed only in Android CallLog inside Room.
-            val currentDeviceLogs = deviceCallLogsFlow.value
-            if (currentDeviceLogs.isNotEmpty()) {
-                importUntrackedDeviceSipLogsToRoom(currentDeviceLogs)
-            }
-            deviceCallLogsFlow.value = emptyList()
-            return@withContext
+    suspend fun clearDeviceContactsCache() = withContext(Dispatchers.IO) {
+        cachedDeviceContactDao.clearAll()
+        DeviceCacheSyncHelper.clearContactsFingerprint(appContext)
+    }
+
+    suspend fun clearDeviceCallLogsCache() = withContext(Dispatchers.IO) {
+        cachedDeviceCallLogDao.clearAll()
+        DeviceCacheSyncHelper.clearCallLogsFingerprint(appContext)
+    }
+
+    suspend fun clearAllDeviceCaches() = withContext(Dispatchers.IO) {
+        // Preserve any CLros-tagged SIP logs before clearing the device call log cache.
+        val currentDeviceLogs = cachedDeviceCallLogDao.getAllOnce()
+            .filterNot { it.isProvisional }
+            .map(DeviceCacheSyncHelper::fromCachedCallLogEntity)
+        if (currentDeviceLogs.isNotEmpty()) {
+            importUntrackedDeviceSipLogsToRoom(currentDeviceLogs)
         }
-        val deviceLogs = TelecomHelper.readDeviceCallLogs(appContext)
-        importUntrackedDeviceSipLogsToRoom(deviceLogs)
-        deviceCallLogsFlow.value = deviceLogs
+        cachedDeviceCallLogDao.clearAll()
+        cachedDeviceContactDao.clearAll()
+        DeviceCacheSyncHelper.clearAllFingerprints(appContext)
     }
 
     /**
-     * When Default Dialer + SIP mode is active, backfills any past in-app SIP logs into Android's
-     * device [android.provider.CallLog.Calls] provider without duplicates and refreshes the merged
-     * view. Safe to call repeatedly (idempotent).
+     * Immediately persists an incoming, outgoing, or missed SIM call into the plain local cache
+     * when it ends/arrives so Recents updates instantaneously and survives immediate app closure.
+     * Reconciled automatically once Android commits the authoritative system CallLog row.
      */
-    suspend fun syncLocalSipLogsToDeviceIfDefaultMode(): Int = withContext(Dispatchers.IO) {
-        if (!TelecomHelper.isSimCallingEnabled(appContext)) return@withContext 0
-        // Publish existing Android device call logs immediately so Today's SIM calls render
-        // right away instead of waiting behind slow backfill writes to CallLog.Calls.
-        val initialDeviceLogs = TelecomHelper.readDeviceCallLogs(appContext)
-        deviceCallLogsFlow.value = initialDeviceLogs
+    suspend fun recordProvisionalSimCall(
+        number: String,
+        displayName: String?,
+        direction: CallDirection,
+        durationSeconds: Int,
+        statusLabel: String,
+        timestampMillis: Long,
+        accountSlot: Int
+    ) = withContext(Dispatchers.IO) {
+        if (!TelecomHelper.isSimCallingEnabled(appContext)) return@withContext
+        if (!TelecomHelper.hasReadCallLogPermission(appContext)) return@withContext
+        if (number.isBlank()) return@withContext
+        val provisional = DeviceCacheSyncHelper.createProvisionalSimCallEntity(
+            number = number,
+            displayName = displayName,
+            direction = direction,
+            durationSeconds = durationSeconds,
+            statusLabel = statusLabel,
+            timestampMillis = timestampMillis,
+            accountSlot = accountSlot
+        )
+        cachedDeviceCallLogDao.upsert(provisional)
+    }
+
+    suspend fun refreshDeviceCallLogs(
+        includeSystemSimLogs: Boolean,
+        forceFull: Boolean = false
+    ) = withContext(Dispatchers.IO) {
+        if (!includeSystemSimLogs) {
+            // Before clearing device logs when switching Default + SIP -> Only SIP, preserve any
+            // CLros-tagged SIP logs that existed only in Android CallLog inside Room.
+            val currentDeviceLogs = cachedDeviceCallLogDao.getAllOnce()
+                .filterNot { it.isProvisional }
+                .map(DeviceCacheSyncHelper::fromCachedCallLogEntity)
+            if (currentDeviceLogs.isNotEmpty()) {
+                importUntrackedDeviceSipLogsToRoom(currentDeviceLogs)
+            }
+            clearDeviceCallLogsCache()
+            return@withContext
+        }
+
+        if (!TelecomHelper.hasReadCallLogPermission(appContext)) {
+            clearDeviceCallLogsCache()
+            return@withContext
+        }
+
+        val now = System.currentTimeMillis()
+        val cachedCount = cachedDeviceCallLogDao.count()
+        val provisionalRows = cachedDeviceCallLogDao.getProvisionalOnce()
+        val hasExpiredProvisional = provisionalRows.any {
+            now - it.timestampMillis > DeviceCacheSyncHelper.PROVISIONAL_TTL_MILLIS
+        }
+        val currentFingerprint = DeviceCacheSyncHelper.computeCallLogFingerprint(appContext)
+        val savedFingerprint = DeviceCacheSyncHelper.getSavedCallLogsFingerprint(appContext)
+
+        if (!forceFull &&
+            !hasExpiredProvisional &&
+            !DeviceCacheSyncHelper.hasFingerprintChanged(savedFingerprint, currentFingerprint, cachedCount)
+        ) {
+            return@withContext
+        }
+
+        val deviceLogs = TelecomHelper.readDeviceCallLogs(appContext)
+        importUntrackedDeviceSipLogsToRoom(deviceLogs)
+        val realCachedRows = deviceLogs.map { DeviceCacheSyncHelper.toCachedCallLogEntity(it, isProvisional = false) }
+        val keptProvisional = DeviceCacheSyncHelper.reconcileProvisionalCallLogs(
+            provisionalRows = provisionalRows,
+            realSystemLogs = realCachedRows,
+            nowMillis = now
+        )
+        cachedDeviceCallLogDao.replaceAll(keptProvisional + realCachedRows)
+        if (currentFingerprint != null) {
+            DeviceCacheSyncHelper.saveCallLogsFingerprint(appContext, currentFingerprint)
+        }
+    }
+
+    /**
+     * When Default Dialer + SIP mode is active, syncs device call logs using the fast fingerprint
+     * check. Full bidirectional SIP-to-SIM backfill only runs when [runBackfill] is `true` (e.g.
+     * mode switch or backup restore) so routine app launches/resumes stay instantaneous.
+     */
+    suspend fun syncLocalSipLogsToDeviceIfDefaultMode(runBackfill: Boolean = false): Int = withContext(Dispatchers.IO) {
+        if (!TelecomHelper.isSimCallingEnabled(appContext)) {
+            clearDeviceCallLogsCache()
+            return@withContext 0
+        }
+        if (!TelecomHelper.hasReadCallLogPermission(appContext)) {
+            clearDeviceCallLogsCache()
+            return@withContext 0
+        }
+        if (!runBackfill) {
+            refreshDeviceCallLogs(includeSystemSimLogs = true, forceFull = false)
+            return@withContext 0
+        }
 
         val localSipLogs = callLogDao.getAllCallLogsOnce().map(::decryptCallLogEntity)
         val inserted = TelecomHelper.backfillSipLogsToDevice(appContext, localSipLogs)
-        val finalDeviceLogs = if (inserted > 0) {
-            TelecomHelper.readDeviceCallLogs(appContext).also { deviceCallLogsFlow.value = it }
-        } else {
-            initialDeviceLogs
-        }
-        importUntrackedDeviceSipLogsToRoom(finalDeviceLogs)
+        refreshDeviceCallLogs(includeSystemSimLogs = true, forceFull = true)
         inserted
     }
 
@@ -216,15 +314,24 @@ class DialerRepository(context: Context) {
         callLogDao.insertCallLogs(toInsert)
     }
 
-    suspend fun refreshDeviceContacts(): Boolean = withContext(Dispatchers.IO) {
+    suspend fun refreshDeviceContacts(forceFull: Boolean = false): Boolean = withContext(Dispatchers.IO) {
         val hasPermission = ContextCompat.checkSelfPermission(
             appContext,
             Manifest.permission.READ_CONTACTS
         ) == PackageManager.PERMISSION_GRANTED
 
         if (!hasPermission) {
-            deviceContactsFlow.value = emptyList()
+            clearDeviceContactsCache()
             return@withContext false
+        }
+
+        val cachedCount = cachedDeviceContactDao.count()
+        val currentFingerprint = DeviceCacheSyncHelper.computeContactsFingerprint(appContext)
+        val savedFingerprint = DeviceCacheSyncHelper.getSavedContactsFingerprint(appContext)
+        if (!forceFull &&
+            !DeviceCacheSyncHelper.hasFingerprintChanged(savedFingerprint, currentFingerprint, cachedCount)
+        ) {
+            return@withContext true
         }
 
         data class ContactAccumulator(
@@ -319,23 +426,29 @@ class DialerRepository(context: Context) {
             }
         }
 
-        deviceContactsFlow.value = groupedByContact.values
+        val cachedEntities = groupedByContact.values
             .filter { it.numbers.isNotEmpty() }
             .map { acc ->
-                ContactItem(
-                    id = "device_${acc.contactId}",
-                    localId = null,
-                    deviceContactId = acc.contactId.toLongOrNull(),
-                    lookupKey = acc.lookupKey,
-                    name = acc.name,
-                    phoneNumber = acc.numbers.first().number,
-                    phoneNumbers = acc.numbers.toList(),
-                    photoUri = acc.photoUri,
-                    isFavorite = acc.isFavorite,
-                    isDeviceContact = true,
-                    accountSourceLabel = acc.accountSourceLabel
+                DeviceCacheSyncHelper.toCachedContactEntity(
+                    ContactItem(
+                        id = "device_${acc.contactId}",
+                        localId = null,
+                        deviceContactId = acc.contactId.toLongOrNull(),
+                        lookupKey = acc.lookupKey,
+                        name = acc.name,
+                        phoneNumber = acc.numbers.first().number,
+                        phoneNumbers = acc.numbers.toList(),
+                        photoUri = acc.photoUri,
+                        isFavorite = acc.isFavorite,
+                        isDeviceContact = true,
+                        accountSourceLabel = acc.accountSourceLabel
+                    )
                 )
             }
+        cachedDeviceContactDao.replaceAll(cachedEntities)
+        if (currentFingerprint != null) {
+            DeviceCacheSyncHelper.saveContactsFingerprint(appContext, currentFingerprint)
+        }
         true
     }
 
@@ -379,7 +492,7 @@ class DialerRepository(context: Context) {
                 accountSlot = safeSlot
             )
             if (wroteToDevice) {
-                deviceCallLogsFlow.value = TelecomHelper.readDeviceCallLogs(appContext)
+                DeviceCacheSyncHelper.clearCallLogsFingerprint(appContext)
             }
         }
         insertedId
@@ -393,7 +506,7 @@ class DialerRepository(context: Context) {
     suspend fun findUnmatchedCdrDrafts(drafts: List<CdrCallLogDraft>): List<CdrCallLogDraft> = withContext(Dispatchers.IO) {
         if (drafts.isEmpty()) return@withContext emptyList()
         val localLogs = callLogDao.getAllCallLogsOnce().map(::decryptCallLogEntity)
-        val systemLogs = deviceCallLogsFlow.value
+        val systemLogs = cachedDeviceCallLogDao.getAllOnce().map(DeviceCacheSyncHelper::fromCachedCallLogEntity)
         val combinedLogs = if (systemLogs.isEmpty()) localLogs else (localLogs + systemLogs)
         filterNewCdrDraftsForMerge(drafts, combinedLogs)
     }
@@ -440,7 +553,7 @@ class DialerRepository(context: Context) {
             }
             val wrote = TelecomHelper.backfillSipLogsToDevice(appContext, decryptedInserted)
             if (wrote > 0) {
-                deviceCallLogsFlow.value = TelecomHelper.readDeviceCallLogs(appContext)
+                refreshDeviceCallLogs(includeSystemSimLogs = true, forceFull = true)
             }
         }
         toInsert.size
@@ -520,13 +633,14 @@ class DialerRepository(context: Context) {
             if (deletedSipCopies.isNotEmpty()) {
                 val removedDevice = TelecomHelper.deleteMatchingDeviceSipCallLogs(appContext, deletedSipCopies)
                 if (removedDevice > 0) {
-                    deviceCallLogsFlow.value = TelecomHelper.readDeviceCallLogs(appContext)
+                    refreshDeviceCallLogs(includeSystemSimLogs = true, forceFull = true)
                 }
             }
         }
-        val sysIds = ids.filter { it < 0L }.toSet()
+        val sysIds = ids.filter { it < 0L }
         if (sysIds.isNotEmpty()) {
-            deviceCallLogsFlow.value = deviceCallLogsFlow.value.filterNot { it.id in sysIds }
+            cachedDeviceCallLogDao.deleteByIds(sysIds)
+            DeviceCacheSyncHelper.clearCallLogsFingerprint(appContext)
         }
     }
 
@@ -807,7 +921,8 @@ class DialerRepository(context: Context) {
     suspend fun deleteSystemCallLogs(negativeIds: List<Long>): Int = withContext(Dispatchers.IO) {
         val deleted = TelecomHelper.deleteDeviceCallLogs(appContext, negativeIds)
         if (deleted > 0) {
-            deviceCallLogsFlow.value = TelecomHelper.readDeviceCallLogs(appContext)
+            cachedDeviceCallLogDao.deleteByIds(negativeIds)
+            refreshDeviceCallLogs(includeSystemSimLogs = true, forceFull = true)
         }
         deleted
     }
@@ -828,7 +943,7 @@ class DialerRepository(context: Context) {
         }.getOrDefault(false)
 
         if (updated) {
-            refreshDeviceContacts()
+            refreshDeviceContacts(forceFull = true)
         }
         updated
     }
@@ -850,7 +965,7 @@ class DialerRepository(context: Context) {
         }.getOrDefault(false)
 
         if (deleted) {
-            refreshDeviceContacts()
+            refreshDeviceContacts(forceFull = true)
         }
         deleted
     }

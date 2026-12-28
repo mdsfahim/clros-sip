@@ -4,6 +4,7 @@ import androidx.room.Dao
 import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
+import androidx.room.Transaction
 import kotlinx.coroutines.flow.Flow
 
 @Dao
@@ -138,3 +139,63 @@ interface CallerIdCacheDao {
     suspend fun clearAll()
 }
 
+@Dao
+interface CachedDeviceContactDao {
+    @Query("SELECT * FROM cached_device_contacts ORDER BY name COLLATE NOCASE ASC")
+    fun observeAll(): Flow<List<CachedDeviceContactEntity>>
+
+    @Query("SELECT * FROM cached_device_contacts ORDER BY name COLLATE NOCASE ASC")
+    suspend fun getAllOnce(): List<CachedDeviceContactEntity>
+
+    @Query("SELECT COUNT(*) FROM cached_device_contacts")
+    suspend fun count(): Int
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertAll(items: List<CachedDeviceContactEntity>)
+
+    @Query("DELETE FROM cached_device_contacts")
+    suspend fun clearAll()
+
+    @Transaction
+    suspend fun replaceAll(items: List<CachedDeviceContactEntity>) {
+        clearAll()
+        if (items.isNotEmpty()) {
+            insertAll(items)
+        }
+    }
+}
+
+@Dao
+interface CachedDeviceCallLogDao {
+    @Query("SELECT * FROM cached_device_call_logs ORDER BY timestampMillis DESC")
+    fun observeAll(): Flow<List<CachedDeviceCallLogEntity>>
+
+    @Query("SELECT * FROM cached_device_call_logs ORDER BY timestampMillis DESC")
+    suspend fun getAllOnce(): List<CachedDeviceCallLogEntity>
+
+    @Query("SELECT * FROM cached_device_call_logs WHERE isProvisional = 1")
+    suspend fun getProvisionalOnce(): List<CachedDeviceCallLogEntity>
+
+    @Query("SELECT COUNT(*) FROM cached_device_call_logs")
+    suspend fun count(): Int
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(item: CachedDeviceCallLogEntity)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertAll(items: List<CachedDeviceCallLogEntity>)
+
+    @Query("DELETE FROM cached_device_call_logs WHERE id IN (:ids)")
+    suspend fun deleteByIds(ids: List<Long>)
+
+    @Query("DELETE FROM cached_device_call_logs")
+    suspend fun clearAll()
+
+    @Transaction
+    suspend fun replaceAll(items: List<CachedDeviceCallLogEntity>) {
+        clearAll()
+        if (items.isNotEmpty()) {
+            insertAll(items)
+        }
+    }
+}

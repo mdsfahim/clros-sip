@@ -108,3 +108,37 @@ data class CallerIdCacheEntity(
     val updatedAtMs: Long = System.currentTimeMillis()
 )
 
+/**
+ * Plain (unencrypted) on-device startup cache for Android ContactsContract entries.
+ * Stored strictly inside private app storage for instant cold launch; never written to logs.
+ */
+@Entity(tableName = "cached_device_contacts")
+data class CachedDeviceContactEntity(
+    @PrimaryKey val contactId: String,
+    val lookupKey: String? = null,
+    val name: String,
+    val phoneNumber: String,
+    val phoneNumbersJson: String = "[]",
+    val photoUri: String? = null,
+    val isFavorite: Boolean = false,
+    val accountSourceLabel: String = "Device"
+)
+
+/**
+ * Plain (unencrypted) on-device startup cache for Android CallLog.Calls entries plus provisional
+ * rows saved immediately when an incoming, outgoing, or missed SIM call finishes.
+ * Stored strictly inside private app storage for instant cold launch; never written to logs.
+ */
+@Entity(tableName = "cached_device_call_logs")
+data class CachedDeviceCallLogEntity(
+    @PrimaryKey val id: Long,
+    val number: String,
+    val displayName: String? = null,
+    val direction: String = CallDirection.OUTGOING.name,
+    val durationSeconds: Int = 0,
+    val statusLabel: String = "Outgoing",
+    val timestampMillis: Long = System.currentTimeMillis(),
+    val accountSlot: Int = 1,
+    val cdrUuid: String? = null,
+    val isProvisional: Boolean = false
+)

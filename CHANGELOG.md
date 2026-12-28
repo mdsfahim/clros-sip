@@ -3,6 +3,14 @@
 All notable changes to **CLros Phone** are documented in this file.
 The GitHub Release workflow automatically pulls the matching version section below for minimal release notes.
 
+## [1.2.17.4beta]
+
+### Highlights
+- **Instant Startup Cache for Contacts & Call Logs:** Saved device contacts and SIM call logs in a fast, unencrypted on-device database cache (never logged in error/diagnostic logs) so startup and resuming show your last saved lists immediately with zero reload flash.
+- **Smart Change Detection & Real-Time Observers:** Replaced blind full reloads on every launch/resume with a lightweight metadata fingerprint check that detects additions, edits, and deletions, paired with live Contacts and Call Log observers. Full SIP-to-SIM backfill now runs only on mode switches or backup restores.
+- **Immediate Call-Arrival Saving:** Incoming, outgoing, and missed SIM calls now write to the local cache the moment they finish or miss, then reconcile cleanly with Android's committed call log with zero duplicates.
+- **Privacy-First Cache Clearing & On-Demand Permissions:** Switching to **Only SIP** mode or revoking Contacts/Call Log permission immediately clears the saved device cache, and automatic permission popups on Contacts tab open / **Only SIP** login are removed so permissions are requested only when you tap to trigger them.
+
 ## [1.2.17.2]
 
 ### Highlights

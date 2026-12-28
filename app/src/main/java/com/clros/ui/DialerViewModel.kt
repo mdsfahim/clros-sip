@@ -9,7 +9,9 @@ import android.net.Uri
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.provider.CallLog
+import android.provider.ContactsContract
 import android.telephony.SubscriptionManager
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.AndroidViewModel
@@ -472,7 +474,10 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
     private var pendingUndoNote: CallNoteEntity? = null
     private var callLogContentObserver: ContentObserver? = null
     private var callLogObserverRefreshJob: Job? = null
+    private var contactsContentObserver: ContentObserver? = null
+    private var contactsObserverRefreshJob: Job? = null
     private var postSimCallRefreshJob: Job? = null
+    private var lastStartupOrResumeCheckMs: Long = 0L
 
     val contacts: StateFlow<List<ContactItem>> = combine(
         repository.contacts,
@@ -850,6 +855,7 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
 
         ScreenPrivacyController.setEnabled(sessionStore.isScreenPrivacyLockEnabled())
         restoreSavedStateOnLaunch()
+        lastStartupOrResumeCheckMs = SystemClock.elapsedRealtime()
         refreshDeviceContacts()
         refreshTelecomEnvironment()
         refreshFeatureSuggestion()
@@ -874,6 +880,7 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
             }
         }
         callLogObserverRefreshJob?.cancel()
+        contactsObserverRefreshJob?.cancel()
         postSimCallRefreshJob?.cancel()
         simPostCallBalanceJob?.cancel()
         simUssdBatchJob?.cancel()
@@ -882,6 +889,7 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
         AirtelUssdSessionCoordinator.cancelAll()
         unregisterSimSubscriptionObserver()
         unregisterSystemCallLogObserver()
+        unregisterContactsObserver()
         recordingPlayer.release()
         super.onCleared()
     }
@@ -991,9 +999,29 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
         return sessionStore.hasBeenDefaultDialerOnce()
     }
 
-    fun refreshDeviceContacts() {
+    fun refreshOnAppResumed() {
+        val now = SystemClock.elapsedRealtime()
+        // Avoid duplicating the exact launch checks fired immediately by ViewModel.init
+        if (now - lastStartupOrResumeCheckMs < 750L) {
+            return
+        }
+        lastStartupOrResumeCheckMs = now
+        refreshTelecomEnvironment()
+        refreshDeviceContacts()
+    }
+
+    fun refreshDeviceContacts(forceFull: Boolean = false) {
+        val hasContacts = ContextCompat.checkSelfPermission(
+            appContext,
+            Manifest.permission.READ_CONTACTS
+        ) == PackageManager.PERMISSION_GRANTED
+        if (hasContacts) {
+            ensureContactsObserverRegistered()
+        } else {
+            unregisterContactsObserver()
+        }
         viewModelScope.launch {
-            val granted = repository.refreshDeviceContacts()
+            val granted = repository.refreshDeviceContacts(forceFull = forceFull)
             _uiState.update { it.copy(hasContactsPermission = granted) }
         }
     }
@@ -1021,7 +1049,15 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
             return
         }
 
-        ensureSystemCallLogObserverRegistered()
+        val hasReadCallLog = ContextCompat.checkSelfPermission(
+            appContext,
+            Manifest.permission.READ_CALL_LOG
+        ) == PackageManager.PERMISSION_GRANTED
+        if (hasReadCallLog) {
+            ensureSystemCallLogObserverRegistered()
+        } else {
+            unregisterSystemCallLogObserver()
+        }
         ensureSimSubscriptionObserverRegistered()
         refreshAirtelAccessibilityStatus()
         val isDefault = TelecomHelper.isDefaultDialer(appContext)
@@ -1036,7 +1072,7 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
             )
         }
         viewModelScope.launch {
-            repository.syncLocalSipLogsToDeviceIfDefaultMode()
+            repository.refreshDeviceCallLogs(includeSystemSimLogs = true, forceFull = false)
         }
     }
 
@@ -1138,13 +1174,58 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
+    private fun ensureContactsObserverRegistered() {
+        val hasReadContacts = ContextCompat.checkSelfPermission(
+            appContext,
+            Manifest.permission.READ_CONTACTS
+        ) == PackageManager.PERMISSION_GRANTED
+        if (!hasReadContacts || contactsContentObserver != null) return
+
+        val observer = object : ContentObserver(Handler(Looper.getMainLooper())) {
+            override fun onChange(selfChange: Boolean) {
+                super.onChange(selfChange)
+                scheduleDebouncedContactsRefresh(delayMs = 400L)
+            }
+        }
+        val registered = runCatching {
+            appContext.contentResolver.registerContentObserver(
+                ContactsContract.Contacts.CONTENT_URI,
+                true,
+                observer
+            )
+            true
+        }.getOrDefault(false)
+        if (registered) {
+            contactsContentObserver = observer
+        }
+    }
+
+    private fun unregisterContactsObserver() {
+        contactsObserverRefreshJob?.cancel()
+        contactsObserverRefreshJob = null
+        val observer = contactsContentObserver ?: return
+        contactsContentObserver = null
+        runCatching {
+            appContext.contentResolver.unregisterContentObserver(observer)
+        }
+    }
+
+    private fun scheduleDebouncedContactsRefresh(delayMs: Long) {
+        contactsObserverRefreshJob?.cancel()
+        contactsObserverRefreshJob = viewModelScope.launch {
+            delay(delayMs)
+            val granted = repository.refreshDeviceContacts(forceFull = false)
+            _uiState.update { it.copy(hasContactsPermission = granted) }
+        }
+    }
+
     private fun scheduleDebouncedDeviceCallLogRefresh(delayMs: Long) {
         if (_uiState.value.callingMode != AppCallingMode.DEFAULT_DIALER_PLUS_SIP) return
         callLogObserverRefreshJob?.cancel()
         callLogObserverRefreshJob = viewModelScope.launch {
             delay(delayMs)
             if (_uiState.value.callingMode == AppCallingMode.DEFAULT_DIALER_PLUS_SIP) {
-                repository.refreshDeviceCallLogs(includeSystemSimLogs = true)
+                repository.refreshDeviceCallLogs(includeSystemSimLogs = true, forceFull = false)
             }
         }
     }
@@ -1216,7 +1297,7 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
         refreshDeviceContacts()
 
         viewModelScope.launch {
-            repository.syncLocalSipLogsToDeviceIfDefaultMode()
+            repository.syncLocalSipLogsToDeviceIfDefaultMode(runBackfill = true)
             val statusText = when {
                 isDefault && sipEnabled -> "CLros Phone set as Default Phone Dialer (SIM + SIP)"
                 isDefault -> "CLros Phone set as Default Phone Dialer"
@@ -1277,8 +1358,10 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
                 showCallRecordingScreen = if (hasSipAccounts) it.showCallRecordingScreen else false
             )
         }
+        unregisterSystemCallLogObserver()
+        unregisterContactsObserver()
         viewModelScope.launch {
-            repository.refreshDeviceCallLogs(includeSystemSimLogs = false)
+            repository.clearAllDeviceCaches()
             _messages.emit(
                 if (hasSipAccounts) "Switched to Only SIP mode • SIM calling turned off"
                 else "Sign in to your SIP account to start calling"
@@ -8015,9 +8098,10 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
         refreshTelecomEnvironment()
         SipForegroundService.refreshNotification()
         if (payload.categories.callLogs) {
-            repository.refreshDeviceCallLogs(includeSystemSimLogs = isSimMode)
             if (isSimMode) {
-                repository.syncLocalSipLogsToDeviceIfDefaultMode()
+                repository.syncLocalSipLogsToDeviceIfDefaultMode(runBackfill = true)
+            } else {
+                repository.refreshDeviceCallLogs(includeSystemSimLogs = false)
             }
         }
     }
