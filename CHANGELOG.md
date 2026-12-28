@@ -3,6 +3,19 @@
 All notable changes to **CLros Phone** are documented in this file.
 The GitHub Release workflow automatically pulls the matching version section below for minimal release notes.
 
+## [1.2.17.6]
+
+### Highlights (All changes since 1.2.17.2)
+- **Instant Startup Cache for Contacts & Call Logs:** Saved device contacts and SIM call logs in a fast, unencrypted on-device database cache (never logged in error/diagnostic logs) so startup and resuming show your last saved lists immediately with zero reload flash.
+- **Instant Prewarm & No Empty-State Flash on Launch:** Prewarms your saved call logs on a background thread immediately at app open (without waiting for full contacts parsing or search indexing), briefly holds the launch splash (up to `350 ms`) on returning non-urgent launches until saved logs are ready, and suppresses the false **No recent calls** message during initial cache loading.
+- **Smart Change Detection & Real-Time Observers:** Replaced blind full reloads on every launch/resume with a lightweight metadata fingerprint check that detects additions, edits, and deletions, paired with live Contacts and Call Log observers. Full SIP-to-SIM backfill now runs only on mode switches or backup restores.
+- **Immediate Call-Arrival Saving:** Incoming, outgoing, and missed SIM calls now write to the local cache the moment they finish or miss, then reconcile cleanly with Android's committed call log with zero duplicates.
+- **Privacy-First Cache Clearing & On-Demand Permissions:** Switching to **Only SIP** mode or revoking Contacts/Call Log permission immediately clears the saved device cache, and automatic permission popups on Contacts tab open / **Only SIP** login are removed so permissions are requested only when you tap to trigger them.
+- **Faster Launch & Shared Memoized Repository:** Switched to a single shared database repository with memoized decrypted rows and duplicate-emission filtering, and deferred non-critical background sync checks so cached Recents and Contacts render immediately without lag.
+- **Latest 300 Call Logs at Startup + Load Older Calls:** Capped startup call log syncing and fingerprinting to the latest **300** entries for fast cold open, with an on-demand **Load older calls** button at the bottom of Recents to page in older history in batches of 300.
+- **Smoother Scrolling & Navigation on Budget Hardware:** Improved hardware tier detection using CPU max clock speed and entry-level SoC signals (including Helio P35 / Oppo A54 class devices), added list item `contentType` recycling and cached row shapes, skipped extra fade transitions on low-tier devices, and replaced heavy JSON parsing per contact with compact delimiter encoding (with full fallback for existing cached entries).
+- **Lighter Contact Photo Decoding:** Switched Incoming Call, Active Call, and Contact Details screens to use the downsampled shared photo cache instead of full-resolution image decoding to cut memory churn and screen-open stutter.
+
 ## [1.2.17.5beta]
 
 ### Highlights

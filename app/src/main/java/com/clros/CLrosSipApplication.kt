@@ -74,6 +74,11 @@ class CLrosSipApplication : Application() {
             Pair(match?.displayName, match?.photoUri)
         }
 
+        // Immediately prewarm saved Room call logs on IO (plain rows first) before deferred tasks
+        appScope.launch {
+            repository.warmUpCallLogsCache()
+        }
+
         // Defer non-frame-critical startup work off the main thread for faster cold app open
         appScope.launch {
             // Pre-unwrap DEK immediately on IO so first Room read never stalls the UI thread

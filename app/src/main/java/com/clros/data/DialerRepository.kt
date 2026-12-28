@@ -29,6 +29,8 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.onEach
+import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.withContext
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.abs
@@ -86,6 +88,43 @@ class DialerRepository(context: Context) {
     val hasMoreDeviceCallLogs: StateFlow<Boolean> = _hasMoreDeviceCallLogs.asStateFlow()
     private val _isLoadingOlderCallLogs = MutableStateFlow(false)
     val isLoadingOlderCallLogs: StateFlow<Boolean> = _isLoadingOlderCallLogs.asStateFlow()
+    private val _hasLoadedCallLogs = MutableStateFlow(false)
+    val hasLoadedCallLogs: StateFlow<Boolean> = _hasLoadedCallLogs.asStateFlow()
+    @Volatile
+    private var prewarmedCallLogs: List<CallLogEntity> = emptyList()
+
+    fun currentCallLogsSnapshot(): List<CallLogEntity> = prewarmedCallLogs
+
+    /**
+     * Fast cold-start read of saved Room call logs (plain cached device logs first, then
+     * decrypted SIP logs) without waiting for ContactsContract, CallLog.Calls, or full contact
+     * table parsing.
+     */
+    suspend fun warmUpCallLogsCache() = withContext(Dispatchers.IO) {
+        val includeDeviceLogs = TelecomHelper.isSimCallingEnabled(appContext) &&
+            TelecomHelper.hasReadCallLogPermission(appContext)
+        val cachedDeviceLogs = if (includeDeviceLogs) {
+            cachedDeviceCallLogDao.getAllOnce().map(DeviceCacheSyncHelper::fromCachedCallLogEntity)
+        } else {
+            emptyList()
+        }
+        if (cachedDeviceLogs.isNotEmpty() && prewarmedCallLogs.isEmpty()) {
+            prewarmedCallLogs = cachedDeviceLogs
+            _hasLoadedCallLogs.value = true
+        }
+        val rawSipLogs = callLogDao.getAllCallLogsOnce()
+        val sipLogs = if (rawSipLogs.isEmpty()) {
+            emptyList()
+        } else {
+            AppCryptoVault.warmUp()
+            rawSipLogs.map(::decryptCallLogMemoized)
+        }
+        val merged = mergeSipAndDeviceCallLogs(sipLogs, cachedDeviceLogs)
+        if (merged.isNotEmpty() || prewarmedCallLogs.isEmpty()) {
+            prewarmedCallLogs = merged
+        }
+        _hasLoadedCallLogs.value = true
+    }
 
     private fun decryptCallLogMemoized(raw: CallLogEntity): CallLogEntity {
         val hit = decryptedCallLogMemo[raw.id]
@@ -176,7 +215,7 @@ class DialerRepository(context: Context) {
     val callLogs: Flow<List<CallLogEntity>> = combine(
         callLogDao.observeAllCallLogs().distinctUntilChanged(),
         deviceCallLogsFlow,
-        contacts
+        contacts.onStart { emit(emptyList()) }
     ) { rawSipLogs, simLogs, allContacts ->
         val sipLogs = rawSipLogs.map(::decryptCallLogMemoized)
         val exactKeyToName = HashMap<String, String>(allContacts.size * 2)
@@ -211,6 +250,12 @@ class DialerRepository(context: Context) {
             }
     }
         .distinctUntilChanged()
+        .onEach { merged ->
+            prewarmedCallLogs = merged
+            if (!_hasLoadedCallLogs.value) {
+                _hasLoadedCallLogs.value = true
+            }
+        }
         .flowOn(Dispatchers.Default)
 
     fun clearMemoryCaches() {
@@ -225,6 +270,7 @@ class DialerRepository(context: Context) {
 
     suspend fun clearDeviceCallLogsCache() = withContext(Dispatchers.IO) {
         olderDeviceLogsFlow.value = emptyList()
+        prewarmedCallLogs = emptyList()
         _hasMoreDeviceCallLogs.value = false
         cachedDeviceCallLogDao.clearAll()
         DeviceCacheSyncHelper.clearCallLogsFingerprint(appContext)
@@ -238,6 +284,7 @@ class DialerRepository(context: Context) {
         if (currentDeviceLogs.isNotEmpty()) {
             importUntrackedDeviceSipLogsToRoom(currentDeviceLogs)
         }
+        prewarmedCallLogs = emptyList()
         cachedDeviceCallLogDao.clearAll()
         cachedDeviceContactDao.clearAll()
         DeviceCacheSyncHelper.clearAllFingerprints(appContext)

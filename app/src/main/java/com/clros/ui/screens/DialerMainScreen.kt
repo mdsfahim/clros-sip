@@ -289,6 +289,7 @@ fun DialerMainScreen(
     activeSims: List<TelecomSimInfo>,
     callLogs: List<CallLogEntity>,
     filteredCallLogs: List<CallLogEntity> = callLogs,
+    hasLoadedCallLogs: Boolean = true,
     hasMoreCallLogs: Boolean = false,
     isLoadingOlderCallLogs: Boolean = false,
     onLoadOlderCallLogs: () -> Unit = {},
@@ -1495,6 +1496,7 @@ fun DialerMainScreen(
                                         missedCount = missedCount,
                                         activeFilter = uiState.callHistoryFilter,
                                         dialFilterActive = uiState.dialedNumber.isNotEmpty(),
+                                        hasLoadedCallLogs = hasLoadedCallLogs,
                                         hasMoreCallLogs = hasMoreCallLogs,
                                         isLoadingOlderCallLogs = isLoadingOlderCallLogs,
                                         onLoadOlderCallLogs = onLoadOlderCallLogs,
@@ -2571,6 +2573,7 @@ private fun PhoneRecentsTabContent(
     missedCount: Int,
     activeFilter: CallHistoryFilter,
     dialFilterActive: Boolean,
+    hasLoadedCallLogs: Boolean = true,
     hasMoreCallLogs: Boolean = false,
     isLoadingOlderCallLogs: Boolean = false,
     onLoadOlderCallLogs: () -> Unit = {},
@@ -2878,7 +2881,9 @@ private fun PhoneRecentsTabContent(
             }
         }
 
-        if (logs.isEmpty()) {
+        if (logs.isEmpty() && !hasLoadedCallLogs) {
+            Box(modifier = Modifier.fillMaxSize())
+        } else if (logs.isEmpty()) {
             val emptyTitle = when {
                 dialFilterActive -> "No matching calls"
                 activeFilter == CallHistoryFilter.MISSED -> "No missed calls"

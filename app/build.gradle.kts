@@ -18,9 +18,9 @@ android {
   val airtelBetaVersionNameOverride = providers.gradleProperty("airtelBetaVersionName")
     .map { it.trim() }
     .getOrElse("")
-  val standardVersionName = "1.2.17.5beta"
+  val standardVersionName = "1.2.17.6"
   val resolvedVersionName = if (airtelAccessibilityBeta) {
-    airtelBetaVersionNameOverride.ifEmpty { "1.2.17.5betaWithAccessability" }
+    airtelBetaVersionNameOverride.ifEmpty { "1.2.17.6WithAccessability" }
   } else {
     standardVersionName
   }
@@ -29,7 +29,7 @@ android {
     applicationId = "mdsfahim.app.clrosphone"
     minSdk = 26
     targetSdk = 36
-    versionCode = 87
+    versionCode = 88
     versionName = resolvedVersionName
 
     buildConfigField("boolean", "AIRTEL_ACCESSIBILITY_BETA", airtelAccessibilityBeta.toString())

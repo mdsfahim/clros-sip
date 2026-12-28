@@ -461,10 +461,12 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
     val isCallDetailCallerIdLoading: StateFlow<Boolean> = _isCallDetailCallerIdLoading.asStateFlow()
     private var recentsPrefetchJob: Job? = null
 
+    val hasLoadedCallLogs: StateFlow<Boolean> = repository.hasLoadedCallLogs
+
     val callLogs: StateFlow<List<CallLogEntity>> = repository.callLogs.stateIn(
         scope = viewModelScope,
-        started = SharingStarted.WhileSubscribed(5000L),
-        initialValue = emptyList()
+        started = SharingStarted.Eagerly,
+        initialValue = repository.currentCallLogsSnapshot()
     )
 
     private val softDeletedContactIds = MutableStateFlow<Set<String>>(emptySet())
@@ -488,7 +490,7 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
         else allContacts.filterNot { it.id in hiddenIds }
     }.stateIn(
         scope = viewModelScope,
-        started = SharingStarted.WhileSubscribed(5000L),
+        started = SharingStarted.Eagerly,
         initialValue = emptyList()
     )
 
@@ -625,34 +627,45 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
         )
 
     val filteredCallLogs: StateFlow<List<CallLogEntity>> = combine(
-        indexedCallLogs,
+        callLogs,
         _uiState.map { it.dialedNumber }.distinctUntilChanged(),
         _uiState.map { it.callHistoryFilter }.distinctUntilChanged()
     ) { logs, dialed, filter ->
         val byFilter = when (filter) {
             CallHistoryFilter.ALL -> logs
-            CallHistoryFilter.MISSED -> logs.filter { it.entity.callDirection == CallDirection.MISSED }
-            CallHistoryFilter.INCOMING -> logs.filter { it.entity.callDirection == CallDirection.INCOMING }
-            CallHistoryFilter.OUTGOING -> logs.filter { it.entity.callDirection == CallDirection.OUTGOING }
+            CallHistoryFilter.MISSED -> logs.filter { it.callDirection == CallDirection.MISSED }
+            CallHistoryFilter.INCOMING -> logs.filter { it.callDirection == CallDirection.INCOMING }
+            CallHistoryFilter.OUTGOING -> logs.filter { it.callDirection == CallDirection.OUTGOING }
         }
         val query = DialerRepository.normalizeDigits(dialed)
         if (query.isEmpty()) {
-            byFilter.map { it.entity }
+            byFilter
         } else {
             val canonicalQuery = BangladeshNumberUtils.canonicalKey(dialed)
-            byFilter.mapNotNull { entry ->
-                val matched = entry.normalizedDigits.contains(query) ||
-                    (canonicalQuery.isNotEmpty() && entry.canonicalKey.contains(canonicalQuery)) ||
-                    (entry.entity.displayName?.contains(dialed, ignoreCase = true) == true)
-                if (matched) entry.entity else null
+            val indexed = indexedCallLogs.value
+            if (indexed.size == logs.size) {
+                val allowedIds = if (filter == CallHistoryFilter.ALL) null else byFilter.mapTo(HashSet(byFilter.size * 2)) { it.id }
+                indexed.mapNotNull { entry ->
+                    if (allowedIds != null && entry.entity.id !in allowedIds) return@mapNotNull null
+                    val matched = entry.normalizedDigits.contains(query) ||
+                        (canonicalQuery.isNotEmpty() && entry.canonicalKey.contains(canonicalQuery)) ||
+                        (entry.entity.displayName?.contains(dialed, ignoreCase = true) == true)
+                    if (matched) entry.entity else null
+                }
+            } else {
+                byFilter.filter { log ->
+                    DialerRepository.normalizeDigits(log.number).contains(query) ||
+                        (canonicalQuery.isNotEmpty() && BangladeshNumberUtils.canonicalKey(log.number).contains(canonicalQuery)) ||
+                        (log.displayName?.contains(dialed, ignoreCase = true) == true)
+                }
             }
         }
     }
         .flowOn(Dispatchers.Default)
         .stateIn(
             scope = viewModelScope,
-            started = SharingStarted.WhileSubscribed(5000L),
-            initialValue = emptyList()
+            started = SharingStarted.Eagerly,
+            initialValue = repository.currentCallLogsSnapshot()
         )
 
     val t9SearchSnapshot: StateFlow<T9SearchSnapshot> = combine(

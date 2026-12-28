@@ -178,16 +178,25 @@ class MainActivity : ComponentActivity() {
     private val clipboardFocusEvent = _clipboardFocusEvent.asStateFlow()
 
     override fun onCreate(savedInstanceState: Bundle?) {
-        installSplashScreen()
+        val splashScreen = installSplashScreen()
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
 
         val isFreshLaunchBeforeModeSelection =
             com.clros.data.SecureSessionStore(applicationContext).getCallingMode() == AppCallingMode.UNSET
+        val urgentLaunch = isUrgentLaunchIntent(intent)
+        if (!isFreshLaunchBeforeModeSelection && !urgentLaunch) {
+            val repo = DialerRepository.getInstance(applicationContext)
+            val splashStartMs = android.os.SystemClock.elapsedRealtime()
+            splashScreen.setKeepOnScreenCondition {
+                !repo.hasLoadedCallLogs.value &&
+                    (android.os.SystemClock.elapsedRealtime() - splashStartMs) < 350L
+            }
+        }
         val shouldPlaySplash = isFreshLaunchBeforeModeSelection &&
             !hasPlayedLaunchSplash &&
             savedInstanceState == null &&
-            !isUrgentLaunchIntent(intent)
+            !urgentLaunch
         if (shouldPlaySplash) {
             hasPlayedLaunchSplash = true
             _showLaunchSplash.value = true
@@ -516,6 +525,7 @@ private fun CLrosSipApp(
     val activeSims by viewModel.activeSims.collectAsStateWithLifecycle()
     val callLogs by viewModel.callLogs.collectAsStateWithLifecycle()
     val filteredCallLogs by viewModel.filteredCallLogs.collectAsStateWithLifecycle()
+    val hasLoadedCallLogs by viewModel.hasLoadedCallLogs.collectAsStateWithLifecycle()
     val hasMoreCallLogs by viewModel.hasMoreDeviceCallLogs.collectAsStateWithLifecycle()
     val isLoadingOlderCallLogs by viewModel.isLoadingOlderCallLogs.collectAsStateWithLifecycle()
     val contacts by viewModel.contacts.collectAsStateWithLifecycle()
@@ -1558,6 +1568,7 @@ private fun CLrosSipApp(
                     activeSims = activeSims,
                     callLogs = callLogs,
                     filteredCallLogs = filteredCallLogs,
+                    hasLoadedCallLogs = hasLoadedCallLogs,
                     hasMoreCallLogs = hasMoreCallLogs,
                     isLoadingOlderCallLogs = isLoadingOlderCallLogs,
                     onLoadOlderCallLogs = viewModel::loadOlderDeviceCallLogs,
