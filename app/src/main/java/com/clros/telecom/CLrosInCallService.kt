@@ -843,22 +843,6 @@ object SimCallBridge {
                 )
             }
         }
-        serviceScope.launch {
-            CallScreenVisibility.hasOpenedForActiveCall.collect { opened ->
-                val simCall = SimCallBridge.callState.value
-                if (opened && simCall.isActive && simCall.isSimCall && simCall.phase == CallPhase.INCOMING_RINGING) {
-                    updateOverlayAndNotification(
-                        call = simCall,
-                        overlayOptIn = CallOverlayController.runtimeOptIn.value,
-                        popupDismissed = CallOverlayController.popupDismissed.value,
-                        overlayStyle = CallOverlayController.runtimeStyle.value,
-                        overlayThemeMode = CallOverlayController.runtimeThemeMode.value,
-                        sipCallActive = SipManager.getInstance(applicationContext).callState.value.isActive,
-                        preferredFocusedLine = CrossCallCoordinator.preferredFocusedLine.value
-                    )
-                }
-            }
-        }
     }
 
     fun answer() {
