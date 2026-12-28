@@ -3,6 +3,14 @@
 All notable changes to **CLros Phone** are documented in this file.
 The GitHub Release workflow automatically pulls the matching version section below for minimal release notes.
 
+## [1.2.17.5beta]
+
+### Highlights
+- **Faster Launch & Responsive Startup:** Switched to a single shared database repository with memoized decrypted rows and duplicate-emission filtering, and deferred background sync checks so your cached Recents and Contacts render immediately without lag.
+- **Latest 300 Call Logs at Startup + Load Older Calls:** Capped startup call log syncing and fingerprinting to the latest **300** entries for fast cold open, with an on-demand **Load older calls** button at the bottom of Recents to page in older history in batches of 300.
+- **Smoother Scrolling & Navigation on Budget Hardware:** Improved hardware tier detection using CPU max clock speed and entry-level SoC signals (including Helio P35 / Oppo A54 class devices), added list item `contentType` recycling and cached row shapes, skipped extra fade transitions on low-tier devices, and replaced heavy JSON parsing per contact with compact delimiter encoding (with full fallback for existing cached entries).
+- **Lighter Contact Photo Decoding:** Switched Incoming Call, Active Call, and Contact Details screens to use the downsampled shared photo cache instead of full-resolution image decoding to cut memory churn and screen-open stutter.
+
 ## [1.2.17.4beta]
 
 ### Highlights

@@ -69,11 +69,15 @@ object DevicePerformanceProfile {
             val memoryClassMb = am?.memoryClass ?: 0
             val isLowRamDevice = am?.isLowRamDevice ?: false
             val cpuCores = Runtime.getRuntime().availableProcessors().coerceAtLeast(1)
+            val maxCpuFreqMhz = readMaxCpuFreqMhz(cpuCores)
+            val isEntryLevelSoc = detectEntryLevelSoc()
             val detectedTier = classifyTier(
                 isLowRamDevice = isLowRamDevice,
                 totalRamMb = totalRamMb,
                 memoryClassMb = memoryClassMb,
-                cpuCores = cpuCores
+                cpuCores = cpuCores,
+                maxCpuFreqMhz = maxCpuFreqMhz,
+                isEntryLevelSoc = isEntryLevelSoc
             )
             configFor(detectedTier)
         }.getOrElse {
@@ -83,29 +87,67 @@ object DevicePerformanceProfile {
         return resolved
     }
 
+    private fun readMaxCpuFreqMhz(cpuCores: Int): Int {
+        var maxKhz = 0L
+        val limit = cpuCores.coerceIn(1, 16)
+        for (core in 0 until limit) {
+            val file = java.io.File("/sys/devices/system/cpu/cpu$core/cpufreq/cpuinfo_max_freq")
+            val khz = runCatching {
+                if (file.canRead()) file.readText().trim().toLongOrNull() ?: 0L else 0L
+            }.getOrDefault(0L)
+            if (khz > maxKhz) maxKhz = khz
+        }
+        return if (maxKhz > 0L) (maxKhz / 1000L).toInt() else 0
+    }
+
+    private fun detectEntryLevelSoc(): Boolean {
+        val socModel = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) {
+            android.os.Build.SOC_MODEL.orEmpty()
+        } else {
+            ""
+        }
+        val signature = "${android.os.Build.HARDWARE} ${android.os.Build.BOARD} $socModel"
+            .lowercase(java.util.Locale.ROOT)
+        return ENTRY_LEVEL_SOC_MARKERS.any { marker -> signature.contains(marker) }
+    }
+
+    private val ENTRY_LEVEL_SOC_MARKERS = listOf(
+        "mt6765", "mt6762", "mt6761", "mt6739", "mt6750", "mt6755", "mt6753",
+        "helio p35", "helio g35", "helio g25", "helio a22", "helio a25",
+        "sc9863", "sc9832", "sp9863", "unisoc",
+        "msm8937", "msm8940", "msm8953", "sdm429", "sdm439", "sdm450", "sdm632", "qm215"
+    )
+
     /**
      * Pure tier classifier for both runtime startup and unit tests.
      *
      * - [DevicePerformanceTier.LOW]: Android Go / `isLowRamDevice`, RAM <= 3,584 MB,
-     *   heap memory class <= 128 MB, or <= 4 CPU cores paired with <= 4,096 MB RAM.
+     *   heap memory class <= 128 MB, <= 4 CPU cores paired with <= 4,096 MB RAM, or
+     *   entry-level SoCs / low max CPU clock (<= 2,350 MHz) paired with <= 6,144 MB RAM
+     *   (such as Oppo A54 6/128 on Helio P35).
      * - [DevicePerformanceTier.MID]: RAM <= 6,144 MB, heap memory class <= 256 MB,
-     *   or <= 6 CPU cores.
+     *   <= 6 CPU cores, or max CPU clock <= 2,400 MHz.
      * - [DevicePerformanceTier.HIGH]: devices exceeding mid-range thresholds.
      */
     fun classifyTier(
         isLowRamDevice: Boolean,
         totalRamMb: Int,
         memoryClassMb: Int,
-        cpuCores: Int
+        cpuCores: Int,
+        maxCpuFreqMhz: Int = 0,
+        isEntryLevelSoc: Boolean = false
     ): DevicePerformanceTier {
         if (isLowRamDevice) return DevicePerformanceTier.LOW
         if (memoryClassMb in 1..128) return DevicePerformanceTier.LOW
         if (totalRamMb in 1..3584) return DevicePerformanceTier.LOW
         if (cpuCores <= 4 && totalRamMb in 1..4096) return DevicePerformanceTier.LOW
+        if (isEntryLevelSoc && totalRamMb in 1..6144) return DevicePerformanceTier.LOW
+        if (maxCpuFreqMhz in 1..2350 && totalRamMb in 1..6144) return DevicePerformanceTier.LOW
 
         if (memoryClassMb in 1..256) return DevicePerformanceTier.MID
         if (totalRamMb in 1..6144) return DevicePerformanceTier.MID
         if (cpuCores <= 6) return DevicePerformanceTier.MID
+        if (maxCpuFreqMhz in 1..2450) return DevicePerformanceTier.MID
 
         return DevicePerformanceTier.HIGH
     }
@@ -115,30 +157,30 @@ object DevicePerformanceProfile {
             tier = DevicePerformanceTier.LOW,
             photoCacheKb = 2 * 1024,
             waveAvatarCacheKb = 1536,
-            decryptCacheEntries = 1024,
+            decryptCacheEntries = 1536,
             avatarMaxEdgePx = 128,
-            backgroundInitDelayMs = 350L,
-            maxBlurRadiusDp = 8f,
-            maxWindowBlurPx = 16,
+            backgroundInitDelayMs = 450L,
+            maxBlurRadiusDp = 6f,
+            maxWindowBlurPx = 12,
             allowAmbientMotion = false,
-            maxDynamicShadowElevationDp = 4f,
-            maxCardShadowElevationDp = 2f,
-            motionDurationScale = 0.72f
+            maxDynamicShadowElevationDp = 3f,
+            maxCardShadowElevationDp = 1.5f,
+            motionDurationScale = 0.65f
         )
 
         DevicePerformanceTier.MID -> DevicePerformanceConfig(
             tier = DevicePerformanceTier.MID,
             photoCacheKb = 4 * 1024,
             waveAvatarCacheKb = 3 * 1024,
-            decryptCacheEntries = 2048,
+            decryptCacheEntries = 2560,
             avatarMaxEdgePx = 160,
-            backgroundInitDelayMs = 120L,
-            maxBlurRadiusDp = 14f,
-            maxWindowBlurPx = 32,
+            backgroundInitDelayMs = 220L,
+            maxBlurRadiusDp = 12f,
+            maxWindowBlurPx = 28,
             allowAmbientMotion = true,
-            maxDynamicShadowElevationDp = 10f,
-            maxCardShadowElevationDp = 6f,
-            motionDurationScale = 0.90f
+            maxDynamicShadowElevationDp = 8f,
+            maxCardShadowElevationDp = 4.5f,
+            motionDurationScale = 0.85f
         )
 
         DevicePerformanceTier.HIGH -> DevicePerformanceConfig(

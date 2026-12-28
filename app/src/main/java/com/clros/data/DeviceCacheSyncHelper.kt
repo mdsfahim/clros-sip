@@ -11,7 +11,6 @@ import com.clros.data.local.CachedDeviceContactEntity
 import com.clros.data.local.CallDirection
 import com.clros.data.local.CallLogEntity
 import org.json.JSONArray
-import org.json.JSONObject
 import kotlin.math.abs
 
 /**
@@ -26,6 +25,7 @@ object DeviceCacheSyncHelper {
     private const val PREFS_NAME = "clros_device_cache_sync_prefs"
     private const val KEY_CONTACTS_FINGERPRINT = "contacts_fingerprint_v1"
     private const val KEY_CALL_LOGS_FINGERPRINT = "call_logs_fingerprint_v1"
+    private const val KEY_HAS_MORE_CALL_LOGS = "has_more_call_logs_v1"
     private const val PROVISIONAL_ID_BASE = -5_000_000_000L
     internal const val PROVISIONAL_TTL_MILLIS = 60_000L
     internal const val PROVISIONAL_MATCH_WINDOW_MILLIS = 45_000L
@@ -51,14 +51,25 @@ object DeviceCacheSyncHelper {
         prefs(context).edit().putString(KEY_CALL_LOGS_FINGERPRINT, fingerprint).apply()
     }
 
+    fun getHasMoreCallLogs(context: Context): Boolean =
+        prefs(context).getBoolean(KEY_HAS_MORE_CALL_LOGS, false)
+
+    fun saveHasMoreCallLogs(context: Context, hasMore: Boolean) {
+        prefs(context).edit().putBoolean(KEY_HAS_MORE_CALL_LOGS, hasMore).apply()
+    }
+
     fun clearCallLogsFingerprint(context: Context) {
-        prefs(context).edit().remove(KEY_CALL_LOGS_FINGERPRINT).apply()
+        prefs(context).edit()
+            .remove(KEY_CALL_LOGS_FINGERPRINT)
+            .remove(KEY_HAS_MORE_CALL_LOGS)
+            .apply()
     }
 
     fun clearAllFingerprints(context: Context) {
         prefs(context).edit()
             .remove(KEY_CONTACTS_FINGERPRINT)
             .remove(KEY_CALL_LOGS_FINGERPRINT)
+            .remove(KEY_HAS_MORE_CALL_LOGS)
             .apply()
     }
 
@@ -67,7 +78,7 @@ object DeviceCacheSyncHelper {
      * integer columns (`_ID`, `DATE`, `DURATION`, `TYPE`). Detects additions, edits, duration
      * changes, and deletions in a few milliseconds without reading numbers or names.
      */
-    fun computeCallLogFingerprint(context: Context): String? {
+    fun computeCallLogFingerprint(context: Context, limit: Int = 300): String? {
         val hasPermission = ContextCompat.checkSelfPermission(
             context,
             Manifest.permission.READ_CALL_LOG
@@ -86,7 +97,7 @@ object DeviceCacheSyncHelper {
                 projection,
                 null,
                 null,
-                null
+                "${CallLog.Calls.DATE} DESC"
             )?.use { cursor ->
                 val idIdx = cursor.getColumnIndex(CallLog.Calls._ID)
                 val dateIdx = cursor.getColumnIndex(CallLog.Calls.DATE)
@@ -96,7 +107,7 @@ object DeviceCacheSyncHelper {
                 var maxId = 0L
                 var maxDate = 0L
                 var hash = 1125899906842597L
-                while (cursor.moveToNext()) {
+                while (cursor.moveToNext() && count < limit) {
                     val id = if (idIdx >= 0) cursor.getLong(idIdx) else 0L
                     val date = if (dateIdx >= 0) cursor.getLong(dateIdx) else 0L
                     val dur = if (durIdx >= 0) cursor.getInt(durIdx) else 0
@@ -105,7 +116,6 @@ object DeviceCacheSyncHelper {
                     if (id > maxId) maxId = id
                     if (date > maxDate) maxDate = date
                     val rowHash = (id * 31L) xor (date * 17L) xor ((dur.toLong() shl 4) + type.toLong())
-                    // Commutative XOR + sum ensures cursor ordering differences never cause false misses
                     hash += rowHash
                 }
                 formatFingerprint(count, maxId, maxDate, hash)
@@ -230,36 +240,75 @@ object DeviceCacheSyncHelper {
         }
     }
 
+    private const val PHONE_FIELD_SEP = '\u001F'
+    private const val PHONE_ENTRY_SEP = '\u001E'
+
     fun serializePhoneEntries(entries: List<ContactPhoneEntry>): String {
-        val array = JSONArray()
-        for (entry in entries) {
-            val obj = JSONObject()
-            obj.put("n", entry.number)
-            obj.put("l", entry.label)
-            array.put(obj)
+        if (entries.isEmpty()) return ""
+        val sb = StringBuilder(entries.size * 24)
+        for (i in entries.indices) {
+            if (i > 0) sb.append(PHONE_ENTRY_SEP)
+            val entry = entries[i]
+            sb.append(entry.number.replace(PHONE_FIELD_SEP, ' ').replace(PHONE_ENTRY_SEP, ' '))
+            sb.append(PHONE_FIELD_SEP)
+            sb.append(entry.label.replace(PHONE_FIELD_SEP, ' ').replace(PHONE_ENTRY_SEP, ' '))
         }
-        return array.toString()
+        return sb.toString()
     }
 
-    fun deserializePhoneEntries(json: String, fallbackNumber: String): List<ContactPhoneEntry> {
-        if (json.isBlank()) {
+    fun deserializePhoneEntries(encoded: String, fallbackNumber: String): List<ContactPhoneEntry> {
+        if (encoded.isBlank()) {
             return if (fallbackNumber.isNotBlank()) listOf(ContactPhoneEntry(fallbackNumber)) else emptyList()
         }
-        return runCatching {
-            val array = JSONArray(json)
-            buildList(array.length()) {
-                for (i in 0 until array.length()) {
-                    val obj = array.optJSONObject(i) ?: continue
-                    val number = obj.optString("n").trim()
-                    if (number.isEmpty()) continue
-                    val label = obj.optString("l").ifBlank { "Mobile" }
-                    add(ContactPhoneEntry(number = number, label = label))
+        // Transparent fallback for legacy JSONArray rows written by 1.2.17.4beta
+        if (encoded.startsWith("[")) {
+            return runCatching {
+                val array = JSONArray(encoded)
+                buildList(array.length()) {
+                    for (i in 0 until array.length()) {
+                        val obj = array.optJSONObject(i) ?: continue
+                        val number = obj.optString("n").trim()
+                        if (number.isEmpty()) continue
+                        val label = obj.optString("l").ifBlank { "Mobile" }
+                        add(ContactPhoneEntry(number = number, label = label))
+                    }
+                }.ifEmpty {
+                    if (fallbackNumber.isNotBlank()) listOf(ContactPhoneEntry(fallbackNumber)) else emptyList()
                 }
-            }.ifEmpty {
+            }.getOrElse {
                 if (fallbackNumber.isNotBlank()) listOf(ContactPhoneEntry(fallbackNumber)) else emptyList()
             }
-        }.getOrElse {
-            if (fallbackNumber.isNotBlank()) listOf(ContactPhoneEntry(fallbackNumber)) else emptyList()
+        }
+        val result = ArrayList<ContactPhoneEntry>(2)
+        var start = 0
+        val len = encoded.length
+        while (start <= len) {
+            val sep = encoded.indexOf(PHONE_ENTRY_SEP, start)
+            val end = if (sep == -1) len else sep
+            if (end > start) {
+                val fieldSep = encoded.indexOf(PHONE_FIELD_SEP, start)
+                if (fieldSep != -1 && fieldSep < end) {
+                    val number = encoded.substring(start, fieldSep).trim()
+                    if (number.isNotEmpty()) {
+                        val label = encoded.substring(fieldSep + 1, end).ifBlank { "Mobile" }
+                        result.add(ContactPhoneEntry(number = number, label = label))
+                    }
+                } else {
+                    val number = encoded.substring(start, end).trim()
+                    if (number.isNotEmpty() && (number.any { it.isDigit() } || number[0] == '+' || number[0] == '*' || number[0] == '#')) {
+                        result.add(ContactPhoneEntry(number = number, label = "Mobile"))
+                    }
+                }
+            }
+            if (sep == -1) break
+            start = sep + 1
+        }
+        return if (result.isNotEmpty()) {
+            result
+        } else if (fallbackNumber.isNotBlank()) {
+            listOf(ContactPhoneEntry(fallbackNumber))
+        } else {
+            emptyList()
         }
     }
 

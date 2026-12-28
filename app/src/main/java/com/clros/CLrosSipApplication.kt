@@ -59,7 +59,7 @@ class CLrosSipApplication : Application() {
         ThemePreferenceController.setSurfaceTheme(sessionStore.getSurfaceTheme())
         ThemePreferenceController.setRealThemeEffectsEnabled(sessionStore.isRealThemeEffectsEnabled())
 
-        val repository = DialerRepository(applicationContext)
+        val repository = DialerRepository.getInstance(applicationContext)
         val sipManager = SipManager.getInstance(applicationContext)
         // Register process-wide exact-digits contact resolvers immediately so incoming SIP & SIM
         // calls resolve saved contacts even when the app wakes in the background without UI.
@@ -422,6 +422,7 @@ class CLrosSipApplication : Application() {
             com.clros.data.MemoryTrimAction.CLEAR_ALL -> {
                 com.clros.ui.components.AvatarCacheManager.trimMemory(clearAll = true)
                 AppCryptoVault.trimMemory(clearAll = true)
+                DialerRepository.getInstance(applicationContext).clearMemoryCaches()
             }
             com.clros.data.MemoryTrimAction.TRIM_HALF -> {
                 com.clros.ui.components.AvatarCacheManager.trimMemory(clearAll = false)
@@ -435,5 +436,6 @@ class CLrosSipApplication : Application() {
         super.onLowMemory()
         com.clros.ui.components.AvatarCacheManager.trimMemory(clearAll = true)
         AppCryptoVault.trimMemory(clearAll = true)
+        DialerRepository.getInstance(applicationContext).clearMemoryCaches()
     }
 }

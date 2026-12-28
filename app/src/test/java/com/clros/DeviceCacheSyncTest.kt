@@ -2,6 +2,8 @@ package com.clros
 
 import com.clros.data.ContactPhoneEntry
 import com.clros.data.DeviceCacheSyncHelper
+import com.clros.data.DevicePerformanceProfile
+import com.clros.data.DevicePerformanceTier
 import com.clros.data.local.CallDirection
 import com.clros.data.local.CachedDeviceCallLogEntity
 import android.app.Application
@@ -117,5 +119,44 @@ class DeviceCacheSyncTest {
 
         val fallback = DeviceCacheSyncHelper.deserializePhoneEntries("invalid-json", fallbackNumber = "01711000000")
         assertEquals(listOf(ContactPhoneEntry("01711000000", "Mobile")), fallback)
+    }
+
+    @Test
+    fun phoneEntries_readsLegacyJsonArrayFallback() {
+        val legacy = "[{\"n\":\"01711000000\",\"l\":\"Mobile\"},{\"n\":\"02999888\",\"l\":\"Work\"}]"
+        val parsed = DeviceCacheSyncHelper.deserializePhoneEntries(legacy, fallbackNumber = "000")
+        assertEquals(
+            listOf(
+                ContactPhoneEntry("01711000000", "Mobile"),
+                ContactPhoneEntry("02999888", "Work")
+            ),
+            parsed
+        )
+    }
+
+    @Test
+    fun devicePerformanceProfile_classifiesEntryLevel6GbAsLowAndFlagshipAsHigh() {
+        assertEquals(
+            DevicePerformanceTier.LOW,
+            DevicePerformanceProfile.classifyTier(
+                isLowRamDevice = false,
+                totalRamMb = 5800,
+                memoryClassMb = 256,
+                cpuCores = 8,
+                maxCpuFreqMhz = 2300,
+                isEntryLevelSoc = true
+            )
+        )
+        assertEquals(
+            DevicePerformanceTier.HIGH,
+            DevicePerformanceProfile.classifyTier(
+                isLowRamDevice = false,
+                totalRamMb = 8192,
+                memoryClassMb = 384,
+                cpuCores = 8,
+                maxCpuFreqMhz = 3200,
+                isEntryLevelSoc = false
+            )
+        )
     }
 }

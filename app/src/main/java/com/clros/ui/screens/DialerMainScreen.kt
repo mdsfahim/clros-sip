@@ -3,6 +3,8 @@ package com.clros.ui.screens
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
@@ -66,6 +68,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.InlineTextContent
 import androidx.compose.foundation.text.appendInlineContent
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -142,6 +145,8 @@ import com.clros.BuildConfig
 import com.clros.R
 import com.clros.data.BangladeshNumberUtils
 import com.clros.data.ContactItem
+import com.clros.data.DevicePerformanceProfile
+import com.clros.data.DevicePerformanceTier
 import com.clros.data.DialerRepository
 import com.clros.data.NavigationBarStyle
 import com.clros.data.RecentCallsInfoStyle
@@ -284,6 +289,9 @@ fun DialerMainScreen(
     activeSims: List<TelecomSimInfo>,
     callLogs: List<CallLogEntity>,
     filteredCallLogs: List<CallLogEntity> = callLogs,
+    hasMoreCallLogs: Boolean = false,
+    isLoadingOlderCallLogs: Boolean = false,
+    onLoadOlderCallLogs: () -> Unit = {},
     contacts: List<ContactItem>,
     t9Matches: List<T9ContactMatch> = emptyList(),
     t9SearchSnapshot: T9SearchSnapshot? = null,
@@ -1438,8 +1446,12 @@ fun DialerMainScreen(
                                     .clipToBounds(),
                                 contentAlignment = Alignment.TopStart,
                                 transitionSpec = {
-                                    fadeIn(animationSpec = AppMotion.stateSpec()) togetherWith
-                                        fadeOut(animationSpec = AppMotion.stateSpec())
+                                    if (DevicePerformanceProfile.tier == DevicePerformanceTier.LOW) {
+                                        EnterTransition.None togetherWith ExitTransition.None
+                                    } else {
+                                        fadeIn(animationSpec = AppMotion.stateSpec()) togetherWith
+                                            fadeOut(animationSpec = AppMotion.stateSpec())
+                                    }
                                 },
                                 label = "recents_or_t9_content"
                             ) { showingT9 ->
@@ -1483,6 +1495,9 @@ fun DialerMainScreen(
                                         missedCount = missedCount,
                                         activeFilter = uiState.callHistoryFilter,
                                         dialFilterActive = uiState.dialedNumber.isNotEmpty(),
+                                        hasMoreCallLogs = hasMoreCallLogs,
+                                        isLoadingOlderCallLogs = isLoadingOlderCallLogs,
+                                        onLoadOlderCallLogs = onLoadOlderCallLogs,
                                         isEditMode = uiState.isEditMode,
                                         selectedIds = uiState.selectedLogIds,
                                         isDialpadOpen = uiState.isDialpadOpen,
@@ -2556,6 +2571,9 @@ private fun PhoneRecentsTabContent(
     missedCount: Int,
     activeFilter: CallHistoryFilter,
     dialFilterActive: Boolean,
+    hasMoreCallLogs: Boolean = false,
+    isLoadingOlderCallLogs: Boolean = false,
+    onLoadOlderCallLogs: () -> Unit = {},
     isEditMode: Boolean,
     selectedIds: Set<Long>,
     isDialpadOpen: Boolean,
@@ -2933,7 +2951,7 @@ private fun PhoneRecentsTabContent(
                 )
             ) {
                 groupedByDate.forEach { (dateHeader, dayGroups) ->
-                    item(key = "date_header_$dateHeader") {
+                    item(key = "date_header_$dateHeader", contentType = "call_log_header") {
                         Text(
                             text = dateHeader,
                             style = t.caption3,
@@ -2949,7 +2967,11 @@ private fun PhoneRecentsTabContent(
                                 .testTag("call_history_date_header_$dateHeader")
                         )
                     }
-                    items(dayGroups, key = { it.groupKey }) { group ->
+                    items(
+                        items = dayGroups,
+                        key = { it.groupKey },
+                        contentType = { "call_log_row" }
+                    ) { group ->
                         val log = group.latestLog
                         val isSelected = group.allLogIds.isNotEmpty() && group.allLogIds.all { selectedIds.contains(it) }
                         val savedContactName = group.matchedContact?.name?.takeIf { it.isNotBlank() }
@@ -3001,7 +3023,7 @@ private fun PhoneRecentsTabContent(
                         val rowSurfacePolicy = LocalSurfaceEffectPolicy.current
                         val rowRadii = LocalSurfaceThemeRadii.current
                         val isDefaultRowSurface = rowSurfacePolicy.theme == AppSurfaceTheme.DEFAULT
-                        val rowShape = RoundedCornerShape(rowRadii.row)
+                        val rowShape = remember(rowRadii.row) { RoundedCornerShape(rowRadii.row) }
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -3074,6 +3096,47 @@ private fun PhoneRecentsTabContent(
                                 isFreshCdrHighlight = isFreshCdrHighlight,
                                 onInfoClick = { onCallLogInfoClick(log.number) }
                             )
+                        }
+                    }
+                }
+                if (hasMoreCallLogs && !dialFilterActive && activeFilter == CallHistoryFilter.ALL) {
+                    item(key = "load_older_calls_footer", contentType = "load_more_footer") {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(
+                                    horizontal = metrics.horizontalGutter,
+                                    vertical = 10.dp
+                                ),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            TextButton(
+                                onClick = onLoadOlderCallLogs,
+                                enabled = !isLoadingOlderCallLogs,
+                                modifier = Modifier
+                                    .defaultMinSize(minHeight = 48.dp)
+                                    .testTag("load_older_calls_button")
+                            ) {
+                                if (isLoadingOlderCallLogs) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(16.dp),
+                                        strokeWidth = 2.dp,
+                                        color = c.mintOnSoft
+                                    )
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Text(
+                                        text = "Loading older calls...",
+                                        style = t.buttonSm,
+                                        color = c.inkSecondary
+                                    )
+                                } else {
+                                    Text(
+                                        text = "Load older calls",
+                                        style = t.buttonSm,
+                                        color = c.mintOnSoft
+                                    )
+                                }
+                            }
                         }
                     }
                 }
@@ -4042,7 +4105,7 @@ private fun ContactsTabContent(
                     )
                 ) {
                     grouped.forEach { (letter, sectionContacts) ->
-                        item(key = "header_$letter") {
+                        item(key = "header_$letter", contentType = "contact_header") {
                             if (letter == CONTACTS_STAR_SECTION) {
                                 Row(
                                     modifier = Modifier
@@ -4080,7 +4143,11 @@ private fun ContactsTabContent(
                                 )
                             }
                         }
-                        items(sectionContacts, key = { "${letter}_${it.id}" }) { contact ->
+                        items(
+                            items = sectionContacts,
+                            key = { "${letter}_${it.id}" },
+                            contentType = { "contact_row" }
+                        ) { contact ->
                             val contactAvatarSpec = remember(contact.name) {
                                 CallerAvatarResolver.resolve(
                                     isSavedContact = true,
@@ -4092,7 +4159,7 @@ private fun ContactsTabContent(
                             val contactSurfacePolicy = LocalSurfaceEffectPolicy.current
                             val contactRadii = LocalSurfaceThemeRadii.current
                             val isDefaultContactSurface = contactSurfacePolicy.theme == AppSurfaceTheme.DEFAULT
-                            val contactCardShape = RoundedCornerShape(contactRadii.row)
+                            val contactCardShape = remember(contactRadii.row) { RoundedCornerShape(contactRadii.row) }
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()

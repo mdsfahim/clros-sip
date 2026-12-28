@@ -36,6 +36,7 @@ import com.clros.data.ClipboardPhoneParser
 import com.clros.data.WeeklyCallUsageSummary
 import com.clros.data.ContactItem
 import com.clros.data.ContactPhoneType
+import com.clros.data.DevicePerformanceProfile
 import com.clros.data.DialerRepository
 import com.clros.data.DualSimCallButtonStyle
 import com.clros.data.NavigationBarStyle
@@ -340,7 +341,7 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
 
     private val appContext = application.applicationContext
     private val sessionStore = SecureSessionStore(application)
-    private val repository = DialerRepository(application)
+    private val repository = DialerRepository.getInstance(application)
     private val recordingPlayer = CallRecordingPlayer(application) { recordingId, actualSeconds ->
         viewModelScope.launch {
             repository.updateRecordingDuration(recordingId, actualSeconds)
@@ -514,6 +515,15 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
         started = SharingStarted.WhileSubscribed(5000L),
         initialValue = emptyList()
     )
+
+    val hasMoreDeviceCallLogs: StateFlow<Boolean> = repository.hasMoreDeviceCallLogs
+    val isLoadingOlderCallLogs: StateFlow<Boolean> = repository.isLoadingOlderCallLogs
+
+    fun loadOlderDeviceCallLogs() {
+        viewModelScope.launch {
+            repository.loadOlderDeviceCallLogs()
+        }
+    }
 
     private val _loginState = MutableStateFlow(LoginUiState())
     val loginState: StateFlow<LoginUiState> = _loginState.asStateFlow()
@@ -856,10 +866,15 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
         ScreenPrivacyController.setEnabled(sessionStore.isScreenPrivacyLockEnabled())
         restoreSavedStateOnLaunch()
         lastStartupOrResumeCheckMs = SystemClock.elapsedRealtime()
-        refreshDeviceContacts()
-        refreshTelecomEnvironment()
-        refreshFeatureSuggestion()
-        refreshPreviousBackups()
+        viewModelScope.launch {
+            val delayMs = DevicePerformanceProfile.current.backgroundInitDelayMs
+            if (delayMs > 0L) delay(delayMs)
+            lastStartupOrResumeCheckMs = SystemClock.elapsedRealtime()
+            refreshDeviceContacts()
+            refreshTelecomEnvironment()
+            refreshFeatureSuggestion()
+            refreshPreviousBackups()
+        }
     }
 
     override fun onCleared() {

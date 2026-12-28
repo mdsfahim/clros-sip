@@ -56,7 +56,7 @@ class ScheduledCallReceiver : BroadcastReceiver() {
                             0
                         )
                         if (scheduleId > 0L) {
-                            val repo = DialerRepository(appCtx)
+                            val repo = DialerRepository.getInstance(appCtx)
                             val item = repo.getScheduledCallById(scheduleId)
                             if (item != null && !item.isCompleted) {
                                 ScheduledCallReminderManager.showReminderNotification(

@@ -877,18 +877,15 @@ fun ContactDetailsScreen(
         initialValue = null,
         key1 = contact.photoUri
     ) {
-        val uriString = contact.photoUri
-        if (uriString.isNullOrBlank()) {
+        val uriString = contact.photoUri?.takeIf { it.isNotBlank() }
+        if (uriString == null) {
             value = null
             return@produceState
         }
-        value = withContext(Dispatchers.IO) {
-            runCatching {
-                context.contentResolver.openInputStream(Uri.parse(uriString))?.use { stream ->
-                    BitmapFactory.decodeStream(stream)?.asImageBitmap()
-                }
-            }.getOrNull()
-        }
+        val edge = maxOf(com.clros.data.DevicePerformanceProfile.current.avatarMaxEdgePx, 256)
+        value = com.clros.ui.components.ContactPhotoCache
+            .load(context, uriString, maxEdgePx = edge)
+            ?.asImageBitmap()
     }
 
     val allNumbers = remember(contact) {

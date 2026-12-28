@@ -516,6 +516,8 @@ private fun CLrosSipApp(
     val activeSims by viewModel.activeSims.collectAsStateWithLifecycle()
     val callLogs by viewModel.callLogs.collectAsStateWithLifecycle()
     val filteredCallLogs by viewModel.filteredCallLogs.collectAsStateWithLifecycle()
+    val hasMoreCallLogs by viewModel.hasMoreDeviceCallLogs.collectAsStateWithLifecycle()
+    val isLoadingOlderCallLogs by viewModel.isLoadingOlderCallLogs.collectAsStateWithLifecycle()
     val contacts by viewModel.contacts.collectAsStateWithLifecycle()
     val t9Matches by viewModel.t9Matches.collectAsStateWithLifecycle()
     val t9SearchSnapshot by viewModel.t9SearchSnapshot.collectAsStateWithLifecycle()
@@ -1556,6 +1558,9 @@ private fun CLrosSipApp(
                     activeSims = activeSims,
                     callLogs = callLogs,
                     filteredCallLogs = filteredCallLogs,
+                    hasMoreCallLogs = hasMoreCallLogs,
+                    isLoadingOlderCallLogs = isLoadingOlderCallLogs,
+                    onLoadOlderCallLogs = viewModel::loadOlderDeviceCallLogs,
                     contacts = contacts,
                     t9Matches = t9Matches,
                     t9SearchSnapshot = t9SearchSnapshot,

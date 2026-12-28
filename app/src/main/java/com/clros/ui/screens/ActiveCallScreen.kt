@@ -2274,15 +2274,11 @@ private fun readCurrentNetworkStatus(context: Context): LiveDeviceNetworkStatus 
     )
 }
 
-private suspend fun loadActiveContactBitmap(context: Context, photoUri: String?): Bitmap? =
-    withContext(Dispatchers.IO) {
-        if (photoUri.isNullOrBlank()) return@withContext null
-        runCatching {
-            context.contentResolver.openInputStream(Uri.parse(photoUri))?.use { stream ->
-                BitmapFactory.decodeStream(stream)
-            }
-        }.getOrNull()
-    }
+private suspend fun loadActiveContactBitmap(context: Context, photoUri: String?): Bitmap? {
+    val cleanUri = photoUri?.takeIf { it.isNotBlank() } ?: return null
+    val edge = maxOf(com.clros.data.DevicePerformanceProfile.current.avatarMaxEdgePx, 256)
+    return com.clros.ui.components.ContactPhotoCache.load(context, cleanUri, maxEdgePx = edge)
+}
 
 @Composable
 private fun LiveRecordingCaptureStrip(

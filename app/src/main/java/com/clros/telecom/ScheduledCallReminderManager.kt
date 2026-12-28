@@ -142,7 +142,7 @@ object ScheduledCallReminderManager {
     suspend fun rescheduleAllUpcomingBlocking(context: Context) {
         val appCtx = context.applicationContext
         ensureChannel(appCtx)
-        val repo = DialerRepository(appCtx)
+        val repo = DialerRepository.getInstance(appCtx)
         val now = System.currentTimeMillis()
         val items = runCatching { repo.getAllScheduledCallsOnce() }.getOrDefault(emptyList())
         items.filter { !it.isCompleted && it.scheduledAtMillis > now - 60_000L }

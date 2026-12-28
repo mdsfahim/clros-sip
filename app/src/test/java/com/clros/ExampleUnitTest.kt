@@ -403,7 +403,7 @@ class ExampleUnitTest {
             performanceConfig = lowCfg
         )
         assertTrue(lowFrostedOn.realThemeEffectsEnabled)
-        assertEquals(8f, lowFrostedOn.blurRadiusDp, 0.001f)
+        assertEquals(6f, lowFrostedOn.blurRadiusDp, 0.001f)
         assertFalse(lowFrostedOn.useAmbientMotion)
 
         val highFrostedOn = com.clros.ui.theme.resolveSurfaceEffectPolicy(

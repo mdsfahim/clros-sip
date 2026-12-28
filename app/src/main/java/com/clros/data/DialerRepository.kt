@@ -22,10 +22,15 @@ import com.clros.telecom.RecordingStorageHelper
 import com.clros.telecom.TelecomHelper
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
+import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.abs
 
 enum class ContactPhoneType(
@@ -73,15 +78,60 @@ class DialerRepository(context: Context) {
     private val cachedDeviceContactDao = database.cachedDeviceContactDao()
     private val cachedDeviceCallLogDao = database.cachedDeviceCallLogDao()
 
+    private val decryptedCallLogMemo = ConcurrentHashMap<Long, Pair<CallLogEntity, CallLogEntity>>()
+    private val decryptedContactMemo = ConcurrentHashMap<Long, Pair<LocalContactEntity, LocalContactEntity>>()
+
+    private val olderDeviceLogsFlow = MutableStateFlow<List<CallLogEntity>>(emptyList())
+    private val _hasMoreDeviceCallLogs = MutableStateFlow(DeviceCacheSyncHelper.getHasMoreCallLogs(appContext))
+    val hasMoreDeviceCallLogs: StateFlow<Boolean> = _hasMoreDeviceCallLogs.asStateFlow()
+    private val _isLoadingOlderCallLogs = MutableStateFlow(false)
+    val isLoadingOlderCallLogs: StateFlow<Boolean> = _isLoadingOlderCallLogs.asStateFlow()
+
+    private fun decryptCallLogMemoized(raw: CallLogEntity): CallLogEntity {
+        val hit = decryptedCallLogMemo[raw.id]
+        if (hit != null && hit.first == raw) return hit.second
+        val dec = decryptCallLogEntity(raw)
+        if (raw.id > 0L) decryptedCallLogMemo[raw.id] = raw to dec
+        return dec
+    }
+
+    private fun decryptContactMemoized(raw: LocalContactEntity): LocalContactEntity {
+        val hit = decryptedContactMemo[raw.id]
+        if (hit != null && hit.first == raw) return hit.second
+        val dec = decryptContactEntity(raw)
+        if (raw.id > 0L) decryptedContactMemo[raw.id] = raw to dec
+        return dec
+    }
+
     private val deviceContactsFlow: Flow<List<ContactItem>> =
-        cachedDeviceContactDao.observeAll().map { rows ->
-            rows.map(DeviceCacheSyncHelper::fromCachedContactEntity)
-        }.flowOn(Dispatchers.Default)
+        cachedDeviceContactDao.observeAll()
+            .distinctUntilChanged()
+            .map { rows ->
+                rows.map(DeviceCacheSyncHelper::fromCachedContactEntity)
+            }
+            .flowOn(Dispatchers.Default)
 
     private val deviceCallLogsFlow: Flow<List<CallLogEntity>> =
-        cachedDeviceCallLogDao.observeAll().map { rows ->
-            rows.map(DeviceCacheSyncHelper::fromCachedCallLogEntity)
-        }.flowOn(Dispatchers.Default)
+        combine(
+            cachedDeviceCallLogDao.observeAll().distinctUntilChanged(),
+            olderDeviceLogsFlow
+        ) { cachedRows, olderRows ->
+            val topRows = cachedRows.map(DeviceCacheSyncHelper::fromCachedCallLogEntity)
+            if (olderRows.isEmpty()) {
+                topRows
+            } else {
+                val seenIds = HashSet<Long>(topRows.size * 2)
+                for (r in topRows) seenIds.add(r.id)
+                val merged = ArrayList<CallLogEntity>(topRows.size + olderRows.size)
+                merged.addAll(topRows)
+                for (old in olderRows) {
+                    if (seenIds.add(old.id)) merged.add(old)
+                }
+                merged
+            }
+        }
+            .distinctUntilChanged()
+            .flowOn(Dispatchers.Default)
 
     val callNotes: Flow<List<CallNoteEntity>> =
         callNoteDao.observeAllNotes().map { rows ->
@@ -94,11 +144,11 @@ class DialerRepository(context: Context) {
         }.flowOn(Dispatchers.Default)
 
     val contacts: Flow<List<ContactItem>> = combine(
-        localContactDao.observeAllContacts(),
+        localContactDao.observeAllContacts().distinctUntilChanged(),
         deviceContactsFlow
     ) { localEntities, deviceList ->
         val localMapped = localEntities.map { rawEntity ->
-            val entity = decryptContactEntity(rawEntity)
+            val entity = decryptContactMemoized(rawEntity)
             ContactItem(
                 id = "local_${entity.id}",
                 localId = entity.id,
@@ -119,14 +169,16 @@ class DialerRepository(context: Context) {
             }
         }
         (localMapped + dedupedDevice).sortedBy { it.name.lowercase() }
-    }.flowOn(Dispatchers.Default)
+    }
+        .distinctUntilChanged()
+        .flowOn(Dispatchers.Default)
 
     val callLogs: Flow<List<CallLogEntity>> = combine(
-        callLogDao.observeAllCallLogs(),
+        callLogDao.observeAllCallLogs().distinctUntilChanged(),
         deviceCallLogsFlow,
         contacts
     ) { rawSipLogs, simLogs, allContacts ->
-        val sipLogs = rawSipLogs.map(::decryptCallLogEntity)
+        val sipLogs = rawSipLogs.map(::decryptCallLogMemoized)
         val exactKeyToName = HashMap<String, String>(allContacts.size * 2)
         val last10ToName = HashMap<String, String>(allContacts.size * 2)
         for (item in allContacts) {
@@ -151,13 +203,20 @@ class DialerRepository(context: Context) {
                 } else {
                     null
                 }
-                if (!resolvedName.isNullOrBlank()) {
+                if (!resolvedName.isNullOrBlank() && resolvedName != log.displayName) {
                     log.copy(displayName = resolvedName)
                 } else {
                     log
                 }
             }
-    }.flowOn(Dispatchers.Default)
+    }
+        .distinctUntilChanged()
+        .flowOn(Dispatchers.Default)
+
+    fun clearMemoryCaches() {
+        decryptedCallLogMemo.clear()
+        decryptedContactMemo.clear()
+    }
 
     suspend fun clearDeviceContactsCache() = withContext(Dispatchers.IO) {
         cachedDeviceContactDao.clearAll()
@@ -165,6 +224,8 @@ class DialerRepository(context: Context) {
     }
 
     suspend fun clearDeviceCallLogsCache() = withContext(Dispatchers.IO) {
+        olderDeviceLogsFlow.value = emptyList()
+        _hasMoreDeviceCallLogs.value = false
         cachedDeviceCallLogDao.clearAll()
         DeviceCacheSyncHelper.clearCallLogsFingerprint(appContext)
     }
@@ -239,17 +300,24 @@ class DialerRepository(context: Context) {
         val hasExpiredProvisional = provisionalRows.any {
             now - it.timestampMillis > DeviceCacheSyncHelper.PROVISIONAL_TTL_MILLIS
         }
-        val currentFingerprint = DeviceCacheSyncHelper.computeCallLogFingerprint(appContext)
+        val currentFingerprint = DeviceCacheSyncHelper.computeCallLogFingerprint(appContext, limit = STARTUP_CALL_LOG_LIMIT)
         val savedFingerprint = DeviceCacheSyncHelper.getSavedCallLogsFingerprint(appContext)
 
         if (!forceFull &&
             !hasExpiredProvisional &&
             !DeviceCacheSyncHelper.hasFingerprintChanged(savedFingerprint, currentFingerprint, cachedCount)
         ) {
+            _hasMoreDeviceCallLogs.value = DeviceCacheSyncHelper.getHasMoreCallLogs(appContext)
             return@withContext
         }
 
-        val deviceLogs = TelecomHelper.readDeviceCallLogs(appContext)
+        val fetchedLogs = TelecomHelper.readDeviceCallLogs(
+            context = appContext,
+            limit = STARTUP_CALL_LOG_LIMIT + 1,
+            offset = 0
+        )
+        val hasMore = fetchedLogs.size > STARTUP_CALL_LOG_LIMIT
+        val deviceLogs = if (hasMore) fetchedLogs.take(STARTUP_CALL_LOG_LIMIT) else fetchedLogs
         importUntrackedDeviceSipLogsToRoom(deviceLogs)
         val realCachedRows = deviceLogs.map { DeviceCacheSyncHelper.toCachedCallLogEntity(it, isProvisional = false) }
         val keptProvisional = DeviceCacheSyncHelper.reconcileProvisionalCallLogs(
@@ -258,8 +326,47 @@ class DialerRepository(context: Context) {
             nowMillis = now
         )
         cachedDeviceCallLogDao.replaceAll(keptProvisional + realCachedRows)
+        _hasMoreDeviceCallLogs.value = hasMore
+        DeviceCacheSyncHelper.saveHasMoreCallLogs(appContext, hasMore)
         if (currentFingerprint != null) {
             DeviceCacheSyncHelper.saveCallLogsFingerprint(appContext, currentFingerprint)
+        }
+    }
+
+    /**
+     * Loads the next batch of older device call logs beyond the initial [STARTUP_CALL_LOG_LIMIT]
+     * strictly on demand when the user taps "Load older calls" in Recents.
+     */
+    suspend fun loadOlderDeviceCallLogs(pageSize: Int = CALL_LOG_PAGE_SIZE): Int = withContext(Dispatchers.IO) {
+        if (!TelecomHelper.isSimCallingEnabled(appContext) || !TelecomHelper.hasReadCallLogPermission(appContext)) {
+            _hasMoreDeviceCallLogs.value = false
+            return@withContext 0
+        }
+        if (_isLoadingOlderCallLogs.value) return@withContext 0
+        _isLoadingOlderCallLogs.value = true
+        try {
+            val existingCachedCount = cachedDeviceCallLogDao.getAllOnce().count { !it.isProvisional }
+            val currentOlder = olderDeviceLogsFlow.value
+            val offset = existingCachedCount + currentOlder.size
+            val nextPage = TelecomHelper.readDeviceCallLogs(
+                context = appContext,
+                limit = pageSize + 1,
+                offset = offset
+            )
+            val hasMore = nextPage.size > pageSize
+            val batch = if (hasMore) nextPage.take(pageSize) else nextPage
+            if (batch.isNotEmpty()) {
+                val seenIds = currentOlder.mapTo(HashSet(currentOlder.size * 2)) { it.id }
+                val uniqueNew = batch.filter { seenIds.add(it.id) }
+                if (uniqueNew.isNotEmpty()) {
+                    olderDeviceLogsFlow.value = currentOlder + uniqueNew
+                }
+            }
+            _hasMoreDeviceCallLogs.value = hasMore
+            DeviceCacheSyncHelper.saveHasMoreCallLogs(appContext, hasMore)
+            batch.size
+        } finally {
+            _isLoadingOlderCallLogs.value = false
         }
     }
 
@@ -971,6 +1078,18 @@ class DialerRepository(context: Context) {
     }
 
     companion object {
+        const val STARTUP_CALL_LOG_LIMIT = 300
+        const val CALL_LOG_PAGE_SIZE = 300
+
+        @Volatile
+        private var INSTANCE: DialerRepository? = null
+
+        fun getInstance(context: Context): DialerRepository {
+            return INSTANCE ?: synchronized(this) {
+                INSTANCE ?: DialerRepository(context.applicationContext).also { INSTANCE = it }
+            }
+        }
+
         fun normalizeDigits(input: String): String {
             return input.filter { it.isDigit() }
         }

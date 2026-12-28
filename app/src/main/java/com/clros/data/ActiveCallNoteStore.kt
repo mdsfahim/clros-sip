@@ -213,7 +213,7 @@ object ActiveCallNoteStore {
         persistMutex.withLock {
             val current = _draft.value
             if (current.callSessionKey != expectedSessionKey || current.number.isBlank()) return@withLock
-            val repo = DialerRepository(appContext)
+            val repo = DialerRepository.getInstance(appContext)
             val existingId = sessionNoteIds[expectedSessionKey] ?: current.noteId
             val trimmed = current.text.trim()
             if (trimmed.isEmpty()) {
@@ -264,7 +264,7 @@ object ActiveCallNoteStore {
         directionOverride: CallDirection
     ) {
         persistMutex.withLock {
-            val repo = DialerRepository(appContext)
+            val repo = DialerRepository.getInstance(appContext)
             val existingId = sessionNoteIds.remove(snapshot.callSessionKey) ?: snapshot.noteId
             val trimmed = snapshot.text.trim()
             if (trimmed.isEmpty()) {

@@ -416,7 +416,11 @@ object TelecomHelper {
         }.getOrDefault(false)
     }
 
-    fun readDeviceCallLogs(context: Context, limit: Int = Int.MAX_VALUE): List<CallLogEntity> {
+    fun readDeviceCallLogs(
+        context: Context,
+        limit: Int = Int.MAX_VALUE,
+        offset: Int = 0
+    ): List<CallLogEntity> {
         if (!isSimCallingEnabled(context)) return emptyList()
         val hasPermission = ContextCompat.checkSelfPermission(
             context,
@@ -452,6 +456,10 @@ object TelecomHelper {
                 val dateIdx = cursor.getColumnIndex(CallLog.Calls.DATE)
                 val durIdx = cursor.getColumnIndex(CallLog.Calls.DURATION)
                 val accIdx = cursor.getColumnIndex(CallLog.Calls.PHONE_ACCOUNT_ID)
+
+                if (offset > 0 && !cursor.moveToPosition(offset - 1)) {
+                    return@use
+                }
 
                 var count = 0
                 while (cursor.moveToNext() && count < limit) {

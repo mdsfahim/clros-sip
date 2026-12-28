@@ -2115,7 +2115,7 @@ object SimCallBridge {
         val accountSlot = snapshot.accountSlot.coerceIn(1, 5)
         scope.launch {
             runCatching {
-                DialerRepository(ctx).recordProvisionalSimCall(
+                DialerRepository.getInstance(ctx).recordProvisionalSimCall(
                     number = number,
                     displayName = displayName,
                     direction = direction,
