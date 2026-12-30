@@ -6,7 +6,12 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandHorizontally
 import androidx.compose.animation.fadeIn
@@ -105,7 +110,12 @@ import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.rotate
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.zIndex
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -125,12 +135,17 @@ import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.Placeholder
 import androidx.compose.ui.text.PlaceholderVerticalAlign
+import androidx.compose.ui.text.PlatformTextStyle
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.DpOffset
@@ -1962,9 +1977,13 @@ private fun SipStatusPill(
         else -> Triple(c.destructiveSoft, c.destructive, c.destructive)
     }
 
+    val isFiveDotRing = totalCount >= 5
     Surface(
         modifier = Modifier
             .pressScale()
+            .semantics {
+                contentDescription = "$onlineCount of $totalCount SIP accounts online"
+            }
             .clip(CircleShape)
             .clickable(onClick = onClick)
             .testTag("sip_status_pill"),
@@ -1973,15 +1992,20 @@ private fun SipStatusPill(
         border = BorderStroke(1.dp, borderAccent.copy(alpha = 0.38f))
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = AppSpacing.s100, vertical = AppSpacing.s75),
+            modifier = Modifier.padding(
+                horizontal = if (isFiveDotRing) 10.dp else AppSpacing.s100,
+                vertical = if (isFiveDotRing) 4.dp else AppSpacing.s75
+            ),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(AppSpacing.s75)
+            horizontalArrangement = Arrangement.spacedBy(if (isFiveDotRing) 6.dp else AppSpacing.s75)
         ) {
             SipAccountIndicatorGlyph(
                 accountStates = effectiveStates,
                 totalCount = totalCount,
                 fallbackState = accountStatus.state,
                 isNetworkAvailable = networkAvailable,
+                isConnecting = connectingCount > 0,
+                highlightColor = textColor,
                 pillBgColor = bgColor,
                 c = c
             )
@@ -2000,6 +2024,8 @@ private fun SipAccountIndicatorGlyph(
     totalCount: Int,
     fallbackState: SipConnectionState,
     isNetworkAvailable: Boolean,
+    isConnecting: Boolean = false,
+    highlightColor: Color = Color.Unspecified,
     pillBgColor: Color,
     c: AppColorPalette
 ) {
@@ -2019,48 +2045,124 @@ private fun SipAccountIndicatorGlyph(
 
     when {
         totalCount >= 5 -> {
-            val barColors = List(5) { idx -> colorForRuntime(accountStates.getOrNull(idx)) }
+            val context = LocalContext.current
+            val reducedMotion = remember(context) { AppMotion.isReducedMotion(context) }
+            val expandProgress by animateFloatAsState(
+                targetValue = if (isConnecting) 1f else 0f,
+                animationSpec = tween(durationMillis = if (reducedMotion) 0 else 220),
+                label = "sip_five_dot_expand_progress"
+            )
+            val arrowRotationDeg = if (isConnecting && !reducedMotion) {
+                val transition = rememberInfiniteTransition(label = "sip_five_dot_arrow_spin")
+                val angle by transition.animateFloat(
+                    initialValue = 0f,
+                    targetValue = 360f,
+                    animationSpec = infiniteRepeatable(
+                        animation = tween(durationMillis = 1400, easing = LinearEasing),
+                        repeatMode = RepeatMode.Restart
+                    ),
+                    label = "sip_five_dot_arrow_angle"
+                )
+                angle
+            } else {
+                0f
+            }
+            val dotColors = List(5) { idx -> colorForRuntime(accountStates.getOrNull(idx)) }
+            val arrowColor = if (highlightColor != Color.Unspecified) highlightColor else c.inkPrimary
+            val arrowHeadPath = remember { Path() }
+            val textMeasurer = rememberTextMeasurer()
+            val density = LocalDensity.current
+            val numeralFontSize = with(density) { 5.2.dp.toSp() }
+            val numeralBaseStyle = remember(numeralFontSize) {
+                TextStyle(
+                    fontSize = numeralFontSize,
+                    lineHeight = numeralFontSize,
+                    fontWeight = FontWeight.ExtraBold,
+                    textAlign = TextAlign.Center,
+                    platformStyle = PlatformTextStyle(includeFontPadding = false)
+                )
+            }
             Canvas(
                 modifier = Modifier
-                    .size(width = 16.dp, height = 12.dp)
-                    .testTag("sip_pill_indicator_tally_5")
+                    .size(width = 24.dp, height = 23.dp)
+                    .testTag("sip_pill_indicator_dots_5")
             ) {
-                val strokePx = 1.9.dp.toPx()
-                val padX = strokePx * 0.9f
-                val topY = strokePx * 0.65f
-                val bottomY = size.height - strokePx * 0.65f
-                val usableW = (size.width - padX * 2f).coerceAtLeast(1f)
-                val step = usableW / 3f
+                val p = expandProgress
+                val dotRadiusPx = (2.25f + (3.4f - 2.25f) * p).dp.toPx()
+                val ringRadiusPx = (7.75f + (8.4f - 7.75f) * p).dp.toPx()
+                val centerX = size.width / 2f
+                // Offset downward slightly so the pentagon bounding box sits optically centered
+                val bottomExtent = ringRadiusPx * kotlin.math.cos(Math.toRadians(36.0)).toFloat()
+                val centerY = (size.height / 2f) + ((ringRadiusPx - bottomExtent) / 2f)
 
-                // 4 vertical tally strokes (||||) for accounts 1..4
-                for (i in 0 until 4) {
-                    val x = padX + step * i
-                    drawLine(
-                        color = barColors[i],
-                        start = Offset(x, topY),
-                        end = Offset(x, bottomY),
-                        strokeWidth = strokePx,
-                        cap = StrokeCap.Round
+                // 5 status dots arranged clockwise from top (1 -> 2 -> 3 -> 4 -> 5)
+                // Dots expand slightly and reveal numerals 1..5 while connecting
+                for (i in 0 until 5) {
+                    val angleRad = Math.toRadians((-90.0) + (i * 72.0))
+                    val cx = centerX + ringRadiusPx * kotlin.math.cos(angleRad).toFloat()
+                    val cy = centerY + ringRadiusPx * kotlin.math.sin(angleRad).toFloat()
+                    val fillColor = dotColors[i]
+                    drawCircle(
+                        color = fillColor,
+                        radius = dotRadiusPx,
+                        center = Offset(cx, cy)
                     )
+                    if (p > 0.02f) {
+                        val baseLabelColor = if (fillColor.luminance() > 0.42f) Color.Black else Color.White
+                        val measured = textMeasurer.measure(
+                            text = (i + 1).toString(),
+                            style = numeralBaseStyle.copy(color = baseLabelColor.copy(alpha = p))
+                        )
+                        drawText(
+                            textLayoutResult = measured,
+                            topLeft = Offset(
+                                x = cx - measured.size.width / 2f,
+                                y = cy - measured.size.height / 2f
+                            )
+                        )
+                    }
                 }
 
-                // 5th diagonal slash (/) crossing over the 4 tally strokes for account 5
-                val slashStart = Offset(padX * 0.35f, bottomY - strokePx * 0.15f)
-                val slashEnd = Offset(size.width - padX * 0.35f, topY + strokePx * 0.15f)
-                drawLine(
-                    color = pillBgColor,
-                    start = slashStart,
-                    end = slashEnd,
-                    strokeWidth = strokePx * 1.95f,
-                    cap = StrokeCap.Round
+                // Centered clockwise circular arrow showing alignment order; spins only while connecting
+                val arrowRadiusPx = (3.2f + (3.0f - 3.2f) * p).dp.toPx()
+                val arrowStrokePx = (1.2f + (1.12f - 1.2f) * p).dp.toPx()
+                val startAngleDeg = -50f
+                val sweepAngleDeg = 285f
+                val endAngleRad = Math.toRadians((startAngleDeg + sweepAngleDeg).toDouble())
+                val tipX = centerX + arrowRadiusPx * kotlin.math.cos(endAngleRad).toFloat()
+                val tipY = centerY + arrowRadiusPx * kotlin.math.sin(endAngleRad).toFloat()
+                // Clockwise tangent direction at arc end
+                val tangentDeg = startAngleDeg + sweepAngleDeg + 90f
+                val wingLenPx = (2.15f + (2.0f - 2.15f) * p).dp.toPx()
+                val wingBackRad1 = Math.toRadians((tangentDeg + 145f).toDouble())
+                val wingBackRad2 = Math.toRadians((tangentDeg - 145f).toDouble())
+                arrowHeadPath.reset()
+                arrowHeadPath.moveTo(
+                    tipX + wingLenPx * kotlin.math.cos(wingBackRad1).toFloat(),
+                    tipY + wingLenPx * kotlin.math.sin(wingBackRad1).toFloat()
                 )
-                drawLine(
-                    color = barColors[4],
-                    start = slashStart,
-                    end = slashEnd,
-                    strokeWidth = strokePx,
-                    cap = StrokeCap.Round
+                arrowHeadPath.lineTo(tipX, tipY)
+                arrowHeadPath.lineTo(
+                    tipX + wingLenPx * kotlin.math.cos(wingBackRad2).toFloat(),
+                    tipY + wingLenPx * kotlin.math.sin(wingBackRad2).toFloat()
                 )
+
+                rotate(degrees = arrowRotationDeg, pivot = Offset(centerX, centerY)) {
+                    drawArc(
+                        color = arrowColor,
+                        startAngle = startAngleDeg,
+                        sweepAngle = sweepAngleDeg,
+                        useCenter = false,
+                        topLeft = Offset(centerX - arrowRadiusPx, centerY - arrowRadiusPx),
+                        size = androidx.compose.ui.geometry.Size(arrowRadiusPx * 2f, arrowRadiusPx * 2f),
+                        style = Stroke(width = arrowStrokePx, cap = StrokeCap.Round, join = StrokeJoin.Round)
+                    )
+                    drawPath(
+                        path = arrowHeadPath,
+                        color = arrowColor,
+                        style = Stroke(width = arrowStrokePx, cap = StrokeCap.Round, join = StrokeJoin.Round)
+                    )
+                }
             }
         }
         totalCount == 4 -> {

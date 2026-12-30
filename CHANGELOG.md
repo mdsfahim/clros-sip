@@ -3,6 +3,13 @@
 All notable changes to **CLros Phone** are documented in this file.
 The GitHub Release workflow automatically pulls the matching version section below for minimal release notes.
 
+## [1.2.17.7]
+
+### Highlights
+- **Redesigned 5-Account SIP Pill Indicator:** Replaced the crossed tally mark for 5 configured SIP accounts with a clockwise pentagon ring of 5 individual status dots (leaving 1–4 account indicators unchanged).
+- **Centered Direction Arrow:** Added a clockwise circular arrow inside the 5-dot ring that highlights to match the pill's active green, partial-green, orange, or red status color and spins gently only while an account is connecting (respecting reduced-motion settings).
+- **Connecting Account Numbers (1–5):** While connecting, all 5 dots smoothly expand and fade in high-contrast **1**–**5** numerals inside each dot with zero pill width jitter, then return to clean solid dots once settled.
+
 ## [1.2.17.6]
 
 ### Highlights (All changes since 1.2.17.2)
