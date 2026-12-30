@@ -214,7 +214,7 @@
     <string name="settings_call_notifications_badge_check">Check</string>
     <string name="settings_call_notifications_open_error">Could not open system notification settings</string>
     <string name="settings_sound_notification">Sound and notification</string>
-    <string name="settings_sound_notification_desc">Call notifications, incoming &amp; call event vibration</string>
+    <string name="settings_sound_notification_desc">Notifications &amp; call vibration</string>
     <string name="sound_notification_section_notifications">Notifications</string>
     <string name="sound_notification_section_vibration">Call vibration</string>
     <string name="sound_incoming_vibration_title">Incoming call vibration</string>

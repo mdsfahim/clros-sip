@@ -3,6 +3,16 @@
 All notable changes to **CLros Phone** are documented in this file.
 The GitHub Release workflow automatically pulls the matching version section below for minimal release notes.
 
+## [1.2.17.10.1]
+
+### Highlights
+- **Hide Notification When SIP Is Off:** The persistent status notification now hides immediately and stays hidden whenever master SIP is turned off or all saved SIP accounts are paused (including when **SIM balance on notification** is enabled), while staying active during live SIP calls.
+
+## [1.2.17.10beta]
+
+### Highlights
+- **System Default Ringtone:** Incoming **SIP** and **SIM** calls now use Android's native system default ringtone directly, following phone ringer and volume settings.
+
 ## [1.2.17.7]
 
 ### Highlights

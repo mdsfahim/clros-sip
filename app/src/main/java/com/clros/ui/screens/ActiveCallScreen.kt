@@ -762,11 +762,11 @@ fun ActiveCallScreen(
                             val pillRightText = if (isOngoingTimerVisible) {
                                 state.formattedDurationMmSs()
                             } else {
-                                when (state.phase) {
-                                    CallPhase.OUTGOING_CALLING -> state.statusDetail.ifBlank { "Calling…" }
-                                    CallPhase.ON_HOLD -> stringResource(R.string.status_call_on_hold)
-                                    else -> state.statusDetail
-                                }
+                                resolveActiveCallStatusLabel(
+                                    phase = state.phase,
+                                    statusDetail = state.statusDetail,
+                                    onHoldLabel = stringResource(R.string.status_call_on_hold)
+                                )
                             }
                             if (pillRightText.isNotBlank()) {
                                 Row(
@@ -803,21 +803,24 @@ fun ActiveCallScreen(
                     ) {
                         Spacer(modifier = Modifier.height(if (isTwoPane) AppSpacing.s75 else AppSpacing.s100))
 
-                        val statusLabel = when (state.phase) {
-                            CallPhase.OUTGOING_CALLING -> state.statusDetail.ifBlank { "Calling…" }
-                            CallPhase.ON_HOLD -> stringResource(R.string.status_call_on_hold)
-                            CallPhase.CONNECTED -> "Connected"
-                            else -> state.statusDetail
-                        }
-                        Text(
-                            text = statusLabel,
-                            style = t.body5,
-                            color = if (state.phase == CallPhase.ON_HOLD) c.warning else c.inkSecondary,
-                            modifier = Modifier.testTag("active_call_phase_status")
+                        val statusLabel = resolveActiveCallStatusLabel(
+                            phase = state.phase,
+                            statusDetail = state.statusDetail,
+                            onHoldLabel = stringResource(R.string.status_call_on_hold)
                         )
+                        if (statusLabel.isNotBlank()) {
+                            Text(
+                                text = statusLabel,
+                                style = t.body5,
+                                color = if (state.phase == CallPhase.ON_HOLD) c.warning else c.inkSecondary,
+                                modifier = Modifier.testTag("active_call_phase_status")
+                            )
+                        }
 
                         if (isOngoingTimerVisible) {
-                            Spacer(modifier = Modifier.height(AppSpacing.s25))
+                            if (statusLabel.isNotBlank()) {
+                                Spacer(modifier = Modifier.height(AppSpacing.s25))
+                            }
                             Text(
                                 text = state.formattedDurationMmSs(),
                                 style = t.monoBody,
@@ -2390,5 +2393,26 @@ private fun RecordingVoiceLevelBars(
             )
         }
     }
+}
+
+/**
+ * Resolves the concise status text shown beneath the signal quality pill (and beside the pill
+ * while the in-call keypad is open). Avoids repeating the carrier/account name already shown in
+ * the top "Calling via <Line>" row, and returns an empty string during [CallPhase.CONNECTED] so
+ * only the live call timer is displayed once answered.
+ */
+internal fun resolveActiveCallStatusLabel(
+    phase: CallPhase,
+    statusDetail: String,
+    onHoldLabel: String
+): String = when (phase) {
+    CallPhase.OUTGOING_CALLING -> if (statusDetail.trim().startsWith("Ringing", ignoreCase = true)) {
+        "Ringing…"
+    } else {
+        "Calling…"
+    }
+    CallPhase.ON_HOLD -> onHoldLabel
+    CallPhase.CONNECTED -> ""
+    else -> statusDetail
 }
 

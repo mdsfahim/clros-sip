@@ -1899,6 +1899,8 @@ class SipManager private constructor(context: Context) {
             if (linphoneCore == null || targetAccount == null) {
                 if (configuredAccounts.isNotEmpty() && isSipFeatureEnabled) {
                     syncAccounts(configuredAccounts, goOnline = true, pausedIds = pausedAccountIds.toSet())
+                } else {
+                    updateForegroundServicePolicy()
                 }
                 return@runOnMain
             }
@@ -1962,6 +1964,8 @@ class SipManager private constructor(context: Context) {
             if (linphoneCore == null || linphoneAccountsById.isEmpty()) {
                 if (online && isSipFeatureEnabled && configuredAccounts.isNotEmpty()) {
                     syncAccounts(configuredAccounts, goOnline = true, pausedIds = emptySet())
+                } else {
+                    updateForegroundServicePolicy()
                 }
                 return@runOnMain
             }

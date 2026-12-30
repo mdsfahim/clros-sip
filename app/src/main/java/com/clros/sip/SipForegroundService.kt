@@ -82,6 +82,7 @@ class SipForegroundService : Service() {
     private var lastServiceKey: String? = null
     private var lastCallKey: String? = null
     private var hasEnteredForeground: Boolean = false
+    private var isObservingSipState: Boolean = false
 
     private val hardwareSilenceReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
@@ -164,7 +165,11 @@ class SipForegroundService : Service() {
             notificationId = SERVICE_NOTIFICATION_ID,
             notification = buildServiceNotification(sipManager.accountStatus.value)
         )
-        observeSipState()
+        if (restoreSessionIfNeeded() && sipManager.shouldKeepBackgroundServiceAliveNow()) {
+            observeSipState()
+        } else {
+            stopAndHideServiceNotification()
+        }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -186,17 +191,22 @@ class SipForegroundService : Service() {
             }
 
             ACTION_STOP -> {
-                stopIncomingRinging()
-                overlayController.dismiss()
-                clearIncomingOrActiveCallNotification()
-                releaseWakeLock()
-                stopForeground(STOP_FOREGROUND_REMOVE)
-                stopSelf()
+                stopAndHideServiceNotification()
                 return START_NOT_STICKY
             }
 
             else -> {
-                restoreSessionIfNeeded()
+                if (!restoreSessionIfNeeded() || !sipManager.shouldKeepBackgroundServiceAliveNow()) {
+                    stopAndHideServiceNotification()
+                    return START_NOT_STICKY
+                }
+                if (!isObservingSipState) {
+                    promoteToForeground(
+                        notificationId = SERVICE_NOTIFICATION_ID,
+                        notification = buildServiceNotification(sipManager.accountStatus.value)
+                    )
+                    observeSipState()
+                }
             }
         }
         return START_STICKY
@@ -205,15 +215,13 @@ class SipForegroundService : Service() {
     override fun onTaskRemoved(rootIntent: Intent?) {
         super.onTaskRemoved(rootIntent)
         if (!sipManager.shouldKeepBackgroundServiceAliveNow()) {
-            stopIncomingRinging()
-            overlayController.dismiss()
-            clearIncomingOrActiveCallNotification()
-            releaseWakeLock()
-            stopForeground(STOP_FOREGROUND_REMOVE)
-            stopSelf()
+            stopAndHideServiceNotification()
             return
         }
-        restoreSessionIfNeeded()
+        if (!restoreSessionIfNeeded() || !sipManager.shouldKeepBackgroundServiceAliveNow()) {
+            stopAndHideServiceNotification()
+            return
+        }
         sipManager.refreshRegistrationIfLoggedIn()
         val currentCall = sipManager.callState.value
         if (currentCall.phase == CallPhase.IDLE) {
@@ -233,34 +241,66 @@ class SipForegroundService : Service() {
         stopIncomingRinging()
         overlayController.dismiss()
         clearIncomingOrActiveCallNotification()
+        runCatching { notificationManager.cancel(SERVICE_NOTIFICATION_ID) }
         releaseWakeLock()
         serviceScope.cancel()
         super.onDestroy()
     }
 
-    private fun restoreSessionIfNeeded() {
+    private fun restoreSessionIfNeeded(): Boolean {
         val store = SecureSessionStore(applicationContext)
-        val sipDisabledInDefaultMode =
-            store.getCallingMode() == AppCallingMode.DEFAULT_DIALER_PLUS_SIP && !store.isSipFeatureEnabled()
-        if (sipDisabledInDefaultMode && !sipManager.callState.value.isActive) {
-            stopForeground(STOP_FOREGROUND_REMOVE)
-            stopSelf()
-            return
+        val sipFeatureEnabled = store.getCallingMode() != AppCallingMode.DEFAULT_DIALER_PLUS_SIP ||
+            store.isSipFeatureEnabled()
+        val savedAccounts = store.getSavedSession()?.accounts.orEmpty()
+        val pausedIds = store.getPausedSipAccountIds()
+        val hasActiveCall = sipManager.callState.value.isActive
+        if (!sipFeatureEnabled && !hasActiveCall) {
+            sipManager.setSipFeatureEnabled(false, savedAccounts = savedAccounts)
+            return false
         }
         val currentStatus = sipManager.accountStatus.value
         if (currentStatus.configuredCount == 0 && currentStatus.state == SipConnectionState.OFFLINE) {
-            val saved = store.getSavedSession()
-            if (saved != null && saved.accounts.isNotEmpty()) {
+            if (savedAccounts.isNotEmpty()) {
+                if (!SipManager.shouldKeepServiceAliveInBackground(
+                        sipFeatureEnabled = sipFeatureEnabled,
+                        accounts = savedAccounts,
+                        pausedIds = pausedIds,
+                        hasActiveCall = hasActiveCall
+                    )
+                ) {
+                    return false
+                }
                 sipManager.syncAccounts(
-                    accounts = saved.accounts,
+                    accounts = savedAccounts,
                     goOnline = true,
-                    pausedIds = store.getPausedSipAccountIds()
+                    pausedIds = pausedIds
                 )
+            } else if (!hasActiveCall) {
+                return false
             }
         }
+        return SipManager.shouldKeepServiceAliveInBackground(
+            sipFeatureEnabled = sipFeatureEnabled,
+            accounts = savedAccounts.ifEmpty {
+                currentStatus.accounts.map {
+                    SipAccountConfig(
+                        id = it.id,
+                        displayName = it.displayName,
+                        username = it.username,
+                        password = "",
+                        receiveIncomingCalls = it.receiveIncomingCalls,
+                        keepAliveInBackground = it.keepAliveInBackground
+                    )
+                }
+            },
+            pausedIds = pausedIds,
+            hasActiveCall = hasActiveCall
+        )
     }
 
     private fun observeSipState() {
+        if (isObservingSipState) return
+        isObservingSipState = true
         serviceScope.launch {
             val overlayVisualFlow = combine(
                 CallOverlayController.runtimeStyle,
@@ -316,6 +356,10 @@ class SipForegroundService : Service() {
         }
         serviceScope.launch {
             notificationPrefsRevision.collect {
+                if (!sipManager.callState.value.isActive && !sipManager.shouldKeepBackgroundServiceAliveNow()) {
+                    stopAndHideServiceNotification()
+                    return@collect
+                }
                 val account = sipManager.accountStatus.value
                 val serviceKey = buildServiceNotificationKey(account)
                 if (serviceKey != lastServiceKey) {
@@ -528,6 +572,10 @@ class SipForegroundService : Service() {
 
             CallPhase.IDLE -> {
                 stopIncomingRinging()
+                if (!sipManager.shouldKeepBackgroundServiceAliveNow()) {
+                    stopAndHideServiceNotification()
+                    return
+                }
                 if (lastCallPhase != CallPhase.IDLE) {
                     lastCallKey = null
                     lastServiceKey = serviceKey
@@ -1229,6 +1277,20 @@ class SipForegroundService : Service() {
         runCatching { notificationManager.cancel(CALL_NOTIFICATION_ID) }
     }
 
+    private fun stopAndHideServiceNotification() {
+        stopIncomingRinging()
+        overlayController.dismiss()
+        clearIncomingOrActiveCallNotification()
+        lastServiceKey = null
+        lastCallKey = null
+        lastCallPostedAsBanner = false
+        lastCallPhase = CallPhase.IDLE
+        releaseWakeLock()
+        runCatching { stopForeground(STOP_FOREGROUND_REMOVE) }
+        runCatching { notificationManager.cancel(SERVICE_NOTIFICATION_ID) }
+        stopSelf()
+    }
+
     private fun createServiceActionPendingIntent(
         requestCode: Int,
         action: String
@@ -1485,10 +1547,15 @@ class SipForegroundService : Service() {
         }
 
         fun stop(context: Context) {
+            val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
             val intent = Intent(context, SipForegroundService::class.java).apply {
                 action = ACTION_STOP
             }
             runCatching { context.stopService(intent) }
+            runCatching {
+                nm?.cancel(CALL_NOTIFICATION_ID)
+                nm?.cancel(SERVICE_NOTIFICATION_ID)
+            }
         }
     }
 }

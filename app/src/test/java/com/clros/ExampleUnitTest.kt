@@ -1673,6 +1673,55 @@ class ExampleUnitTest {
                 hasActiveCall = false
             )
         )
+
+        val secondReceiveBg = SipAccountConfig(
+            id = "a4",
+            displayName = "Backup",
+            username = "1004",
+            password = "secret",
+            receiveIncomingCalls = true,
+            keepAliveInBackground = true
+        )
+
+        // All saved accounts paused -> hide notification / stop service
+        assertFalse(
+            SipManager.shouldKeepServiceAliveInBackground(
+                sipFeatureEnabled = true,
+                accounts = listOf(fullReceiveBg, secondReceiveBg),
+                pausedIds = setOf("a1", "a4"),
+                hasActiveCall = false
+            )
+        )
+
+        // One active account + another paused -> keep service alive
+        assertTrue(
+            SipManager.shouldKeepServiceAliveInBackground(
+                sipFeatureEnabled = true,
+                accounts = listOf(fullReceiveBg, secondReceiveBg),
+                pausedIds = setOf("a1"),
+                hasActiveCall = false
+            )
+        )
+
+        // Active call overrides all paused accounts
+        assertTrue(
+            SipManager.shouldKeepServiceAliveInBackground(
+                sipFeatureEnabled = true,
+                accounts = listOf(fullReceiveBg, secondReceiveBg),
+                pausedIds = setOf("a1", "a4"),
+                hasActiveCall = true
+            )
+        )
+
+        // No saved accounts and no active call -> stop service
+        assertFalse(
+            SipManager.shouldKeepServiceAliveInBackground(
+                sipFeatureEnabled = true,
+                accounts = emptyList(),
+                pausedIds = emptySet(),
+                hasActiveCall = false
+            )
+        )
     }
 
     @Test
@@ -6433,5 +6482,49 @@ class ExampleUnitTest {
 
         val blOfferMenu = "1)5GB-7 Days-50TK\n2)150MIN-30 Days-97Tk"
         assertFalse(AirtelUssdDialogAnalyzer.isLikelyBalanceSummary(blOfferMenu, BdSimOperator.BANGLALINK))
+    }
+
+    @Test
+    fun resolveActiveCallStatusLabel_hidesConnectedAndDuplicateCallingViaText() {
+        assertEquals(
+            "Calling…",
+            com.clros.ui.screens.resolveActiveCallStatusLabel(
+                phase = CallPhase.OUTGOING_CALLING,
+                statusDetail = "Calling via Teletalk…",
+                onHoldLabel = "On hold"
+            )
+        )
+        assertEquals(
+            "Calling…",
+            com.clros.ui.screens.resolveActiveCallStatusLabel(
+                phase = CallPhase.OUTGOING_CALLING,
+                statusDetail = "",
+                onHoldLabel = "On hold"
+            )
+        )
+        assertEquals(
+            "Ringing…",
+            com.clros.ui.screens.resolveActiveCallStatusLabel(
+                phase = CallPhase.OUTGOING_CALLING,
+                statusDetail = "Ringing…",
+                onHoldLabel = "On hold"
+            )
+        )
+        assertEquals(
+            "",
+            com.clros.ui.screens.resolveActiveCallStatusLabel(
+                phase = CallPhase.CONNECTED,
+                statusDetail = "Connected",
+                onHoldLabel = "On hold"
+            )
+        )
+        assertEquals(
+            "On hold",
+            com.clros.ui.screens.resolveActiveCallStatusLabel(
+                phase = CallPhase.ON_HOLD,
+                statusDetail = "Held by remote",
+                onHoldLabel = "On hold"
+            )
+        )
     }
 }

@@ -1985,7 +1985,7 @@ object SimCallBridge {
             dtmfEntered = if (isFreshCall) "" else current.dtmfEntered,
             statusDetail = when (phase) {
                 CallPhase.INCOMING_RINGING -> "Incoming SIM call"
-                CallPhase.OUTGOING_CALLING -> "Calling via $accountHandleLabel…"
+                CallPhase.OUTGOING_CALLING -> "Calling…"
                 CallPhase.ON_HOLD -> if (primaryIsConference) "Conference on Hold" else "On Hold"
                 CallPhase.CONNECTED -> when {
                     primaryIsConference -> "$accountHandleLabel • Conference"
