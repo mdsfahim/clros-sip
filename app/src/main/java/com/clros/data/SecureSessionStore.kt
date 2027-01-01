@@ -141,6 +141,14 @@ class SecureSessionStore(context: Context) {
             remove(LEGACY_KEY_TRANSPORT)
             apply()
         }
+        synchronized(sessionCacheLock) {
+            cachedSavedSession = if (rememberMe && trimmed.isNotEmpty()) {
+                SavedMultiSipSession(accounts = trimmed.toList(), rememberMe = true)
+            } else {
+                null
+            }
+            hasLoadedSavedSession = true
+        }
     }
 
     fun recordAccountSuggestionHistory(account: SipAccountConfig) {
@@ -224,6 +232,17 @@ class SecureSessionStore(context: Context) {
     }
 
     fun getSavedSession(): SavedMultiSipSession? {
+        if (hasLoadedSavedSession) return cachedSavedSession
+        return synchronized(sessionCacheLock) {
+            if (hasLoadedSavedSession) return@synchronized cachedSavedSession
+            val loaded = readSavedSessionFromPrefs()
+            cachedSavedSession = loaded
+            hasLoadedSavedSession = true
+            loaded
+        }
+    }
+
+    private fun readSavedSessionFromPrefs(): SavedMultiSipSession? {
         val loggedIn = prefs.getBoolean(KEY_IS_LOGGED_IN, false)
         val rememberMe = prefs.getBoolean(KEY_REMEMBER_ME, false)
         if (!loggedIn || !rememberMe) return null
@@ -263,6 +282,10 @@ class SecureSessionStore(context: Context) {
             .remove(LEGACY_KEY_TRANSPORT)
             .putBoolean(KEY_IS_LOGGED_IN, false)
             .apply()
+        synchronized(sessionCacheLock) {
+            cachedSavedSession = null
+            hasLoadedSavedSession = true
+        }
     }
 
     fun getPausedSipAccountIds(): Set<String> {
@@ -579,6 +602,13 @@ class SecureSessionStore(context: Context) {
         setSipNotificationDisplayMode(
             if (show) SipNotificationDisplayMode.PROVIDER_NAME else SipNotificationDisplayMode.OFF
         )
+    }
+
+    fun isHideSipUsernameInNotification(): Boolean =
+        prefs.getBoolean(KEY_HIDE_SIP_USERNAME_IN_NOTIFICATION, false)
+
+    fun setHideSipUsernameInNotification(hide: Boolean) {
+        prefs.edit().putBoolean(KEY_HIDE_SIP_USERNAME_IN_NOTIFICATION, hide).apply()
     }
 
     fun isShowSimBalanceOnNotification(): Boolean =
@@ -1605,6 +1635,7 @@ class SecureSessionStore(context: Context) {
         private const val KEY_SCREEN_PRIVACY_LOCK = "pref_screen_privacy_lock_v1"
         private const val KEY_SHOW_PROVIDER_NAME_ON_NOTIFICATION = "pref_show_provider_name_on_notification_v1"
         private const val KEY_SIP_NOTIFICATION_DISPLAY_MODE = "pref_sip_notification_display_mode_v1"
+        private const val KEY_HIDE_SIP_USERNAME_IN_NOTIFICATION = "pref_hide_sip_username_in_notification_v1"
         private const val KEY_SHOW_SIM_BALANCE_ON_NOTIFICATION = "pref_show_sim_balance_on_notification_v1"
         private const val KEY_INCLUDE_SIM_PACKS_ON_NOTIFICATION = "pref_include_sim_packs_on_notification_v1"
         private const val KEY_NOISE_CANCELLATION_ENABLED = "pref_noise_cancellation_enabled_v1"
@@ -1656,6 +1687,13 @@ class SecureSessionStore(context: Context) {
         private const val LEGACY_KEY_TRANSPORT = "sip_transport"
 
         private val prefsLock = Any()
+        private val sessionCacheLock = Any()
+
+        @Volatile
+        private var hasLoadedSavedSession: Boolean = false
+
+        @Volatile
+        private var cachedSavedSession: SavedMultiSipSession? = null
 
         @Volatile
         private var sharedEncryptedPrefs: SharedPreferences? = null

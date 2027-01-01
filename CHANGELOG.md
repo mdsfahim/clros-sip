@@ -3,6 +3,20 @@
 All notable changes to **CLros Phone** are documented in this file.
 The GitHub Release workflow automatically pulls the matching version section below for minimal release notes.
 
+## [1.2.17.10.2beta]
+
+### Highlights
+- **Instant Contact Names in Call Logs:** Saving or renaming a contact now immediately updates Recents, the saved call-log cache, and active screens (including matching Bangladesh `01…`/`096…` and `+880`/`880`/`00880` formats). Contact change detection now tracks last-updated timestamps so renames are picked up right away.
+- **Faster Launch & Resume:** Added a thread-safe in-memory cache for saved SIP accounts and reused shared session stores in the background service to eliminate repeated encrypted JSON reads, alongside tighter launch/resume refresh deduplication.
+- **Smooth Device-Tier Auto-Tuning:** Low-end devices now automatically skip GPU blur, window blur, and heavy shadows with snappier lightweight screen transitions while keeping surfaces crisp and legible; mid-range devices use tuned caps; and high-end devices retain full visual polish and motion.
+
+## [1.2.17.10.2]
+
+### Highlights
+- **Read-Only Balance Pills in Account Picker:** Balance badges inside the **Select calling account** popup and SIP dial dialog remain visible without opening balance popups on tap, preventing accidental mis-taps while placing a call.
+- **Bangladesh Contact Matching:** Incoming calls and contact lookups now match complete Bangladesh **`+880` / `880` / `00880`** numbers with saved local **`01…`** and **`096…`** contacts while keeping strict exact matching for other numbers.
+- **Hide SIP Username Option:** Added a **Hide SIP username** toggle inside **Balance settings → SIP notification detail** (off by default) to remove masked SIP usernames from the status notification while preserving optional provider name, balance, and status details.
+
 ## [1.2.17.10.1]
 
 ### Highlights

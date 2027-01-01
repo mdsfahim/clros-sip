@@ -286,9 +286,19 @@ class ExampleUnitTest {
                 "017 1234 5678"
             )
         )
-        // Local vs country-code variants must NOT cross-match
-        assertFalse(com.clros.data.ExactContactLookup.exactDigitsMatch("01712345678", "+8801712345678"))
-        assertFalse(com.clros.data.ExactContactLookup.exactDigitsMatch("01712345678", "8801712345678"))
+        // Complete Bangladesh 01... and 096... numbers match +880 / 880 / 00880 equivalents
+        assertTrue(com.clros.data.ExactContactLookup.exactDigitsMatch("01712345678", "+8801712345678"))
+        assertTrue(com.clros.data.ExactContactLookup.exactDigitsMatch("01712345678", "8801712345678"))
+        assertTrue(com.clros.data.ExactContactLookup.exactDigitsMatch("01712345678", "008801712345678"))
+        assertTrue(com.clros.data.ExactContactLookup.exactDigitsMatch("09649644269", "+8809649644269"))
+        assertTrue(com.clros.data.ExactContactLookup.exactDigitsMatch("09649644269", "8809649644269"))
+        assertTrue(com.clros.data.ExactContactLookup.exactDigitsMatch("09649644269", "008809649644269"))
+        // Reverse direction and formatted saved contact
+        assertTrue(com.clros.data.ExactContactLookup.exactDigitsMatch("+880 1712-345678", "01712345678"))
+        // Incomplete, non-BD, or different digits must NOT match
+        assertFalse(com.clros.data.ExactContactLookup.exactDigitsMatch("0171234567", "+880171234567"))
+        assertFalse(com.clros.data.ExactContactLookup.exactDigitsMatch("07700900123", "+447700900123"))
+        assertFalse(com.clros.data.ExactContactLookup.exactDigitsMatch("01712345678", "+8801712345679"))
         assertFalse(com.clros.data.ExactContactLookup.exactDigitsMatch("", ""))
 
         // Raw numeric SIP / CNAP headers must be ignored so they never mask saved contacts
@@ -377,11 +387,28 @@ class ExampleUnitTest {
         )
 
         val lowCfg = com.clros.data.DevicePerformanceProfile.configFor(com.clros.data.DevicePerformanceTier.LOW)
+        val midCfg = com.clros.data.DevicePerformanceProfile.configFor(com.clros.data.DevicePerformanceTier.MID)
         val highCfg = com.clros.data.DevicePerformanceProfile.configFor(com.clros.data.DevicePerformanceTier.HIGH)
         assertTrue(lowCfg.photoCacheKb < highCfg.photoCacheKb)
         assertTrue(lowCfg.decryptCacheEntries < highCfg.decryptCacheEntries)
         assertTrue(lowCfg.backgroundInitDelayMs > highCfg.backgroundInitDelayMs)
-        assertTrue(lowCfg.motionDurationScale < highCfg.motionDurationScale)
+        assertTrue(lowCfg.motionDurationScale < midCfg.motionDurationScale)
+        assertTrue(midCfg.motionDurationScale < highCfg.motionDurationScale)
+        assertTrue(
+            com.clros.data.DevicePerformanceProfile.shouldUseLightweightScreenTransitions(
+                com.clros.data.DevicePerformanceTier.LOW
+            )
+        )
+        assertFalse(
+            com.clros.data.DevicePerformanceProfile.shouldUseLightweightScreenTransitions(
+                com.clros.data.DevicePerformanceTier.MID
+            )
+        )
+        assertFalse(
+            com.clros.data.DevicePerformanceProfile.shouldUseLightweightScreenTransitions(
+                com.clros.data.DevicePerformanceTier.HIGH
+            )
+        )
 
         val lowFrostedOff = com.clros.ui.theme.resolveSurfaceEffectPolicy(
             theme = com.clros.ui.theme.AppSurfaceTheme.FROSTED_GLASS,
@@ -392,6 +419,9 @@ class ExampleUnitTest {
             performanceConfig = lowCfg
         )
         assertEquals(0f, lowFrostedOff.blurRadiusDp, 0.001f)
+        assertEquals(0, lowFrostedOff.windowBlurRadiusPx)
+        assertEquals(0f, lowFrostedOff.cardShadowElevationDp, 0.001f)
+        assertEquals(0f, lowFrostedOff.dynamicShadowElevationDp, 0.001f)
         assertFalse(lowFrostedOff.useAmbientMotion)
 
         val lowFrostedOn = com.clros.ui.theme.resolveSurfaceEffectPolicy(
@@ -403,8 +433,23 @@ class ExampleUnitTest {
             performanceConfig = lowCfg
         )
         assertTrue(lowFrostedOn.realThemeEffectsEnabled)
-        assertEquals(6f, lowFrostedOn.blurRadiusDp, 0.001f)
+        assertEquals(0f, lowFrostedOn.blurRadiusDp, 0.001f)
+        assertEquals(0, lowFrostedOn.windowBlurRadiusPx)
+        assertEquals(0f, lowFrostedOn.cardShadowElevationDp, 0.001f)
+        assertEquals(0f, lowFrostedOn.dynamicShadowElevationDp, 0.001f)
         assertFalse(lowFrostedOn.useAmbientMotion)
+
+        val midFrostedOn = com.clros.ui.theme.resolveSurfaceEffectPolicy(
+            theme = com.clros.ui.theme.AppSurfaceTheme.FROSTED_GLASS,
+            realThemeEffectsEnabled = true,
+            isPowerSaveMode = false,
+            isReducedTransparency = false,
+            sdkInt = 33,
+            performanceConfig = midCfg
+        )
+        assertEquals(10f, midFrostedOn.blurRadiusDp, 0.001f)
+        assertEquals(22, midFrostedOn.windowBlurRadiusPx)
+        assertTrue(midFrostedOn.useAmbientMotion)
 
         val highFrostedOn = com.clros.ui.theme.resolveSurfaceEffectPolicy(
             theme = com.clros.ui.theme.AppSurfaceTheme.FROSTED_GLASS,
@@ -425,6 +470,70 @@ class ExampleUnitTest {
             com.clros.data.MemoryTrimAction.CLEAR_ALL,
             com.clros.data.DevicePerformanceProfile.resolveTrimAction(android.content.ComponentCallbacks2.TRIM_MEMORY_MODERATE)
         )
+    }
+
+    @Test
+    fun instantContactSync_detectsTimestampChangeAndPatchesCallLogsAcrossBdFormats() {
+        val beforeHash = com.clros.data.DeviceCacheSyncHelper.computeContactRowHash(
+            contactId = 42L,
+            dataId = 7L,
+            version = 3L,
+            starred = 0L,
+            updatedAt = 1_700_000_000_000L
+        )
+        val afterRenameHash = com.clros.data.DeviceCacheSyncHelper.computeContactRowHash(
+            contactId = 42L,
+            dataId = 7L,
+            version = 3L,
+            starred = 0L,
+            updatedAt = 1_700_000_005_000L
+        )
+        val beforeFp = com.clros.data.DeviceCacheSyncHelper.formatContactsFingerprint(
+            count = 10,
+            maxContactId = 42L,
+            totalVersion = 30L,
+            maxUpdatedAt = 1_700_000_000_000L,
+            rollingHash = beforeHash
+        )
+        val afterRenameFp = com.clros.data.DeviceCacheSyncHelper.formatContactsFingerprint(
+            count = 10,
+            maxContactId = 42L,
+            totalVersion = 30L,
+            maxUpdatedAt = 1_700_000_005_000L,
+            rollingHash = afterRenameHash
+        )
+        assertTrue(
+            com.clros.data.DeviceCacheSyncHelper.hasFingerprintChanged(
+                saved = beforeFp,
+                current = afterRenameFp,
+                cachedRowCount = 10
+            )
+        )
+        assertFalse(
+            com.clros.data.DeviceCacheSyncHelper.hasFingerprintChanged(
+                saved = afterRenameFp,
+                current = afterRenameFp,
+                cachedRowCount = 10
+            )
+        )
+
+        val logs = listOf(
+            CallLogEntity(id = 1L, number = "+8801712345678", displayName = null),
+            CallLogEntity(id = 2L, number = "01712345678", displayName = "Old Name"),
+            CallLogEntity(id = 3L, number = "008801712345678", displayName = null),
+            CallLogEntity(id = 4L, number = "+8809649644269", displayName = null),
+            CallLogEntity(id = 5L, number = "01899998888", displayName = "Other")
+        )
+        val patchedMobile = DialerRepository.patchCallLogDisplayNames(logs, "01712345678", "Rahim")
+        assertEquals("Rahim", patchedMobile[0].displayName)
+        assertEquals("Rahim", patchedMobile[1].displayName)
+        assertEquals("Rahim", patchedMobile[2].displayName)
+        assertNull(patchedMobile[3].displayName)
+        assertEquals("Other", patchedMobile[4].displayName)
+
+        val patchedSip = DialerRepository.patchCallLogDisplayNames(patchedMobile, "09649644269", "Office Line")
+        assertEquals("Office Line", patchedSip[3].displayName)
+        assertEquals("Other", patchedSip[4].displayName)
     }
 
     @Test
@@ -6524,6 +6633,69 @@ class ExampleUnitTest {
                 phase = CallPhase.ON_HOLD,
                 statusDetail = "Held by remote",
                 onHoldLabel = "On hold"
+            )
+        )
+    }
+
+    @Test
+    fun sipNotificationFormatting_supportsHidingMaskedUsername() {
+        assertEquals(
+            "09649****69 • Bangla Call",
+            com.clros.sip.SipForegroundService.formatSingleAccountNotificationBody(
+                username = "09649644269",
+                providerName = "Bangla Call",
+                displayMode = com.clros.data.SipNotificationDisplayMode.PROVIDER_NAME,
+                hideUsername = false
+            )
+        )
+        assertEquals(
+            "Bangla Call",
+            com.clros.sip.SipForegroundService.formatSingleAccountNotificationBody(
+                username = "09649644269",
+                providerName = "Bangla Call",
+                displayMode = com.clros.data.SipNotificationDisplayMode.PROVIDER_NAME,
+                hideUsername = true
+            )
+        )
+        assertEquals(
+            "৳25.50",
+            com.clros.sip.SipForegroundService.formatSingleAccountNotificationBody(
+                username = "09649644269",
+                providerName = "Bangla Call",
+                balanceText = "৳25.50",
+                displayMode = com.clros.data.SipNotificationDisplayMode.BALANCE,
+                hideUsername = true
+            )
+        )
+        assertEquals(
+            "",
+            com.clros.sip.SipForegroundService.formatSingleAccountNotificationBody(
+                username = "09649644269",
+                providerName = "Bangla Call",
+                displayMode = com.clros.data.SipNotificationDisplayMode.OFF,
+                hideUsername = true
+            )
+        )
+        assertEquals(
+            "Office (Bangla Call) • Online",
+            com.clros.sip.SipForegroundService.formatMultiAccountExpandedRow(
+                displayName = "Office",
+                username = "09649644269",
+                providerName = "Bangla Call",
+                statusLabel = "Online",
+                displayMode = com.clros.data.SipNotificationDisplayMode.PROVIDER_NAME,
+                hideUsername = true
+            )
+        )
+        assertEquals(
+            "Office • Online",
+            com.clros.sip.SipForegroundService.formatMultiAccountExpandedRow(
+                displayName = "Office",
+                username = "09649644269",
+                providerName = "Bangla Call",
+                statusLabel = "Online",
+                displayMode = com.clros.data.SipNotificationDisplayMode.OFF,
+                hideUsername = true
             )
         )
     }

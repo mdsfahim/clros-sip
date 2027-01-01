@@ -76,6 +76,7 @@ data class BackupAppSettings(
     val sipFeatureEnabled: Boolean? = null,
     val universalSipBalanceEnabled: Boolean? = null,
     val sipNotificationDisplayMode: String? = null,
+    val hideSipUsernameInNotification: Boolean? = null,
     val showSimBalanceOnNotification: Boolean? = null,
     val includeSimPacksOnNotification: Boolean? = null,
     val autoRecordCalls: Boolean? = null,

@@ -580,26 +580,28 @@ class DialerRepository(context: Context) {
             }
         }
 
-        val cachedEntities = groupedByContact.values
+        val refreshedContacts = groupedByContact.values
             .filter { it.numbers.isNotEmpty() }
             .map { acc ->
-                DeviceCacheSyncHelper.toCachedContactEntity(
-                    ContactItem(
-                        id = "device_${acc.contactId}",
-                        localId = null,
-                        deviceContactId = acc.contactId.toLongOrNull(),
-                        lookupKey = acc.lookupKey,
-                        name = acc.name,
-                        phoneNumber = acc.numbers.first().number,
-                        phoneNumbers = acc.numbers.toList(),
-                        photoUri = acc.photoUri,
-                        isFavorite = acc.isFavorite,
-                        isDeviceContact = true,
-                        accountSourceLabel = acc.accountSourceLabel
-                    )
+                ContactItem(
+                    id = "device_${acc.contactId}",
+                    localId = null,
+                    deviceContactId = acc.contactId.toLongOrNull(),
+                    lookupKey = acc.lookupKey,
+                    name = acc.name,
+                    phoneNumber = acc.numbers.first().number,
+                    phoneNumbers = acc.numbers.toList(),
+                    photoUri = acc.photoUri,
+                    isFavorite = acc.isFavorite,
+                    isDeviceContact = true,
+                    accountSourceLabel = acc.accountSourceLabel
                 )
             }
+        val cachedEntities = refreshedContacts.map(DeviceCacheSyncHelper::toCachedContactEntity)
         cachedDeviceContactDao.replaceAll(cachedEntities)
+        if (refreshedContacts.isNotEmpty()) {
+            syncCachedDeviceCallLogNamesFromContacts(refreshedContacts)
+        }
         if (currentFingerprint != null) {
             DeviceCacheSyncHelper.saveContactsFingerprint(appContext, currentFingerprint)
         }
@@ -956,9 +958,9 @@ class DialerRepository(context: Context) {
         runCatching {
             appContext.contentResolver.applyBatch(ContactsContract.AUTHORITY, operations)
             if (cleanPhone.isNotEmpty() && cleanName.isNotEmpty()) {
-                updateEncryptedCallLogDisplayName(cleanPhone, cleanName)
+                updateAllCallLogCachesDisplayName(cleanPhone, cleanName)
             }
-            refreshDeviceContacts()
+            refreshDeviceContacts(forceFull = true)
             effectiveDisplayName
         }
     }
@@ -975,7 +977,7 @@ class DialerRepository(context: Context) {
                 )
             )
         )
-        updateEncryptedCallLogDisplayName(cleanPhone, cleanName)
+        updateAllCallLogCachesDisplayName(cleanPhone, cleanName)
     }
 
     suspend fun updateLocalContact(localId: Long, name: String, phoneNumber: String) {
@@ -987,10 +989,10 @@ class DialerRepository(context: Context) {
             name = AppCryptoVault.encrypt(cleanName),
             phoneNumber = AppCryptoVault.encrypt(cleanPhone)
         )
-        updateEncryptedCallLogDisplayName(cleanPhone, cleanName)
+        updateAllCallLogCachesDisplayName(cleanPhone, cleanName)
     }
 
-    private suspend fun updateEncryptedCallLogDisplayName(number: String, displayName: String) {
+    private suspend fun updateAllCallLogCachesDisplayName(number: String, displayName: String) {
         val targetKey = canonicalNumberKey(number)
         if (targetKey.isEmpty()) return
         val encryptedName = AppCryptoVault.encrypt(displayName)
@@ -998,6 +1000,80 @@ class DialerRepository(context: Context) {
             val decryptedNumber = AppCryptoVault.decrypt(row.number)
             if (canonicalNumberKey(decryptedNumber) == targetKey) {
                 callLogDao.updateDisplayNameById(row.id, encryptedName)
+                decryptedCallLogMemo.remove(row.id)
+            }
+        }
+        cachedDeviceCallLogDao.getAllOnce().forEach { row ->
+            if (canonicalNumberKey(row.number) == targetKey && row.displayName != displayName) {
+                cachedDeviceCallLogDao.updateDisplayNameById(row.id, displayName)
+            }
+        }
+        val currentOlder = olderDeviceLogsFlow.value
+        if (currentOlder.isNotEmpty()) {
+            val patchedOlder = patchCallLogDisplayNames(currentOlder, number, displayName)
+            if (patchedOlder !== currentOlder) {
+                olderDeviceLogsFlow.value = patchedOlder
+            }
+        }
+        val currentPrewarmed = prewarmedCallLogs
+        if (currentPrewarmed.isNotEmpty()) {
+            prewarmedCallLogs = patchCallLogDisplayNames(currentPrewarmed, number, displayName)
+        }
+    }
+
+    private suspend fun syncCachedDeviceCallLogNamesFromContacts(contactsList: List<ContactItem>) {
+        val exactKeyToName = HashMap<String, String>(contactsList.size * 2)
+        val last10ToName = HashMap<String, String>(contactsList.size * 2)
+        for (item in contactsList) {
+            val contactName = item.name.trim()
+            if (contactName.isEmpty()) continue
+            for (entry in item.phoneNumbers) {
+                val key = canonicalNumberKey(entry.number)
+                if (key.isEmpty()) continue
+                exactKeyToName.putIfAbsent(key, contactName)
+                if (key.length >= 10) {
+                    last10ToName.putIfAbsent(key.takeLast(10), contactName)
+                }
+            }
+        }
+        if (exactKeyToName.isEmpty()) return
+
+        cachedDeviceCallLogDao.getAllOnce().forEach { row ->
+            val logKey = canonicalNumberKey(row.number)
+            if (logKey.isEmpty()) return@forEach
+            val resolvedName = exactKeyToName[logKey]
+                ?: if (logKey.length >= 10) last10ToName[logKey.takeLast(10)] else null
+            if (!resolvedName.isNullOrBlank() && resolvedName != row.displayName) {
+                cachedDeviceCallLogDao.updateDisplayNameById(row.id, resolvedName)
+            }
+        }
+        val currentOlder = olderDeviceLogsFlow.value
+        if (currentOlder.isNotEmpty()) {
+            var changed = false
+            val updated = currentOlder.map { log ->
+                val logKey = canonicalNumberKey(log.number)
+                val resolvedName = if (logKey.isNotEmpty()) {
+                    exactKeyToName[logKey]
+                        ?: if (logKey.length >= 10) last10ToName[logKey.takeLast(10)] else null
+                } else null
+                if (!resolvedName.isNullOrBlank() && resolvedName != log.displayName) {
+                    changed = true
+                    log.copy(displayName = resolvedName)
+                } else log
+            }
+            if (changed) olderDeviceLogsFlow.value = updated
+        }
+        val currentPrewarmed = prewarmedCallLogs
+        if (currentPrewarmed.isNotEmpty()) {
+            prewarmedCallLogs = currentPrewarmed.map { log ->
+                val logKey = canonicalNumberKey(log.number)
+                val resolvedName = if (logKey.isNotEmpty()) {
+                    exactKeyToName[logKey]
+                        ?: if (logKey.length >= 10) last10ToName[logKey.takeLast(10)] else null
+                } else null
+                if (!resolvedName.isNullOrBlank() && resolvedName != log.displayName) {
+                    log.copy(displayName = resolvedName)
+                } else log
             }
         }
     }
@@ -1147,6 +1223,26 @@ class DialerRepository(context: Context) {
 
         fun numbersMatch(a: String, b: String): Boolean {
             return BangladeshNumberUtils.numbersMatch(a, b)
+        }
+
+        internal fun patchCallLogDisplayNames(
+            logs: List<CallLogEntity>,
+            targetNumber: String,
+            displayName: String
+        ): List<CallLogEntity> {
+            val targetKey = canonicalNumberKey(targetNumber)
+            val cleanName = displayName.trim()
+            if (targetKey.isEmpty() || cleanName.isEmpty() || logs.isEmpty()) return logs
+            var changed = false
+            val patched = logs.map { log ->
+                if (canonicalNumberKey(log.number) == targetKey && log.displayName != cleanName) {
+                    changed = true
+                    log.copy(displayName = cleanName)
+                } else {
+                    log
+                }
+            }
+            return if (changed) patched else logs
         }
 
         /**

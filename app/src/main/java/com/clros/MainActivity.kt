@@ -1933,6 +1933,7 @@ private fun CLrosSipApp(
                             sipFeatureEnabled = uiState.effectiveSipEnabled,
                             universalSipBalanceEnabled = universalSipBalanceEnabled,
                             sipNotificationDisplayMode = uiState.sipNotificationDisplayMode,
+                            hideSipUsernameInNotification = uiState.hideSipUsernameInNotification,
                             simBalanceEnabled = simBalanceEnabled,
                             simBalanceStates = simBalanceStates,
                             showSimBalanceOnNotification = uiState.showSimBalanceOnNotification,
@@ -1940,6 +1941,7 @@ private fun CLrosSipApp(
                             onBack = viewModel::closeBalanceSettingsScreen,
                             onToggleUniversalSipBalance = viewModel::setUniversalSipBalanceEnabled,
                             onSetSipNotificationDisplayMode = viewModel::setSipNotificationDisplayMode,
+                            onToggleHideSipUsernameInNotification = viewModel::setHideSipUsernameInNotification,
                             onToggleSimBalance = { enabled ->
                                 if (enabled && !viewModel.hasUssdPermissionsForSimBalance()) {
                                     runWithSimBalanceUssdPermissions(PendingSimBalanceAction.OpenCarrierPicker)

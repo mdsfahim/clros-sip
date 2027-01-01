@@ -372,6 +372,7 @@ object BackupCryptoCodec {
         s.sipFeatureEnabled?.let { obj.put("sipFeatureEnabled", it) }
         s.universalSipBalanceEnabled?.let { obj.put("universalSipBalanceEnabled", it) }
         s.sipNotificationDisplayMode?.let { obj.put("sipNotificationDisplayMode", it) }
+        s.hideSipUsernameInNotification?.let { obj.put("hideSipUsernameInNotification", it) }
         s.showSimBalanceOnNotification?.let { obj.put("showSimBalanceOnNotification", it) }
         s.includeSimPacksOnNotification?.let { obj.put("includeSimPacksOnNotification", it) }
         s.autoRecordCalls?.let { obj.put("autoRecordCalls", it) }
@@ -498,6 +499,7 @@ object BackupCryptoCodec {
             sipFeatureEnabled = optBoolOrNull("sipFeatureEnabled"),
             universalSipBalanceEnabled = optBoolOrNull("universalSipBalanceEnabled"),
             sipNotificationDisplayMode = optStringOrNull("sipNotificationDisplayMode"),
+            hideSipUsernameInNotification = optBoolOrNull("hideSipUsernameInNotification"),
             showSimBalanceOnNotification = optBoolOrNull("showSimBalanceOnNotification"),
             includeSimPacksOnNotification = optBoolOrNull("includeSimPacksOnNotification"),
             autoRecordCalls = optBoolOrNull("autoRecordCalls"),

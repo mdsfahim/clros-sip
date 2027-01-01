@@ -125,7 +125,8 @@ object DeviceCacheSyncHelper {
 
     /**
      * Computes a compact non-PII fingerprint for Android's [ContactsContract.CommonDataKinds.Phone]
-     * table by reading only integer metadata (`CONTACT_ID`, `_ID`, `DATA_VERSION`, `STARRED`).
+     * table by reading only integer metadata (`CONTACT_ID`, `_ID`, `DATA_VERSION`, `STARRED`, and
+     * `CONTACT_LAST_UPDATED_TIMESTAMP`).
      * Detects additions, edits (renames, phone changes, photo updates, favorites), and deletions.
      */
     fun computeContactsFingerprint(context: Context): String? {
@@ -135,42 +136,100 @@ object DeviceCacheSyncHelper {
         ) == PackageManager.PERMISSION_GRANTED
         if (!hasPermission) return null
 
-        val projection = arrayOf(
+        val projectionWithTimestamp = arrayOf(
+            ContactsContract.CommonDataKinds.Phone.CONTACT_ID,
+            ContactsContract.CommonDataKinds.Phone._ID,
+            ContactsContract.Data.DATA_VERSION,
+            ContactsContract.CommonDataKinds.Phone.STARRED,
+            ContactsContract.Contacts.CONTACT_LAST_UPDATED_TIMESTAMP
+        )
+        val fallbackProjection = arrayOf(
             ContactsContract.CommonDataKinds.Phone.CONTACT_ID,
             ContactsContract.CommonDataKinds.Phone._ID,
             ContactsContract.Data.DATA_VERSION,
             ContactsContract.CommonDataKinds.Phone.STARRED
         )
         return runCatching {
-            context.contentResolver.query(
-                ContactsContract.CommonDataKinds.Phone.CONTENT_URI,
-                projection,
-                null,
-                null,
-                null
-            )?.use { cursor ->
-                val contactIdIdx = cursor.getColumnIndex(ContactsContract.CommonDataKinds.Phone.CONTACT_ID)
-                val dataIdIdx = cursor.getColumnIndex(ContactsContract.CommonDataKinds.Phone._ID)
-                val versionIdx = cursor.getColumnIndex(ContactsContract.Data.DATA_VERSION)
-                val starIdx = cursor.getColumnIndex(ContactsContract.CommonDataKinds.Phone.STARRED)
+            val resolver = context.contentResolver
+            val cursor = runCatching {
+                resolver.query(
+                    ContactsContract.CommonDataKinds.Phone.CONTENT_URI,
+                    projectionWithTimestamp,
+                    null,
+                    null,
+                    null
+                )
+            }.getOrElse {
+                resolver.query(
+                    ContactsContract.CommonDataKinds.Phone.CONTENT_URI,
+                    fallbackProjection,
+                    null,
+                    null,
+                    null
+                )
+            }
+            cursor?.use { c ->
+                val contactIdIdx = c.getColumnIndex(ContactsContract.CommonDataKinds.Phone.CONTACT_ID)
+                val dataIdIdx = c.getColumnIndex(ContactsContract.CommonDataKinds.Phone._ID)
+                val versionIdx = c.getColumnIndex(ContactsContract.Data.DATA_VERSION)
+                val starIdx = c.getColumnIndex(ContactsContract.CommonDataKinds.Phone.STARRED)
+                val updatedAtIdx = c.getColumnIndex(ContactsContract.Contacts.CONTACT_LAST_UPDATED_TIMESTAMP)
                 var count = 0
                 var maxContactId = 0L
                 var totalVersion = 0L
+                var maxUpdatedAt = 0L
                 var hash = 1469598103934665603L
-                while (cursor.moveToNext()) {
-                    val contactId = if (contactIdIdx >= 0) cursor.getLong(contactIdIdx) else 0L
-                    val dataId = if (dataIdIdx >= 0) cursor.getLong(dataIdIdx) else 0L
-                    val version = if (versionIdx >= 0) cursor.getLong(versionIdx) else 0L
-                    val starred = if (starIdx >= 0) cursor.getLong(starIdx) else 0L
+                while (c.moveToNext()) {
+                    val contactId = if (contactIdIdx >= 0) c.getLong(contactIdIdx) else 0L
+                    val dataId = if (dataIdIdx >= 0) c.getLong(dataIdIdx) else 0L
+                    val version = if (versionIdx >= 0) c.getLong(versionIdx) else 0L
+                    val starred = if (starIdx >= 0) c.getLong(starIdx) else 0L
+                    val updatedAt = if (updatedAtIdx >= 0) c.getLong(updatedAtIdx) else 0L
                     count++
                     if (contactId > maxContactId) maxContactId = contactId
                     totalVersion += version
-                    val rowHash = (contactId * 37L) xor (dataId * 23L) xor (version * 13L) xor (starred shl 2)
-                    hash += rowHash
+                    if (updatedAt > maxUpdatedAt) maxUpdatedAt = updatedAt
+                    hash += computeContactRowHash(
+                        contactId = contactId,
+                        dataId = dataId,
+                        version = version,
+                        starred = starred,
+                        updatedAt = updatedAt
+                    )
                 }
-                formatFingerprint(count, maxContactId, totalVersion, hash)
+                formatContactsFingerprint(
+                    count = count,
+                    maxContactId = maxContactId,
+                    totalVersion = totalVersion,
+                    maxUpdatedAt = maxUpdatedAt,
+                    rollingHash = hash
+                )
             }
         }.getOrNull()
+    }
+
+    internal fun computeContactRowHash(
+        contactId: Long,
+        dataId: Long,
+        version: Long,
+        starred: Long,
+        updatedAt: Long
+    ): Long {
+        return (contactId * 37L) xor
+            (dataId * 23L) xor
+            (version * 13L) xor
+            (starred shl 2) xor
+            (updatedAt * 31L)
+    }
+
+    internal fun formatContactsFingerprint(
+        count: Int,
+        maxContactId: Long,
+        totalVersion: Long,
+        maxUpdatedAt: Long,
+        rollingHash: Long
+    ): String {
+        return "$count|$maxContactId|$totalVersion|$maxUpdatedAt|$rollingHash"
     }
 
     internal fun formatFingerprint(count: Int, maxId: Long, secondary: Long, rollingHash: Long): String {

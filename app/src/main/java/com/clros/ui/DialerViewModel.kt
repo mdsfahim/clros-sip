@@ -323,6 +323,7 @@ data class DialerUiState(
     val activeFeatureSuggestion: FeatureSuggestion? = null,
     val screenPrivacyLockEnabled: Boolean = false,
     val sipNotificationDisplayMode: SipNotificationDisplayMode = SipNotificationDisplayMode.PROVIDER_NAME,
+    val hideSipUsernameInNotification: Boolean = false,
     val showSimBalanceOnNotification: Boolean = true,
     val includeSimPacksOnNotification: Boolean = false,
     val recentlyImportedCdrUuids: Set<String> = emptySet(),
@@ -577,6 +578,7 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
             serverSuggestionHistory = sessionStore.getServerSuggestionHistory(),
             screenPrivacyLockEnabled = sessionStore.isScreenPrivacyLockEnabled(),
             sipNotificationDisplayMode = sessionStore.getSipNotificationDisplayMode(),
+            hideSipUsernameInNotification = sessionStore.isHideSipUsernameInNotification(),
             showSimBalanceOnNotification = sessionStore.isShowSimBalanceOnNotification(),
             includeSimPacksOnNotification = sessionStore.isIncludeSimPacksOnNotification(),
             supportsCallScreeningRole = DeviceCapabilities.supportsCallScreeningRole(application),
@@ -1030,7 +1032,7 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
     fun refreshOnAppResumed() {
         val now = SystemClock.elapsedRealtime()
         // Avoid duplicating the exact launch checks fired immediately by ViewModel.init
-        if (now - lastStartupOrResumeCheckMs < 750L) {
+        if (now - lastStartupOrResumeCheckMs < 900L) {
             return
         }
         lastStartupOrResumeCheckMs = now
@@ -1212,7 +1214,7 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
         val observer = object : ContentObserver(Handler(Looper.getMainLooper())) {
             override fun onChange(selfChange: Boolean) {
                 super.onChange(selfChange)
-                scheduleDebouncedContactsRefresh(delayMs = 400L)
+                scheduleDebouncedContactsRefresh(delayMs = 150L)
             }
         }
         val registered = runCatching {
@@ -2314,6 +2316,12 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
     fun setSipNotificationDisplayMode(mode: SipNotificationDisplayMode) {
         sessionStore.setSipNotificationDisplayMode(mode)
         _uiState.update { it.copy(sipNotificationDisplayMode = mode) }
+        SipForegroundService.refreshNotification()
+    }
+
+    fun setHideSipUsernameInNotification(hide: Boolean) {
+        sessionStore.setHideSipUsernameInNotification(hide)
+        _uiState.update { it.copy(hideSipUsernameInNotification = hide) }
         SipForegroundService.refreshNotification()
     }
 
@@ -8118,6 +8126,7 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
                 floatingOverlayThemeMode = sessionStore.getFloatingOverlayThemeMode(),
                 screenPrivacyLockEnabled = sessionStore.isScreenPrivacyLockEnabled(),
                 sipNotificationDisplayMode = sessionStore.getSipNotificationDisplayMode(),
+                hideSipUsernameInNotification = sessionStore.isHideSipUsernameInNotification(),
                 showSimBalanceOnNotification = sessionStore.isShowSimBalanceOnNotification(),
                 includeSimPacksOnNotification = sessionStore.isIncludeSimPacksOnNotification()
             )

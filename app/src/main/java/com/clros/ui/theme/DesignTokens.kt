@@ -96,26 +96,28 @@ object AppMotion {
     fun <T> layoutSpec(): TweenSpec<T> = tween(
         durationMillis = (LayoutDurationMs * com.clros.data.DevicePerformanceProfile.current.motionDurationScale)
             .toInt()
-            .coerceAtLeast(160),
+            .coerceAtLeast(120),
         easing = EaseOutExpo
     )
 
     fun <T> stateSpec(): TweenSpec<T> = tween(
         durationMillis = (StateDurationMs * com.clros.data.DevicePerformanceProfile.current.motionDurationScale)
             .toInt()
-            .coerceAtLeast(120),
+            .coerceAtLeast(90),
         easing = GentleDecelerate
     )
 
     fun <T> dialpadMorphSpec(reducedMotion: Boolean = false): TweenSpec<T> = tween(
         durationMillis = if (reducedMotion) 0 else (
             DialpadMorphDurationMs * com.clros.data.DevicePerformanceProfile.current.motionDurationScale
-            ).toInt().coerceAtLeast(140),
+            ).toInt().coerceAtLeast(120),
         easing = EaseOutExpo
     )
 
     fun screenEnter(reducedMotion: Boolean = false): EnterTransition {
-        return if (reducedMotion) {
+        val lightweight = reducedMotion ||
+            com.clros.data.DevicePerformanceProfile.shouldUseLightweightScreenTransitions()
+        return if (lightweight) {
             fadeIn(animationSpec = stateSpec())
         } else {
             slideInHorizontally(
@@ -126,7 +128,9 @@ object AppMotion {
     }
 
     fun screenExit(reducedMotion: Boolean = false): ExitTransition {
-        return if (reducedMotion) {
+        val lightweight = reducedMotion ||
+            com.clros.data.DevicePerformanceProfile.shouldUseLightweightScreenTransitions()
+        return if (lightweight) {
             fadeOut(animationSpec = stateSpec())
         } else {
             slideOutHorizontally(

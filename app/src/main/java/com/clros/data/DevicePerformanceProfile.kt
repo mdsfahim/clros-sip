@@ -160,12 +160,12 @@ object DevicePerformanceProfile {
             decryptCacheEntries = 1536,
             avatarMaxEdgePx = 128,
             backgroundInitDelayMs = 450L,
-            maxBlurRadiusDp = 6f,
-            maxWindowBlurPx = 12,
+            maxBlurRadiusDp = 0f,
+            maxWindowBlurPx = 0,
             allowAmbientMotion = false,
-            maxDynamicShadowElevationDp = 3f,
-            maxCardShadowElevationDp = 1.5f,
-            motionDurationScale = 0.65f
+            maxDynamicShadowElevationDp = 0f,
+            maxCardShadowElevationDp = 0f,
+            motionDurationScale = 0.50f
         )
 
         DevicePerformanceTier.MID -> DevicePerformanceConfig(
@@ -175,12 +175,12 @@ object DevicePerformanceProfile {
             decryptCacheEntries = 2560,
             avatarMaxEdgePx = 160,
             backgroundInitDelayMs = 220L,
-            maxBlurRadiusDp = 12f,
-            maxWindowBlurPx = 28,
+            maxBlurRadiusDp = 10f,
+            maxWindowBlurPx = 22,
             allowAmbientMotion = true,
             maxDynamicShadowElevationDp = 8f,
-            maxCardShadowElevationDp = 4.5f,
-            motionDurationScale = 0.85f
+            maxCardShadowElevationDp = 4f,
+            motionDurationScale = 0.80f
         )
 
         DevicePerformanceTier.HIGH -> DevicePerformanceConfig(
@@ -198,6 +198,10 @@ object DevicePerformanceProfile {
             motionDurationScale = 1.0f
         )
     }
+
+    fun shouldUseLightweightScreenTransitions(
+        tier: DevicePerformanceTier = currentConfig.tier
+    ): Boolean = tier == DevicePerformanceTier.LOW
 
     /**
      * Maps Android [ComponentCallbacks2] trim levels to cache eviction actions without touching

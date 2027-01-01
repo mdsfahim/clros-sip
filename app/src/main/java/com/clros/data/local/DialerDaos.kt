@@ -185,6 +185,9 @@ interface CachedDeviceCallLogDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertAll(items: List<CachedDeviceCallLogEntity>)
 
+    @Query("UPDATE cached_device_call_logs SET displayName = :displayName WHERE id = :id")
+    suspend fun updateDisplayNameById(id: Long, displayName: String)
+
     @Query("DELETE FROM cached_device_call_logs WHERE id IN (:ids)")
     suspend fun deleteByIds(ids: List<Long>)
 

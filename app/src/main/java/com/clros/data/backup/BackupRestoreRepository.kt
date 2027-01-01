@@ -264,6 +264,7 @@ class BackupRestoreRepository(context: Context) {
             sipFeatureEnabled = sessionStore.isSipFeatureEnabled(),
             universalSipBalanceEnabled = mizuBalanceStore.isEnabled(),
             sipNotificationDisplayMode = sessionStore.getSipNotificationDisplayMode().name,
+            hideSipUsernameInNotification = sessionStore.isHideSipUsernameInNotification(),
             showSimBalanceOnNotification = sessionStore.isShowSimBalanceOnNotification(),
             includeSimPacksOnNotification = sessionStore.isIncludeSimPacksOnNotification(),
             autoRecordCalls = sessionStore.isAutoRecordEnabled(),
@@ -466,6 +467,7 @@ class BackupRestoreRepository(context: Context) {
             SipNotificationDisplayMode.entries.firstOrNull { it.name == raw }
                 ?.let(sessionStore::setSipNotificationDisplayMode)
         }
+        settings.hideSipUsernameInNotification?.let { sessionStore.setHideSipUsernameInNotification(it) }
         settings.showSimBalanceOnNotification?.let { sessionStore.setShowSimBalanceOnNotification(it) }
         settings.includeSimPacksOnNotification?.let { sessionStore.setIncludeSimPacksOnNotification(it) }
         settings.autoRecordCalls?.let { sessionStore.setAutoRecordEnabled(it) }

@@ -27,6 +27,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedButton
@@ -676,6 +677,7 @@ fun BalanceSettingsScreen(
     sipFeatureEnabled: Boolean,
     universalSipBalanceEnabled: Boolean,
     sipNotificationDisplayMode: SipNotificationDisplayMode = SipNotificationDisplayMode.PROVIDER_NAME,
+    hideSipUsernameInNotification: Boolean = false,
     simBalanceEnabled: Boolean,
     simBalanceStates: List<SimBalanceUiState>,
     showSimBalanceOnNotification: Boolean = true,
@@ -683,6 +685,7 @@ fun BalanceSettingsScreen(
     onBack: () -> Unit,
     onToggleUniversalSipBalance: (Boolean) -> Unit,
     onSetSipNotificationDisplayMode: (SipNotificationDisplayMode) -> Unit = {},
+    onToggleHideSipUsernameInNotification: (Boolean) -> Unit = {},
     onToggleSimBalance: (Boolean) -> Unit,
     onToggleShowSimBalanceOnNotification: (Boolean) -> Unit = {},
     onToggleIncludeSimPacksOnNotification: (Boolean) -> Unit = {},
@@ -906,6 +909,50 @@ fun BalanceSettingsScreen(
                                         }
                                     }
                                 }
+                            }
+                            HorizontalDivider(color = c.outline)
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 52.dp)
+                                    .clip(RoundedCornerShape(AppRadius.lg))
+                                    .toggleable(
+                                        value = hideSipUsernameInNotification,
+                                        role = Role.Switch,
+                                        onValueChange = onToggleHideSipUsernameInNotification
+                                    )
+                                    .padding(vertical = AppSpacing.s25)
+                                    .testTag("settings_sip_notif_hide_username_row"),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(
+                                    modifier = Modifier.weight(1f),
+                                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                                ) {
+                                    Text(
+                                        text = stringResource(R.string.balance_settings_sip_notif_hide_username_title),
+                                        style = t.body4,
+                                        color = c.inkPrimary
+                                    )
+                                    Text(
+                                        text = stringResource(R.string.balance_settings_sip_notif_hide_username_desc),
+                                        style = t.caption5,
+                                        color = c.inkSecondary
+                                    )
+                                }
+                                Spacer(modifier = Modifier.width(AppSpacing.s75))
+                                Switch(
+                                    checked = hideSipUsernameInNotification,
+                                    onCheckedChange = null,
+                                    colors = SwitchDefaults.colors(
+                                        checkedThumbColor = c.onAccent,
+                                        checkedTrackColor = c.mint,
+                                        uncheckedThumbColor = c.inkSecondary,
+                                        uncheckedTrackColor = c.surfaceMuted,
+                                        uncheckedBorderColor = c.outline
+                                    ),
+                                    modifier = Modifier.testTag("settings_sip_notif_hide_username_switch")
+                                )
                             }
                         }
                     }

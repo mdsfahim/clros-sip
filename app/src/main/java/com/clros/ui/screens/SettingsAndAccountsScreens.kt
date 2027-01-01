@@ -2752,10 +2752,7 @@ fun AccountPickerBottomSheet(
                                         SimBalanceBadgePill(
                                             state = simState,
                                             compactInRow = true,
-                                            onClick = {
-                                                onDismiss()
-                                                onSimBalancePillClick(simState.storageKey)
-                                            },
+                                            onClick = null,
                                             testTag = "sim_picker_balance_${sim.slotIndex}"
                                         )
                                     }
@@ -2864,10 +2861,7 @@ fun AccountPickerBottomSheet(
                                         isAccountOnline = runtimeState == SipConnectionState.REGISTERED,
                                         compactForTightChip = true,
                                         compactInRow = true,
-                                        onClick = {
-                                            onDismiss()
-                                            onMizuBalancePillClick(acc.id)
-                                        },
+                                        onClick = null,
                                         testTag = "account_picker_mizu_balance_${idx + 1}"
                                     )
                                 } else if (billing != null) {
@@ -2875,12 +2869,7 @@ fun AccountPickerBottomSheet(
                                         billing = billing,
                                         isAccountOnline = runtimeState == SipConnectionState.REGISTERED,
                                         compactForTightChip = true,
-                                        onClick = if (billing.balanceConsent != SipBalanceConsent.ENABLED) {
-                                            {
-                                                onDismiss()
-                                                onBalancePillClick(acc.id)
-                                            }
-                                        } else null,
+                                        onClick = null,
                                         testTag = "account_picker_balance_${idx + 1}"
                                     )
                                 }
@@ -3055,10 +3044,7 @@ fun SipAccountDialDialog(
                                             state = mizuState,
                                             isAccountOnline = runtimeState == SipConnectionState.REGISTERED,
                                             compactForTightChip = true,
-                                            onClick = {
-                                                onDismiss()
-                                                onMizuBalancePillClick(acc.id)
-                                            },
+                                            onClick = null,
                                             testTag = "sip_dial_dialog_mizu_balance_${idx + 1}"
                                         )
                                     } else if (billing != null) {
@@ -3066,12 +3052,7 @@ fun SipAccountDialDialog(
                                             billing = billing,
                                             isAccountOnline = runtimeState == SipConnectionState.REGISTERED,
                                             compactForTightChip = true,
-                                            onClick = if (billing.balanceConsent != SipBalanceConsent.ENABLED) {
-                                                {
-                                                    onDismiss()
-                                                    onBalancePillClick(acc.id)
-                                                }
-                                            } else null,
+                                            onClick = null,
                                             testTag = "sip_dial_dialog_balance_${idx + 1}"
                                         )
                                     }

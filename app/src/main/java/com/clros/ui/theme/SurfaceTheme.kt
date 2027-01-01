@@ -164,12 +164,14 @@ fun resolveSurfaceEffectPolicy(
             val isLowTier = performanceConfig.tier == com.clros.data.DevicePerformanceTier.LOW
             val opacity = when {
                 isLowTier && !realThemeEffectsEnabled -> 0.90f
+                isLowTier -> 0.86f
                 realThemeEffectsEnabled -> 0.70f
                 fallbackActive -> 0.96f
                 else -> 0.78f
             }
             val cardOpacity = when {
                 isLowTier && !realThemeEffectsEnabled -> 0.88f
+                isLowTier -> 0.84f
                 realThemeEffectsEnabled -> 0.66f
                 fallbackActive -> 0.96f
                 else -> 0.74f

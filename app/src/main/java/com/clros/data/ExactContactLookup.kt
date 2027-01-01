@@ -22,8 +22,9 @@ data class ResolvedContact(
  * Matching rules:
  * - Strips SIP URI wrappers (`sip:`, `sips:`, `tel:`, `@domain`, `;params`) and formatting
  *   punctuation (spaces, hyphens, parentheses).
- * - Requires exact digit equality (`incomingDigits == savedDigits`). Local and country-code
- *   variants such as `01712345678` and `+8801712345678` do NOT cross-match.
+ * - Requires exact digit equality (`incomingDigits == savedDigits`), except complete Bangladesh
+ *   mobile (`01XXXXXXXXX`) and IPTSP (`096XXXXXXXX`) numbers match their canonical `+880`, `880`,
+ *   and `00880` equivalents (11-digit local, 13-digit `880`/`+880`, 15-digit `00880`).
  */
 object ExactContactLookup {
 
@@ -58,13 +59,46 @@ object ExactContactLookup {
     }
 
     /**
-     * Returns `true` iff both inputs contain digits and their exact digit sequences are identical.
+     * Normalizes complete Bangladesh `01…` and `096…` numbers (`0…` 11-digit local,
+     * `+880…`/`880…` 13-digit, `00880…` 15-digit) to their canonical 11-digit local form so
+     * country-code variants match saved local contacts cleanly. All incomplete, over-length, and
+     * non-Bangladesh numbers remain strictly unchanged exact digit sequences.
+     */
+    fun canonicalComparisonKey(raw: String?): String {
+        val comparable = extractComparableNumber(raw)
+        if (comparable.isEmpty()) return ""
+        val hasLeadingPlus = comparable.startsWith("+")
+        val digits = buildString(comparable.length) {
+            for (ch in comparable) {
+                if (ch in '0'..'9') append(ch)
+            }
+        }
+        if (digits.isEmpty()) return ""
+        val bdLocal = when {
+            !hasLeadingPlus && digits.startsWith("00880") && digits.length == 15 ->
+                "0" + digits.drop(5)
+            digits.startsWith("880") && digits.length == 13 ->
+                "0" + digits.drop(3)
+            !hasLeadingPlus && digits.startsWith("0") && digits.length == 11 ->
+                digits
+            else -> null
+        }
+        return if (bdLocal != null && (bdLocal.startsWith("01") || bdLocal.startsWith("096"))) {
+            bdLocal
+        } else {
+            digits
+        }
+    }
+
+    /**
+     * Returns `true` iff both inputs contain digits and match either exactly or as equivalent
+     * complete Bangladesh `01…` / `096…` (`+880` / `880` / `00880`) numbers.
      */
     fun exactDigitsMatch(a: String?, b: String?): Boolean {
-        val aDigits = normalizeExactDigits(a)
-        if (aDigits.isEmpty()) return false
-        val bDigits = normalizeExactDigits(b)
-        return bDigits.isNotEmpty() && aDigits == bDigits
+        val aKey = canonicalComparisonKey(a)
+        if (aKey.isEmpty()) return false
+        val bKey = canonicalComparisonKey(b)
+        return bKey.isNotEmpty() && aKey == bKey
     }
 
     /**
@@ -156,7 +190,7 @@ object ExactContactLookup {
                 val photoIdx = cursor.getColumnIndex(ContactsContract.PhoneLookup.PHOTO_URI)
                 while (cursor.moveToNext()) {
                     val savedNum = if (numIdx >= 0) cursor.getString(numIdx).orEmpty() else ""
-                    if (exactDigitsMatch(savedNum, targetDigits)) {
+                    if (exactDigitsMatch(savedNum, rawNumber)) {
                         val name = if (nameIdx >= 0) cursor.getString(nameIdx)?.trim().orEmpty() else ""
                         if (name.isNotEmpty()) {
                             val photo = if (photoIdx >= 0) cursor.getString(photoIdx)?.takeIf { it.isNotBlank() } else null
@@ -187,7 +221,7 @@ object ExactContactLookup {
                 val photoIdx = cursor.getColumnIndex(ContactsContract.CommonDataKinds.Phone.PHOTO_URI)
                 while (cursor.moveToNext()) {
                     val savedNum = if (numIdx >= 0) cursor.getString(numIdx).orEmpty() else ""
-                    if (exactDigitsMatch(savedNum, targetDigits)) {
+                    if (exactDigitsMatch(savedNum, rawNumber)) {
                         val name = if (nameIdx >= 0) cursor.getString(nameIdx)?.trim().orEmpty() else ""
                         if (name.isNotEmpty()) {
                             val photo = if (photoIdx >= 0) cursor.getString(photoIdx)?.takeIf { it.isNotBlank() } else null
